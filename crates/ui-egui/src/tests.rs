@@ -127,6 +127,7 @@ mod text_prompt;
 mod thumb;
 mod titlebar;
 mod tool_overlay;
+mod two_step_reject;
 mod unnamed_tiles;
 mod unsaved;
 mod view_cost;
