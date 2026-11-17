@@ -187,9 +187,10 @@ pub struct UiState {
     /// Whether Assisted Culling stacked its bursts the last time it was confirmed (this session).
     #[serde(skip)]
     pub cull_stack: bool,
-    /// "More" faces the user hid with ×, for this session: (photo, region index).
+    /// The "More" faces rejected during this visit to a person's page, which the page keeps in place showing a question mark
+    /// until it is left (the catalog already holds the rejections).
     #[serde(skip)]
-    pub dismissed_faces: std::collections::HashSet<(u64, usize)>,
+    pub rejected_faces: crate::panels::person::Rejected,
     /// The unnamed faces selected in the People view (photo, region), the list position last clicked (Shift-click selects a
     /// range from it) and the face the view should scroll to (Tab moved the name box there).
     #[serde(skip)]
@@ -614,7 +615,7 @@ impl Default for UiState {
             last_person: None,
             cull_burst: None,
             cull_stack: false,
-            dismissed_faces: Default::default(),
+            rejected_faces: Default::default(),
             unnamed_selected: Default::default(),
             unnamed_anchor: None,
             face_gallery: None,
