@@ -96,6 +96,7 @@ mod open_lightroom;
 mod panel_keys;
 mod panel_restore;
 pub(super) mod panels;
+mod people_scroll;
 mod person_tiles;
 mod preset_favorites;
 mod preset_import;
