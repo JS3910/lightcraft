@@ -21,7 +21,7 @@ pub(crate) fn temp(name: &str) -> PathBuf {
 /// Seed CPU-only settings before installing models in a fresh test folder. These tests cover catalog and
 /// model logic; GPU kernels have separate tests. Calling the settings mutation command here would also
 /// detach the process-wide detector accelerator, interfering with other tests in the same process.
-fn keep_on_cpu(s: &mut Session) {
+pub(crate) fn keep_on_cpu(s: &mut Session) {
     let dir = s.face_models_dir.as_ref().unwrap();
     let settings = dir.join("settings.json");
     assert!(!settings.exists(), "only seed a fresh fixture's settings");
@@ -103,7 +103,7 @@ pub(crate) fn region(x: f64, name: Option<&str>) -> Region {
         kind: RegionKind::Face,
         name: name.map(str::to_string),
         description: None,
-        rejected: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -601,7 +601,7 @@ fn unnamed_faces_come_with_look_alikes_together_and_the_name_the_named_ones_sugg
     let r = s.execute("faces.unnamed", &json!({})).unwrap();
     assert_eq!((r["total"].clone(), r["ordered"].clone(), r["ready"].clone()), (json!(5), json!(true), json!(true)), "{r}");
     let faces = r["faces"].as_array().unwrap();
-    let at = |f: &Value| (f["photo"].as_u64().unwrap(), f["index"].as_u64().unwrap());
+    let at = super::face_stacks::face_at;
     let order: Vec<(u64, u64)> = faces.iter().map(at).collect();
     // look-alikes are neighbours: the two like Bob are adjacent, and the three like Ann are adjacent; the unembedded one is last
     let pos = |x: (u64, u64)| order.iter().position(|o| *o == x).unwrap();
@@ -659,7 +659,7 @@ fn unnamed_faces_put_the_suggested_ones_first_by_score_then_look_alikes_then_the
     put(&mut s, c, 0.2, unit64(&[(1, 0.97), (3, 0.2)])); // like Bob, as much as a's: the two are one stack, shown by the earlier photo's
     let r = s.execute("faces.unnamed", &json!({})).unwrap();
     let faces = r["faces"].as_array().unwrap();
-    let at = |f: &Value| (f["photo"].as_u64().unwrap(), f["index"].as_u64().unwrap());
+    let at = super::face_stacks::face_at;
     let order: Vec<(u64, u64)> = faces.iter().map(at).collect();
     // suggested faces first, the most confident first, with Ann's and Bob's mixed; the two faces like Bob, as much as each other
     // and alike, are one stack, shown by the earlier photo's (the tie)
@@ -708,7 +708,7 @@ fn every_scanned_face_is_shown_by_the_same_kind_of_box() {
     let loose = lightcraft_geom::Rect { x0: 0.2, y0: 0.1, x1: 0.8, y1: 0.9 };
     let tight = lightcraft_geom::Rect { x0: 0.35, y0: 0.25, x1: 0.65, y1: 0.65 };
     let mut meta = s.catalog.photo(a).unwrap().meta.clone();
-    meta.regions = vec![Region { rect: loose, kind: RegionKind::Face, name: Some("Ann".into()), description: None, rejected: Vec::new() }];
+    meta.regions = vec![Region { rect: loose, kind: RegionKind::Face, name: Some("Ann".into()), description: None, ..Default::default() }];
     s.commit("setup", Op::SetMeta { id: a, meta: Box::new(meta) }).unwrap();
     // before the scan has looked at it, the face is shown by its own box
     assert_eq!(s.face_view(a, loose), loose);
@@ -995,6 +995,6 @@ fn evaluating_the_visible_photos_covers_the_hidden_photos_of_a_collapsed_stack()
 pub(crate) fn entry_listing(r: &Value, photo: u64, index: u64) -> Option<&Value> {
     r["faces"].as_array()?.iter().find(|f| {
         (f["photo"] == photo && f["index"] == index)
-            || f["stack"]["faces"].as_array().is_some_and(|m| m.iter().any(|x| x["photo"] == photo && x["index"] == index))
+            || f["stack"]["faces"].as_array().is_some_and(|m| m.iter().any(|x| super::face_stacks::face_at(x) == (photo, index)))
     })
 }

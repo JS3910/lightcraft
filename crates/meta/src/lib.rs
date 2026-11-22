@@ -96,6 +96,14 @@ pub struct Region {
     pub rejected: Vec<String>,
 }
 
+/// A face box with no extent, no name, no description and nothing catalogue-only: what a literal starts from
+/// (`Region { rect, name, ..Default::default() }`), so that a new catalogue-only field touches one place.
+impl Default for Region {
+    fn default() -> Self {
+        Region { rect: Rect::default(), kind: RegionKind::Face, name: None, description: None, rejected: Vec::new() }
+    }
+}
+
 impl Region {
     /// Whether `name` is one of the names rejected for this face (trimmed, ignoring capitalization).
     pub fn rejects(&self, name: &str) -> bool {
@@ -529,6 +537,16 @@ mod tests {
     }
 
     #[test]
+    fn a_catalogue_that_holds_a_field_this_version_does_not_know_still_opens() {
+        // (a catalogue written by a build that remembered the faces a face was taken out of a stack with, as `apart`)
+        let mut json = serde_json::to_value(face_at(0.1, &["Ann"])).unwrap();
+        json["apart"] = serde_json::json!([{"photo": 7, "rect": [1000, 2000, 3000, 5000]}]);
+        let region: Region = serde_json::from_value(json).expect("an unknown field is ignored");
+        assert_eq!(region.rejected, ["Ann"]);
+        assert!(!serde_json::to_string(&region).unwrap().contains("apart"), "and is not written again");
+    }
+
+    #[test]
     fn lens_names_from_a_spec_read_like_lightroom() {
         assert_eq!(lens_spec_name([50.0, 50.0, 1.8, 1.8]).as_deref(), Some("50.0 mm f/1.8"));
         assert_eq!(lens_spec_name([18.0, 135.0, 3.5, 5.6]).as_deref(), Some("18.0-135.0 mm f/3.5-5.6"));
@@ -684,7 +702,7 @@ mod tests {
             kind: RegionKind::Face,
             name: None,
             description: None,
-            rejected: Vec::new(),
+            ..Default::default()
         };
         let turned = |o: Orientation, drawn_on: (f64, f64), stored: (u32, u32)| {
             let mut regions = [region()];

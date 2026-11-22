@@ -18,7 +18,7 @@ use crate::Session;
 /// - a face like Ann and another like Ann (suggested her; not alike each other, so they do not stack),
 /// - three faces in a chain (A like B, B like C, A not like C), in `b`,
 /// - a lone face, and one not embedded.
-fn library(name: &str) -> (Session, std::path::PathBuf, [PhotoId; 3]) {
+pub(super) fn library(name: &str) -> (Session, std::path::PathBuf, [PhotoId; 3]) {
     let d = temp(name);
     let (mut s, _) = setup(&d, 64);
     s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
@@ -51,15 +51,24 @@ fn library(name: &str) -> (Session, std::path::PathBuf, [PhotoId; 3]) {
     (s, d, [a, b, c])
 }
 
-fn ask(s: &mut Session) -> Value {
+pub(super) fn ask(s: &mut Session) -> Value {
     s.execute("faces.unnamed", &json!({})).unwrap()
 }
 
-type Key = (u64, u64);
+pub(super) type Key = (u64, u64);
+
+/// The photo and region of a face of a `faces.unnamed` answer: an entry (or a face of an open stack) with `photo` and `index`, or a face
+/// of a closed stack, `[photo, index, x0, y0, x1, y1]`.
+pub(crate) fn face_at(f: &Value) -> Key {
+    match f.as_array() {
+        Some(a) => (a[0].as_u64().unwrap(), a[1].as_u64().unwrap()),
+        None => (f["photo"].as_u64().unwrap(), f["index"].as_u64().unwrap()),
+    }
+}
 
 /// The entries of the list: each as the faces it holds (the face alone, or the stack's faces, the most typical first).
-fn entries(r: &Value) -> Vec<Vec<Key>> {
-    let at = |f: &Value| (f["photo"].as_u64().unwrap(), f["index"].as_u64().unwrap());
+pub(super) fn entries(r: &Value) -> Vec<Vec<Key>> {
+    let at = face_at;
     r["faces"]
         .as_array()
         .unwrap()
@@ -71,11 +80,11 @@ fn entries(r: &Value) -> Vec<Vec<Key>> {
         .collect()
 }
 
-fn stacks(r: &Value) -> Vec<Vec<Key>> {
+pub(super) fn stacks(r: &Value) -> Vec<Vec<Key>> {
     entries(r).into_iter().filter(|e| e.len() > 1).collect()
 }
 
-fn settle(s: &mut Session) -> Value {
+pub(super) fn settle(s: &mut Session) -> Value {
     let r = ask(s);
     assert_eq!(r["complete"], true, "{r}");
     r
@@ -108,6 +117,17 @@ fn faces_that_are_virtually_certain_to_be_one_person_are_one_entry_with_their_co
     all.sort_unstable();
     all.dedup();
     assert_eq!((all.len(), n), (13, 13), "{all:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_answer_says_the_bar_the_stacks_were_made_at_and_none_before_a_run_has_finished() {
+    let (mut s, d, _) = library("stacks-bar-says");
+    let first = s.execute("faces.unnamed", &json!({"wait": false})).unwrap();
+    assert!(first["complete"] == false && first["stackBar"].is_null(), "no run has finished: {first}");
+    let r = settle(&mut s);
+    // (Ann and Bob are one pair of faces: too few to take a percentile of, so the floor)
+    assert_eq!(r["stackBar"], json!(0.75), "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -149,29 +169,36 @@ fn a_chain_of_look_alikes_never_puts_its_ends_in_one_stack() {
 
 #[test]
 fn the_bar_comes_from_the_faces_named_as_different_people_and_never_falls_below_the_minimum() {
-    let (mut s, d, [a, _, c]) = library("stacks-bar");
-    // two more people, named by one face each, 0.93 alike: faces less alike than that (plus the margin) must not stack
-    set_regions(
-        &mut s,
-        c,
-        vec![region(0.1, None), region(0.2, None), region(0.3, Some("Cy")), region(0.4, Some("Di")), region(0.5, None), region(0.6, None)],
-    );
+    let (mut s, d, [_, _, c]) = library("stacks-bar");
+    // two more people, 40 faces each, every one of them 0.93 alike every one of the other's (1,600 pairs): faces less alike than
+    // that must not stack, up to the ceiling of the bar
+    let at = |i: usize| 0.002 * (i + 1) as f64;
+    let mut regions = vec![region(at(0), None), region(at(1), None)];
+    regions.extend((0..40).map(|i| region(at(2 + i), Some("Cy"))));
+    regions.extend((0..40).map(|i| region(at(42 + i), Some("Di"))));
+    regions.extend([region(at(82), None), region(at(83), None)]);
+    set_regions(&mut s, c, regions);
     let put = |s: &mut Session, id: PhotoId, x: f64, v: Vec<f32>| s.faces.index.insert(id.0, &region(x, None).rect, v);
-    put(&mut s, c, 0.3, unit64(&[(50, 1.0)]));
-    put(&mut s, c, 0.4, unit64(&[(50, 0.93), (51, 0.368)])); // 0.93 alike Cy
-    put(&mut s, c, 0.5, unit64(&[(52, 1.0)])); // a pair of unnamed faces 0.96 alike: above the minimum, under what Cy and Di reach
-    put(&mut s, c, 0.6, unit64(&[(52, 0.96), (53, 0.28)]));
+    put(&mut s, c, at(0), unit64(&[(12, 1.0), (13, 0.05)])); // the pair of unnamed faces it was
+    put(&mut s, c, at(1), unit64(&[(12, 1.0), (13, 0.06)]));
+    for i in 0..40 {
+        put(&mut s, c, at(2 + i), unit64(&[(50, 1.0)]));
+        put(&mut s, c, at(42 + i), unit64(&[(50, 0.93), (51, 0.368)])); // 0.93 alike Cy
+    }
+    put(&mut s, c, at(82), unit64(&[(52, 1.0)])); // a pair of unnamed faces 0.8 alike: above the minimum, under what Cy and Di reach
+    put(&mut s, c, at(83), unit64(&[(52, 0.8), (53, 0.6)]));
     let r = settle(&mut s);
-    assert!((s.faces.arrange.bar - 0.98).abs() < 1e-3, "the highest similarity between two people (0.93) and the margin: {}", s.faces.arrange.bar);
-    assert!(stacks(&r).iter().all(|st| !st.contains(&(c.0, 4))), "{:?}", stacks(&r));
-    // the pair in the photo before, alike at 0.9995, is a stack still
+    assert!((s.faces.arrange.bar - 0.85).abs() < 1e-6, "0.93 and the margin are over the ceiling: {}", s.faces.arrange.bar);
+    assert!((r["stackBar"].as_f64().unwrap_or(0.0) - 0.85).abs() < 1e-6, "{r}");
+    assert!(stacks(&r).iter().all(|st| !st.contains(&(c.0, 82))), "{:?}", stacks(&r));
+    // the pair alike at 0.9995 is a stack still
     assert!(stacks(&r).iter().any(|st| st.contains(&(c.0, 0)) && st.contains(&(c.0, 1))), "{:?}", stacks(&r));
-    // naming Cy as Di takes the two people away: the bar is the minimum again, and the 0.96 pair stacks
-    s.execute("faces.setName", &json!({"id": c.0, "index": 2, "name": "Di"})).unwrap();
+    // naming Cy's faces as Di takes the two people away: the bar is the minimum again, and the 0.8 pair stacks
+    let cys: Vec<Value> = (2..42).map(|i| json!({"photo": c.0, "index": i, "name": "Di"})).collect();
+    s.execute("faces.nameFaces", &json!({"faces": cys})).unwrap();
     let r = settle(&mut s);
     assert!((s.faces.arrange.bar - 0.75).abs() < 1e-6, "{}", s.faces.arrange.bar);
-    assert!(stacks(&r).iter().any(|st| st.contains(&(c.0, 4)) && st.contains(&(c.0, 5))), "{:?}", stacks(&r));
-    let _ = a;
+    assert!(stacks(&r).iter().any(|st| st.contains(&(c.0, 82)) && st.contains(&(c.0, 83))), "{:?}", stacks(&r));
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -344,7 +371,7 @@ fn suggested(name: &str, faces: &[&[(usize, f32)]], reject_ann: &[usize]) -> (Se
 
 /// The entry of the list that holds `key`, with the suggestion it carries.
 fn entry_of(r: &Value, key: Key) -> (Vec<Key>, Option<String>) {
-    let at = |f: &Value| (f["photo"].as_u64().unwrap(), f["index"].as_u64().unwrap());
+    let at = face_at;
     let f = r["faces"]
         .as_array()
         .unwrap()
@@ -453,5 +480,33 @@ fn naming_a_stack_with_a_suggestion_is_one_undo_step_and_rejecting_its_suggestio
     assert_eq!(still.len(), 3, "the three are still alike, and stack for the name they are suggested now: {r}");
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(rejected(&s), 0);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A stack lists its faces as `[photo, index, x0, y0, x1, y1, view x0, y0, x1, y1]`, not as objects with two boxes each: with 30,000
+/// faces in the stacks listed, the objects were most of what the window's thread waited for. And every face carries the box to show
+/// it by, as a single face does, so that it looks the same in a stack and out of it.
+#[test]
+fn a_stack_lists_its_faces_compactly_each_with_the_box_to_show_it_by_as_a_single_face_has() {
+    let (mut s, d, [a, _, _]) = library("stacks-view");
+    // the scan embedded a's face at 0.5 by a bigger box than its own
+    let own = region(0.5, None).rect;
+    let view = lightcraft_geom::Rect { x0: own.x0 - 0.05, y0: own.y0 - 0.05, x1: own.x1 + 0.05, y1: own.y1 + 0.05 };
+    s.faces.index.insert_with_view(a.0, &own, unit64(&[(10, 1.0), (11, 0.15)]), &view);
+    let r = settle(&mut s);
+    let stacks: Vec<&Value> = r["faces"].as_array().unwrap().iter().filter(|f| f["stack"].is_object()).collect();
+    assert_eq!(stacks.len(), 3);
+    for st in &stacks {
+        let faces = st["stack"]["faces"].as_array().unwrap();
+        assert_eq!(st["stack"]["count"], faces.len());
+        for f in faces {
+            let n = f.as_array().unwrap_or_else(|| panic!("a face of a stack is an array: {f}"));
+            assert!(n.len() == 10 && n.iter().all(Value::is_number), "{f}");
+        }
+    }
+    let trio = stacks.iter().find(|f| f["stack"]["count"] == 3).unwrap();
+    let one = trio["stack"]["faces"].as_array().unwrap().iter().find(|f| face_at(f) == (a.0, 2)).expect("the face in the stack");
+    let num = |i: usize| one[i].as_f64().unwrap();
+    assert!(num(6) < num(2) && num(8) > num(4), "its view is the bigger box: {one}");
     let _ = std::fs::remove_dir_all(&d);
 }

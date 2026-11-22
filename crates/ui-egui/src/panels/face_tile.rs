@@ -81,6 +81,8 @@ pub struct FaceTile<'a> {
     pub hover: Option<Hover<'a>>,
     /// A stack of this many faces (at least two) is drawn with the count on it; 0 for a single face.
     pub count: usize,
+    /// The stack is open: its faces follow it in the grid (only meaningful with a `count`).
+    pub open: bool,
 }
 
 /// What happened to the tile this frame.
@@ -101,6 +103,8 @@ pub enum TileEvent {
     ConfirmAbove,
     /// The cross button: reject it: it is not this person.
     Hide,
+    /// The count on a stack: open it, or close it when open.
+    Badge,
 }
 
 /// One entry of the list a tile belongs to, in the order shown: the face and the name on its strip (its own name in a
@@ -113,20 +117,25 @@ pub struct Entry {
     pub members: Vec<FaceKey>,
 }
 
+impl Entry {
+    /// Every face the entry holds: those of the stack, or its own.
+    pub fn keys(&self) -> Vec<FaceKey> {
+        if self.members.is_empty() { vec![self.key] } else { self.members.clone() }
+    }
+}
+
 /// The faces an action on `face` applies to: all selected faces (in list order) when `face` is selected, else `face` alone.
 ///
-/// A stack is its faces: an action on a stack applies to every face in it.
+/// A stack is its faces: selecting one selects every face in it, and an action on a stack, selected or not, applies to every
+/// face in it.
 pub fn apply_to(selected: &HashSet<FaceKey>, order: &[Entry], face: FaceKey) -> Vec<FaceKey> {
-    if let Some(e) = order.iter().find(|e| e.key == face && !e.members.is_empty()) {
-        return e.members.clone();
-    }
     if selected.contains(&face) {
-        let list: Vec<FaceKey> = order.iter().map(|e| e.key).filter(|k| selected.contains(k)).collect();
+        let list: Vec<FaceKey> = order.iter().flat_map(Entry::keys).filter(|k| selected.contains(k)).collect();
         if !list.is_empty() {
             return list;
         }
     }
-    vec![face]
+    order.iter().find(|e| e.key == face).map_or_else(|| vec![face], Entry::keys)
 }
 
 /// The strip's text: the face's own name, or the suggestion and a question mark, or a lone question mark.
@@ -177,6 +186,7 @@ pub fn clear_selection(app: &mut LightcraftApp) {
 pub fn forget_positions(app: &mut LightcraftApp) {
     clear_selection(app);
     app.ui.name_edit = None;
+    app.ui.unnamed_open.clear();
     app.ui.quiet_faces.clear();
     for set in [&mut app.ui.rejected_faces, &mut app.ui.rejected_unnamed, &mut app.ui.rejected_confirmed] {
         set.clear();
@@ -206,12 +216,18 @@ pub fn click(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], i: usi
     match app.ui.unnamed_anchor.filter(|_| shift) {
         Some(a) => {
             for e in order.get(a.min(i)..=a.max(i)).unwrap_or_default() {
-                app.ui.unnamed_selected.insert(e.key);
+                app.ui.unnamed_selected.extend(e.keys());
             }
         }
         None => {
-            if !app.ui.unnamed_selected.remove(&f.key) {
-                app.ui.unnamed_selected.insert(f.key);
+            // (a stack is its faces: it is selected when all of them are, and a click toggles them together)
+            let keys = f.keys();
+            if keys.iter().all(|k| app.ui.unnamed_selected.contains(k)) {
+                for k in &keys {
+                    app.ui.unnamed_selected.remove(k);
+                }
+            } else {
+                app.ui.unnamed_selected.extend(keys);
             }
             app.ui.unnamed_anchor = Some(i);
         }
@@ -280,11 +296,17 @@ pub enum Rejection {
 pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, order: &[Entry], face: FaceKey) -> Rejection {
     // a stack with no suggestion has no cross: removing the boxes of many faces nobody looked at must never be one click (or a
     // key). With a suggestion it rejects the name for every face in it.
-    if order.iter().any(|e| e.key == face && !e.members.is_empty() && e.suggestion.is_none()) {
+    // (a selection that holds such a stack leaves its faces out of what is removed)
+    let held: HashSet<FaceKey> = order.iter().filter(|e| !e.members.is_empty() && e.suggestion.is_none()).flat_map(Entry::keys).collect();
+    let targets = apply_to(&selection(app, gallery), order, face);
+    let plan = match plan(&targets, order) {
+        Plan::Remove(keys) => Plan::Remove(keys.into_iter().filter(|k| !held.contains(k)).collect()),
+        reject => reject,
+    };
+    if plan == Plan::Remove(Vec::new()) {
         return Rejection::Nothing;
     }
-    let targets = apply_to(&selection(app, gallery), order, face);
-    match plan(&targets, order) {
+    match plan {
         Plan::Reject(names) => {
             let faces: Vec<Value> = names.iter().map(|((photo, index), n)| json!({"photo": photo, "index": index, "name": n})).collect();
             // a confirmed face also loses the name it was rejected as
@@ -338,8 +360,7 @@ pub fn confirm_own(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], 
 /// "All above" by position: confirm every suggestion from the first tile of `order` through tile `at`, each face as its
 /// own suggestion, in one undo step. Faces without a suggestion are skipped; the selection is not touched.
 pub fn confirm_through(app: &mut LightcraftApp, order: &[Entry], at: usize) {
-    let faces: Vec<FaceKey> =
-        order.get(..=at).unwrap_or(order).iter().flat_map(|e| if e.members.is_empty() { vec![e.key] } else { e.members.clone() }).collect();
+    let faces: Vec<FaceKey> = order.get(..=at).unwrap_or(order).iter().flat_map(Entry::keys).collect();
     name_each(app, &own_names(order, &faces), false);
 }
 
@@ -365,9 +386,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect, tile: &FaceTile
     let editing = app.ui.name_edit.as_ref().is_some_and(|e| (e.photo, e.index) == tile.key);
     paint_picture(app, ui, tile, pic, ppp);
     paint_selection(ui, pic, selected, hovered);
-    if tile.count > 0 {
-        paint_count(ui, pic, tile.count, &format!("{}-stack-count:{photo}:{index}", tile.prefix));
-    }
+    let badge = (tile.count > 0).then(|| paint_count(ui, pic, tile.count, &format!("{}-stack-count:{photo}:{index}", tile.prefix)));
+    // (the count is a button of its own, put after the picture so that it wins where they overlap)
+    let badge = badge.map(|r| ui.interact(r, widget_id(tile.prefix, "count", tile.key), Sense::click()));
     if let (Some(b), Some(h)) = (&buttons, &tile.hover) {
         if hovered {
             paint_buttons(ui, b);
@@ -383,6 +404,12 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect, tile: &FaceTile
     let color = if tile.suggestion.is_some() { t.text } else { t.text_dim };
     p.text(pos2(strip.left() + 5.0, strip.center().y), Align2::LEFT_CENTER, &label, t.font(11.5), color);
     let name = name.on_hover_text(super::people::full_name_tip(&text, &label, crate::i18n::tr("Click to name this face")));
+    if let Some(b) = badge {
+        let tip = if tile.open { crate::i18n::tr("Hide the faces of this stack") } else { crate::i18n::tr("Show the faces of this stack") };
+        if b.on_hover_text(tip).clicked() {
+            return TileEvent::Badge;
+        }
+    }
     if let Some(event) = buttons.as_ref().and_then(Buttons::pressed) {
         return event;
     }
@@ -501,8 +528,8 @@ fn paint_picture(app: &mut LightcraftApp, ui: &egui::Ui, tile: &FaceTile, pic: R
 }
 
 /// The count badge of a stack, at the bottom left of the picture (the top left holds the selection's check, the right side the
-/// buttons). It is registered as `id` so that it can be found; opening the stack from it is a later part of the work.
-fn paint_count(ui: &egui::Ui, pic: Rect, count: usize, id: &str) {
+/// buttons). It is registered as `id` so that it can be found, and is a button: its rectangle is returned.
+fn paint_count(ui: &egui::Ui, pic: Rect, count: usize, id: &str) -> Rect {
     let t = Tokens::get(ui.ctx());
     let text = count.to_string();
     let galley = ui.painter().layout_no_wrap(text, t.semibold(12.0), Color32::WHITE);
@@ -512,6 +539,7 @@ fn paint_count(ui: &egui::Ui, pic: Rect, count: usize, id: &str) {
     p.rect_filled(badge, 10.0, Color32::from_rgba_unmultiplied(30, 30, 30, 225));
     p.galley(badge.center() - galley.size() / 2.0, galley, Color32::WHITE);
     crate::widgets::register(ui, id, badge);
+    badge
 }
 
 fn paint_selection(ui: &egui::Ui, pic: Rect, selected: bool, hovered: bool) {
@@ -697,6 +725,16 @@ mod tests {
         let selected: HashSet<FaceKey> = [(1, 0)].into_iter().collect();
         assert_eq!(apply_to(&selected, &o, (1, 1)), vec![(1, 1), (7, 0), (8, 2)]);
         assert_eq!(apply_to(&selected, &o, (1, 0)), vec![(1, 0)], "a face is not affected");
+    }
+
+    #[test]
+    fn a_selection_that_holds_a_stack_acts_on_all_the_faces_of_the_stack() {
+        let mut o = order(3);
+        o[1].members = vec![(1, 1), (7, 0), (8, 2)];
+        let selected: HashSet<FaceKey> = [(1, 0), (1, 1), (7, 0), (8, 2)].into_iter().collect();
+        let all = vec![(1, 0), (1, 1), (7, 0), (8, 2)];
+        assert_eq!(apply_to(&selected, &o, (1, 0)), all, "from a single face");
+        assert_eq!(apply_to(&selected, &o, (1, 1)), all, "from the stack");
     }
 
     #[test]

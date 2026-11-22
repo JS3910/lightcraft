@@ -645,7 +645,7 @@ fn draw_tile<'a>(app: &mut LightcraftApp, ui: &mut egui::Ui, grid: &Grid<'a>, i:
         positional: false,
     });
     let suggestion = (!rejected).then_some(grid.layout.name);
-    let spec = FaceTile { key, view: f.rect, suggestion, named: !more, prefix: if more { "more" } else { "person" }, hover, count: 0 };
+    let spec = FaceTile { key, view: f.rect, suggestion, named: !more, prefix: if more { "more" } else { "person" }, hover, count: 0, open: false };
     let selected = face_tile::is_selected(app, grid.gallery, key);
     let mut out = None;
     match face_tile::show(app, ui, r, &spec, selected, grid.layout.ppp) {

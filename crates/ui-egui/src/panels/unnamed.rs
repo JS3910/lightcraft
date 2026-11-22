@@ -22,6 +22,8 @@ pub struct StackFace {
     pub photo: u64,
     pub index: usize,
     pub rect: lightcraft_geom::Rect,
+    /// The box to show it by (as for a single face: the detector's, when the scan embedded the face).
+    pub view: lightcraft_geom::Rect,
 }
 
 /// One entry of the list, one tile: an unnamed face (which photo and region, the box to show it by, and a suggested name), or a
@@ -51,9 +53,14 @@ impl UnnamedFace {
         self.stack.len().max(1)
     }
 
+    /// Every face the entry holds, each with its own box and the box to show it by: the faces of the stack, or the face itself.
+    pub fn members(&self) -> Vec<StackFace> {
+        if self.is_stack() { self.stack.clone() } else { vec![StackFace { photo: self.photo, index: self.index, rect: self.rect, view: self.view }] }
+    }
+
     /// Every face the entry holds, as photo and region.
     pub fn keys(&self) -> Vec<FaceKey> {
-        if self.is_stack() { self.stack.iter().map(|f| (f.photo, f.index)).collect() } else { vec![(self.photo, self.index)] }
+        self.members().iter().map(|m| (m.photo, m.index)).collect()
     }
 }
 
@@ -109,7 +116,15 @@ fn stack_of(v: &Value) -> Vec<StackFace> {
         .map(|a| {
             a.iter()
                 .filter_map(|f| {
-                    Some(StackFace { photo: f["photo"].as_u64()?, index: usize::try_from(f["index"].as_u64()?).ok()?, rect: rect_of(&f["rect"])? })
+                    // `[photo, index, x0, y0, x1, y1, view x0, y0, x1, y1]` (the view box is the box when the engine says none)
+                    let n = f.as_array()?;
+                    let num = |i: usize| n.get(i).and_then(Value::as_f64);
+                    let rect = lightcraft_geom::Rect { x0: num(2)?, y0: num(3)?, x1: num(4)?, y1: num(5)? };
+                    let view = match (num(6), num(7), num(8), num(9)) {
+                        (Some(x0), Some(y0), Some(x1), Some(y1)) => lightcraft_geom::Rect { x0, y0, x1, y1 },
+                        _ => rect,
+                    };
+                    Some(StackFace { photo: n.first()?.as_u64()?, index: usize::try_from(n.get(1)?.as_u64()?).ok()?, rect, view })
                 })
                 .collect()
         })
@@ -156,6 +171,77 @@ fn order_sentence(list: &Unnamed) -> String {
     }
 }
 
+/// One cell of the grid: an entry of the list (a face or a stack), or a face of a stack that is open, which follows the
+/// stack's own cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cell {
+    Entry(usize),
+    Member { entry: usize, face: usize },
+}
+
+/// Whether the entry is a stack that was opened in place (it holds one of the faces `open` remembers).
+pub fn is_open(f: &UnnamedFace, open: &std::collections::HashSet<FaceKey>) -> bool {
+    f.is_stack() && f.stack.iter().any(|m| open.contains(&(m.photo, m.index)))
+}
+
+/// The cells of the grid, in order: every entry, and after an open stack its faces.
+pub fn cells(list: &Unnamed, open: &std::collections::HashSet<FaceKey>) -> Vec<Cell> {
+    let mut out = Vec::with_capacity(list.faces.len());
+    for (i, f) in list.faces.iter().enumerate() {
+        out.push(Cell::Entry(i));
+        if is_open(f, open) {
+            out.extend((0..f.stack.len()).map(|face| Cell::Member { entry: i, face }));
+        }
+    }
+    out
+}
+
+/// What of the list lies on the screen when the cells `first..end` do: how many entries are wholly above them and how many are
+/// at least partly in them (an open stack with its faces is one entry).
+pub fn shown_cells(cells: &[Cell], first: usize, end: usize) -> Shown {
+    let entry_of = |c: &Cell| match c {
+        Cell::Entry(i) | Cell::Member { entry: i, .. } => *i,
+    };
+    let seen = |range: std::ops::Range<usize>| -> std::collections::BTreeSet<usize> {
+        cells.get(range.start.min(cells.len())..range.end.min(cells.len())).unwrap_or_default().iter().map(entry_of).collect()
+    };
+    let above = seen(0..first);
+    let on = seen(first..end);
+    // (an entry cut by the top edge is in view, not above)
+    let above = above.iter().filter(|i| !on.contains(i)).count();
+    Shown { above, on_screen: on.len() }
+}
+
+/// Open the stack of `f` in place, or close it when it is open.
+fn toggle(app: &mut LightcraftApp, f: &UnnamedFace) {
+    if is_open(f, &app.ui.unnamed_open) {
+        for k in f.keys() {
+            app.ui.unnamed_open.remove(&k);
+        }
+    } else {
+        app.ui.unnamed_open.extend(f.keys());
+    }
+}
+
+/// One face of the open stack `list.faces[entry]` (number `face` in it), in `r`.
+pub fn member_tile(app: &mut LightcraftApp, ui: &mut egui::Ui, (entry, face): (usize, usize), list: &Unnamed, r: Rect, ppp: f32) {
+    let Some(m) = list.faces.get(entry).and_then(|f| f.stack.get(face)) else { return };
+    let key = (m.photo, m.index);
+    let spec = FaceTile { key, view: m.view, suggestion: None, named: false, prefix: "unnamed-member", hover: None, count: 0, open: false };
+    // (a face of a stack is the stack for selecting: its tile is selected when the stack is, and a click selects or deselects all of it)
+    let selected = list.faces.get(entry).is_some_and(|f| f.keys().into_iter().all(|k| face_tile::is_selected(app, &Gallery::Unnamed, k)));
+    match face_tile::show(app, ui, r, &spec, selected, ppp) {
+        TileEvent::Click { shift } => face_tile::click(app, &Gallery::Unnamed, &entries(list, &app.ui.rejected_unnamed), entry, shift),
+
+        TileEvent::Open => {
+            let _ = app.run("library.select", json!({"ids": [m.photo], "active": m.photo}));
+            let _ = app.run("view.detail", json!({}));
+            app.ui.person_from = Some((None, m.photo));
+        }
+        _ => {}
+    }
+}
+
 /// While the scan runs and learns more faces, the list is asked for again after this many seconds at most (arranging it
 /// works out a suggestion for every new face and the look-alike order of those without one). This holds when a result
 /// came in meanwhile too: asking again at once would start the next run at once, and the scan would have a run going
@@ -194,39 +280,52 @@ pub fn keep_places_held(old: &Unnamed, new: Unnamed, shown: Shown, held: &dyn Fn
     // A stack is told apart by the faces it holds: it is the stack in the new list that holds one of the faces of the one in
     // view (so a stack that grew, or whose most typical face changed, keeps its place, and several tiles that became one stack
     // leave one tile, in the place of the first of them).
-    type At = (u64, [u64; 4], usize);
-    let keys = |faces: &[UnnamedFace]| -> Vec<Vec<At>> {
+    type BoxKey = (u64, [u64; 4], usize);
+    let keys = |faces: &[UnnamedFace]| -> Vec<Vec<BoxKey>> {
         let mut seen: std::collections::HashMap<(u64, [u64; 4]), usize> = std::collections::HashMap::new();
-        let mut at = |photo: u64, r: &lightcraft_geom::Rect| -> At {
-            let at = (photo, [r.x0.to_bits(), r.y0.to_bits(), r.x1.to_bits(), r.y1.to_bits()]);
-            let n = seen.entry(at).or_insert(0);
+        let mut box_key = |photo: u64, r: &lightcraft_geom::Rect| -> BoxKey {
+            let key = (photo, [r.x0.to_bits(), r.y0.to_bits(), r.x1.to_bits(), r.y1.to_bits()]);
+            let n = seen.entry(key).or_insert(0);
             let ord = *n;
             *n += 1;
-            (at.0, at.1, ord)
+            (key.0, key.1, ord)
         };
-        faces.iter().map(|f| if f.is_stack() { f.stack.iter().map(|m| at(m.photo, &m.rect)).collect() } else { vec![at(f.photo, &f.rect)] }).collect()
+        faces.iter().map(|f| f.members().iter().map(|m| box_key(m.photo, &m.rect)).collect()).collect()
     };
     let (old_keys, new_keys) = (keys(&old.faces), keys(&new.faces));
     let start = shown.above.min(old.faces.len());
     let end = start.saturating_add(shown.on_screen).min(old.faces.len());
-    let holder: std::collections::HashMap<At, usize> = new_keys.iter().enumerate().flat_map(|(i, ks)| ks.iter().map(move |k| (*k, i))).collect();
-    // the entries in view, in their order, as far as the new list still has them
+    let holder: std::collections::HashMap<BoxKey, usize> = new_keys.iter().enumerate().flat_map(|(i, ks)| ks.iter().map(move |k| (*k, i))).collect();
+    // the entries in view, in their order, as far as the new list still has them. An entry that held several faces stays the
+    // entry that holds most of them (a face that leaves a stack, its name rejected or its box moved, becomes a tile of its own, and the stack keeps its place)
     let mut taken: std::collections::HashSet<usize> = std::collections::HashSet::new();
     let mut kept: Vec<UnnamedFace> = Vec::new();
     for (n, ks) in old_keys.get(start..end).unwrap_or_default().iter().enumerate() {
         let was = old.faces.get(start + n);
         if let Some(was) = was.filter(|w| w.is_stack() && held(w)) {
-            let at: Vec<Option<usize>> = ks.iter().map(|k| holder.get(k).copied().filter(|i| !taken.contains(i))).collect();
-            let singles = at.iter().all(|i| i.is_some_and(|i| new.faces.get(i).is_some_and(|f| !f.is_stack())));
-            let distinct: std::collections::HashSet<_> = at.iter().flatten().collect();
-            if singles && distinct.len() == at.len() {
-                taken.extend(at.iter().flatten().copied());
-                let suggestion = at.first().copied().flatten().and_then(|i| new.faces.get(i)).and_then(|f| f.suggestion.clone());
-                kept.push(UnnamedFace { suggestion, ..was.clone() });
-                continue;
+            // the faces of the stack the new list still has (one that was named, or lost its box, is gone), each as a tile of its own
+            let alive: Vec<(usize, usize)> =
+                ks.iter().enumerate().filter_map(|(m, k)| Some((m, holder.get(k).copied().filter(|i| !taken.contains(i))?))).collect();
+            let singles = alive.iter().all(|(_, i)| new.faces.get(*i).is_some_and(|f| !f.is_stack()));
+            let distinct: std::collections::HashSet<_> = alive.iter().map(|(_, i)| i).collect();
+            if alive.len() >= 2 && singles && distinct.len() == alive.len() {
+                let faces: Vec<StackFace> = alive.iter().filter_map(|(m, _)| was.stack.get(*m).cloned()).collect();
+                // (shown by the first face left, with what the engine now says of it)
+                let head = alive.first().and_then(|(_, i)| new.faces.get(*i));
+                if let (Some(head), Some(first)) = (head, faces.first()) {
+                    taken.extend(alive.iter().map(|(_, i)| *i));
+                    kept.push(UnnamedFace { photo: first.photo, index: first.index, rect: first.rect, stack: faces.clone(), ..head.clone() });
+                    continue;
+                }
             }
         }
-        if let Some(i) = ks.iter().filter_map(|k| holder.get(k)).find(|i| !taken.contains(*i)).copied() {
+        // (an entry that held several faces stays the entry that holds most of them: a face that left it becomes a
+        // tile of its own, and the stack keeps its place)
+        let mut share: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        for i in ks.iter().filter_map(|k| holder.get(k)).filter(|i| !taken.contains(*i)) {
+            *share.entry(*i).or_default() += 1;
+        }
+        if let Some(i) = share.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0))).map(|(i, _)| i) {
             taken.insert(i);
             kept.extend(new.faces.get(i).cloned());
         }
@@ -379,16 +478,16 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
         }
     } else if !list.faces.is_empty() {
         let r = Rect::from_min_size(pos2(right - 130.0, at.y + 12.0), vec2(130.0, 22.0));
-        // (the faces in stacks are not selected with it: selecting a stack is its own thing)
-        let singles = || list.faces.iter().filter(|f| !f.is_stack()).map(|f| (f.photo, f.index));
-        let all = singles().next().is_some() && face_tile::selection(app, &Gallery::Unnamed).len() == singles().count();
+        // (a stack is its faces: they are all selected with it)
+        let all_faces = || list.all_keys();
+        let all = all_faces().next().is_some() && face_tile::selection(app, &Gallery::Unnamed).len() == all_faces().count();
         let b = ui.put(r, egui::Button::new(crate::i18n::tr(if all { "Select none" } else { "Select all" })));
         register(ui, "unnamed:selectAll", b.rect);
         if b.clicked() {
             if all {
                 face_tile::clear_selection(app);
             } else {
-                face_tile::select_all(app, &Gallery::Unnamed, singles());
+                face_tile::select_all(app, &Gallery::Unnamed, all_faces());
             }
         }
     }
@@ -396,14 +495,13 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
 
 /// The list as the name box and the selection see it: the faces in the order shown, with their suggestions.
 pub fn entries(list: &Unnamed, rejected: &super::person::Rejected) -> Vec<Entry> {
-    list.faces
-        .iter()
-        .map(|f| Entry {
-            key: (f.photo, f.index),
-            suggestion: shown(f, rejected).map(str::to_string),
-            members: if f.is_stack() { f.keys() } else { Vec::new() },
-        })
-        .collect()
+    list.faces.iter().map(|f| entry(f, rejected)).collect()
+}
+
+/// One tile of the list as the name box and the selection see it: its face (a stack's first), the name on its strip, and for a
+/// stack the faces it holds.
+fn entry(f: &UnnamedFace, rejected: &super::person::Rejected) -> Entry {
+    Entry { key: (f.photo, f.index), suggestion: shown(f, rejected).map(str::to_string), members: if f.is_stack() { f.keys() } else { Vec::new() } }
 }
 
 /// The name on a face's strip: its suggestion, unless it was rejected during this visit (nothing new is offered straight
@@ -419,10 +517,8 @@ pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, list: &Unnamed, face
     if let face_tile::Rejection::Rejected(keys) = face_tile::reject(app, ctx, &Gallery::Unnamed, &order, face) {
         for (at, f) in list.faces.iter().enumerate().filter(|(_, f)| f.keys().iter().any(|k| keys.contains(k))) {
             // (every face of a stack is remembered: the stack's head may change while it stays in place)
-            let members: Vec<(FaceKey, lightcraft_geom::Rect)> =
-                if f.is_stack() { f.stack.iter().map(|m| ((m.photo, m.index), m.rect)).collect() } else { vec![((f.photo, f.index), f.view)] };
-            for ((photo, index), rect) in members {
-                app.ui.rejected_unnamed.remember(&super::person::Face { photo, index, rect, score: 0.0 }, at);
+            for m in f.members() {
+                app.ui.rejected_unnamed.remember(&super::person::Face { photo: m.photo, index: m.index, rect: m.view, score: 0.0 }, at);
             }
         }
     }
@@ -436,11 +532,18 @@ pub(crate) fn reject_selected(app: &mut LightcraftApp, ctx: &egui::Context) -> b
     true
 }
 
+/// How many faces the up arrow of tile `i` names: those with a suggestion shown, from the first tile through `i`, the faces of
+/// a stack counted one by one ("?" tiles and stacks are skipped).
+pub fn suggested_through(list: &Unnamed, i: usize, rejected: &super::person::Rejected) -> usize {
+    list.faces.iter().take(i + 1).filter(|c| shown(c, rejected).is_some()).map(UnnamedFace::count).sum()
+}
+
 /// One face tile, number `i` of `list`, in `r` (the picture and the name strip). Returns the face a Tab moved the name box
 /// to, so the view can scroll to it.
 pub fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, i: usize, r: Rect, f: &UnnamedFace, ppp: f32) -> Option<FaceKey> {
     let key = (f.photo, f.index);
-    let selected = face_tile::is_selected(app, &Gallery::Unnamed, key);
+    // (a stack is selected when all its faces are)
+    let selected = f.keys().into_iter().all(|k| face_tile::is_selected(app, &Gallery::Unnamed, k));
     let suggestion = shown(f, &app.ui.rejected_unnamed);
     // a face with a suggestion can be confirmed; reject is on every tile (and removes the box when there is nothing to reject)
     let stack = f.is_stack();
@@ -452,18 +555,13 @@ pub fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, i: usize
         removes: suggestion.is_none(),
         person: suggestion.unwrap_or_default(),
         score: 0.0,
-        above_count: list.faces.iter().take(i + 1).filter(|c| shown(c, &app.ui.rejected_unnamed).is_some()).map(UnnamedFace::count).sum(),
+        above_count: suggested_through(list, i, &app.ui.rejected_unnamed),
         positional: true,
     });
-    let spec = FaceTile { key, view: f.view, suggestion, named: false, prefix: "unnamed", hover, count: if stack { f.count() } else { 0 } };
+    let open = is_open(f, &app.ui.unnamed_open);
+    let spec = FaceTile { key, view: f.view, suggestion, named: false, prefix: "unnamed", hover, count: if stack { f.count() } else { 0 }, open };
     match face_tile::show(app, ui, r, &spec, selected, ppp) {
-        TileEvent::Name => face_tile::open(
-            app,
-            ui.ctx(),
-            &Entry { key, suggestion: suggestion.map(str::to_string), members: f.keys().into_iter().filter(|_| stack).collect() },
-        ),
-        // (selecting a stack is not done yet: a click on one selects nothing)
-        TileEvent::Click { .. } if stack => {}
+        TileEvent::Name => face_tile::open(app, ui.ctx(), &entry(f, &app.ui.rejected_unnamed)),
         TileEvent::Click { shift } => face_tile::click(app, &Gallery::Unnamed, &entries(list, &app.ui.rejected_unnamed), i, shift),
         // a double click opens the photo, as in the grid; its second click must not undo the first one's selection
         TileEvent::Open => {
@@ -475,6 +573,7 @@ pub fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, i: usize
         TileEvent::Confirm => face_tile::confirm_own(app, &Gallery::Unnamed, &entries(list, &app.ui.rejected_unnamed), key),
         TileEvent::ConfirmAbove => face_tile::confirm_through(app, &entries(list, &app.ui.rejected_unnamed), i),
         TileEvent::Hide => reject(app, ui.ctx(), list, key),
+        TileEvent::Badge => toggle(app, f),
         TileEvent::None => {}
     }
     if app.ui.name_edit.as_ref().is_some_and(|e| (e.photo, e.index) == key) {
@@ -699,7 +798,7 @@ mod tests {
     /// A stack of the faces `(photo, 0)` for the photos given, shown by the first.
     fn stack(photos: &[u64]) -> UnnamedFace {
         let mut head = face(photos[0], 0, None);
-        head.stack = photos.iter().map(|p| StackFace { photo: *p, index: 0, rect: head.rect }).collect();
+        head.stack = photos.iter().map(|p| StackFace { photo: *p, index: 0, rect: head.rect, view: head.view }).collect();
         head
     }
 
@@ -712,14 +811,31 @@ mod tests {
         let rect = json!({"x0": 0.1, "y0": 0.1, "x1": 0.3, "y1": 0.4});
         let v = json!({"total": 5, "ready": true, "faces": [
             {"photo": 1, "index": 0, "rect": rect, "stack": {"count": 3, "faces": [
-                {"photo": 1, "index": 0, "rect": rect}, {"photo": 2, "index": 1, "rect": rect}, {"photo": 3, "index": 0, "rect": rect}]}},
-            {"photo": 4, "index": 0, "rect": rect, "stack": {"count": 1, "faces": [{"photo": 4, "index": 0, "rect": rect}]}},
+                [1, 0, 0.1, 0.1, 0.3, 0.4], [2, 1, 0.1, 0.1, 0.3, 0.4], [3, 0, 0.1, 0.1, 0.3, 0.4]]}},
+            {"photo": 4, "index": 0, "rect": rect, "stack": {"count": 1, "faces": [[4, 0, 0.1, 0.1, 0.3, 0.4]]}},
             {"photo": 5, "index": 0, "rect": rect},
         ]});
         let l = parse(&v);
         assert_eq!(entries_of(&l), [vec![1, 2, 3], vec![4], vec![5]]);
         assert_eq!((l.faces[0].count(), l.faces[1].count(), l.face_count(), l.faces[0].is_stack(), l.faces[1].is_stack()), (3, 1, 5, true, false));
         assert_eq!(l.all_keys().collect::<Vec<_>>(), [(1, 0), (2, 1), (3, 0), (4, 0), (5, 0)], "the faces in stacks are in the list too");
+    }
+
+    #[test]
+    fn a_face_of_a_stack_is_shown_by_the_box_the_engine_gives_it_as_a_single_face_is() {
+        let rect = json!({"x0": 0.1, "y0": 0.1, "x1": 0.3, "y1": 0.4});
+        // (`[photo, index, box, view box]`; the view box is left out of the last, which then shows by its box)
+        let v = json!({"total": 3, "ready": true, "faces": [
+            {"photo": 1, "index": 0, "rect": rect, "stack": {"count": 3, "faces": [
+                [1, 0, 0.1, 0.1, 0.3, 0.4, 0.05, 0.05, 0.35, 0.45], [2, 1, 0.2, 0.2, 0.4, 0.5, 0.15, 0.15, 0.45, 0.55],
+                [3, 0, 0.1, 0.1, 0.3, 0.4], [3, "x"], {"photo": 9, "index": 0, "rect": rect}]}},
+        ]});
+        let l = parse(&v);
+        assert_eq!(entries_of(&l), [vec![1, 2, 3]], "a face that cannot be read is left out");
+        let s = &l.faces[0].stack;
+        assert_eq!((s[0].view.x0, s[0].rect.x0), (0.05, 0.1), "the view is not the raw box");
+        assert_eq!((s[1].view.x0, s[1].rect.x0), (0.15, 0.2));
+        assert_eq!(s[2].view, s[2].rect, "an engine that says no view leaves the box");
     }
 
     #[test]
@@ -738,6 +854,66 @@ mod tests {
         let new = Unnamed { faces: vec![stack(&[4, 3, 7]), face(2, 0, None), face(1, 0, None)], total: 5, ..list(&[]) };
         let now = keep_places(&old, new, Shown { above: 0, on_screen: 3 });
         assert_eq!(entries_of(&now), [vec![1], vec![4, 3, 7], vec![2]]);
+    }
+
+    #[test]
+    fn a_stack_that_lost_a_face_keeps_its_place_and_the_face_taken_out_is_a_tile_out_of_the_way() {
+        let old = Unnamed { faces: vec![face(1, 0, None), stack(&[3, 4, 5]), face(2, 0, None)], total: 5, ..list(&[]) };
+        // 3 was taken out of the stack: the engine lists it as a face of its own, last for now
+        let new = Unnamed { faces: vec![stack(&[4, 5]), face(1, 0, None), face(2, 0, None), face(3, 0, None)], total: 5, ..list(&[]) };
+        let now = keep_places(&old, new, Shown { above: 0, on_screen: 3 });
+        assert_eq!(entries_of(&now), [vec![1], vec![4, 5], vec![2], vec![3]], "the stack is where it was; no other tile moved");
+    }
+
+    #[test]
+    fn the_entries_on_screen_are_counted_from_the_cells_and_an_open_stack_is_one_entry() {
+        let c = [Cell::Entry(0), Cell::Entry(1), Cell::Member { entry: 1, face: 0 }, Cell::Member { entry: 1, face: 1 }, Cell::Entry(2)];
+        // the screen starts at the stack's second face: the stack is in view, only the entry before it is above
+        assert_eq!(shown_cells(&c, 3, 5), Shown { above: 1, on_screen: 2 });
+        assert_eq!(shown_cells(&c, 0, 2), Shown { above: 0, on_screen: 2 });
+        assert_eq!(shown_cells(&c, 4, 5), Shown { above: 2, on_screen: 1 });
+    }
+
+    #[test]
+    fn an_open_stack_is_followed_by_its_faces_in_the_cells() {
+        let l = Unnamed { faces: vec![face(1, 0, None), stack(&[3, 4]), face(2, 0, None)], total: 4, ..list(&[]) };
+        let none = std::collections::HashSet::new();
+        assert_eq!(cells(&l, &none), [Cell::Entry(0), Cell::Entry(1), Cell::Entry(2)]);
+        let open: std::collections::HashSet<FaceKey> = [(4, 0)].into_iter().collect();
+        assert_eq!(
+            cells(&l, &open),
+            [Cell::Entry(0), Cell::Entry(1), Cell::Member { entry: 1, face: 0 }, Cell::Member { entry: 1, face: 1 }, Cell::Entry(2)]
+        );
+    }
+
+    #[test]
+    fn a_question_mark_stack_stays_one_stack_while_the_scan_adds_a_face_or_one_of_its_faces_goes() {
+        let old = Unnamed { faces: vec![face(1, 0, None), stack(&[3, 4, 5]), face(2, 0, None)], total: 5, ..list(&[]) };
+        let shown = Shown { above: 0, on_screen: 3 };
+        let held = |_: &UnnamedFace| true;
+        // the suggestion was rejected for all three: until the run stacks them again the engine lists them one by one, and the
+        // scan found a face (7) meanwhile
+        let singles = Unnamed {
+            faces: vec![face(1, 0, None), face(3, 0, None), face(4, 0, None), face(5, 0, None), face(7, 0, None), face(2, 0, None)],
+            total: 6,
+            ..list(&[])
+        };
+        let now = keep_places_held(&old, singles, shown, &held);
+        assert_eq!(entries_of(&now), [vec![1], vec![3, 4, 5], vec![2], vec![7]], "{:?}", entries_of(&now));
+        // one of the faces was named (or its box removed) meanwhile: the others are still the stack, in its place
+        let one_gone = Unnamed { faces: vec![face(1, 0, None), face(3, 0, None), face(5, 0, None), face(2, 0, None)], total: 4, ..list(&[]) };
+        let now = keep_places_held(&old, one_gone, shown, &held);
+        assert_eq!(entries_of(&now), [vec![1], vec![3, 5], vec![2]], "{:?}", entries_of(&now));
+        assert_eq!(now.faces[1].count(), 2);
+        // the stack's first face is the one that went: the stack is shown by the next one
+        let head_gone = Unnamed { faces: vec![face(1, 0, None), face(4, 0, None), face(5, 0, None), face(2, 0, None)], total: 4, ..list(&[]) };
+        let now = keep_places_held(&old, head_gone, shown, &held);
+        assert_eq!(entries_of(&now), [vec![1], vec![4, 5], vec![2]]);
+        assert_eq!((now.faces[1].photo, now.faces[1].is_stack()), (4, true), "the head is a face the stack still holds");
+        // the engine stacks all of them, with the new face, again: that stack is the one in place
+        let again = Unnamed { faces: vec![stack(&[3, 4, 5, 7]), face(1, 0, None), face(2, 0, None)], total: 5, ..list(&[]) };
+        let now = keep_places_held(&old, again, shown, &held);
+        assert_eq!(entries_of(&now), [vec![1], vec![3, 4, 5, 7], vec![2]]);
     }
 
     #[test]

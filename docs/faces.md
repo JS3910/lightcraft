@@ -393,7 +393,15 @@ after the faces with a suggestion, the biggest first, then the single faces in l
 A stack is a face tile: its name strip reads **?**; typing a name on it (or picking one) names every face in it, as one undo
 step (`faces.nameFaces` with its faces), and the stack leaves the grid. A stack **without a suggestion has no cross and no
 tick**, since a cross without a suggestion would remove the face boxes of many faces nobody looked at with one click; the Delete
-key on it does nothing. A screen reader hears **Stack of 512 faces**. Clicking a stack selects nothing yet. Stacks are not stored:
+key on it does nothing. A screen reader hears **Stack of 512 faces**. **Selecting:** a stack is the faces it holds. A click on a stack's picture selects all its faces (a second click deselects them all, and Shift-click takes in the faces of every stack in the range); **Select all** takes every face of the list, those in stacks too. A stack is selected when all its faces are, and the same goes for a face of an open stack: a click on it selects or deselects the whole stack (to treat one face alone, take it out first). An action on a selection that holds a stack, such as typing a name, acts on all its faces in one undo step; the Delete key on such a selection never removes the boxes of a stack without a suggestion (it removes those of the single faces only, and rejects the names of faces that have one). **Opening a stack:** a click on its count opens it in
+place (a click on the count again closes it): its faces follow the stack's tile in the grid, the most typical first, on a tinted
+background that also lies under the stack's own tile. Each face of an open stack has a **cross that takes it out of the stack** (it
+has no tick and no up arrow, and its name strip does nothing: a stack is named as a whole). The face becomes a tile of its own in
+the grid, where its cross works as on any single face; the stack keeps its place, and a stack left with one face is no stack. The
+grid is one cell per tile and, after an open stack, one per face of it: opening or closing moves only the tiles after the stack
+(by the faces it adds or takes away), never one before it or the stack's own tile, and the tiles on screen are kept as described
+above, with an open stack counted as one tile. An open stack stays open until the view is left or the source or a filter changes.
+Stacks are not stored:
 a stack is the result of stacking the unnamed faces as they are now, and becomes a person only by being named, as any face does.
 
 *Stacks with a suggested name.* Faces that are suggested the same name stack among themselves, under the same bar and the same
@@ -406,7 +414,9 @@ step (`faces.nameFaces`), and so does the arrow "all above" for every stack amon
 The cross, and the Delete key on a selected stack, reject the suggestion for every face of the stack in one undo step
 (`faces.reject` with the name, stored on each face exactly as rejecting a single face stores it), and the stack stays in place as a
 **?** stack until the view is left: when the run that works out the stacks again has not finished, the tile is kept as it was
-(one tile with all its faces) while every face of it is one whose suggestion was rejected in this visit. Afterwards the faces
+(one tile with all its faces) while every face of it is one whose suggestion was rejected in this visit; a face of it that is named
+or loses its box meanwhile just leaves the tile, which stays in place with the faces that are left (shown by the first of them), and
+a face the scan adds waits for the run. Afterwards the faces
 stack again for the name they are suggested next, or for none (which has no cross).
 
 - *Scope.* Stacks follow the People view's source and filters: only faces in those photos are stacked, and a count shows
@@ -565,7 +575,7 @@ Reading the tables:
 
 
 **What the stacks cost.** The stacking is part of the run above, after the scoring, and only on that thread; the window's
-thread does nothing more than list the stacks the last run found (the calling-thread columns are the same as without stacks).
+thread does nothing more than list the stacks the last run found (the calling-thread columns are what they are without stacks, give or take 10 ms: see below).
 - *The first arrangement* compares the faces without a suggestion with each other: up to 4 million comparisons when every pair
   is compared, else through cells (about 11 million comparisons for 15,000 faces without a suggestion, 31 million for 30,000, of
   512 numbers each). It adds 0.1 to 0.2 s at 10,000 unnamed faces and 0.5 s (8 threads) to 1.5 s (4 threads) at 30,000, to the
@@ -581,33 +591,46 @@ thread does nothing more than list the stacks the last run found (the calling-th
   naming's person against the others only.
 
 Measured like the tables above, with a quarter of the unnamed faces made faces of people nobody has named (groups of 50 around
-one face, which stack; `face_unnamed_stacks_cost`, the same command with that name), and the others as before: the time until the order was complete in the
-background, in release builds, one run each on the same loaded machine (so the last digit means little). "Before" is the same
-harness without those faces, as it ran on this code (`face_unnamed_cost`; the faces without a suggestion are stacked there too, they are only
-never alike): the stacks themselves change the cost very little; what they add is comparing faces without a suggestion with each
-other at all.
+one face, which stack) and the faces that suggest a named person made as alike as that person's own faces are (so that they stack
+too, under her name): `face_unnamed_stacks_cost`, the same command with that name, `RAYON_NUM_THREADS` 8 and 4. The time until the order was
+complete in the background, in release builds, one run each on the same loaded machine (so the last digit means little). In
+brackets, the same harness with `LC_COST_SUGGESTED_NOISE=0.5`: the faces that suggest a person are alike enough to be suggested
+her but not to stack (a few still do), which is what the run costs without stacks with a suggested name. "Stacks in the list"
+counts every stack of the answer, then the ones among them that carry a suggested name and the faces in those.
 
 8 threads:
 
-| Unnamed faces | Named faces (people) | Stacks in the list | First arrangement (without stack groups) | After one naming | Scan finds 2 % more | `faces.unnamed` on the calling thread (first / unchanged / after a naming) |
+| Unnamed faces | Named faces (people) | Stacks in the list (with a name, their faces) | First arrangement | After one naming | Scan finds 2 % more | `faces.unnamed` on the calling thread (first / unchanged / after a naming) |
 |---|---|---|---|---|---|---|
-| 10,000 | 3,000 (300) | 85 | 0.42 s (0.42 s) | 35 ms | 0.10 s | 17 / 15 / 17 ms |
-| 30,000 | 6,000 (600) | 267 | 2.27 s (2.26 s) | 71 ms | 0.22 s | 29 / 32 / 36 ms |
-| 60,000 | 3,000 (300) | 842 | 3.17 s (3.05 s) | 0.12 s | 0.36 s | 53 / 56 / 57 ms |
+| 10,000 | 3,000 (300) | 235 (150, 5,000) | 0.44 s (0.43 s) | 42 ms (45 ms) | 0.11 s (0.12 s) | 19 / 20 / 20 ms (15 / 20 / 21 ms) |
+| 30,000 | 6,000 (600) | 567 (300, 15,000) | 2.17 s (2.17 s) | 0.10 s (84 ms) | 0.25 s (0.24 s) | 30 / 45 / 48 ms (31 / 39 / 37 ms) |
+| 60,000 | 3,000 (300) | 992 (150, 30,000) | 3.55 s (3.26 s) | 0.17 s (0.15 s) | 0.43 s (0.37 s) | 56 / 79 / 87 ms (56 / 68 / 72 ms) |
 
 4 threads:
 
-| Unnamed faces | Named faces (people) | Stacks in the list | First arrangement (without stack groups) | After one naming | Scan finds 2 % more | `faces.unnamed` on the calling thread (first / unchanged / after a naming) |
+| Unnamed faces | Named faces (people) | Stacks in the list (with a name, their faces) | First arrangement | After one naming | Scan finds 2 % more | `faces.unnamed` on the calling thread (first / unchanged / after a naming) |
 |---|---|---|---|---|---|---|
-| 10,000 | 3,000 (300) | 85 | 0.76 s (0.78 s) | 35 ms | 0.12 s | 17 / 15 / 17 ms |
-| 30,000 | 6,000 (600) | 267 | 4.82 s (5.29 s) | 69 ms | 0.28 s | 29 / 32 / 35 ms |
-| 60,000 | 3,000 (300) | 842 | 5.90 s (5.81 s) | 0.12 s | 0.43 s | 48 / 57 / 61 ms |
+| 10,000 | 3,000 (300) | 235 (150, 5,000) | 0.80 s (0.75 s) | 43 ms (42 ms) | 0.13 s (0.12 s) | 16 / 22 / 19 ms (15 / 19 / 20 ms) |
+| 30,000 | 6,000 (600) | 567 (300, 15,000) | 4.89 s (4.63 s) | 0.10 s (90 ms) | 0.32 s (0.28 s) | 30 / 49 / 45 ms (28 / 38 / 43 ms) |
+| 60,000 | 3,000 (300) | 992 (150, 30,000) | 6.26 s (5.98 s) | 0.18 s (0.14 s) | 0.50 s (0.43 s) | 51 / 79 / 88 ms (51 / 65 / 68 ms) |
 
-Stacking made the first arrangement longer than the figures of the tables above (which were measured before there were
-stacks): 1.7 s became 2.3 s for 30,000 unnamed faces against 6,000 named with 8 threads, and 3.8 s became 5.3 s with 4
-threads. A naming (74 ms before) and the scan finding faces (0.15 s before) cost what they cost then, plus 0 to 0.1 s. The stacks listed
-are the entries among the first 3,000 of the list (the faces with a suggestion come first, so with that many suggestions the stacks
-are further down than the list is cut); `stacks` in the answer counts all of them.
+What stacking the faces with a suggestion added:
+
+- *The first arrangement* 0 to 8 % (0.44 s against 0.43 s, 2.17 s against 2.17 s, 3.55 s against 3.26 s with 8 threads): the faces
+  suggested one person are stacked as a group of their own, which adds 3 to 8 % to the comparisons of the first arrangement (2.34
+  million against 2.26 million at 10,000 faces, 39.9 million against 36.9 million at 60,000).
+- *A naming* up to 0.03 s more (0.17 s against 0.15 s at 60,000 faces with 8 threads): a named face changes its person's faces, so
+  the stacks of the faces suggested that person are looked at again (32 to 199 faces and 1,500 to 59,000 comparisons, where a naming
+  that changes no stack looks at none); it is in the background.
+- *The scan finding 2 % more faces* 0.01 to 0.07 s more, in the background.
+- *The calling thread* is what it is without stacks with a name, give or take 10 ms (45 / 48 ms against 39 / 37 ms at 30,000 faces,
+  79 / 87 ms against 68 / 72 ms at 60,000). Listing the faces of a stack as objects with two boxes each (30,000 faces in 150 stacks
+  here) had made it 90 to 181 ms: a stack now lists each face as one short array, `[photo, index, box, view box]`, with the same
+  box to show it by as a single face has (the view box costs 5 to 10 ms of the 87 ms at 60,000 faces). The test
+  `a_stack_lists_its_faces_compactly_...` fails if the objects come back.
+
+The stacks listed are the entries among the first 3,000 of the list (the faces with a suggestion come first, so with that many
+suggestions the stacks without one are further down than the list is cut); `stacks` in the answer counts all of them.
 
 ### A person's page
 
@@ -757,7 +780,7 @@ reuses the pictures of its step instead of rendering every face again.
 
 All of this is reachable from the control channel, the CLI and MCP: `faces.models.list`, `faces.models.inspect {path}`,
 `faces.models.install {path, acknowledged: true, activate?}`, `faces.models.download {id, acknowledged: true}` (then `faces.models.downloads`, which also installs what has arrived, and `faces.models.downloadCancel {id}`), `faces.models.remove {id}`, `faces.models.select {id}`,
-`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}`, `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "visible"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "visible"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?}` (a person's faces and the unnamed faces that look like them; `scope: "visible"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "visible"` only those in the People view's photos, the most confident suggestions first, then the stacks without a suggestion (one entry each: `stack: {count, faces: [{photo, index, rect}]}`, its faces the most typical first, shown by the first; `total` still counts faces and `stacks` the stacks; a stack of faces that share a suggestion is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet; with suggested names; `wait: false` answers at once with the best order there is and `ordering: true`), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
+`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}`, `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "visible"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "visible"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?}` (a person's faces and the unnamed faces that look like them; `scope: "visible"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "visible"` only those in the People view's photos, the most confident suggestions first, then the stacks without a suggestion (one entry each: `stack: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}`, its faces the most typical first, each as one short array (its box and the box to show it by), shown by the first; `total` still counts faces and `stacks` the stacks; a stack of faces that share a suggestion is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet; with suggested names; `wait: false` answers at once with the best order there is and `ordering: true`), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
 
 ## Find Blemishes
 

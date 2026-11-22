@@ -260,16 +260,25 @@ struct Arranged {
     entries: Option<Vec<Entry>>,
     /// How many stacks `entries` holds.
     stacks: usize,
+    /// The bar two faces had to reach to be stacked, in the last finished run (none before the first).
+    bar: Option<f32>,
 }
 
-/// An unnamed face as `faces.unnamed` lists it: photo, region index and its own box.
-type Triple = (u64, usize, lightcraft_geom::Rect);
+/// An unnamed face as `faces.unnamed` lists it.
+#[derive(Clone, Copy)]
+struct UnnamedBox {
+    photo: u64,
+    /// Its region.
+    index: usize,
+    /// Its own box.
+    rect: lightcraft_geom::Rect,
+}
 
 /// One entry of the list `faces.unnamed` answers with.
 enum Entry {
-    Face(Triple),
+    Face(UnnamedBox),
     /// Faces that are virtually certain to be the same person (at least two), the most typical first.
-    Stack(Vec<Triple>),
+    Stack(Vec<UnnamedBox>),
 }
 
 /// `faces.unnamed {limit?: 3000, scope?, wait?: true, restart?: false}`: the faces nobody has named, to be named a group at a time. With recognition
@@ -281,17 +290,17 @@ enum Entry {
 /// `complete` says the order is final; neither: the run was stopped, `stopped`, and `restart: true` starts it again).
 fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
     let limit = p.get("limit").and_then(Value::as_u64).map_or(MAX_UNNAMED, |n| usize::try_from(n).unwrap_or(MAX_UNNAMED)).clamp(1, MAX_UNNAMED);
-    let mut all: Vec<(u64, usize, lightcraft_geom::Rect)> = Vec::new();
+    let mut all: Vec<UnnamedBox> = Vec::new();
     let scope: Option<std::collections::HashSet<lightcraft_catalog::PhotoId>> =
         wants_visible(p).then(|| s.people_view_photos().into_iter().collect());
     for ph in s.catalog.photos().filter(|ph| ph.in_library() && scope.as_ref().is_none_or(|v| v.contains(&ph.id))) {
         for (index, r) in ph.meta.regions.iter().enumerate() {
             if r.kind == lightcraft_meta::RegionKind::Face && r.name.is_none() {
-                all.push((ph.id.0, index, r.rect));
+                all.push(UnnamedBox { photo: ph.id.0, index, rect: r.rect });
             }
         }
     }
-    all.sort_by_key(|(photo, index, _)| (*photo, *index));
+    all.sort_by_key(|f| (f.photo, f.index));
     let total = all.len();
     // a caller that does not say otherwise gets the complete order, worked out on a thread of its own
     let wait = match p.get("wait") {
@@ -303,7 +312,7 @@ fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
     let arranged = imp::arrange_unnamed(s, &mut all, wait, restart, limit)?;
     let mut entries = arranged.entries.unwrap_or_else(|| std::mem::take(&mut all).into_iter().map(Entry::Face).collect());
     entries.truncate(limit);
-    let face = |(photo, index, rect): &Triple| {
+    let face = |UnnamedBox { photo, index, rect }: &UnnamedBox| {
         let view = s.face_view(lightcraft_catalog::PhotoId(*photo), *rect);
         let suggestion = arranged.suggestions.get(&(*photo, *index)).map(|(name, score)| json!({"name": name, "score": score}));
         json!({"photo": photo, "index": index, "rect": rect_json(rect), "view": rect_json(&view), "suggestion": suggestion})
@@ -315,8 +324,17 @@ fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
             // a stack is shown by its first face (the most typical); the others are only in `stack.faces`
             Entry::Stack(members) => {
                 let mut head = members.first().map_or(Value::Null, face);
-                let listed: Vec<Value> =
-                    members.iter().map(|(photo, index, rect)| json!({"photo": photo, "index": index, "rect": rect_json(rect)})).collect();
+                // (each with the box to show it by, as a single face has: a face looks the same in a stack and out of it)
+                // A stack lists its faces compactly, `[photo, index, x0, y0, x1, y1, view x0, y0, x1, y1]` (its box, then the box to show
+                // it by, as a single face has: a face looks the same in a stack and out of it), not as entries of objects: with 30,000
+                // faces in the stacks listed, the objects were most of what the window's thread waited for.
+                let listed: Vec<Value> = members
+                    .iter()
+                    .map(|UnnamedBox { photo, index, rect }| {
+                        let view = s.face_view(lightcraft_catalog::PhotoId(*photo), *rect);
+                        json!([photo, index, rect.x0, rect.y0, rect.x1, rect.y1, view.x0, view.y0, view.x1, view.y1])
+                    })
+                    .collect();
                 head["stack"] = json!({"count": listed.len(), "faces": listed});
                 head
             }
@@ -325,6 +343,7 @@ fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({
         "total": total,
         "stacks": arranged.stacks,
+        "stackBar": arranged.bar,
         "faces": faces,
         "ordered": arranged.suggested || arranged.look_alike,
         "lookAlike": arranged.look_alike,
@@ -462,7 +481,7 @@ mod imp {
     use super::super::face_detect::{LABEL, MARK};
     use super::super::face_models::{finish_downloads, installed_models, read_settings};
     use super::Similar;
-    use crate::faces_arrange::{Face, Input, Item, Listed, Person, Settings, fingerprint, signature};
+    use crate::faces_arrange::{Face, Input, Item, Listed, Person, Settings, fingerprint, rect_bits, signature};
     use crate::faces_worker::{Done, EDGE, PREFETCH, Pace, Prepared, Worker, max_workers, process, target_workers};
     use crate::{Result, Session};
 
@@ -569,7 +588,7 @@ mod imp {
                 kind: RegionKind::Face,
                 name: None,
                 description: Some(format!("{MARK}{LABEL}")),
-                rejected: Vec::new(),
+                ..Default::default()
             });
         }
         if s.apply_system(Op::SetMeta { id, meta: Box::new(meta) }).is_ok() {
@@ -1029,10 +1048,6 @@ mod imp {
         out
     }
 
-    fn rect_bits(r: &Rect) -> [u64; 4] {
-        [r.x0.to_bits(), r.y0.to_bits(), r.x1.to_bits(), r.y1.to_bits()]
-    }
-
     /// Everyone named in the library with the embeddings of their faces, grouped once so that scoring a face does no
     /// string work. A person's fingerprint (who, in which photo, where, what spelling; not the region number, which removing
     /// another box of the photo changes without any face of theirs changing) is the same for the same
@@ -1069,7 +1084,7 @@ mod imp {
     /// since), the faces not scored yet go with those that have none. With `wait` the run for these very faces is started
     /// if there is none and waited for, so the answer is complete; without it the run is started and the answer says
     /// (`ordering`) that it is not done, and `faces.pump` takes the result in.
-    pub fn arrange_unnamed(s: &mut Session, all: &mut Vec<(u64, usize, Rect)>, wait: bool, restart: bool, limit: usize) -> Result<super::Arranged> {
+    pub fn arrange_unnamed(s: &mut Session, all: &mut Vec<super::UnnamedBox>, wait: bool, restart: bool, limit: usize) -> Result<super::Arranged> {
         let none = super::Arranged {
             suggested: false,
             look_alike: false,
@@ -1080,6 +1095,7 @@ mod imp {
             suggestions: Default::default(),
             entries: None,
             stacks: 0,
+            bar: None,
         };
         let Some(dir) = s.face_models_dir.clone() else { return Ok(none) };
         if !enabled_cached(s, &dir) {
@@ -1091,7 +1107,7 @@ mod imp {
         let mut listed: Vec<Listed> = Vec::with_capacity(all.len());
         // which of a photo's faces with one very box each is (nearly always the only one)
         let mut same_box: std::collections::HashMap<(u64, [u64; 4]), u32> = std::collections::HashMap::new();
-        for (photo, index, rect) in all.iter() {
+        for super::UnnamedBox { photo, index, rect } in all.iter() {
             let ord = {
                 let n = same_box.entry((*photo, rect_bits(rect))).or_insert(0);
                 let ord = *n;
@@ -1105,7 +1121,7 @@ mod imp {
                 faces.push(face);
                 stamp
             });
-            listed.push((*photo, *index, rect_bits(rect), ord, stamp));
+            listed.push(Listed { photo: *photo, index: *index, rect: rect_bits(rect), ord, stamp });
         }
         let settings = Settings { model: fingerprint(&s.faces.index.tag), threshold, margin: DEFAULT_MARGIN };
         let people = named_people(s);
@@ -1149,7 +1165,7 @@ mod imp {
         // (a run that could not be started is marked stopped for these inputs, so no run and no result is a stop)
         let stopped = !complete && !ordering;
         let a = s.faces.arrange.arrange(&listed, limit);
-        let mut by_place: Vec<Option<(u64, usize, Rect)>> = all.drain(..).map(Some).collect();
+        let mut by_place: Vec<Option<super::UnnamedBox>> = all.drain(..).map(Some).collect();
         let mut take = |i: &usize| by_place.get_mut(*i).and_then(Option::take);
         let entries: Vec<super::Entry> = a
             .order
@@ -1169,6 +1185,7 @@ mod imp {
             suggestions: a.suggestions,
             entries: Some(entries),
             stacks: a.stacks,
+            bar: a.bar,
         })
     }
 
@@ -1581,7 +1598,7 @@ mod imp {
         faces
     }
 
-    pub fn arrange_unnamed(_: &mut Session, _: &mut Vec<(u64, usize, lightcraft_geom::Rect)>, _: bool, _: bool, _: usize) -> Result<super::Arranged> {
+    pub fn arrange_unnamed(_: &mut Session, _: &mut Vec<super::UnnamedBox>, _: bool, _: bool, _: usize) -> Result<super::Arranged> {
         Ok(super::Arranged {
             suggested: false,
             look_alike: false,
@@ -1592,6 +1609,7 @@ mod imp {
             suggestions: Default::default(),
             entries: None,
             stacks: 0,
+            bar: None,
         })
     }
 }
@@ -1639,7 +1657,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Unnamed Faces",
             [],
             None,
-            "{limit?: 3000, scope?: \"visible\", wait?: true, restart?: false} → {total, stacks, faces: [{photo, index, rect, view, suggestion: {name, score} | null, stack?: {count, faces: [{photo, index, rect}]}}], ordered, lookAlike, ready, ordering, complete, stopped} — the faces nobody has named; with recognition running, in this order: the faces the named ones recognise, the most confident suggestion first (names mixed, ties by photo then region), a stack of faces with a suggested name among them by its representative's score; then the stacks without a suggestion, the biggest first; then the other faces without a suggestion, look-alikes next to each other (`lookAlike` says some are); then the faces not embedded yet, in photo order. A stack is one entry of `faces` for faces that are virtually certain to be the same person and share a suggestion (or all have none): its `stack.faces` are all its faces in scope, the most typical first, `stack.count` their number (at least two), and the entry's own `photo`, `index`, `rect`, `view` are its representative's (the first face); `suggestion` is the name every face of the stack is suggested (the representative's score), or null. Faces suggested different names never share a stack, and a face that rejected a name is never suggested it, so it is in no stack of it. To act on a stack use the commands that act on faces, with all `stack.faces`: `faces.nameFaces` names every face in one undo step (the tick: the stack's `suggestion` as `name`, or a name typed), `faces.reject` with the stack's suggestion as `name` rejects it for every face in one undo step (the cross); the faces then stack again for the name they are suggested next, or for none. The faces of a stack are listed nowhere else, and `total` counts faces, not entries; `stacks` is how many entries are stacks. Two faces stack only when each is at least as alike as the bar to every other face of the stack (the bar is the highest similarity between two faces named as different people plus a margin, never below a fixed minimum; no chaining: A like B and B like C never puts A and C together), so naming a stack (`faces.nameFaces` with its faces, one undo step) puts no wrong name on a face; a stack with one face in scope is that face alone. Stacks are worked out in the same background run (and appear in the answer once it has finished; until then every face is its own entry), and recognition off or no model means none. Every embedded face is scored for the order, not only the ones listed, on a thread of its own (a `faceOrder` row in `activity.list`, which can be cancelled): a change (a naming, un-naming, rename, merge, rejected name, moved or removed box) scores again only the people whose named faces changed and the faces whose own box or rejections changed, with the result of scoring everything again. By default the call waits for the complete order. With `wait: false` it answers at once with the best order there is (faces keep the order and suggestions already worked out; a face whose box or rejections changed has no suggestion; faces not scored yet go with the faces that have none; a face just named is gone) and `ordering: true` says the rest is still being worked out; `faces.pump` takes the result in (its `arranged` count moves), and asking again then gives the order. `complete` is true when what is listed is the final order (the run was for these very faces and names, or there is nothing to score); with neither `ordering` nor `complete` the run was cancelled, died or could not be started: `stopped` is true, nothing starts it again until a face or a name changes, and `restart: true` starts it again (a cancelled run is not lost work: the order is worked out again when asked for) With `scope: \"visible\"` only the faces in the photos the People view shows are listed and counted in `total` (the source chosen in the sidebar with its subfolders, every filter, the person filter, a held view, collapsed stacks with all their photos, library photos only); suggestions still compare against every named face in the library. Without a scope the whole library. `view` is the box to show the face by. Name them with `faces.nameFaces`",
+            "{limit?: 3000, scope?: \"visible\", wait?: true, restart?: false} → {total, stacks, stackBar, faces: [{photo, index, rect, view, suggestion: {name, score} | null, stack?: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}}], ordered, lookAlike, ready, ordering, complete, stopped} — the faces nobody has named; with recognition running, in this order: the faces the named ones recognise, the most confident suggestion first (names mixed, ties by photo then region), a stack of faces with a suggested name among them by its representative's score; then the stacks without a suggestion, the biggest first; then the other faces without a suggestion, look-alikes next to each other (`lookAlike` says some are); then the faces not embedded yet, in photo order. A stack is one entry of `faces` for faces that are virtually certain to be the same person and share a suggestion (or all have none): its `stack.faces` are all its faces in scope, the most typical first, `stack.count` their number (at least two), and the entry's own `photo`, `index`, `rect`, `view` are its representative's (the first face); `suggestion` is the name every face of the stack is suggested (the representative's score), or null. Faces suggested different names never share a stack, and a face that rejected a name is never suggested it, so it is in no stack of it. To act on a stack use the commands that act on faces, with all `stack.faces`: `faces.nameFaces` names every face in one undo step (the tick: the stack's `suggestion` as `name`, or a name typed), `faces.reject` with the stack's suggestion as `name` rejects it for every face in one undo step (the cross); the faces then stack again for the name they are suggested next, or for none. The faces of a stack are listed nowhere else, and `total` counts faces, not entries; `stacks` is how many entries are stacks. Two faces stack only when each is at least as alike as the bar to every other face of the stack (the bar is the 99.9th percentile of the similarities between faces named as different people, plus 0.05, kept between 0.75 and 0.85, and 0.75 while there are fewer than 1,000 such pairs; `stackBar` is the bar in use, null until a run has finished; no chaining: A like B and B like C never puts A and C together), so naming a stack (`faces.nameFaces` with its faces, one undo step) puts no wrong name on a face; a stack with one face in scope is that face alone. Stacks are worked out in the same background run (and appear in the answer once it has finished; until then every face is its own entry), and recognition off or no model means none. Every embedded face is scored for the order, not only the ones listed, on a thread of its own (a `faceOrder` row in `activity.list`, which can be cancelled): a change (a naming, un-naming, rename, merge, rejected name, moved or removed box) scores again only the people whose named faces changed and the faces whose own box or rejections changed, with the result of scoring everything again. By default the call waits for the complete order. With `wait: false` it answers at once with the best order there is (faces keep the order and suggestions already worked out; a face whose box or rejections changed has no suggestion; faces not scored yet go with the faces that have none; a face just named is gone) and `ordering: true` says the rest is still being worked out; `faces.pump` takes the result in (its `arranged` count moves), and asking again then gives the order. `complete` is true when what is listed is the final order (the run was for these very faces and names, or there is nothing to score); with neither `ordering` nor `complete` the run was cancelled, died or could not be started: `stopped` is true, nothing starts it again until a face or a name changes, and `restart: true` starts it again (a cancelled run is not lost work: the order is worked out again when asked for) With `scope: \"visible\"` only the faces in the photos the People view shows are listed and counted in `total` (the source chosen in the sidebar with its subfolders, every filter, the person filter, a held view, collapsed stacks with all their photos, library photos only); suggestions still compare against every named face in the library. Without a scope the whole library. `view` is the box to show the face by. Name them with `faces.nameFaces`",
             super::always,
             unnamed
         ),
