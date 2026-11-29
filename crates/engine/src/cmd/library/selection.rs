@@ -3,7 +3,7 @@ use super::{AlbumId, Flag, Op, PhotoId, Result, Selection, Session, Value, bad, 
 /// The selection after photos left the view (deleted, or rated, flagged or labelled out of it).
 /// Its callers end an open edit (a slider drag) before their own change, as moving to the next
 /// photo does, so it is its own undo step and comes first.
-pub(super) fn select_after_deletion(s: &mut Session, before: &[PhotoId]) {
+pub(crate) fn select_after_deletion(s: &mut Session, before: &[PhotoId]) {
     // each photo's place in the view, looked up (the view and the selection can both be large)
     let mut places: std::collections::HashMap<PhotoId, usize> = std::collections::HashMap::with_capacity(before.len());
     for (i, id) in before.iter().enumerate() {
