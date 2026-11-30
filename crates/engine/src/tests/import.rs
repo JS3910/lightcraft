@@ -1028,6 +1028,34 @@ fn find_missing_does_not_take_a_look_alike_for_a_file_name_with_a_backslash() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A photo relinked to the same picture saved in another format (a PNG converted to JPEG) takes
+/// that file's format, so search and format rules find it as what it is now; undo gives the old one back.
+#[test]
+fn relinking_to_a_file_in_another_format_takes_its_format() {
+    use lightcraft_codecs::{ChromaSubsampling, EncodeImage, EncodeMeta, Samples, encode_jpeg};
+    let dir = std::env::temp_dir().join(format!("lc-relink-format-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let img = lightcraft_raster::Rgba8::from_fn(16, 12, |x, y| [(x * 9) as u8, (y * 11) as u8, 3, 255]);
+    let png =
+        crate::export::encode_image(&img, &crate::export::ExportOptions { format: crate::export::ExportFormat::Png, ..Default::default() }).unwrap();
+    std::fs::write(dir.join("a.png"), png).unwrap();
+    let px = vec![90u8; 16 * 12 * 3];
+    let jpeg = encode_jpeg(&EncodeImage::new(16, 12, 3, Samples::U8(&px)), 90, ChromaSubsampling::S444, &EncodeMeta::default()).unwrap();
+    std::fs::write(dir.join("a.jpg"), jpeg).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &serde_json::json!({"paths": [dir.join("a.png").to_string_lossy()]})).unwrap();
+    let id = s.visible_cloned()[0];
+    let format = |s: &Session| s.catalog.photo(id).unwrap().format.clone();
+    let as_png = format(&s);
+    s.execute("photo.relink", &serde_json::json!({"id": id.0, "path": dir.join("a.jpg").to_string_lossy()})).unwrap();
+    assert_ne!(format(&s), as_png, "the JPEG's format, not the PNG's");
+    assert!(format(&s).to_ascii_uppercase().starts_with("JP"), "{}", format(&s));
+    s.execute("edit.undo", &serde_json::json!({})).unwrap();
+    assert_eq!(format(&s), as_png, "undo gives the format back with the path");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn missing_files_are_found_and_relinked() {
     let dir = std::env::temp_dir().join(format!("lc-missing-{}", std::process::id()));
