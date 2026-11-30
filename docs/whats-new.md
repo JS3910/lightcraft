@@ -1,5 +1,13 @@
 # What's new in LightCraft
 
+## 2026-11-30
+
+### Finding faces uses the machine
+- The background scan for faces works on as many photos at once as the processor and the memory allow (it stopped at
+  four on every machine), reads JPEG, PNG and TIFF files directly instead of developing each one first, and sends the
+  faces of several photos to the GPU in one run. On a 32-thread desktop with an RTX 4090 it went from about 42 to about
+  140 photos a second while you watch the progress, and to about 100 with the window in the background.
+
 ## 2026-10-29
 
 ### Select by a single star rating

@@ -71,6 +71,9 @@ pub struct MediaCache {
     pub reduced_loader: Option<ReducedLoader>,
     pub file_probe: Option<FileProbe>,
     pub preview_loader: Option<PreviewLoader>,
+    /// Reads a picture file that needs no developing straight to 8-bit sRGB (the face scan; see
+    /// [`crate::files::fs_plain_loader`]); `None`: such a file is rendered like any other.
+    pub plain_loader: Option<PreviewLoader>,
     /// Reads a photo file's bytes (Photo Merge); `None` = the local file system.
     pub file_bytes: Option<crate::merge::ByteReader>,
     /// The library's smart previews folder (originals offline: render from the proxy).
