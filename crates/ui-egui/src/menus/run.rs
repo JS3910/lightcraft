@@ -246,6 +246,10 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         // the files are read in the background (a raw's decode takes a second or more)
         return crate::reload::command(app, p);
     }
+    if id == "stack.autoGeneration" {
+        // the files of photos imported before generations were read are read in the background
+        return crate::generation::command(app, p);
+    }
     if id == "library.findSimilar" {
         // the photos are read in the background (the first search reads the whole library)
         return Some(crate::find_similar::command(app, p));

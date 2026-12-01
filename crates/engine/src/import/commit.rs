@@ -361,26 +361,32 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
         placed.iter().for_each(crate::import_move::rollback);
         return Err(e);
     }
-    // The files one run of an image generator wrote are stacked as they come in, its final image on top (browsing a
-    // folder in Local only looks). It needs the photos in the catalog, so it is a second commit, folded into the
-    // import's undo step. A failure leaves the photos imported and unstacked.
+    // (browsing a folder in Local only looks)
     if committed && !opts.local {
-        let imported: Vec<PhotoId> = report.imported.iter().map(|id| PhotoId(*id)).collect();
-        let made = s.catalog.generation_stack_ops(&imported);
-        if !made.ops.is_empty() {
-            match s.commit("Auto-Stack by Generation", Op::Batch { ops: made.ops }) {
-                Ok(()) => {
-                    s.merge_undo(2, &label);
-                    (report.stacked, report.stacks) = (made.photos, made.stacks);
-                }
-                Err(e) => log::warn!("import: the photos were not stacked by generation: {e}"),
-            }
-        }
+        stack_generations(s, &label, &mut report);
     }
     if !placed.is_empty() {
         finish_moves(s, placed, log0, &mut report);
     }
     Ok(report)
+}
+
+/// Stack the files one run of an image generator wrote as they come in, the run's final image on top
+/// ([`lightcraft_catalog::Catalog::generation_stack_ops`]). It needs the imported photos in the catalog, so it is a
+/// second commit, folded into the import's undo step (`label`). A failure leaves the photos imported and unstacked.
+fn stack_generations(s: &mut Session, label: &str, report: &mut ImportReport) {
+    let imported: Vec<PhotoId> = report.imported.iter().map(|id| PhotoId(*id)).collect();
+    let made = s.catalog.generation_stack_ops(&imported);
+    if made.ops.is_empty() {
+        return;
+    }
+    match s.commit("Auto-Stack by Generation", Op::Batch { ops: made.ops }) {
+        Ok(()) => {
+            s.merge_undo(2, label);
+            (report.stacked, report.stacks) = (made.photos, made.stacks);
+        }
+        Err(e) => log::warn!("import: the photos were not stacked by generation: {e}"),
+    }
 }
 
 /// Move, after the commit: save the library, then remove each source whose destination is

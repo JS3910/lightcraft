@@ -131,8 +131,9 @@ fn user_comment(bytes: &[u8]) -> Option<String> {
     // on, so each reading is tried and the one that shows the parameters is taken.
     let (code, text) = raw.split_at_checked(8).unwrap_or((&[], raw));
     let utf16 = |big: bool| {
-        let units: Vec<u16> =
-            text.chunks_exact(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect();
+        // (an odd last byte is no character)
+        let (pairs, _) = text.as_chunks::<2>();
+        let units: Vec<u16> = pairs.iter().map(|c| if big { u16::from_be_bytes(*c) } else { u16::from_le_bytes(*c) }).collect();
         String::from_utf16_lossy(&units)
     };
     let readings = if code == b"UNICODE\0" {

@@ -20,6 +20,8 @@ pub struct ImportTask {
     /// What the review that started this import listed, for its job.
     listed: Option<lightcraft_engine::import::ListedFolders>,
     pub imported: usize,
+    /// Of those, the photos stacked with the other files of their generation (the grid shows one photo for each stack).
+    pub stacked: usize,
     /// Brought back from Recently Deleted (`onDeleted: restore`).
     pub restored: usize,
     pub duplicates: usize,
@@ -377,6 +379,7 @@ fn commit_batch(app: &mut LightcraftApp, task: &mut ImportTask, prepared: lightc
             }
             let len = |k: &str| v[k].as_array().map_or(0, Vec::len);
             task.imported += len("imported");
+            task.stacked += v["stacked"].as_u64().unwrap_or(0) as usize;
             task.restored += len("restored");
             task.duplicates += len("duplicates");
             task.existing.extend(v["duplicates"].as_array().into_iter().flatten().filter_map(|d| d["existing"].as_u64()));
@@ -522,6 +525,10 @@ fn import_summary(app: &LightcraftApp, task: &ImportTask) -> String {
     } else {
         crate::i18n::tr_format!("Imported {} photo{}", task.imported, crate::i18n::plural_s(task.imported))
     };
+    // (why the grid shows fewer photos than were imported)
+    if task.stacked > 0 {
+        msg.push_str(&crate::i18n::tr_format!(" · {} stacked by generation", task.stacked));
+    }
     if task.restored > 0 && (task.imported > 0 || task.cancelled) {
         msg.push_str(&crate::i18n::tr_format!(" · {} restored from Recently Deleted", task.restored));
     }

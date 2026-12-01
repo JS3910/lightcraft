@@ -1429,6 +1429,11 @@ fn context_menu_stack_and_edits(app: &mut LightcraftApp, ui: &mut egui::Ui, id: 
         if ui.button(crate::i18n::tr("Auto-Stack by Capture Time…")).clicked() {
             let _ = app.run("dialog.autoStack", json!({}));
         }
+        if ui.button(crate::i18n::tr("Auto-Stack by Generation")).clicked()
+            && let Err(e) = app.run("stack.autoGeneration", json!({}))
+        {
+            app.toast_error(ui.ctx(), e);
+        }
     });
     ui.separator();
     if ui.button(crate::i18n::tr("Copy Edit Settings")).clicked() {

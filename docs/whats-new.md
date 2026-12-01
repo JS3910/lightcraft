@@ -1,5 +1,14 @@
 # What's new in LightCraft
 
+## 2026-12-01
+
+### Generated images are stacked by generation
+- Pictures made with SwarmUI carry the settings of the run that made them. When a run saves its intermediate images
+  (the base image, the upscaled one, each refined segment), import now puts all the files of that run in one collapsed
+  stack with the final image on top, so the grid shows one photo for each generation. Photo ▸ Stack ▸ Auto-Stack by
+  Generation does the same for photos already in the library. Open a stack (S) to see the stages, and use Set as Top
+  of Stack (Shift+S) when an earlier stage is the better picture.
+
 ## 2026-11-30
 
 ### Finding faces uses the machine
