@@ -120,22 +120,97 @@ pub(super) fn change_rating(s: &mut Session, p: &Value, delta: i8, label: &str) 
     Ok(json!({"changed": n}))
 }
 
-/// Move each target's own flag by `step`: cycling wraps unflagged -> pick -> reject -> unflagged,
-/// raising/lowering clamps on reject < unflagged < pick. Unchanged photos make no history step.
-pub(super) fn change_flag(s: &mut Session, p: &Value, label: &str, step: impl Fn(Flag) -> Flag) -> Result<Value> {
-    let mut ops = Vec::new();
-    for id in s.targets(p)? {
+/// Give each target the flag `step` makes of its own, as one undo step. `restate` writes a target's flag even when
+/// it has it already (the commands that set a flag); without it an unchanged photo makes no history step (cycling
+/// wraps unflagged -> pick -> reject -> unflagged, raising/lowering clamps on reject < unflagged < pick).
+///
+/// With [`Session::whole_stacks`] on, a stack is flagged as one thing ([`stack_flags`]), and the reply also lists the
+/// photos whose flag was written (`ids`), so a caller sees the photos it did not name.
+pub(super) fn set_flags(s: &mut Session, p: &Value, label: &str, restate: bool, step: impl Fn(Flag) -> Flag) -> Result<Value> {
+    let targets = s.targets(p)?;
+    let mut named: Vec<(PhotoId, Flag, Flag)> = Vec::with_capacity(targets.len());
+    for id in targets {
         let old = s.catalog.photo(id).ok_or(lightcraft_catalog::CatalogError::NoPhoto(id))?.flag;
-        let flag = step(old);
-        if flag != old {
-            ops.push(Op::SetFlag { id, flag });
+        if !named.iter().any(|(n, ..)| *n == id) {
+            named.push((id, old, step(old)));
         }
     }
+    let mut ops: Vec<Op> =
+        named.iter().filter(|(_, old, flag)| restate || flag != old).map(|(id, _, flag)| Op::SetFlag { id: *id, flag: *flag }).collect();
+    let whole = s.whole_stacks;
+    if whole {
+        ops.extend(stack_flags(s, &named));
+    }
     let n = ops.len();
+    let ids: Vec<u64> = ops.iter().filter_map(|op| if let Op::SetFlag { id, .. } = op { Some(id.0) } else { None }).collect();
     if n > 0 {
         s.commit(label, Op::Batch { ops })?;
     }
-    Ok(json!({"changed": n}))
+    Ok(if whole { json!({"changed": n, "ids": ids}) } else { json!({"changed": n}) })
+}
+
+/// What flagging the `named` photos (id, flag before, flag given) means for the other photos of their stacks when a
+/// stack is flagged as one thing:
+/// - a pick is the photo kept of its stack, so the stack's other photos that are not picks become rejects (open or
+///   collapsed: picking a second photo keeps both);
+/// - a reject or an unflag given to a photo of a collapsed stack is given to the whole stack; in an open stack it is
+///   that photo's alone.
+///
+/// A photo named in the call keeps the flag the call gives it. Only flags that change are written.
+fn stack_flags(s: &Session, named: &[(PhotoId, Flag, Flag)]) -> Vec<Op> {
+    let mut given: Vec<(PhotoId, Flag)> = Vec::new();
+    for (id, _, flag) in named {
+        let Some(st) = s.catalog.stack_of(*id) else { continue };
+        let others = st.photos.iter().filter(|m| !named.iter().any(|(n, ..)| n == *m));
+        for member in others {
+            let Some(has) = s.catalog.photo(*member).map(|ph| ph.flag) else { continue };
+            let gets = match flag {
+                Flag::Pick if has != Flag::Pick => Flag::Reject,
+                Flag::Pick => continue,
+                _ if st.collapsed => *flag,
+                _ => continue,
+            };
+            // (a stack with a pick among the photos named: its other photos are rejects whatever else was named)
+            match given.iter_mut().find(|(g, _)| g == member) {
+                Some(entry) if *flag == Flag::Pick => entry.1 = gets,
+                Some(_) => {}
+                None => given.push((*member, gets)),
+            }
+        }
+    }
+    given
+        .into_iter()
+        .filter(|(id, flag)| s.catalog.photo(*id).is_some_and(|ph| ph.flag != *flag))
+        .map(|(id, flag)| Op::SetFlag { id, flag })
+        .collect()
+}
+
+/// The photos Delete takes for `targets`. With [`Session::whole_stacks`] on, a target in a collapsed stack stands for
+/// the stack: every photo of it the view's source and filter pass goes with it (with the filter on rejects, a pick
+/// hidden in the stack stays). Off, or for a photo not in a collapsed stack: the targets as named.
+pub(crate) fn delete_scope(s: &mut Session, targets: Vec<PhotoId>) -> Vec<PhotoId> {
+    if !s.whole_stacks || !targets.iter().any(|id| s.catalog.stack_of(*id).is_some_and(|st| st.collapsed)) {
+        return targets;
+    }
+    s.visible();
+    let in_view: std::collections::HashSet<PhotoId> = s.visible_unstacked.iter().copied().collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut scope = Vec::with_capacity(targets.len());
+    for id in targets {
+        if seen.insert(id) {
+            scope.push(id);
+        }
+        if let Some(st) = s.catalog.stack_of(id).filter(|st| st.collapsed) {
+            scope.extend(st.photos.iter().copied().filter(|m| in_view.contains(m) && seen.insert(*m)));
+        }
+    }
+    scope
+}
+
+/// The photos `photo.delete` would take for `p` (`ids`, else the selection): what a confirmation counts.
+pub fn delete_targets(s: &mut Session, p: &Value) -> Result<Vec<PhotoId>> {
+    let targets = s.targets(p)?;
+    Ok(delete_scope(s, targets))
 }
 
 /// The active photo and the view it was in, taken before a command runs: what [`move_on_if_left`] needs.

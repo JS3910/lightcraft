@@ -9,6 +9,14 @@
   Generation does the same for photos already in the library. Open a stack (S) to see the stages, and use Set as Top
   of Stack (Shift+S) when an earlier stage is the better picture.
 
+### Flag and delete whole stacks
+- Settings ▸ General ▸ Culling has a new option, "Flag and delete whole stacks", off unless you turn it on. With it
+  on, a collapsed stack is culled as one thing: Reject (X) and Unflag (U) reach every photo in it, and Pick (P) keeps
+  the photo you picked and rejects the rest of its stack. Open the stack to pick another photo as well, or to reject
+  one photo alone. Delete on a collapsed stack takes every photo of it that the current filter shows, so with the
+  filter on rejects a pick inside the stack stays, and the confirmation counts the photos that go. Each of these is
+  one undo step. Ratings, labels and keywords still go to the top photo only.
+
 ## 2026-11-30
 
 ### Finding faces uses the machine

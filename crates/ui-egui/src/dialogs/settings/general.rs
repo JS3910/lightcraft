@@ -73,6 +73,14 @@ pub(super) fn general_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens
     check(ui, "settings.autoAdvance", &mut app.ui.auto_advance, "Auto Advance: move to the next photo after rating or flagging");
     check(ui, "settings.confirmDelete", &mut app.ui.settings.confirm_delete, "Confirm before moving photos to Recently Deleted");
     check(ui, "settings.askBeforeMove", &mut app.ui.settings.ask_before_move, "Confirm before moving photos to another folder on disk");
+    // (the library's own setting: the commands follow it for scripts and agents too)
+    let mut whole_stacks = app.session.whole_stacks;
+    let label = "Flag and delete whole stacks: on a collapsed stack, Pick, Reject, Unflag and Delete act on all its photos";
+    if check(ui, "settings.wholeStacks", &mut whole_stacks, label)
+        && let Err(e) = app.run("library.wholeStacks", json!({"on": whole_stacks}))
+    {
+        app.toast_error(ui.ctx(), e);
+    }
     heading(ui, t, "Dialogs");
     check(ui, "settings.closeDialogsOutside", &mut app.ui.settings.close_dialogs_outside, "Close a dialog by clicking outside it");
     heading(ui, t, "External Editing");

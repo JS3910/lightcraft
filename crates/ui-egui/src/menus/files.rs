@@ -32,7 +32,8 @@ pub fn confirm_delete(app: &mut LightcraftApp) -> bool {
     if !app.ui.settings.confirm_delete {
         return false;
     }
-    let count = app.session.selected().len();
+    // what Delete would take: with "Flag and delete whole stacks" on, a collapsed stack counts with all its photos in view
+    let count = lightcraft_engine::cmd::library::delete_targets(&mut app.session, &json!({})).map_or(0, |photos| photos.len());
     if count == 0 {
         return false;
     }

@@ -271,6 +271,10 @@ pub struct Session {
     /// A view holds the photos it shows until it is refreshed (`library.holdView`): an edit that makes a photo stop
     /// matching a smart album's rules, Picks or the filter bar leaves it where it is. Off: the photo goes at once.
     pub hold_view: bool,
+    /// A collapsed stack is flagged and deleted as one thing (`library.wholeStacks`): Reject and Unflag reach every
+    /// photo in it, Pick on a stacked photo rejects the stack's other photos that are not picks, and Delete takes
+    /// every photo of it the view's filter passes. Off (the default): they act on the photos named, as ever.
+    pub whole_stacks: bool,
     /// The view last worked out, the catalog's revision then, and the photos in it before stacks are arranged.
     /// A small edit is followed from it: only the photos the edit touched are asked about again and put at their
     /// place in the order ([`Session::visible`]). It is also what a held view holds ([`Session::hold_view`]).
@@ -511,6 +515,7 @@ impl Session {
             visible_clock_minute: None,
             more_photos: None,
             hold_view: false,
+            whole_stacks: false,
             base: None,
             view_followed: 0,
             view_worked_out: 0,

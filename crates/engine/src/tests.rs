@@ -76,6 +76,7 @@ mod spots;
 mod sync;
 mod task_queue;
 mod view_follow;
+mod whole_stacks;
 pub(super) mod xmp;
 
 fn demo() -> Session {
