@@ -39,7 +39,7 @@ fn commit_ops(s: &mut Session, label: &str, ops: Vec<Op>) -> Result<usize> {
 }
 
 /// After collapsing, keep the active photo visible (move it to its stack's top).
-fn fix_active(s: &mut Session) {
+pub(super) fn fix_active(s: &mut Session) {
     let vis = s.visible_cloned();
     if let Some(a) = s.selection.active
         && !vis.contains(&a)
@@ -280,6 +280,15 @@ pub fn specs() -> Vec<CommandSpec> {
                 fix_active(s);
                 Ok(json!({"stacks": groups.len(), "photos": photos}))
             }
+        ),
+        cmd!(
+            "stack.autoGeneration",
+            "Auto-Stack by Generation",
+            ["Photo", "Stack"],
+            None,
+            "{ids? (default: the selection if several photos, else the current view), preview?: bool} → {stacks, photos, read, unreadable} — the files one run of an image generator wrote (the same folder, the same embedded SwarmUI parameters) become one collapsed stack, the final image on top; a stack that already is that generation takes its stragglers in; photos already in a stack are not moved; the files of photos with no generation recorded are read first (preview reads none and counts them as `unread`)",
+            always,
+            super::generation::run
         ),
     ]
 }

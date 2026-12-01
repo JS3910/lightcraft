@@ -228,6 +228,12 @@ pub struct Meta {
     /// written to XMP. Left out of the catalog JSON when unknown, so older catalogs read unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<lightcraft_meta::FocusPoint>,
+    /// The run of an image generator the file came from, read from the parameters the generator embedded in it
+    /// (at import, or by Auto-Stack by Generation for a photo imported before): what stacks a generation's files
+    /// ([`crate::Catalog::generation_stack_ops`]). Read-only: never written to XMP. Left out of the catalog JSON
+    /// when unknown, so older catalogs read unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<lightcraft_meta::Generation>,
 }
 
 impl Meta {

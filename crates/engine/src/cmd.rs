@@ -24,6 +24,7 @@ mod face_recognize;
 mod face_reject;
 pub mod filters;
 mod focus;
+pub mod generation;
 pub mod geocode;
 pub mod keywords;
 pub mod lens_refresh;

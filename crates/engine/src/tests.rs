@@ -35,6 +35,8 @@ mod filesystem_history;
 mod focus_scan;
 mod folders;
 mod forget_local;
+#[cfg(not(target_arch = "wasm32"))]
+mod generation;
 mod history_cursor;
 mod hold_view;
 mod ids_params;

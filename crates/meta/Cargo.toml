@@ -16,10 +16,12 @@ craft-psd = { workspace = true }
 craft-heif = { workspace = true, features = ["metadata"] }
 lightcraft-geom = { workspace = true }
 serde = { workspace = true }
+# the generation parameters a generator embeds are JSON; their fingerprint is a SHA-256
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 chrono = { workspace = true }
 
 [dev-dependencies]
 # Lossless synthetic HEIC files: the HEIF item reader is proved against a real container writer.
 craft-heif = { workspace = true, features = ["testdata"] }
 proptest = { workspace = true }
-serde_json = { workspace = true }

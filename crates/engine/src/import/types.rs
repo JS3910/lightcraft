@@ -202,6 +202,10 @@ pub struct Skipped {
     pub unsupported: usize,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct ImportReport {
     pub imported: Vec<u64>,
@@ -222,6 +226,12 @@ pub struct ImportReport {
     pub scanned: usize,
     /// Photos whose metadata/develop settings were read from an XMP sidecar (or embedded XMP).
     pub sidecars: usize,
+    /// Imported photos stacked with the other files of their generation (an image generator's run), and the stacks
+    /// they went into: the grid shows one photo for each of those stacks.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub stacked: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub stacks: usize,
     /// What the folder walk left out ([`super::Expansion`]), as `library.importPreview` reports it.
     pub skipped: Skipped,
     /// Per-photo diagnostics from foreign XMP develop settings that could not be fully carried over.

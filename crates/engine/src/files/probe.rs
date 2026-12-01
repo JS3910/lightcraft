@@ -38,6 +38,8 @@ pub(super) fn meta_of(m: &lightcraft_meta::Metadata) -> (Meta, Option<String>) {
         keywords: lightcraft_catalog::keywords::from_file(&m.keywords, &m.hierarchical_keywords),
         regions: m.regions.clone(),
         focus: m.focus.clone(),
+        // (read from the file's bytes, which this doesn't see: `probe_bytes` sets it)
+        generation: None,
     };
     (meta, m.capture_time.as_ref().map(|d| d.to_iso()))
 }
@@ -222,6 +224,8 @@ pub fn probe_bytes(name: &str, bytes: &[u8]) -> Result<ProbeInfo, String> {
     // regions another app drew on the photo as stored: `extract` could only tell by the size the metadata states, which
     // can be missing or wrong; the header's is the size as stored, so the boxes as written are turned by it (#2674)
     let mut meta = meta;
+    // the run of an image generator a rendered file came from: what Auto-Stack by Generation groups by
+    meta.generation = lightcraft_meta::generation(bytes);
     if o.swaps_axes()
         && !meta.regions.is_empty()
         && let Some(xmp) = lightcraft_meta::embedded(bytes).xmp.and_then(|x| lightcraft_meta::parse_xmp(&x).ok())

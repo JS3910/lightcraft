@@ -258,6 +258,10 @@ fn fill_missing_meta(id: lightcraft_catalog::PhotoId, ph: &lightcraft_catalog::P
     if m.focus.is_none() {
         m.focus = src.focus.clone();
     }
+    // the generation the file says it came from, as the file is now (a photo imported before it was read gets it here)
+    if src.generation.is_some() {
+        m.generation = src.generation.clone();
+    }
     let mut ops = Vec::new();
     if m != before {
         ops.push(Op::SetMeta { id, meta: Box::new(m) });

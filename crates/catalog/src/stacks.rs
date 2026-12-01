@@ -231,6 +231,94 @@ impl Catalog {
     }
 }
 
+/// What [`Catalog::generation_stack_ops`] does: its ops, the stacks they make or add to, and the photos they stack.
+#[derive(Debug, Default)]
+pub struct GenerationStacks {
+    pub ops: Vec<Op>,
+    pub stacks: usize,
+    pub photos: usize,
+}
+
+impl Catalog {
+    /// The folder and generation of a photo that can be stacked with its generation: in the library, a file of its
+    /// own (no virtual copy), with generation parameters read from it.
+    fn generation_of(&self, photo: PhotoId) -> Option<(String, &str)> {
+        let p = self.photos.get(&photo).filter(|p| p.in_library() && p.copy_of.is_none())?;
+        Some((crate::local::folder_of(p)?, p.meta.generation.as_ref()?.key.as_str()))
+    }
+
+    /// `photos` in a generation's stack order: the final image on top (the later one of two), then the intermediates
+    /// from the latest stage to the earliest; photos made at the same time (or with no time) in file name order.
+    fn generation_order(&self, photos: &[PhotoId]) -> Vec<PhotoId> {
+        let mut order: Vec<(bool, f64, &str, PhotoId)> = photos
+            .iter()
+            .filter_map(|id| self.photos.get(id))
+            .map(|p| {
+                let made = p.meta.generation.as_ref();
+                (made.is_none_or(|g| g.intermediate), made.and_then(|g| g.seconds).unwrap_or(f64::NEG_INFINITY), p.file_name.as_str(), p.id)
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then_with(|| cmp_name(a.2, b.2)).then(a.3.cmp(&b.3)));
+        order.into_iter().map(|o| o.3).collect()
+    }
+
+    /// Auto-stack by generation: the unstacked photos among `ids` that one run of an image generator wrote (the same
+    /// folder, the same generation parameters) become one collapsed stack, the final image on top
+    /// ([`Self::generation_order`]). A stack that already holds that generation and nothing else takes its
+    /// stragglers in instead: in generation order while it still is in that order, else after its other photos (the
+    /// order was changed by hand). Photos already in a stack are never moved, and a generation of one photo makes no
+    /// stack.
+    pub fn generation_stack_ops(&mut self, ids: &[PhotoId]) -> GenerationStacks {
+        let mut loose: std::collections::BTreeMap<(String, String), Vec<PhotoId>> = Default::default();
+        for id in ids {
+            if self.stack_id_of(*id).is_none()
+                && let Some((folder, key)) = self.generation_of(*id)
+            {
+                let members = loose.entry((folder, key.to_string())).or_default();
+                if !members.contains(id) {
+                    members.push(*id);
+                }
+            }
+        }
+        let mut out = GenerationStacks::default();
+        if loose.is_empty() {
+            return out;
+        }
+        // the stacks that are one generation and nothing else, for the generations with photos to place
+        let mut whole: HashMap<(String, String), StackId> = HashMap::new();
+        for st in self.stacks.values() {
+            let Some((folder, key)) = st.photos.first().and_then(|p| self.generation_of(*p)) else { continue };
+            let generation = (folder, key.to_string());
+            let one = st.photos.iter().all(|p| self.generation_of(*p).is_some_and(|(f, k)| f == generation.0 && k == generation.1));
+            if one && loose.contains_key(&generation) {
+                whole.entry(generation).or_insert(st.id);
+            }
+        }
+        for (generation, members) in loose {
+            match whole.get(&generation).and_then(|id| self.stacks.get(id)) {
+                Some(st) => {
+                    let as_made = self.generation_order(&st.photos) == st.photos;
+                    let mut photos = st.photos.clone();
+                    photos.extend(&members);
+                    if as_made {
+                        photos = self.generation_order(&photos);
+                    }
+                    out.ops.push(Op::SetStack { id: st.id, photos, collapsed: st.collapsed });
+                }
+                None if members.len() >= 2 => {
+                    let photos = self.generation_order(&members);
+                    let id = self.alloc_stack_id();
+                    out.ops.push(Op::AddStack { stack: Stack { id, photos, collapsed: true } });
+                }
+                None => continue,
+            }
+            out.stacks += 1;
+            out.photos += members.len();
+        }
+        out
+    }
+}
+
 impl Catalog {
     /// The bracket sets among `ids`, an HDR merge each: every stack one of them is in (its photos, less earlier merge
     /// results), then the unstacked ones in capture order, a set running while each starts within about a second of the
@@ -324,6 +412,108 @@ mod tests {
             ids.push(id);
         }
         (c, ids)
+    }
+
+    /// A catalog of generated files: (path, generation key or "" for none, an intermediate?, seconds into the run).
+    fn generated(files: &[(&str, &str, bool, f64)]) -> (Catalog, Vec<PhotoId>) {
+        let mut c = Catalog::new();
+        let ids = files.iter().map(|file| add_generated(&mut c, *file)).collect();
+        (c, ids)
+    }
+
+    fn add_generated(c: &mut Catalog, (path, key, intermediate, seconds): (&str, &str, bool, f64)) -> PhotoId {
+        let id = c.alloc_photo_id();
+        let name = path.rsplit('/').next().unwrap();
+        let mut p = Photo::new(id, Source::File { path: path.to_string() }, name, "JPEG", 60, 40, "2026-01-01T00:00:00");
+        p.meta.generation = (!key.is_empty()).then(|| lightcraft_meta::Generation { key: key.into(), intermediate, seconds: Some(seconds) });
+        c.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        id
+    }
+
+    fn stack_generations(c: &mut Catalog, ids: &[PhotoId]) -> (usize, usize) {
+        let made = c.generation_stack_ops(ids);
+        c.apply(Op::Batch { ops: made.ops }).unwrap();
+        (made.stacks, made.photos)
+    }
+
+    #[test]
+    fn a_generation_becomes_one_collapsed_stack_with_its_final_on_top() {
+        let (mut c, ids) = generated(&[
+            ("/g/a.jpg", "one", true, 1.0),
+            ("/g/a-1.jpg", "one", true, 3.0),
+            ("/g/a-2.jpg", "one", false, 5.0),
+            ("/g/a-3.jpg", "one", true, 4.0),
+            ("/g/b.jpg", "two", false, 2.0),
+            ("/g/b-1.jpg", "two", true, 1.0),
+            ("/g/alone.jpg", "three", false, 1.0),
+            ("/g/photo.jpg", "", false, 0.0),
+            ("/h/a.jpg", "one", true, 1.0),
+            ("/h/a-1.jpg", "one", true, 2.0),
+        ]);
+        let made = c.generation_stack_ops(&ids);
+        assert_eq!((made.stacks, made.photos), (3, 8));
+        let inverse = c.apply(Op::Batch { ops: made.ops }).unwrap();
+        let one = c.stack_of(ids[0]).unwrap();
+        assert_eq!(one.photos, vec![ids[2], ids[3], ids[1], ids[0]], "the final, then the stages from the latest back");
+        assert!(one.collapsed);
+        assert_eq!(c.stack_of(ids[4]).unwrap().photos, vec![ids[4], ids[5]]);
+        assert!(c.stack_of(ids[6]).is_none(), "a generation of one photo is not a stack");
+        assert!(c.stack_of(ids[7]).is_none(), "a photo without generation parameters");
+        assert_eq!(
+            c.stack_of(ids[8]).unwrap().photos,
+            vec![ids[9], ids[8]],
+            "another folder is another generation; with no final the latest stage is on top"
+        );
+        // a second run finds nothing left to do, and undo takes the stacks apart again
+        assert!(c.generation_stack_ops(&ids).ops.is_empty());
+        c.apply(inverse).unwrap();
+        assert_eq!(c.stacks().count(), 0);
+    }
+
+    #[test]
+    fn a_straggler_joins_the_stack_of_its_generation() {
+        let (mut c, ids) = generated(&[("/g/a.jpg", "one", true, 1.0), ("/g/a-1.jpg", "one", true, 3.0)]);
+        assert_eq!(stack_generations(&mut c, &ids), (1, 2));
+        c.apply(Op::Batch { ops: c.set_collapsed_ops(&[c.stack_of(ids[0]).unwrap().id], false) }).unwrap();
+        // the final arrives later: it goes on top of the stack as it was made, which stays expanded as the user left it
+        let last = add_generated(&mut c, ("/g/a-2.jpg", "one", false, 5.0));
+        assert_eq!(stack_generations(&mut c, &[last]), (1, 1));
+        let st = c.stack_of(last).unwrap();
+        assert_eq!(st.photos, vec![last, ids[1], ids[0]]);
+        assert!(!st.collapsed);
+        // a top chosen by hand stays the top: a later straggler goes after the others
+        c.apply(c.set_top_ops(ids[0]).unwrap()).unwrap();
+        let late = add_generated(&mut c, ("/g/a-3.jpg", "one", true, 4.0));
+        assert_eq!(stack_generations(&mut c, &[late]), (1, 1));
+        assert_eq!(c.stack_of(late).unwrap().photos, vec![ids[0], last, ids[1], late]);
+    }
+
+    #[test]
+    fn stacked_deleted_and_copied_photos_are_left_alone() {
+        let (mut c, ids) = generated(&[
+            ("/g/a.jpg", "one", true, 1.0),
+            ("/g/a-1.jpg", "one", false, 2.0),
+            ("/g/b.jpg", "two", true, 1.0),
+            ("/g/b-1.jpg", "two", false, 2.0),
+            ("/g/b-2.jpg", "two", true, 1.5),
+            ("/g/c.jpg", "three", true, 1.0),
+            ("/g/c-1.jpg", "three", false, 2.0),
+        ]);
+        // a stack made by hand across two generations: its photos stay, and it takes no straggler in
+        let op = c.group_ops(ids[0], &[ids[2]], false).unwrap();
+        c.apply(op).unwrap();
+        c.apply(Op::SetDeleted { id: ids[5], deleted: true }).unwrap();
+        assert_eq!(stack_generations(&mut c, &ids), (1, 2), "only the two loose photos of the second generation");
+        assert_eq!(c.stack_of(ids[0]).unwrap().photos, vec![ids[0], ids[2]]);
+        assert!(c.stack_of(ids[1]).is_none(), "one loose photo of the first generation is not a stack");
+        assert_eq!(c.stack_of(ids[3]).unwrap().photos, vec![ids[3], ids[4]]);
+        assert!(c.stack_of(ids[6]).is_none(), "its only companion is in Recently Deleted");
+        // a virtual copy shares its original's file and parameters: it is no second file of the generation
+        let copy = c.alloc_photo_id();
+        let mut p = (**c.photos.get(&ids[1]).unwrap()).clone();
+        (p.id, p.copy_of) = (copy, Some(ids[1]));
+        c.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        assert!(c.generation_stack_ops(&[ids[1], copy]).ops.is_empty());
     }
 
     #[test]

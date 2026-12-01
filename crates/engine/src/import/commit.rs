@@ -354,12 +354,28 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     } else {
         ("Add", report.imported.len().max(1))
     };
-    if !ops.is_empty()
-        && let Err(e) = s.commit(&format!("{verb} {n} Photo{}", if n == 1 { "" } else { "s" }), Op::Batch { ops })
-    {
+    let label = format!("{verb} {n} Photo{}", if n == 1 { "" } else { "s" });
+    let committed = !ops.is_empty();
+    if committed && let Err(e) = s.commit(&label, Op::Batch { ops }) {
         // nothing was catalogued: take the moves back (their sources were never touched)
         placed.iter().for_each(crate::import_move::rollback);
         return Err(e);
+    }
+    // The files one run of an image generator wrote are stacked as they come in, its final image on top (browsing a
+    // folder in Local only looks). It needs the photos in the catalog, so it is a second commit, folded into the
+    // import's undo step. A failure leaves the photos imported and unstacked.
+    if committed && !opts.local {
+        let imported: Vec<PhotoId> = report.imported.iter().map(|id| PhotoId(*id)).collect();
+        let made = s.catalog.generation_stack_ops(&imported);
+        if !made.ops.is_empty() {
+            match s.commit("Auto-Stack by Generation", Op::Batch { ops: made.ops }) {
+                Ok(()) => {
+                    s.merge_undo(2, &label);
+                    (report.stacked, report.stacks) = (made.photos, made.stacks);
+                }
+                Err(e) => log::warn!("import: the photos were not stacked by generation: {e}"),
+            }
+        }
     }
     if !placed.is_empty() {
         finish_moves(s, placed, log0, &mut report);
