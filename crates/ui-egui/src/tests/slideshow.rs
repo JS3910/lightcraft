@@ -764,7 +764,7 @@ fn a_photo_deleted_while_it_plays_does_not_stall_the_slideshow() {
     let next = play(&h).upcoming(1)[0];
     let next = next.photo().unwrap();
     run(&mut h, "photo.delete", json!({"ids": [next.0]}));
-    run(&mut h, "photo.deletePermanently", json!({"ids": [next.0]}));
+    run(&mut h, "photo.removeFromLibrary", json!({"ids": [next.0]}));
     assert!(h.app.session.catalog.photo(next).is_none());
     assert!(h.step_until(super::ui_settle_timeout(), |h| h.app.ui.slideshow.as_ref().is_some_and(|r| r.play.position().0 >= 3)), "it plays on");
     assert!(photos.len() > 3);
@@ -1130,7 +1130,7 @@ fn titles_survive_deleting_the_only_photo_and_need_photos_to_start() {
     assert_eq!(play(&h).current(), Item::INTRO);
     // the only photo goes away while the intro is up
     assert_eq!(h.app.session.active(), Some(photos[0]));
-    run(&mut h, "photo.deletePermanently", json!({"ids": [photos[0].0]}));
+    run(&mut h, "photo.removeFromLibrary", json!({"ids": [photos[0].0]}));
     assert!(h.app.session.catalog.photo(photos[0]).is_none());
     let mut seen = Vec::new();
     let t0 = std::time::Instant::now();

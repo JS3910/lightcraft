@@ -75,6 +75,7 @@ mod slow_drive;
 mod spots;
 mod sync;
 mod task_queue;
+mod trash;
 mod view_follow;
 mod whole_stacks;
 pub(super) mod xmp;
@@ -367,8 +368,8 @@ fn permanently_deleting_photos_selects_a_neighbour_in_recently_deleted() {
             s.execute("library.select", &json!({"ids": deleted, "active": deleted[0]})).unwrap();
             let snapshot = s.catalog.to_snapshot();
             let undo_len = s.undo.len();
-            let r = s.execute("photo.deletePermanently", &json!({})).unwrap();
-            assert_eq!(r["deleted"], 2);
+            let r = s.execute("photo.removeFromLibrary", &json!({})).unwrap();
+            assert_eq!(r["removed"], 2);
             let expected = if at_end { visible[at - 1] } else { visible[at + 2] };
             assert_eq!(s.selection, Selection::single(expected), "sort {params}, end {at_end}");
             assert!(deleted.iter().all(|id| s.catalog.photo(*id).is_none()));
@@ -382,7 +383,7 @@ fn permanently_deleting_photos_selects_a_neighbour_in_recently_deleted() {
     }
     let mut s = demo();
     s.execute("library.selectAll", &json!({})).unwrap();
-    s.execute("photo.deletePermanently", &json!({})).unwrap();
+    s.execute("photo.removeFromLibrary", &json!({})).unwrap();
     assert!(s.visible().is_empty());
     assert_eq!(s.selection, Selection::default());
 }
@@ -393,13 +394,13 @@ fn permanently_deleting_explicit_targets_keeps_the_surviving_selection() {
     let visible = s.visible_cloned();
     s.execute("library.select", &json!({"ids": [visible[8], visible[9]], "active": visible[9]})).unwrap();
     let before = s.selection.clone();
-    s.execute("photo.deletePermanently", &json!({"ids": [visible[3]]})).unwrap();
+    s.execute("photo.removeFromLibrary", &json!({"ids": [visible[3]]})).unwrap();
     assert_eq!(s.selection, before, "deleting an unselected photo doesn't change selection");
-    s.execute("photo.deletePermanently", &json!({"ids": [visible[9]]})).unwrap();
+    s.execute("photo.removeFromLibrary", &json!({"ids": [visible[9]]})).unwrap();
     assert_eq!(s.selection, Selection::single(visible[8]), "partial deletion retains a selected survivor");
     let before = s.selection.clone();
     let snapshot = s.catalog.to_snapshot();
-    assert!(s.execute("photo.deletePermanently", &json!({"ids": [999_999]})).is_err());
+    assert!(s.execute("photo.removeFromLibrary", &json!({"ids": [999_999]})).is_err());
     assert_eq!(s.selection, before, "a refused deletion doesn't change selection");
     assert_eq!(s.catalog.to_snapshot(), snapshot);
 }
@@ -2174,7 +2175,7 @@ fn malformed_photo_targets_are_refused_not_widened() {
         assert_eq!(ids.iter().map(|i| rating(&s, *i)).collect::<Vec<_>>(), before, "{bad} changed a rating");
     }
     let snapshot = s.catalog.to_snapshot();
-    assert!(s.execute("photo.deletePermanently", &json!({"id": "5"})).is_err());
+    assert!(s.execute("photo.removeFromLibrary", &json!({"id": "5"})).is_err());
     assert_eq!(s.catalog.to_snapshot(), snapshot, "nothing deleted");
     // no targets, or a null one: the selection
     s.execute("photo.rate", &json!({"rating": 4, "id": null})).unwrap();

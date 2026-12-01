@@ -4151,7 +4151,7 @@ fn readding_a_deleted_photo_shows_it_in_recently_deleted() {
 
     // deleted permanently, the file imports afresh as a new photo
     h.request("engine.execute", json!({"command": "photo.delete", "params": {"ids": [id.0]}}), t);
-    h.request("engine.execute", json!({"command": "photo.deletePermanently", "params": {"ids": [id.0]}}), t);
+    h.request("engine.execute", json!({"command": "photo.removeFromLibrary", "params": {"ids": [id.0]}}), t);
     assert!(h.app.session.catalog.photo(id).is_none());
     crate::import::start_paths(&mut h.app, vec![file.to_string_lossy().to_string()]).unwrap();
     h.settle(SETTLE);
@@ -4649,7 +4649,7 @@ fn settings_dialog_by_keyboard_and_clicks() {
     assert_eq!(h.app.ui.dialog, None);
     let active = h.app.session.active().unwrap();
     h.request("ui.key", json!({"key": "delete"}), t);
-    assert_eq!(h.app.ui.dialog, Some(crate::state::Dialog::ConfirmDelete { count: 1 }));
+    assert_eq!(h.app.ui.dialog, Some(crate::state::Dialog::ConfirmDelete { count: 1, disk: false }));
     assert!(!h.app.session.catalog.photo(active).unwrap().deleted);
     let r = h.request("ui.dialog.confirm", json!({}), t);
     assert_eq!(r["ok"], true, "{r}");

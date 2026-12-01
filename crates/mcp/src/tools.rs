@@ -427,7 +427,20 @@ pub fn tool_definitions(backend: &mut dyn Backend, with_commands: bool) -> Vec<V
     v
 }
 
+/// Whether `command` deletes photo files from disk. An agent has no folder it is allowed to delete in (there are no
+/// write roots for commands yet), so these are refused here whichever session answers: the headless one, which has
+/// no bin to move files to anyway, or the running app, which has.
+fn deletes_files(command: &str, params: &Value) -> bool {
+    matches!(command, "photo.deletePermanently" | "library.emptyRecentlyDeleted")
+        || (command == "photo.delete" && params.get("disk").is_some_and(|disk| disk.as_bool() != Some(false)))
+}
+
 fn exec(b: &mut dyn Backend, command: &str, params: Value) -> Result<Value, String> {
+    if deletes_files(command, &params) {
+        return Err(format!(
+            "{command}: deleting files from disk is not available to an agent. `photo.delete` moves photos to Recently Deleted and `photo.removeFromLibrary` takes them out of the library; both keep the files"
+        ));
+    }
     b.call("engine.execute", json!({"command": command, "params": params}))
 }
 

@@ -283,6 +283,7 @@ const LAYOUT: &[(&str, &[&str])] = &[
             "photo.restore",
             "photo.deletePermanently",
             "library.emptyRecentlyDeleted",
+            "photo.removeFromLibrary",
         ],
     ),
     (
@@ -1095,6 +1096,12 @@ pub fn run_item(app: &mut LightcraftApp, id: &str, params: Value) -> Result<Valu
         crate::panels::compare::target_active(app, &mut params);
     }
     if id == "photo.delete" && crate::menus::confirm_delete(app) {
+        return Ok(Value::Null);
+    }
+    // these delete files from disk: always asked first
+    if matches!(id, "photo.deletePermanently" | "library.emptyRecentlyDeleted")
+        && crate::menus::confirm_delete_from_disk(app, id == "library.emptyRecentlyDeleted")
+    {
         return Ok(Value::Null);
     }
     let was = app.session.active();

@@ -119,7 +119,7 @@ fn keep_active_and_a_held_view_keep_the_selection() {
 #[test]
 fn an_open_edit_ends_before_the_selection_moves_on() {
     let exposure = |s: &Session, id| s.develop_of(PhotoId(id)).map(|d| d.light.exposure);
-    for (command, params) in [("photo.rate", json!({"rating": 0})), ("photo.delete", json!({})), ("photo.deletePermanently", json!({}))] {
+    for (command, params) in [("photo.rate", json!({"rating": 0})), ("photo.delete", json!({})), ("photo.removeFromLibrary", json!({}))] {
         let mut s = one_star().unwrap();
         s.execute("library.select", &json!({"ids": [82]})).unwrap();
         s.execute("develop.beginInteraction", &json!({"label": "Exposure"})).unwrap();
@@ -127,7 +127,7 @@ fn an_open_edit_ends_before_the_selection_moves_on() {
         s.execute(command, &params).unwrap();
         assert_eq!(s.active(), Some(PhotoId(83)), "{command}");
         assert!(s.interaction.is_none(), "{command}: the drag ended with the move");
-        if command != "photo.deletePermanently" {
+        if command != "photo.removeFromLibrary" {
             assert_eq!(exposure(&s, 82), Some(1.5), "{command}");
         }
         // undo: the rating or the photo comes back first, with the edit; then the edit goes

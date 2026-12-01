@@ -57,6 +57,15 @@ jiff = { workspace = true }
 # free space of the drive holding the preview cache (the low-disk alert; pure Rust: rustix / windows-sys)
 fs4 = { workspace = true }
 
+# Delete from Disk moves files to the Recycle Bin: the shell's file operation, asked per file whether it will
+# recycle (crates/engine/src/trash.rs)
+[target.'cfg(windows)'.dependencies]
+winsafe = { version = "0.0.29", features = ["shell"] }
+
+# ... and to the Trash on macOS and Linux
+[target.'cfg(unix)'.dependencies]
+trash = { version = "5.4", default-features = false, features = ["freedesktop"] }
+
 [features]
 # AI masks with SAM 3 (Object / Describe). Off for the web and CLI builds.
 sam = ["dep:lightcraft-segment", "lightcraft-gpu/sam"]

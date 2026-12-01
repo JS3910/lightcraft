@@ -345,9 +345,17 @@ pub enum Dialog {
     DeleteEffects {
         names: Vec<String>,
     },
-    /// Confirm moving photos to Recently Deleted.
+    /// Confirm deleting photos, and choose how: moved to Recently Deleted (`disk` false, as it opens), or deleted
+    /// from disk (`photo.delete {disk: true}`).
     ConfirmDelete {
         count: usize,
+        disk: bool,
+    },
+    /// Confirm deleting photos from disk where there is nothing to choose: Delete Permanently, and with `empty`
+    /// Empty Recently Deleted.
+    DeleteFromDisk {
+        count: usize,
+        empty: bool,
     },
     /// Confirm moving photos dropped on a Folders row into that folder on disk
     /// (`photo.moveToFolder`). `name`: the folder's name, as the question says it.

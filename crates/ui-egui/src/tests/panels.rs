@@ -2742,12 +2742,12 @@ fn deleting_a_photo_asks_first_from_the_key_the_menu_and_the_right_click_menu() 
 
     // ⌫ and Photo ▸ Delete Photo ask; Cancel keeps the photo
     h.request("ui.key", json!({"key": "delete"}), T);
-    assert_eq!(h.app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1 }), "the key asks");
+    assert_eq!(h.app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1, disk: false }), "the key asks");
     h.request("ui.dialog.cancel", json!({}), T);
     assert!(!deleted(&h));
     // (what a click on the menu bar's item runs; `ui.menu.invoke` is the agents' engine.execute)
     crate::menubar::run_item(&mut h.app, "photo.delete", json!({})).unwrap();
-    assert_eq!(h.app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1 }), "the menu asks");
+    assert_eq!(h.app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1, disk: false }), "the menu asks");
     h.request("ui.dialog.cancel", json!({}), T);
     assert!(!deleted(&h));
 
@@ -2755,7 +2755,7 @@ fn deleting_a_photo_asks_first_from_the_key_the_menu_and_the_right_click_menu() 
     let thumb = format!("thumb:{}", photo.0);
     right_click(&mut h, &thumb);
     click(&mut h, "button:contextDeletePhoto");
-    assert_eq!(h.app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1 }), "the right-click menu asks");
+    assert_eq!(h.app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1, disk: false }), "the right-click menu asks");
     assert!(!deleted(&h), "nothing deleted before the answer");
     let r = h.request("ui.dialog.confirm", json!({}), T);
     assert_eq!(r["ok"], true, "{r}");
@@ -2769,6 +2769,48 @@ fn deleting_a_photo_asks_first_from_the_key_the_menu_and_the_right_click_menu() 
     click(&mut h, "button:contextDeletePhoto");
     assert_eq!(h.app.ui.dialog, None);
     assert!(deleted(&h));
+}
+
+/// Where files can be deleted from disk, the Delete question offers both ways and does the one chosen; Delete
+/// Permanently, which has only the one way, asks before it deletes too.
+#[test]
+fn the_delete_question_offers_delete_from_disk_and_delete_permanently_asks_first() {
+    use crate::state::Dialog;
+    let mut h = demo([1400.0, 900.0], json!({"view": "photoGrid"}));
+    let has = |h: &Headless, id: &str| h.app.widgets.iter().any(|(w, _)| w == id);
+    let ids = h.app.session.visible_cloned();
+    let (first, second) = (ids[0], ids[1]);
+    exec(&mut h, "library.select", json!({"ids": [first.0]}));
+
+    // no bin to move files to (the web, an agent's session): the question is the one it always was
+    h.request("ui.key", json!({"key": "delete"}), T);
+    assert!(!has(&h, "button:deleteHow-1"), "no way to delete from disk is offered here");
+    h.request("ui.dialog.cancel", json!({}), T);
+
+    // (a stand-in for the system's bin; the demo photos have no files to move)
+    h.app.session.trash = Some(std::sync::Arc::new(|paths: &[std::path::PathBuf]| paths.iter().map(|_| Ok(())).collect()));
+    h.request("ui.key", json!({"key": "delete"}), T);
+    assert_eq!(h.app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1, disk: false }), "it opens on the way that keeps the file");
+    click(&mut h, "button:deleteHow-1");
+    assert_eq!(h.app.ui.dialog, Some(Dialog::ConfirmDelete { count: 1, disk: true }));
+    assert!(h.app.session.catalog.photo(first).is_some(), "choosing is not doing");
+    let r = h.request("ui.dialog.confirm", json!({}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(h.app.session.catalog.photo(first).is_none(), "gone from the library, not waiting in Recently Deleted");
+
+    // Delete Permanently, from the menu and from the right-click menu's way in
+    exec(&mut h, "photo.delete", json!({"ids": [second.0]}));
+    exec(&mut h, "library.source", json!({"kind": "recentlyDeleted"}));
+    exec(&mut h, "library.select", json!({"ids": [second.0]}));
+    crate::menubar::run_item(&mut h.app, "photo.deletePermanently", json!({})).unwrap();
+    assert_eq!(h.app.ui.dialog, Some(Dialog::DeleteFromDisk { count: 1, empty: false }));
+    h.request("ui.dialog.cancel", json!({}), T);
+    assert!(h.app.session.catalog.photo(second).is_some(), "Cancel keeps the photo");
+    crate::menubar::run_item(&mut h.app, "library.emptyRecentlyDeleted", json!({})).unwrap();
+    assert_eq!(h.app.ui.dialog, Some(Dialog::DeleteFromDisk { count: 1, empty: true }));
+    let r = h.request("ui.dialog.confirm", json!({}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(h.app.session.catalog.photo(second).is_none());
 }
 
 /// New Album's "Include selected photos" (as in Lightroom): on by default; unticked, the new album

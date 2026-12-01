@@ -2,6 +2,22 @@
 
 ## 2026-12-01
 
+### Delete from Disk
+- Deleting can now delete the file. The Delete question offers two ways: Move to Recently Deleted, which keeps the
+  file where it is as before, and Delete from Disk, which moves the file to the Recycle Bin (the Trash on macOS and
+  Linux) together with its XMP sidecar and its `.swarm.json`, and takes the photo out of the library. Delete
+  Permanently and Empty Recently Deleted now delete from disk too, and ask first.
+- A file is only ever moved to the Recycle Bin, never erased. Where Windows has no Recycle Bin for a file (a network
+  share, a drive with the bin turned off, a file too large for it), the file stays where it is, its photo stays in
+  the library, and the message says how many were kept and why.
+- Deleting from disk can't be undone with Edit ▸ Undo, and it clears the undo history: restore the files from the
+  Recycle Bin and import them again. A file that a virtual copy is made from stays until the last photo made from it
+  is deleted.
+- Photo ▸ Remove from Library is new: it takes photos out of the library and leaves their files untouched, which is
+  what Delete Permanently used to do. It is one undo step.
+- Agents (`lightcraft-cli mcp`) are refused the commands that delete files; scripts run with `lightcraft-cli run`
+  can use them (`photo.deletePermanently`, `photo.delete {disk: true}`, `library.emptyRecentlyDeleted`).
+
 ### Generated images are stacked by generation
 - Pictures made with SwarmUI carry the settings of the run that made them. When a run saves its intermediate images
   (the base image, the upscaled one, each refined segment), import now puts all the files of that run in one collapsed

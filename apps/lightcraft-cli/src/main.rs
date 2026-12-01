@@ -653,6 +653,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 if !imports.is_empty() {
                     import_and_select(&mut h.session, &imports)?;
                 }
+                // a person's own script may delete from disk (`photo.deletePermanently`); `mcp` never gets this
+                h.session.trash = lightcraft_engine::trash::system();
                 Box::new(h)
             }
         };

@@ -485,6 +485,8 @@ fn dialog_title(app: &LightcraftApp, dlg: &Dialog) -> String {
         Dialog::Merge { opts } => opts.title(),
         Dialog::Settings { .. } => "Settings",
         Dialog::ConfirmDelete { .. } => "Delete Photos",
+        Dialog::DeleteFromDisk { empty: true, .. } => "Empty Recently Deleted",
+        Dialog::DeleteFromDisk { .. } => "Delete from Disk",
         Dialog::MovePhotos { .. } => "Move Photos",
         Dialog::LightroomCatalog { .. } => "Lightroom Classic Catalog",
         Dialog::LightroomDestination { .. } => "Import Lightroom Catalog",
@@ -589,6 +591,9 @@ fn fixed_ok_label(app: &LightcraftApp, dlg: &Dialog, informational: bool) -> &'s
         Dialog::DenoiseModel { .. } if !informational => "Install",
         Dialog::FaceModel { info, .. } if !informational && info["download"].is_string() => "Download",
         Dialog::FaceModel { .. } if !informational => "Install",
+        // (the button says which of the two it will do)
+        Dialog::ConfirmDelete { disk: false, .. } if app.session.trash.is_some() => "Move to Recently Deleted",
+        Dialog::ConfirmDelete { disk: true, .. } | Dialog::DeleteFromDisk { .. } => "Delete from Disk",
         Dialog::ConfirmDelete { .. } | Dialog::DeleteKeyword { .. } | Dialog::DeleteEffects { .. } => "Delete",
         Dialog::SaveEffect { .. }
         | Dialog::NewAlbum { .. }
@@ -776,6 +781,15 @@ fn confirmed(app: &mut LightcraftApp, ctx: &egui::Context, dlg: &mut Dialog) -> 
             closed = true;
         }
         Err(e) if matches!(dlg, Dialog::MovePhotos { .. }) => {
+            app.toast(ctx, e);
+            closed = true;
+        }
+        // a delete from disk says what went to the bin and what stayed, or why nothing was deleted
+        Ok(r) if matches!(dlg, Dialog::ConfirmDelete { disk: true, .. } | Dialog::DeleteFromDisk { .. }) => {
+            app.toast(ctx, crate::menus::deleted_text(&r));
+            closed = true;
+        }
+        Err(e) if matches!(dlg, Dialog::ConfirmDelete { .. } | Dialog::DeleteFromDisk { .. }) => {
             app.toast(ctx, e);
             closed = true;
         }
@@ -2057,6 +2071,67 @@ fn delete_effects_body(ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dialog) {
     ui.label(egui::RichText::new(crate::i18n::tr("Masks keep their sliders. Export presets first to keep a copy.")).color(t.text_dim));
 }
 
+/// The body of the ConfirmDelete and DeleteFromDisk dialogs. Where files can be deleted from disk, Delete Photos
+/// offers both ways to delete as a pair of buttons, one of them chosen (Move to Recently Deleted as it opens); the
+/// dialog's confirm button is named after the one chosen.
+fn delete_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dialog) {
+    let photos = |count: usize| {
+        if count == 1 { crate::i18n::tr("this photo").to_string() } else { crate::i18n::tr_format!("these {count} photos", count = count) }
+    };
+    let dim = |ui: &mut egui::Ui, text: String| ui.label(egui::RichText::new(text).color(t.text_dim));
+    let from_disk = |ui: &mut egui::Ui| {
+        let bin = crate::i18n::tr(lightcraft_engine::trash::bin_name());
+        dim(
+            ui,
+            crate::i18n::tr_format!(
+                "The files go to the {bin}, with their XMP sidecars. This can't be undone in LightCraft: the {bin} is the way back.",
+                bin = bin
+            ),
+        );
+    };
+    match dlg {
+        Dialog::ConfirmDelete { count, disk } if app.session.trash.is_some() => {
+            ui.label(crate::i18n::tr_format!("Delete {what}?", what = photos(*count)));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (i, (to_disk, label)) in [(false, "Move to Recently Deleted"), (true, "Delete from Disk")].into_iter().enumerate() {
+                    if crate::widgets::text_button(ui, &format!("deleteHow-{i}"), label, *disk == to_disk).clicked() {
+                        *disk = to_disk;
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            if *disk {
+                from_disk(ui);
+            } else {
+                dim(
+                    ui,
+                    crate::i18n::tr("The files stay where they are. The photos can be restored from Recently Deleted until it is emptied.")
+                        .to_string(),
+                );
+            }
+        }
+        Dialog::ConfirmDelete { count, .. } => {
+            ui.label(crate::i18n::tr_format!("Move {what} to Recently Deleted?", what = photos(*count)));
+            dim(ui, crate::i18n::tr("They can be restored from Recently Deleted until it is emptied.").to_string());
+        }
+        Dialog::DeleteFromDisk { count, empty } => {
+            if *empty {
+                ui.label(crate::i18n::tr_format!(
+                    "Delete the {count} photo{} in Recently Deleted from disk?",
+                    if *count == 1 { "" } else { "s" },
+                    count = count
+                ));
+            } else {
+                ui.label(crate::i18n::tr_format!("Delete {what} from disk?", what = photos(*count)));
+            }
+            from_disk(ui);
+        }
+        _ => {}
+    }
+}
+
 /// The body of the MovePhotos dialog.
 fn move_photos_body(ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dialog) {
     let Dialog::MovePhotos { name, files, dont_ask, .. } = dlg else { return };
@@ -2229,12 +2304,7 @@ fn dialog_content(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, body_m
             crate::panels::mask_effects::manage_body(app, ui, search, selected, rename, confirm_delete, new_group)
         }
         Dialog::DeleteEffects { .. } => delete_effects_body(ui, t, dlg),
-        Dialog::ConfirmDelete { count } => {
-            let what =
-                if *count == 1 { crate::i18n::tr("this photo").to_string() } else { crate::i18n::tr_format!("these {count} photos", count = count) };
-            ui.label(crate::i18n::tr_format!("Move {what} to Recently Deleted?", what = what));
-            ui.label(egui::RichText::new(crate::i18n::tr("They can be restored from Recently Deleted until it is emptied.")).color(t.text_dim));
-        }
+        Dialog::ConfirmDelete { .. } | Dialog::DeleteFromDisk { .. } => delete_body(app, ui, t, dlg),
         Dialog::MovePhotos { .. } => move_photos_body(ui, t, dlg),
         d @ Dialog::SynchronizeFolder { .. } => crate::sync::body(app, ui, d),
         Dialog::LightroomCatalog { .. } => lightroom_catalog_body(app, ui, t, dlg),

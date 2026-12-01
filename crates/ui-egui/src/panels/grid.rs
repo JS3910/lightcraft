@@ -1512,7 +1512,10 @@ fn context_menu_delete(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             let _ = app.run("photo.restore", json!({}));
         }
         if ui.button(crate::i18n::tr("Delete Permanently")).clicked() {
-            let _ = app.run("photo.deletePermanently", json!({}));
+            // (asks first: the files go to the system's bin)
+            if let Err(e) = crate::menubar::run_item(app, "photo.deletePermanently", json!({})) {
+                app.toast(ui.ctx(), e);
+            }
         }
     } else {
         let delete = ui.button(crate::i18n::tr("Delete Photo"));

@@ -37,8 +37,50 @@ pub fn confirm_delete(app: &mut LightcraftApp) -> bool {
     if count == 0 {
         return false;
     }
-    app.ui.dialog = Some(Dialog::ConfirmDelete { count });
+    app.ui.dialog = Some(Dialog::ConfirmDelete { count, disk: false });
     true
+}
+
+/// Delete Permanently and (`empty`) Empty Recently Deleted delete files from disk, so they always ask first; true
+/// when the question is open (its confirm runs the command). False when there is nothing to delete, or no bin to
+/// move files to here: the command then runs and says so itself.
+pub fn confirm_delete_from_disk(app: &mut LightcraftApp, empty: bool) -> bool {
+    if app.session.trash.is_none() {
+        return false;
+    }
+    let count = if empty {
+        app.session.catalog.photos().filter(|p| p.deleted).count()
+    } else {
+        app.session.targets(&json!({})).map_or(0, |photos| photos.len())
+    };
+    if count == 0 {
+        return false;
+    }
+    app.ui.dialog = Some(Dialog::DeleteFromDisk { count, empty });
+    true
+}
+
+/// What a delete from disk did, for its toast: how many photos went, and how many stayed with why (the reply of
+/// `photo.deletePermanently`).
+pub fn deleted_text(r: &Value) -> String {
+    let bin = crate::i18n::tr(lightcraft_engine::trash::bin_name());
+    let n = r["deleted"].as_u64().unwrap_or(0);
+    let gone = if n == 1 {
+        crate::i18n::tr_format!("1 photo deleted; its file is in the {bin}", bin = bin)
+    } else {
+        crate::i18n::tr_format!("{n} photos deleted; their files are in the {bin}", n = n, bin = bin)
+    };
+    let kept = r["kept"].as_array().map_or(0, Vec::len);
+    if kept == 0 {
+        return gone;
+    }
+    let why = r["kept"][0]["reason"].as_str().unwrap_or_default();
+    let stayed = if kept == 1 {
+        crate::i18n::tr_format!("1 photo was kept, with its file: {why}", why = why)
+    } else {
+        crate::i18n::tr_format!("{kept} photos were kept, with their files: {why}", kept = kept, why = why)
+    };
+    if n == 0 { stayed } else { format!("{gone}. {stayed}") }
 }
 
 /// Platform-appropriate label for revealing a file in the system file manager.

@@ -337,7 +337,7 @@ fn local_twin_does_not_block_reimport_after_permanent_delete_and_restart() {
         s.execute("photo.delete", &json!({"ids": [old]})).unwrap();
         s.execute("library.source", &json!({"kind": "recentlyDeleted"})).unwrap();
         s.execute("library.select", &json!({"ids": [old]})).unwrap();
-        s.execute("photo.deletePermanently", &json!({"ids": [old]})).unwrap();
+        s.execute("photo.removeFromLibrary", &json!({"ids": [old]})).unwrap();
         s.close_library().unwrap();
         s.open_library(&lib, false).unwrap();
         let scan = s.execute("library.importPreview", &json!({"paths": [original]})).unwrap();
@@ -2628,14 +2628,17 @@ fn empty_recently_deleted_removes_only_trashed_photos() {
     write_png(&src.join("b.png"), 2);
     let r = s.execute("library.import", &json!({"paths": [src.join("b.png").to_string_lossy()]})).unwrap();
     let keep = r["imported"][0].as_u64().unwrap();
+    let bin = temp_dir("trash-empty-bin");
+    s.trash = Some(super::trash::moving_to(bin.clone()));
     let r = s.execute("library.emptyRecentlyDeleted", &json!({})).unwrap();
     assert_eq!(r["deleted"], 1, "{r}");
     assert!(s.catalog.photo(lightcraft_catalog::PhotoId(id)).is_none());
     assert!(s.catalog.photo(lightcraft_catalog::PhotoId(keep)).is_some());
+    assert!(src.join("b.png").is_file(), "the photo that was not deleted keeps its file");
     // nothing to empty is not an error
     assert_eq!(s.execute("library.emptyRecentlyDeleted", &json!({})).unwrap()["deleted"], 0);
-    s.execute("edit.undo", &json!({})).unwrap();
     let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&bin);
 }
 
 /// Two trashed photos that share an album and a two-photo stack: emptying (or permanently
@@ -2658,17 +2661,18 @@ fn two_trashed_in_album_and_stack(tag: &str) -> (Session, std::path::PathBuf, [u
 #[test]
 fn emptying_trashed_photos_of_one_album_and_stack_leaves_nothing_dangling() {
     let (mut s, src, ids, al) = two_trashed_in_album_and_stack("trash-empty-refs");
+    let bin = temp_dir("trash-empty-refs-bin");
+    s.trash = Some(super::trash::moving_to(bin.clone()));
     let r = s.execute("library.emptyRecentlyDeleted", &json!({})).unwrap();
     assert_eq!(r["deleted"], 2, "{r}");
     assert_eq!(s.catalog.len(), 0);
     assert!(s.catalog.album(lightcraft_catalog::AlbumId(al)).unwrap().photos.is_empty(), "album still lists a removed photo");
     assert!(ids.iter().all(|i| s.catalog.stack_of(lightcraft_catalog::PhotoId(*i)).is_none()));
-    s.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(s.catalog.len(), 2, "one undo step brings both back");
-    assert_eq!(s.catalog.album(lightcraft_catalog::AlbumId(al)).unwrap().photos.len(), 2);
-    assert!(s.catalog.stack_of(lightcraft_catalog::PhotoId(ids[0])).is_none(), "soft-delete already left the stack");
-    assert!(s.catalog.photos().all(|p| p.deleted), "back in Recently Deleted");
+    // (the files are in the bin: that, not undo, brings them back)
+    assert!(s.execute("edit.undo", &json!({})).is_err());
+    assert_eq!(s.catalog.len(), 0);
     let _ = std::fs::remove_dir_all(&src);
+    let _ = std::fs::remove_dir_all(&bin);
 }
 
 #[test]
@@ -2681,7 +2685,7 @@ fn deleting_several_photos_permanently_leaves_nothing_dangling() {
     });
     let snapshot = s.catalog.to_snapshot();
     s.drain_log();
-    s.execute("photo.deletePermanently", &json!({"ids": ids})).unwrap();
+    s.execute("photo.removeFromLibrary", &json!({"ids": ids})).unwrap();
     assert!(s.catalog.album(lightcraft_catalog::AlbumId(al)).unwrap().photos.is_empty());
     assert!(ids.iter().all(|i| s.catalog.photo(lightcraft_catalog::PhotoId(*i)).is_none()));
     let removed = s.catalog.to_snapshot();
@@ -2694,7 +2698,7 @@ fn deleting_several_photos_permanently_leaves_nothing_dangling() {
     s.execute("edit.redo", &json!({})).unwrap();
     assert_eq!(s.catalog.to_snapshot(), removed);
     for (path, bytes) in files {
-        assert_eq!(std::fs::read(path).unwrap(), bytes, "permanent deletion only removes catalog records");
+        assert_eq!(std::fs::read(path).unwrap(), bytes, "removing from the library only removes catalog records");
     }
     let _ = std::fs::remove_dir_all(&src);
 }

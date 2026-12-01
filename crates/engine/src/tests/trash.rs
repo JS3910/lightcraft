@@ -1,0 +1,187 @@
+//! Deleting from disk (`photo.deletePermanently`, `photo.delete {disk: true}`, `library.emptyRecentlyDeleted`): a
+//! photo's file goes to the system's bin and its record leaves the library; a file the bin does not take is never
+//! erased. `photo.removeFromLibrary` drops the record and keeps the file.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use lightcraft_catalog::{Catalog, PhotoId};
+use serde_json::{Value, json};
+
+use crate::Session;
+use crate::import::{ImportMode, import};
+use crate::media::ProbeInfo;
+
+/// A stand-in for the system's bin: a file "moved to the bin" is moved into the folder `bin`. A file with `locked` in
+/// its name is one the bin does not take (as Windows does not recycle a file on a network share).
+pub(super) fn moving_to(bin: PathBuf) -> crate::trash::Trash {
+    Arc::new(move |paths: &[PathBuf]| {
+        paths
+            .iter()
+            .map(|p| {
+                let name = p.file_name().unwrap().to_string_lossy().to_string();
+                if name.contains("locked") {
+                    return Err("there is no bin for this file".to_string());
+                }
+                std::fs::create_dir_all(&bin).and_then(|()| std::fs::rename(p, bin.join(&name))).map_err(|e| e.to_string())
+            })
+            .collect()
+    })
+}
+
+/// A library of the `photos` in a folder that also holds `others`, read by a stand-in for the probe, with
+/// [`moving_to`] a folder next to the photos as its bin.
+fn library(tag: &str, photos: &[&str], others: &[&str]) -> (Session, PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("lc-trash-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (dir, bin) = (root.join("photos"), root.join("bin"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in photos.iter().chain(others) {
+        std::fs::write(dir.join(name), name.as_bytes()).unwrap();
+    }
+    let mut s = Session::new();
+    s.catalog = Catalog::new();
+    s.media.file_probe = Some(Arc::new(|path: &str| {
+        let name = Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if !name.ends_with(".jpg") {
+            return Err(format!("{name}: not a photo"));
+        }
+        Ok(ProbeInfo {
+            format: "JPEG".into(),
+            width: 6,
+            height: 4,
+            file_size: 8,
+            content_hash: Some(format!("hash-of-{name}")),
+            ..Default::default()
+        })
+    }));
+    s.trash = Some(moving_to(bin.clone()));
+    let report = import(&mut s, &[dir.to_string_lossy().to_string()], ImportMode::Add).unwrap();
+    assert_eq!(report.imported.len(), photos.len());
+    // (the commands are for a library with something selected; each test names its photos)
+    s.execute("library.selectAll", &json!({})).unwrap();
+    (s, dir, bin)
+}
+
+fn id_of(s: &Session, name: &str) -> PhotoId {
+    s.catalog.photos().find(|p| p.file_name == name).map(|p| p.id).unwrap_or_else(|| panic!("{name} is in the library"))
+}
+
+fn has(s: &Session, name: &str) -> bool {
+    s.catalog.photos().any(|p| p.file_name == name)
+}
+
+/// The names in `dir`, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_deleted_photo_goes_to_the_bin_with_the_files_that_are_only_its_own() {
+    // `a` has all three kinds of sidecar; `pair.jpg` shares its stem (and so `pair.xmp`) with `pair.dng`, which stays
+    let (mut s, dir, bin) = library(
+        "sidecars",
+        &["a.jpg", "pair.jpg", "keep.jpg"],
+        &["a.xmp", "a.jpg.xmp", "a.swarm.json", "pair.dng", "pair.xmp", "keep.xmp", "notes.txt"],
+    );
+    let (a, pair) = (id_of(&s, "a.jpg"), id_of(&s, "pair.jpg"));
+    // an earlier step, whose undo would name the photos about to go
+    s.execute("photo.rate", &json!({"ids": [a.0, pair.0], "rating": 3})).unwrap();
+    let r = s.execute("photo.deletePermanently", &json!({"ids": [a.0, pair.0]})).unwrap();
+    assert_eq!((r["deleted"].as_u64(), r["files"].as_u64(), r["sidecars"].as_u64()), (Some(2), Some(2), Some(3)), "{r}");
+    assert_eq!(r["kept"], json!([]));
+    assert_eq!(names(&bin), ["a.jpg", "a.jpg.xmp", "a.swarm.json", "a.xmp", "pair.jpg"]);
+    assert_eq!(names(&dir), ["keep.jpg", "keep.xmp", "notes.txt", "pair.dng", "pair.xmp"], "another photo's files and a shared sidecar stay");
+    assert!(!has(&s, "a.jpg") && !has(&s, "pair.jpg") && has(&s, "keep.jpg"));
+    // the bin is the way back, not undo
+    assert!(s.undo.is_empty() && s.redo.is_empty());
+    assert!(s.execute("edit.undo", &json!({})).is_err());
+    assert!(!has(&s, "a.jpg"));
+}
+
+#[test]
+fn a_file_the_bin_does_not_take_stays_with_its_photo() {
+    let (mut s, dir, bin) = library("refused", &["a.jpg", "locked.jpg", "b.jpg"], &["locked.xmp"]);
+    let ids: Vec<u64> = ["a.jpg", "locked.jpg", "b.jpg"].iter().map(|n| id_of(&s, n).0).collect();
+    let r = s.execute("photo.deletePermanently", &json!({"ids": ids})).unwrap();
+    assert_eq!((r["deleted"].as_u64(), r["files"].as_u64()), (Some(2), Some(2)), "{r}");
+    let kept = r["kept"].as_array().unwrap();
+    assert_eq!(kept.len(), 1, "{r}");
+    assert_eq!(kept[0]["id"], json!(ids[1]));
+    assert!(kept[0]["reason"].as_str().is_some_and(|why| !why.is_empty()), "{r}");
+    assert_eq!(names(&dir), ["locked.jpg", "locked.xmp"], "neither the file nor its sidecar is touched");
+    assert_eq!(names(&bin), ["a.jpg", "b.jpg"]);
+    assert!(has(&s, "locked.jpg") && !has(&s, "a.jpg") && !has(&s, "b.jpg"));
+}
+
+#[test]
+fn a_bin_that_says_it_took_a_file_still_there_is_not_believed() {
+    let (mut s, dir, _) = library("liar", &["a.jpg"], &[]);
+    s.trash = Some(Arc::new(|paths: &[PathBuf]| paths.iter().map(|_| Ok(())).collect()));
+    let r = s.execute("photo.deletePermanently", &json!({"ids": [id_of(&s, "a.jpg").0]})).unwrap();
+    assert_eq!((r["deleted"].as_u64(), r["kept"].as_array().map(Vec::len)), (Some(0), Some(1)), "{r}");
+    assert!(has(&s, "a.jpg") && dir.join("a.jpg").is_file());
+}
+
+#[test]
+fn without_a_bin_nothing_is_deleted_and_remove_from_library_keeps_the_file() {
+    let (mut s, dir, _) = library("no-bin", &["a.jpg", "b.jpg"], &[]);
+    s.trash = None;
+    let a = id_of(&s, "a.jpg");
+    s.execute("photo.delete", &json!({"ids": [id_of(&s, "b.jpg").0]})).unwrap();
+    let refused: [(&str, Value); 3] = [
+        ("photo.deletePermanently", json!({"ids": [a.0]})),
+        ("photo.delete", json!({"ids": [a.0], "disk": true})),
+        ("library.emptyRecentlyDeleted", json!({})),
+    ];
+    for (command, params) in refused {
+        let e = s.execute(command, &params).unwrap_err().to_string();
+        assert!(e.contains("photo.removeFromLibrary"), "{command} says what does work here: {e}");
+    }
+    assert!(has(&s, "a.jpg") && has(&s, "b.jpg"));
+    assert_eq!(names(&dir), ["a.jpg", "b.jpg"]);
+
+    assert_eq!(s.execute("photo.removeFromLibrary", &json!({"ids": [a.0]})).unwrap(), json!({"removed": 1}));
+    assert!(!has(&s, "a.jpg"));
+    assert!(dir.join("a.jpg").is_file(), "the file stays");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(has(&s, "a.jpg"), "and the photo comes back with undo");
+}
+
+#[test]
+fn a_file_another_photo_is_made_from_stays_until_the_last_of_them_goes() {
+    let (mut s, dir, bin) = library("copies", &["a.jpg"], &[]);
+    let a = id_of(&s, "a.jpg");
+    let copy = PhotoId(s.execute("photo.virtualCopy", &json!({"ids": [a.0]})).unwrap()["ids"][0].as_u64().unwrap());
+    let r = s.execute("photo.deletePermanently", &json!({"ids": [copy.0]})).unwrap();
+    assert_eq!((r["deleted"].as_u64(), r["files"].as_u64(), r["shared"].as_u64()), (Some(1), Some(0), Some(1)), "{r}");
+    assert!(dir.join("a.jpg").is_file() && s.catalog.photo(a).is_some() && s.catalog.photo(copy).is_none());
+
+    // both at once: the file is nobody else's, and goes once
+    let copy = PhotoId(s.execute("photo.virtualCopy", &json!({"ids": [a.0]})).unwrap()["ids"][0].as_u64().unwrap());
+    let r = s.execute("photo.deletePermanently", &json!({"ids": [a.0, copy.0]})).unwrap();
+    assert_eq!((r["deleted"].as_u64(), r["files"].as_u64(), r["shared"].as_u64()), (Some(2), Some(1), Some(0)), "{r}");
+    assert_eq!(names(&bin), ["a.jpg"]);
+    assert_eq!(s.catalog.len(), 0);
+}
+
+#[test]
+fn delete_from_disk_takes_a_collapsed_stack_and_emptying_takes_recently_deleted_only() {
+    let (mut s, dir, bin) = library("stack", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"], &[]);
+    let [a, b, c] = ["a.jpg", "b.jpg", "c.jpg"].map(|n| id_of(&s, n));
+    s.execute("stack.group", &json!({"ids": [a.0, b.0], "top": a.0})).unwrap();
+    s.execute("library.wholeStacks", &json!({"on": true})).unwrap();
+    let r = s.execute("photo.delete", &json!({"ids": [a.0], "disk": true})).unwrap();
+    assert_eq!((r["changed"].as_u64(), r["files"].as_u64()), (Some(2), Some(2)), "{r}");
+    assert_eq!(names(&bin), ["a.jpg", "b.jpg"]);
+
+    s.execute("photo.delete", &json!({"ids": [c.0]})).unwrap();
+    assert!(dir.join("c.jpg").is_file(), "Recently Deleted keeps the file");
+    let r = s.execute("library.emptyRecentlyDeleted", &json!({})).unwrap();
+    assert_eq!((r["deleted"].as_u64(), r["files"].as_u64()), (Some(1), Some(1)), "{r}");
+    assert_eq!(names(&dir), ["d.jpg"]);
+    assert!(has(&s, "d.jpg") && s.catalog.len() == 1);
+}

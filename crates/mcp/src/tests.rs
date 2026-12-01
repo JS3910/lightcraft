@@ -327,6 +327,40 @@ fn command_tools_run_commands() {
     assert_eq!(b.session.catalog.photo(first).unwrap().rating, 0);
 }
 
+/// An agent never deletes files from disk, even through a session that can (the running app's): the commands are
+/// refused before they reach it. Moving to Recently Deleted and removing from the library stay open to it.
+#[test]
+fn an_agent_is_refused_the_commands_that_delete_files() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut b = Headless::demo();
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    b.session.trash = Some(std::sync::Arc::new(move |paths: &[std::path::PathBuf]| {
+        count.fetch_add(1, Ordering::SeqCst);
+        paths.iter().map(|_| Ok(())).collect()
+    }));
+    let ids: Vec<u64> = b.session.visible_cloned().iter().take(3).map(|id| id.0).collect();
+    let photos = b.session.catalog.len();
+    assert!(!call_tool(&mut b, "cmd_library_select", &json!({"ids": [ids[0]]})).is_error);
+    let ways = [
+        ("cmd_photo_deletePermanently", json!({"ids": [ids[0]]})),
+        ("cmd_photo_delete", json!({"ids": [ids[0]], "disk": true})),
+        ("cmd_library_emptyRecentlyDeleted", json!({})),
+        ("run_command", json!({"command": "photo.deletePermanently", "params": {"ids": [ids[0]]}})),
+        ("run_command", json!({"command": "photo.delete", "params": {"ids": [ids[0]], "disk": true}})),
+    ];
+    for (tool, args) in ways {
+        let r = call_tool(&mut b, tool, &args);
+        assert!(r.is_error, "{tool} {args}: {r:?}");
+    }
+    assert_eq!((b.session.catalog.len(), asked.load(Ordering::SeqCst)), (photos, 0), "nothing left the library and the bin was never asked");
+    assert!(b.session.catalog.photo(lightcraft_engine::catalog::PhotoId(ids[0])).is_some_and(|p| !p.deleted));
+    // what keeps the file is not refused
+    assert!(!call_tool(&mut b, "cmd_photo_delete", &json!({"ids": [ids[0]]})).is_error);
+    assert!(!call_tool(&mut b, "cmd_photo_removeFromLibrary", &json!({"ids": [ids[1]]})).is_error);
+    assert_eq!(b.session.catalog.len(), photos - 1);
+}
+
 #[test]
 fn set_develop_values_and_settings() {
     let mut b = Headless::demo();

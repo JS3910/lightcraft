@@ -95,6 +95,7 @@ pub mod smart;
 pub mod sync;
 mod sync_same;
 pub mod text;
+pub mod trash;
 mod view;
 pub mod walk;
 
@@ -486,6 +487,10 @@ pub struct Session {
     /// (lightcraft-cli, a script) never ends in the middle of one.
     #[cfg(not(target_arch = "wasm32"))]
     pub apple_photos_background: bool,
+    /// Moves files to the system's Recycle Bin or Trash ([`trash`]): what Delete from Disk, Delete Permanently and
+    /// Empty Recently Deleted need. Installed by [`Session::with_system_trash`] (the desktop app, the command line);
+    /// `None` in an agent's session, on the web and in tests, where those commands refuse. Tests put a fake here.
+    pub trash: Option<trash::Trash>,
 }
 
 impl Default for Session {
@@ -612,6 +617,7 @@ impl Session {
             apple_photos_imports: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             apple_photos_background: false,
+            trash: None,
         }
     }
 
@@ -789,6 +795,23 @@ impl Session {
             self.pending_sidecar_repairs.append(&mut dropped.retry_sidecars);
         }
         failure.map_or(Ok(()), Err)
+    }
+
+    /// Apply an op that cannot be taken back, because what it removed is gone from disk too ([`trash`]): journaled
+    /// like any op, but not an undo step, and the undo and redo history is dropped, since its steps name photos
+    /// that are no longer in the library. (A batch that failed part-way is journaled all the same, as in
+    /// [`Session::commit`]; the error still reaches the caller.)
+    pub(crate) fn commit_final(&mut self, op: Op) -> Result<()> {
+        let fwd = op.clone();
+        let applied = self.apply_through(op, Catalog::apply_new);
+        if applied.is_ok() || matches!(applied, Err(EngineError::Catalog(CatalogError::PartlyApplied { .. }))) {
+            self.pending_log.push(fwd);
+            self.commits = self.commits.wrapping_add(1);
+            for mut dropped in self.undo.drain(..).chain(self.redo.drain(..)) {
+                self.pending_sidecar_repairs.append(&mut dropped.retry_sidecars);
+            }
+        }
+        applied.map(|_| ())
     }
 
     /// [`Catalog::apply`] for what brings back what was (an undo or a redo).

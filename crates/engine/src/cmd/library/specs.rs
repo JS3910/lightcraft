@@ -806,7 +806,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Delete Photo",
             ["Photo"],
             Some("Delete"),
-            "{ids?} → {changed, ids?} — moves to Recently Deleted; with `library.wholeStacks` on, a photo of a collapsed stack stands for the stack: every photo of it that the view's source and filter pass goes too, and `ids` lists the photos deleted",
+            "{ids?, disk?: bool} → {changed, ids?} — moves to Recently Deleted (the file stays where it is; one undo step). With `disk: true` it deletes from disk instead, as `photo.deletePermanently` does and with its reply. With `library.wholeStacks` on, a photo of a collapsed stack stands for the stack: every photo of it that the view's source and filter pass goes too, and `ids` lists the photos deleted",
             has_selection,
             |s, p| {
                 let before = s.visible_cloned();
@@ -815,6 +815,13 @@ pub fn specs() -> Vec<CommandSpec> {
                 let targets = delete_scope(s, targets);
                 // an open drag ends first, as its own undo step (the selection moves on)
                 s.end_interaction()?;
+                if bool_or(p, "disk", false) {
+                    let out = crate::trash::delete_from_disk(s, "photo.delete", &targets)?;
+                    select_after_deletion(s, &before);
+                    let mut reply = out.json();
+                    reply["changed"] = json!(out.removed.len());
+                    return Ok(reply);
+                }
                 let n = mark_deleted(s, &targets, "Delete")?;
                 select_after_deletion(s, &before);
                 Ok(if s.whole_stacks {
@@ -833,29 +840,56 @@ pub fn specs() -> Vec<CommandSpec> {
             "Empty Recently Deleted",
             ["Photo"],
             None,
-            "{} → {deleted} — removes every photo in Recently Deleted from the library (files on disk stay)",
+            "{} → as `photo.deletePermanently` — deletes every photo in Recently Deleted from disk",
             always,
             |s, _| {
                 let ids: Vec<PhotoId> = s.catalog.photos().filter(|p| p.deleted).map(|p| p.id).collect();
                 if ids.is_empty() {
-                    return Ok(json!({"deleted": 0}));
+                    return Ok(crate::trash::Outcome::default().json());
                 }
-                let op = s.catalog.delete_photos_permanently_ops(&ids);
-                s.commit("Empty Recently Deleted", op)?;
-                s.selection = Selection::default();
-                Ok(json!({"deleted": ids.len()}))
+                s.end_interaction()?;
+                let out = crate::trash::delete_from_disk(s, "library.emptyRecentlyDeleted", &ids)?;
+                // (a photo whose file could not be moved stays in Recently Deleted, and may stay selected)
+                let left: std::collections::HashSet<PhotoId> = out.kept.iter().map(|k| k.id).collect();
+                s.selection.ids.retain(|id| left.contains(id));
+                s.selection.active = s.selection.active.filter(|id| left.contains(id)).or_else(|| s.selection.ids.first().copied());
+                Ok(out.json())
             }
         ),
-        cmd!("photo.deletePermanently", "Delete Permanently", ["Photo"], None, "{ids?}", has_selection, |s, p| {
-            let before = s.visible_cloned();
-            let t = s.targets(p)?;
-            // before the inverse ops are taken, so undo brings the photo back with its edit
-            s.end_interaction()?;
-            let op = s.catalog.delete_photos_permanently_ops(&t);
-            s.commit("Delete Permanently", op)?;
-            select_after_deletion(s, &before);
-            Ok(json!({"deleted": t.len()}))
-        }),
+        cmd!(
+            "photo.deletePermanently",
+            "Delete Permanently",
+            ["Photo"],
+            None,
+            "{ids?} → {deleted, ids, files, sidecars, missing, shared, kept: [{id, path, reason}], bin} — deletes from disk: each photo's file goes to the system's Recycle Bin or Trash (`bin`) with its XMP sidecar and `.swarm.json`, and the photo leaves the library. A file that can't be moved there is never erased: it stays, and so does its photo (`kept`, with why). `missing`: photos removed that had no file on disk; `shared`: photos removed whose file stays for another photo made from it. Not an undo step, and the undo history is dropped: the bin is the way back. Refused in a session that can't reach the bin (an agent's, the web); `photo.removeFromLibrary` keeps the file",
+            has_selection,
+            |s, p| {
+                let before = s.visible_cloned();
+                let t = s.targets(p)?;
+                s.end_interaction()?;
+                let out = crate::trash::delete_from_disk(s, "photo.deletePermanently", &t)?;
+                select_after_deletion(s, &before);
+                Ok(out.json())
+            }
+        ),
+        cmd!(
+            "photo.removeFromLibrary",
+            "Remove from Library",
+            ["Photo"],
+            None,
+            "{ids?} → {removed} — takes the photos out of the library with their edits, albums and stacks; their files stay on disk untouched. One undo step",
+            has_selection,
+            |s, p| {
+                let before = s.visible_cloned();
+                let t = s.targets(p)?;
+                // before the inverse ops are taken, so undo brings the photo back with its edit
+                s.end_interaction()?;
+                let op = s.catalog.delete_photos_permanently_ops(&t);
+                s.commit("Remove from Library", op)?;
+                select_after_deletion(s, &before);
+                Ok(json!({"removed": t.len()}))
+            }
+        ),
         // ---- metadata
         cmd!(
             "photo.setMeta",
