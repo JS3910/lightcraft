@@ -384,7 +384,9 @@ pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context) ->
 
 /// Esc with no name box open (on a tile or a card) drops the selected unnamed faces (with a box open, Esc only closes the box).
 fn clear_selection_on_escape(app: &mut LightcraftApp, ctx: &egui::Context) {
-    if app.ui.name_edit.is_none() && app.ui.card_name.is_none() && app.ui.dialog.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    // (the framework takes an Escape out of the input and only says that it did)
+    let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape)) || craft::ui::runtime::keys::escape_mods(ctx).is_some();
+    if app.ui.name_edit.is_none() && app.ui.card_name.is_none() && app.ui.dialog.is_none() && escape {
         super::face_tile::clear_selection(app);
     }
 }

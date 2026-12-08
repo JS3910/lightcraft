@@ -997,9 +997,11 @@ fn delete_key(app: &mut LightcraftApp, ctx: &egui::Context) -> bool {
         _ => {}
     }
     // photos in Recently Deleted are there already: Delete removes them for good, as the menus'
-    // Delete Permanently does in their place (issue #4425)
+    // Delete Permanently does in their place (issue #4425), which asks before it moves the files to
+    // the bin. With no bin (the web) they leave the library and their files stay, undoably.
     if let Some(ids) = trashed_selection(app) {
-        if let Err(e) = crate::menubar::run_item(app, "photo.deletePermanently", json!({"ids": ids})) {
+        let command = if app.session.trash.is_some() { "photo.deletePermanently" } else { "photo.removeFromLibrary" };
+        if let Err(e) = crate::menubar::run_item(app, command, json!({"ids": ids})) {
             app.toast(ctx, e);
         }
         return true;

@@ -1234,6 +1234,8 @@ mod region_drag_tests {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         crate::theme::apply(&ctx);
+        let spec = craft::ui::InstallSpec::new(craft::host::target::ShellInfo::default(), std::sync::Arc::new(craft::window::system::NoWindows));
+        craft::ui::install(&ctx, spec).unwrap();
         let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 400.0));
         let frame = lightcraft_pipeline::geometry::Frame::new(100, 100, &DevelopSettings::default(), true);
         let map = CanvasMap::new(&frame, canvas);

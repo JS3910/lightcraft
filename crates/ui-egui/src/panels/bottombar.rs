@@ -38,10 +38,12 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             let right_start = right_side(app, ui, full, compact_zoom);
             let left_rect = Rect::from_min_max(full.min, pos2((right_start - 12.0).max(full.left()), full.bottom()));
             let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
+            // (in the loupe the face boxes switch and its rule need their room beside the view buttons)
+            let wide = left_rect.width() >= if app.ui.view == ViewMode::Detail { 360.0 } else { 270.0 };
             let left_end = left_ui
                 .horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    if left_rect.width() >= 270.0 {
+                    if wide {
                         for &(id, icon, mode, tip) in VIEW_MODES {
                             if icon_button(ui, id, icon, vec2(32.0, 32.0), app.ui.view == mode, true, tip).clicked() {
                                 let _ = app.run(&format!("view.{id}"), json!({}));
@@ -69,7 +71,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                     }
                     if app.ui.view == ViewMode::Detail {
                         // the face boxes' switch, with the line about who is in the photo drawn to its right
-                        if left_rect.width() >= 270.0 {
+                        if wide {
                             ui.add_space(10.0);
                             let (sep, _) = ui.allocate_exact_size(vec2(1.0, 22.0), Sense::hover());
                             ui.painter().rect_filled(sep, 0.0, t.button_border);

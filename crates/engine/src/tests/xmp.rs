@@ -1702,7 +1702,7 @@ fn external_edit_again_does_not_reuse_an_unrelated_photo_with_the_same_bytes() {
     // the render's bytes now belong to a photo that is not the original's copy
     let unrelated = dir.join("holiday.tif");
     std::fs::copy(&first_path, &unrelated).unwrap();
-    s.execute("photo.deletePermanently", &json!({"ids": [first["id"].as_u64().unwrap()]})).unwrap();
+    s.execute("photo.removeFromLibrary", &json!({"ids": [first["id"].as_u64().unwrap()]})).unwrap();
     let _ = std::fs::remove_file(&first_path);
     let imported = s.execute("library.import", &json!({"paths": [unrelated.to_string_lossy()]})).unwrap();
     let other = lightcraft_catalog::PhotoId(imported["imported"][0].as_u64().expect("the unrelated photo is imported"));

@@ -16,7 +16,7 @@
 use egui::{Key, Modifiers, Pos2, RichText};
 
 use crate::panels::faces::Setup;
-use crate::text_field::TextField;
+use crate::text_field::{Ending, TextField};
 use crate::theme::Tokens;
 use crate::widgets::register;
 
@@ -81,6 +81,8 @@ pub struct NameBoxState {
     age: u32,
     /// The egui pass the box was last drawn in: a box not drawn for a while has lost its face (see [`Self::is_stale`]).
     drawn: u64,
+    /// The first frame the box was drawn in: keys of that frame were meant for what came before.
+    first_frame: Option<u64>,
     /// The egui pass the box was opened in: the box is not yet drawn for real in it (the press that opened it may still
     /// take the focus away from the field).
     opened: u64,
@@ -91,7 +93,7 @@ impl NameBoxState {
     /// (`ctx.cumulative_pass_nr()`).
     pub fn open(text: impl Into<String>, pass: u64) -> Self {
         let text = text.into();
-        NameBoxState { typed: text.clone(), text, edited: false, picked: None, age: 0, drawn: pass, opened: pass }
+        NameBoxState { typed: text.clone(), text, edited: false, picked: None, age: 0, drawn: pass, opened: pass, first_frame: None }
     }
 
     /// The user changed the text or chose a listed name.
@@ -111,17 +113,61 @@ impl NameBoxState {
     }
 }
 
+/// The keys the box acts on, as pressed in this frame.
+#[derive(Clone, Copy, Default)]
+struct Keys {
+    down: bool,
+    up: bool,
+    escape: bool,
+    enter: bool,
+    /// Tab, with whether Shift was held.
+    tab: Option<bool>,
+}
+
+impl Keys {
+    fn read(ctx: &egui::Context) -> Self {
+        ctx.input(|i| {
+            let mut keys = Keys::default();
+            for event in &i.raw.events {
+                let egui::Event::Key { key, pressed: true, modifiers, .. } = event else { continue };
+                match key {
+                    Key::ArrowDown => keys.down = true,
+                    Key::ArrowUp => keys.up = true,
+                    Key::Escape => keys.escape = true,
+                    Key::Enter => keys.enter = true,
+                    Key::Tab => keys.tab = Some(modifiers.shift),
+                    _ => {}
+                }
+            }
+            keys
+        })
+    }
+}
+
 /// Draws the box at `at` (a floating area) and returns how it ended.
 pub fn show(ctx: &egui::Context, at: Pos2, state: &mut NameBoxState, spec: &NameBox) -> Outcome {
     let t = Tokens::get(ctx);
     let opening = state.age == 0;
     let early = ctx.cumulative_pass_nr() == state.opened;
     state.drawn = ctx.cumulative_pass_nr();
-    // keys are read before the field sees them; the frame that opens the box ignores them (they were meant for what
-    // came before: Tab that moved here, the Enter that named the last face)
-    let (down, up) = ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::ArrowUp)));
-    let (escape, enter, tab) =
-        ctx.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::Enter), i.key_pressed(Key::Tab).then_some(i.modifiers.shift)));
+    // A box opened in this pass (Tab moved here) is drawn from the next: the one it replaces may have been drawn in
+    // this pass already, and the two fields share an id.
+    if early {
+        ctx.request_repaint();
+        return Outcome::Open;
+    }
+    // The framework takes Escape, Tab and the arrows out of the input for a focused field, so the box reads the keys
+    // as they came in. The frame that opens the box ignores them (they were meant for what came before: the Tab that
+    // moved here, the Enter that named the last face), in every pass of that frame.
+    let frame = ctx.cumulative_frame_nr();
+    let fresh = *state.first_frame.get_or_insert(frame) == frame;
+    let keys = if fresh { Keys::default() } else { Keys::read(ctx) };
+    let (down, up) = (keys.down, keys.up);
+    // (the arrows walk the list and do not move the caret)
+    ctx.input_mut(|i| {
+        i.consume_key(Modifiers::NONE, Key::ArrowDown);
+        i.consume_key(Modifiers::NONE, Key::ArrowUp);
+    });
     let listed = rules::offered_for(state.query(), spec.candidates, spec.people, spec.rejected);
     if down && !listed.is_empty() {
         state.picked = Some(state.picked.map_or(0, |i| (i + 1).min(listed.len() - 1)));
@@ -133,19 +179,25 @@ pub fn show(ctx: &egui::Context, at: Pos2, state: &mut NameBoxState, spec: &Name
     let mut clicked: Option<Outcome> = None;
     // a box that is only being measured (its first pass) is not yet the box the user sees: it keeps the opening frame
     let mut real = false;
+    // how the field says its edit ended, for the keys the framework takes out of the input
+    let mut ended = (None, None);
     let field = format!("field:{}", spec.id);
     let shown =
         egui::Area::new(egui::Id::unique(("name-box", spec.id))).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(230.0);
                 let before = Before::of(ui.ctx(), &field, &state.text);
+                let was = state.text.clone();
                 let r = TextField::singleline(&field, &mut state.text)
                     .hint(crate::i18n::tr("Name"))
                     .width(220.0)
-                    .begin_edit(opening && !ui.is_sizing_pass() && !early)
+                    .begin_edit(opening && !ui.is_sizing_pass())
+                    .select_on_focus(true)
                     .show(ui);
-                real = !ui.is_sizing_pass() && !early;
-                track(ui.ctx(), state, spec, &field, before, r.response.changed());
+                real = !ui.is_sizing_pass();
+                ended = (r.ending, r.left_by_tab);
+                let changed = state.text != was;
+                track(ui.ctx(), state, spec, &field, before, changed);
                 let listed = rules::offered_for(state.query(), spec.candidates, spec.people, spec.rejected);
                 for (i, offer) in listed.iter().enumerate() {
                     let label = rules::label(offer);
@@ -181,6 +233,11 @@ pub fn show(ctx: &egui::Context, at: Pos2, state: &mut NameBoxState, spec: &Name
     if opening {
         return Outcome::Open;
     }
+    let (ending, left_by_tab) = if fresh { (None, None) } else { ended };
+    // (Esc with nothing typed ends no edit: the framework only says that it took an Escape)
+    let escape = keys.escape || ending == Some(Ending::Escape) || (!fresh && craft::ui::runtime::keys::escape_mods(ctx).is_some());
+    let enter = keys.enter || ending == Some(Ending::Return);
+    let tab = keys.tab.or(left_by_tab.map(|forward| !forward));
     if escape {
         return Outcome::Cancel;
     }
@@ -193,7 +250,7 @@ pub fn show(ctx: &egui::Context, at: Pos2, state: &mut NameBoxState, spec: &Name
     }
     // a press anywhere else closes it (not the press that opened it, which is the frame before)
     // (a press on the field's own context menu, which is its own area, is not a press outside)
-    let menu = egui::Popup::is_any_open(ctx);
+    let menu = egui::Popup::is_any_open(ctx) || craft::ui::runtime::overlay::any_open(ctx, craft::ui::runtime::overlay::OpenFilter::Keys);
     let outside = !menu && ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !shown.response.rect.contains(p)));
     match (outside, state.touched()) {
         (true, true) => Outcome::Save(chosen(state, spec)),
@@ -210,7 +267,8 @@ fn chosen(state: &NameBoxState, spec: &NameBox) -> String {
 
 /// After the field was drawn: follow the typed part, and complete it when the text grew with the caret at its end.
 fn track(ctx: &egui::Context, state: &mut NameBoxState, spec: &NameBox, field: &str, before: Before, changed: bool) {
-    let id = crate::text_field::id(field);
+    // (the caret and selection are on the field's text part)
+    let id = crate::text_field::text_id(crate::text_field::id(field));
     let range = egui::text_edit::TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range());
     let len = state.text.chars().count();
     if changed {
@@ -246,7 +304,7 @@ struct Before {
 
 impl Before {
     fn of(ctx: &egui::Context, field: &str, text: &str) -> Self {
-        let selected = egui::text_edit::TextEditState::load(ctx, crate::text_field::id(field))
+        let selected = egui::text_edit::TextEditState::load(ctx, crate::text_field::text_id(crate::text_field::id(field)))
             .and_then(|s| s.cursor.char_range())
             .map_or(0, |r| r.primary.index.0.abs_diff(r.secondary.index.0));
         Before { kept: text.chars().count().saturating_sub(selected) }
