@@ -13,7 +13,10 @@
 //! every face is cut from the same kind of box (the detector's, once the scan has looked at it), so faces are shown
 //! equally close. Only the rows on screen ask for a face render (the engine caches them, memory and disk).
 
-use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Props as _, Show as _};
+use craft::ui::primitives::IconSpec;
+use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use lightcraft_catalog::Person;
 use serde_json::json;
 
@@ -125,11 +128,16 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let label = if label_room < 24.0 { String::new() } else { fit(ui.painter(), &last, t.font(13.0), label_room) };
         let width = ui.painter().layout_no_wrap(label.clone(), t.font(13.0), Color32::WHITE).size().x + 44.0;
         let r = Rect::from_min_size(pos2(source_at.right() + 14.0, head.center().y - 12.0), vec2(width, 24.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-        let b = crate::widgets::arrow_button(&mut child, RichText::new(label).font(t.font(13.0)), crate::icons::Icon::ChevronRight, false);
-        register(ui, "people:last", b.rect);
-        if b.on_hover_text(crate::i18n::tr("Back to this person")).clicked() {
-            let _ = app.run("view.person", json!({"name": last}));
+        let back = Button::new(label)
+            .id_salt("people:last")
+            .trailing_icon(IconSpec::glyph(&super::detail::host::IconGlyph(crate::icons::Icon::ChevronRight)))
+            .tooltip(crate::i18n::tr("Back to this person"))
+            .show_at(ui, r);
+        if super::detail::host::live(ui) {
+            crate::widgets::register_response("people:last", r, &back.response);
+            if back.clicked() {
+                let _ = app.run("view.person", json!({"name": last}));
+            }
         }
     }
     ui.painter().text(pos2(head.right() - PAD, head.center().y), Align2::RIGHT_CENTER, count, t.font(13.0), t.text_dim);
@@ -395,12 +403,29 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &Person, r: Rect, ed
     let t = Tokens::get(ui.ctx());
     let face = Rect::from_min_size(r.min, vec2(edge, edge));
     let name_rect = Rect::from_min_max(pos2(r.left(), face.bottom()), r.max);
-    let resp = ui.interact(face, egui::Id::unique(("person-card", &person.name)), Sense::click());
-    crate::widgets::announce(&resp, format!("{}, {}", person.name, photo_count_text(person.count)));
-    register(ui, format!("person:{}", person.name), face);
+    let resp = super::detail::host::target(
+        ui,
+        ("person-card", &person.name),
+        face,
+        super::detail::host::Target::new(format!("{}, {}", person.name, photo_count_text(person.count)))
+            .tooltip(crate::i18n::tr_format!("{} — show their photos", person.name)),
+    );
     // the name under the picture: a click edits it in place
-    let name_resp = ui.interact(name_rect, egui::Id::unique(("person-card-name", &person.name)), Sense::click());
-    register(ui, format!("personName:{}", person.name), name_rect);
+    let shown = fit(ui.painter(), &person.name, t.semibold(13.0), edge);
+    let name_resp = super::detail::host::target(
+        ui,
+        ("person-card-name", &person.name),
+        name_rect,
+        super::detail::host::Target::new(format!("{}, {}", person.name, crate::i18n::tr("Rename"))).tooltip(full_name_tip(
+            &person.name,
+            &shown,
+            crate::i18n::tr("Rename"),
+        )),
+    );
+    if super::detail::host::live(ui) {
+        crate::widgets::register_response(format!("person:{}", person.name), face, &resp);
+        crate::widgets::register_response(format!("personName:{}", person.name), name_rect, &name_resp);
+    }
     let view = app.session.face_view(person.photo, person.face);
     let p = ui.painter();
     p.rect_filled(face, 3.0, t.canvas);
@@ -423,16 +448,15 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &Person, r: Rect, ed
         p.rect_stroke(face, 3.0, Stroke::new(1.0, t.text_dim), StrokeKind::Outside);
     }
     // a long name must not run past the card
-    let shown = fit(p, &person.name, t.semibold(13.0), edge);
     p.text(pos2(r.left() + 2.0, face.bottom() + 14.0), Align2::LEFT_CENTER, &shown, t.semibold(13.0), t.text);
-    let resp = resp.on_hover_text(crate::i18n::tr_format!("{} — show their photos", person.name));
-    let name_resp = name_resp.on_hover_text(full_name_tip(&person.name, &shown, crate::i18n::tr("Rename")));
     let (mut rename, mut editing) = (false, app.ui.card_name.as_ref().is_some_and(|e| e.from == person.name));
     for r in [&resp, &name_resp] {
-        crate::widgets::context_menu(r, |ui| {
-            let r = ui.button(crate::i18n::tr("Rename Person…"));
-            register(ui, "personMenu:rename", r.rect);
-            rename |= r.clicked();
+        super::detail::host::context_menu(ui, r, crate::i18n::tr("Person"), |ui| {
+            let row = craft::ui::menu::MenuItem::new(crate::i18n::tr("Rename Person…")).id_salt("personMenu:rename").show(ui);
+            if super::detail::host::live(ui) {
+                crate::widgets::register_response("personMenu:rename", row.response.rect, &row.response);
+                rename |= row.ran;
+            }
         });
     }
     if rename {

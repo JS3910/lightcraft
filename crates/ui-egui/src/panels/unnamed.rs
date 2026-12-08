@@ -8,6 +8,9 @@
 
 use std::sync::Arc;
 
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Props, Show};
+
 use egui::{Align2, Rect, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -543,6 +546,7 @@ fn bar_tip(bar: f32) -> String {
 /// The heading of the section, at `at`, and what it says about where the faces come from.
 pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, at: egui::Pos2, right: f32) {
     let t = Tokens::get(ui.ctx());
+    let real = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
     let count = count_text(list);
     let p = ui.painter();
     p.text(at, Align2::LEFT_CENTER, crate::i18n::tr("Unnamed faces"), t.semibold(15.0), t.text);
@@ -574,9 +578,11 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
     }
     if !list.ready && list.faces.is_empty() {
         let r = Rect::from_min_size(pos2(at.x, at.y + 38.0), vec2(120.0, 22.0));
-        let b = ui.put(r, egui::Button::new(crate::i18n::tr("Open Settings")));
-        register(ui, "unnamed:openSettings", b.rect);
-        if b.clicked() {
+        let b = Button::new(crate::i18n::tr("Open Settings")).id_salt("unnamed:openSettings").show_at(ui, r);
+        if real {
+            crate::widgets::register_response("unnamed:openSettings", b.response.rect, &b.response);
+        }
+        if real && b.clicked() {
             let _ = app.run("app.settings", json!({"tab": "faces"}));
         }
     } else if !list.faces.is_empty() {
@@ -584,9 +590,11 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
         // (a stack is its faces: they are all selected with it)
         let all_faces = || list.all_keys();
         let all = all_faces().next().is_some() && face_tile::selection(app, &Gallery::Unnamed).len() == all_faces().count();
-        let b = ui.put(r, egui::Button::new(crate::i18n::tr(if all { "Select none" } else { "Select all" })));
-        register(ui, "unnamed:selectAll", b.rect);
-        if b.clicked() {
+        let b = Button::new(crate::i18n::tr(if all { "Select none" } else { "Select all" })).id_salt("unnamed:selectAll").show_at(ui, r);
+        if real {
+            crate::widgets::register_response("unnamed:selectAll", b.response.rect, &b.response);
+        }
+        if real && b.clicked() {
             if all {
                 face_tile::clear_selection(app);
             } else {
@@ -764,6 +772,10 @@ pub fn cell_of(list: &Unnamed, cells: &[Cell], key: FaceKey) -> Option<usize> {
         Cell::Member { entry, face } => list.faces.get(entry).and_then(|f| f.stack.get(face)).is_some_and(|m| (m.photo, m.index) == key),
     })
 }
+
+#[cfg(test)]
+#[path = "unnamed_faces_port_tests.rs"]
+mod unnamed_faces_port_tests;
 
 #[cfg(test)]
 mod tests {
