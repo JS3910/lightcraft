@@ -392,25 +392,68 @@ fn duplicates_and_failures_keep_their_sources() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A taken name gets -1 (never overwritten), its sidecar follows the new name; a file already
-/// inside the destination is added where it is, not moved.
+/// A taken name gets -1 (never overwritten), its sidecar follows the new name.
 #[test]
-fn collisions_are_numbered_and_files_in_the_destination_stay() {
+fn collisions_are_numbered() {
     let base = temp_dir("coll");
     let (card, dest) = (base.join("card"), base.join("out"));
     write_png(&card.join("a.png"), 1);
     std::fs::write(card.join("a.xmp"), xmp(2)).unwrap();
     write_png(&dest.join("a.png"), 9); // a different photo, same name
     let theirs = std::fs::read(dest.join("a.png")).unwrap();
-    write_png(&dest.join("inbox/c.png"), 3);
     let mut s = session();
-    let r = import_move(&mut s, &[&card, &dest.join("inbox")], &dest, json!({"organize": "flat"}));
-    assert_eq!(len(&r, "imported"), 2, "{r}");
+    let r = import_move(&mut s, &[&card], &dest, json!({"organize": "flat"}));
+    assert_eq!(len(&r, "imported"), 1, "{r}");
     assert_eq!(len(&r, "moved"), 1, "{r}");
-    assert_eq!(len(&r, "kept"), 1, "{r}");
-    assert_eq!(files_under(&dest), ["a-1.png", "a-1.xmp", "a.png", "inbox/c.png"]);
+    assert_eq!(len(&r, "kept"), 0, "{r}");
+    assert_eq!(files_under(&dest), ["a-1.png", "a-1.xmp", "a.png"]);
     assert_eq!(std::fs::read(dest.join("a.png")).unwrap(), theirs);
-    assert!(photo_paths(&s).contains(&dest.join("inbox").join("c.png").to_string_lossy().to_string()));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Where the source folder is makes no difference: files in a subfolder of the destination, or in the library's own
+/// folder, are filed by the template as any others. Only a file already in its place, under its name, stays.
+#[test]
+fn files_inside_the_destination_go_to_their_template_folder() {
+    for mode in ["move", "copy"] {
+        let base = temp_dir(&format!("inside-{mode}"));
+        let dest = base.join("Photos");
+        let inbox = dest.join("Temporary").join("raw");
+        write_png(&inbox.join("a.png"), 1);
+        std::fs::write(inbox.join("a.xmp"), xmp(3)).unwrap();
+        write_png(&dest.join("2026/20260114/b.png"), 2);
+        let mut s = session();
+        let r = import_move(&mut s, &[&dest], &dest, json!({"mode": mode, "organize": "{date:%Y}/{date:%Y%m%d}"}));
+        assert_eq!(len(&r, "imported"), 2, "{r}");
+        assert_eq!(len(&r, "failed"), 0, "{r}");
+        let day = dest.join("2026").join("20260114");
+        let mut cataloged: Vec<PathBuf> = photo_paths(&s).iter().map(|p| PathBuf::from(p.replace('\\', "/"))).collect();
+        cataloged.sort();
+        assert_eq!(cataloged, [day.join("a.png"), day.join("b.png")].map(|p| PathBuf::from(p.to_string_lossy().replace('\\', "/"))));
+        assert!(day.join("a.png").is_file() && day.join("b.png").is_file());
+        assert!(!day.join("b-1.png").exists(), "a file in its place is not doubled");
+        assert_eq!(inbox.join("a.png").exists(), mode == "copy", "a Move takes the original away, a Copy leaves it");
+        if mode == "move" {
+            assert_eq!((len(&r, "moved"), len(&r, "kept")), (1, 1), "{r}");
+            assert!(day.join("a.xmp").is_file() && !inbox.join("a.xmp").exists(), "the sidecar goes along");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// The same for a file inside the library's folder, moved to a folder of the user's choice.
+#[test]
+fn a_file_inside_the_library_folder_is_moved_too() {
+    let base = temp_dir("inside-lib");
+    let lib = base.join("Library");
+    let mut s = session();
+    s.open_library(&lib, false).unwrap();
+    write_png(&lib.join("inbox/a.png"), 1);
+    let dest = base.join("Photos");
+    let r = import_move(&mut s, &[&lib.join("inbox")], &dest, json!({"organize": "flat"}));
+    assert_eq!((len(&r, "moved"), len(&r, "kept")), (1, 0), "{r}");
+    assert!(dest.join("a.png").is_file() && !lib.join("inbox/a.png").exists());
+    drop(s);
     let _ = std::fs::remove_dir_all(&base);
 }
 

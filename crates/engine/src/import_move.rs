@@ -109,15 +109,14 @@ fn injected(f: Fault) -> bool {
     }
 }
 
-/// Is `path` inside `dir` (as written, or once symlinks and `..` are resolved)?
-pub(crate) fn inside(path: &Path, dir: &Path) -> bool {
-    if path.starts_with(dir) {
-        return true;
-    }
-    match (fs::canonicalize(path), fs::canonicalize(dir)) {
-        (Ok(p), Ok(d)) => p.starts_with(d),
-        _ => false,
-    }
+/// Is `path` the file `name` in `dir` (as written, or once symlinks and `..` in the folders are resolved)?
+pub(crate) fn is_at(path: &Path, dir: &Path, name: &str) -> bool {
+    let same_name = path.file_name().is_some_and(|n| {
+        let n = n.to_string_lossy();
+        if cfg!(windows) { n.to_lowercase() == name.to_lowercase() } else { n == name }
+    });
+    let Some(parent) = path.parent().filter(|_| same_name) else { return false };
+    parent == dir || matches!((fs::canonicalize(parent), fs::canonicalize(dir)), (Ok(p), Ok(d)) if p == d)
 }
 
 /// `path` made absolute, with symbolic links and `..` resolved, also when it doesn't exist yet:
