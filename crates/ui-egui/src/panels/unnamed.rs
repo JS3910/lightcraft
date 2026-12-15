@@ -450,6 +450,23 @@ fn place_held(old: Option<&Unnamed>, shown: Option<Shown>, mut asked: Unnamed, h
     }
 }
 
+/// The faces of the stacks that are open in `list` in the order they had in `old`, those that joined last: the engine orders a stack
+/// by how typical its faces are, which every face that leaves changes, and the tiles on the screen must not trade places for it.
+fn keep_open_order(old: &Unnamed, list: &mut Unnamed, open: &std::collections::HashSet<FaceKey>) {
+    for f in list.faces.iter_mut().filter(|f| is_open(f, open)) {
+        let spots: std::collections::HashSet<Spot> = f.stack.iter().map(|m| spot(m.photo, &m.rect)).collect();
+        // (a stack that split is followed by the part that holds most of it, so it is the one it shares most faces with)
+        let shared = |o: &UnnamedFace| o.stack.iter().filter(|m| spots.contains(&spot(m.photo, &m.rect))).count();
+        let Some(was) = old.faces.iter().filter(|o| o.is_stack() && shared(o) > 0).max_by_key(|o| shared(o)) else { continue };
+        let place: std::collections::HashMap<Spot, usize> = was.stack.iter().enumerate().map(|(i, m)| (spot(m.photo, &m.rect), i)).collect();
+        f.stack.sort_by_key(|m| place.get(&spot(m.photo, &m.rect)).copied().unwrap_or(usize::MAX));
+        // (a stack is shown by its first face)
+        if let Some(first) = f.stack.first() {
+            (f.photo, f.index, f.rect, f.view) = (first.photo, first.index, first.rect, first.view);
+        }
+    }
+}
+
 /// The unnamed faces of the People view's photos, asked for again when the catalog changed, when the engine took in a
 /// result of the thread that puts them in order (`faces.pump` counts them), or (while the scan runs and learns more faces)
 /// at most every [`SCAN_REFRESH`] seconds. The question does not wait for the order: it answers at once with the best order
@@ -490,7 +507,11 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
     let rejected = app.ui.rejected_unnamed.clone();
     let held = |f: &UnnamedFace| f.keys().iter().all(|k| rejected.contains(*k));
     let mut left = std::mem::take(&mut app.caches.unnamed_left);
-    let list = Arc::new(place_held(old, app.caches.unnamed_shown, asked, &held, &mut left));
+    let mut list = place_held(old, app.caches.unnamed_shown, asked, &held, &mut left);
+    if let Some(old) = old {
+        keep_open_order(old, &mut list, &app.ui.unnamed_open);
+    }
+    let list = Arc::new(list);
     app.caches.unnamed_left = left;
     app.caches.unnamed_arranged = arranged;
     // what was selected, rejected in place or being named and has since been named (or removed, or left the view with its
@@ -662,9 +683,9 @@ fn shown<'a>(f: &'a UnnamedFace, rejected: &super::person::Rejected) -> Option<&
 
 /// Reject on a tile, or the Delete key with any selected face as `face`: the faces whose names were rejected stay in place
 /// as a question mark until the view is left.
-pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, list: &Unnamed, face: FaceKey) {
+pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, list: &Unnamed, face: FaceKey, by: face_tile::By) {
     let order = entries_open(list, &app.ui.rejected_unnamed, &app.ui.unnamed_open);
-    if let face_tile::Rejection::Rejected(keys) = face_tile::reject(app, ctx, &Gallery::Unnamed, &order, face) {
+    if let face_tile::Rejection::Rejected(keys) = face_tile::reject(app, ctx, &Gallery::Unnamed, &order, face, by) {
         for (at, f) in list.faces.iter().enumerate() {
             // (only the faces rejected are remembered: the other faces of an open stack still show the stack's suggestion)
             for m in f.members().iter().filter(|m| keys.contains(&(m.photo, m.index))) {
@@ -678,7 +699,7 @@ pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, list: &Unnamed, face
 pub(crate) fn reject_selected(app: &mut LightcraftApp, ctx: &egui::Context) -> bool {
     let Some(face) = app.ui.unnamed_selected.iter().min().copied().filter(|_| app.ui.face_gallery == Some(Gallery::Unnamed)) else { return false };
     let Some((_, _, _, list)) = app.caches.unnamed.clone() else { return false };
-    reject(app, ctx, &list, face);
+    reject(app, ctx, &list, face, face_tile::By::Key);
     true
 }
 
@@ -713,8 +734,8 @@ pub fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, r: Rect,
 }
 
 /// A face tile as the grid draws it, for a single face, a closed stack and every face of an open stack alike. What its buttons do is
-/// what they do on a single face, except that a closed stack acts for every face it holds, and has no cross while it has no
-/// suggestion (a cross on it would remove the boxes of many faces nobody looked at).
+/// what they do on a single face, except that a closed stack acts for every face it holds: its cross rejects the name for all of
+/// them, and once there is no name removes all their boxes (things that are no faces at all stack too), in one undo step.
 fn face_cell(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, shape: Shape, r: Rect, ppp: f32) -> Option<FaceKey> {
     let Shape { owner: f, key, view, prefix, count } = shape;
     let open = is_open(f, &app.ui.unnamed_open);
@@ -723,9 +744,8 @@ fn face_cell(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, shape: 
     let suggestion = order.get(at).and_then(|e| e.suggestion.as_deref());
     // (a stack is selected when all its faces are, open or not)
     let selected = f.keys().into_iter().all(|k| face_tile::is_selected(app, &Gallery::Unnamed, k));
-    let closed_stack = f.is_stack() && !open;
     // a face with a suggestion can be confirmed; reject is on every tile (and removes the box when there is nothing to reject)
-    let hover = (!closed_stack || suggestion.is_some()).then(|| Hover {
+    let hover = Some(Hover {
         confirm: suggestion.is_some(),
         above: suggestion.is_some(),
         hide: true,
@@ -748,6 +768,7 @@ fn face_cell(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, shape: 
         }
         // a double click opens the photo, as in the grid; its second click must not undo the first one's selection
         TileEvent::Open => {
+            super::people::leave_for_photos(app, None, false);
             let _ = app.run("library.select", json!({"ids": [key.0], "active": key.0}));
             let _ = app.run("view.detail", json!({}));
             // Escape comes back to the faces
@@ -755,7 +776,7 @@ fn face_cell(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, shape: 
         }
         TileEvent::Confirm => face_tile::confirm_own(app, &Gallery::Unnamed, &order, key),
         TileEvent::ConfirmAbove => face_tile::confirm_through(app, &order, at),
-        TileEvent::Hide => reject(app, ui.ctx(), list, key),
+        TileEvent::Hide => reject(app, ui.ctx(), list, key, face_tile::By::Cross),
         TileEvent::Badge => toggle(app, f),
         TileEvent::None => {}
     }

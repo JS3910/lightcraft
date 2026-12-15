@@ -97,6 +97,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     ("map.zoomIn", "Zoom In on Map", None, ""),
     ("map.zoomOut", "Zoom Out on Map", None, ""),
     ("view.person", "Show Person", None, ""),
+    ("view.returnToPeople", "Back to People", None, ""),
     // the switch at the top right of the Unnamed faces
     ("people.stacksFirst", "Stacks First", None, ""),
     ("view.faceBoxes", "Face Boxes", None, "View>Loupe Overlay"),

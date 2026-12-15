@@ -173,16 +173,21 @@ pub struct ConfirmedRows {
     known: Option<std::collections::HashSet<face_tile::FaceKey>>,
     /// Faces confirmed since, the latest first.
     fresh: Vec<face_tile::FaceKey>,
+    /// The order the others had when the page was opened: each confirmation changes which faces are the most varied, and the
+    /// tiles must not trade places because of it.
+    opened: Vec<face_tile::FaceKey>,
 }
 
 impl ConfirmedRows {
-    /// The page of `person` is drawn in egui pass `pass`.
-    pub fn visit(&mut self, person: &str, pass: u64) {
-        if pass > self.pass.saturating_add(1) || self.person.trim().to_lowercase() != person.trim().to_lowercase() {
+    /// The page of `person` is drawn in egui pass `pass`. Whether that starts a new visit.
+    pub fn visit(&mut self, person: &str, pass: u64) -> bool {
+        let new = pass > self.pass.saturating_add(1) || self.person.trim().to_lowercase() != person.trim().to_lowercase();
+        if new {
             *self = Self::default();
         }
         self.person = person.to_string();
         self.pass = pass;
+        new
     }
 
     /// The engine's list of confirmed faces now: those not there before were confirmed during this visit.
@@ -195,14 +200,19 @@ impl ConfirmedRows {
             known.extend(present.iter().copied());
         } else {
             self.known = Some(present.clone());
+            self.opened = faces.iter().map(|f| (f.photo, f.index)).collect();
         }
         self.fresh.retain(|k| present.contains(k));
+        self.opened.retain(|k| present.contains(k));
     }
 
-    /// `faces` with the ones confirmed during this visit first, the latest first, then the others as they were.
+    /// `faces` with the ones confirmed during this visit first, the latest first, then the others in the order they had when the
+    /// page was opened.
     pub fn order(&self, faces: &[Face]) -> Vec<Face> {
-        let mut out: Vec<Face> = self.fresh.iter().filter_map(|k| faces.iter().find(|f| (f.photo, f.index) == *k)).cloned().collect();
-        out.extend(faces.iter().filter(|f| !self.fresh.contains(&(f.photo, f.index))).cloned());
+        let place: std::collections::HashMap<face_tile::FaceKey, usize> =
+            self.fresh.iter().chain(&self.opened).enumerate().map(|(i, k)| (*k, i)).collect();
+        let mut out = faces.to_vec();
+        out.sort_by_key(|f| place.get(&(f.photo, f.index)).copied().unwrap_or(usize::MAX));
         out
     }
 
@@ -210,12 +220,14 @@ impl ConfirmedRows {
     pub fn rebase(&mut self) {
         self.known = None;
         self.fresh.clear();
+        self.opened.clear();
     }
 
     /// The face boxes `removed` went from their photos: the later ones of those photos moved up.
     pub fn forget(&mut self, removed: &[face_tile::FaceKey]) {
         let shift = |k: &face_tile::FaceKey| face_tile::shift_key(*k, removed);
         self.fresh = self.fresh.iter().filter_map(shift).collect();
+        self.opened = self.opened.iter().filter_map(shift).collect();
         self.known = self.known.take().map(|k| k.iter().filter_map(shift).collect());
     }
 
@@ -259,9 +271,61 @@ pub fn parse(v: &Value) -> PersonPage {
     }
 }
 
+/// What a visit to a person's page remembers of the More section on the screen, so that the tiles stay where they are while faces
+/// are confirmed.
+#[derive(Clone, Debug, Default)]
+pub struct MoreSeen {
+    /// Which of the More faces were on the screen, as last drawn.
+    shown: Option<super::unnamed::Shown>,
+    /// The faces that left their places, for an undo.
+    left: Vec<super::unnamed::Left>,
+    layout: Option<PageLayout>,
+    /// The cached page is in the order of this visit, not the engine's: the next visit asks again.
+    kept: bool,
+}
+
+/// How the page lay in the window in the last frame.
+#[derive(Clone, Copy, Debug)]
+struct PageLayout {
+    cols: usize,
+    /// The height of everything above the More section.
+    more_top: f32,
+    /// Where the More section began on the screen.
+    more_y: f32,
+    /// The part of the page that was in the window.
+    top: f32,
+    bottom: f32,
+}
+
+/// Where the More section starts on the page: below `visible` confirmed tiles, `cols` a row (or the line that says there are none).
+fn more_top(visible: usize, cols: usize, row_h: f32, none_here: bool) -> f32 {
+    PAD + if none_here { NOTE_H } else { visible.div_ceil(cols.max(1)) as f32 * row_h + FOOT_H } + 12.0
+}
+
+/// The More faces `new` as they are put on the screen over `old`, by the rule of the Unnamed faces
+/// ([`super::unnamed::keep_places`]): each confirmation changes how alike every face is, and the engine's order with it, but the
+/// tiles in view stay where they are and the face after the one that left takes its place.
+fn keep_more(old: &[Face], new: &[Face], shown: super::unnamed::Shown, left: &mut Vec<super::unnamed::Left>) -> Vec<Face> {
+    use super::unnamed::{Unnamed, UnnamedFace, keep_places_with};
+    let list = |faces: &[Face]| Unnamed {
+        faces: faces
+            .iter()
+            .map(|f| UnnamedFace { photo: f.photo, index: f.index, rect: f.rect, view: f.rect, suggestion: None, stack: Vec::new() })
+            .collect(),
+        ..Default::default()
+    };
+    let by: std::collections::HashMap<face_tile::FaceKey, &Face> = new.iter().map(|f| ((f.photo, f.index), f)).collect();
+    let placed = keep_places_with(&list(old), list(new), shown, &|_| false, left);
+    placed.faces.iter().filter_map(|f| by.get(&(f.photo, f.index)).map(|f| (*f).clone())).collect()
+}
+
 /// The page for `name`, asked for again only when the catalog changed, or (while the scan runs) at most once a second
-/// as it learns more faces.
-fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
+/// as it learns more faces. During a visit the More faces on the screen keep their places ([`keep_more`]); `new_visit` starts
+/// with the engine's order.
+fn page_for(app: &mut LightcraftApp, name: &str, now: f64, new_visit: bool) -> Arc<PersonPage> {
+    if new_visit && std::mem::take(&mut app.caches.more_seen).kept {
+        app.caches.person_page = None;
+    }
     let (rev, indexed) = (app.session.catalog.revision, app.caches.faces_indexed);
     if let Some((n, r, i, at, page)) = &app.caches.person_page
         && n == name
@@ -271,19 +335,33 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
         return page.clone();
     }
     let v = app.session.execute("faces.person", &request(name)).unwrap_or(Value::Null);
-    let page = Arc::new(parse(&v));
+    let mut page = parse(&v);
+    if let Some((n, _, _, _, old)) = &app.caches.person_page
+        && n == name
+        && !old.more.is_empty()
+        && let Some(shown) = app.caches.more_seen.shown
+    {
+        // (the faces rejected during the visit are tiles too, and keep their places among the others)
+        let rejected = &app.ui.rejected_faces;
+        let (was, now) = (rejected.put_back(&old.more), rejected.put_back(&page.more));
+        page.more = keep_more(&was, &now, shown, &mut app.caches.more_seen.left);
+        app.caches.more_seen.kept = true;
+    }
+    let page = Arc::new(page);
     app.caches.person_page = Some((name.to_string(), rev, indexed, now, page.clone()));
     page
 }
 
-/// The current, session-visible candidates at or above the selected score. The score, not the tile position, is the
-/// boundary: a later tile with an equal score belongs to the batch too.
-fn at_or_above(more: &[&Face], score: f32) -> Vec<(u64, usize)> {
-    more.iter().filter(|f| f.score >= score).map(|f| (f.photo, f.index)).collect()
+/// The faces of `more`, in the order shown, through the tile of `face`, and any later one exactly as alike. The place, not the
+/// score, is the boundary: tiles keep their places while faces are confirmed and the scores change, so a face further down
+/// may by now be more alike than this one, and one nobody has looked at must not be named.
+fn at_or_above(more: &[&Face], face: face_tile::FaceKey) -> Vec<(u64, usize)> {
+    let Some((at, score)) = more.iter().enumerate().find(|(_, f)| (f.photo, f.index) == face).map(|(i, f)| (i, f.score)) else { return Vec::new() };
+    more.iter().enumerate().filter(|(i, f)| *i <= at || f.score == score).map(|(_, f)| (f.photo, f.index)).collect()
 }
 
-fn confirm_above(app: &mut LightcraftApp, ctx: &egui::Context, name: &str, more: &[&Face], score: f32) {
-    let faces: Vec<Value> = at_or_above(more, score).into_iter().map(|(photo, index)| json!({"photo": photo, "index": index})).collect();
+fn confirm_above(app: &mut LightcraftApp, ctx: &egui::Context, name: &str, more: &[&Face], face: face_tile::FaceKey) {
+    let faces: Vec<Value> = at_or_above(more, face).into_iter().map(|(photo, index)| json!({"photo": photo, "index": index})).collect();
     if !faces.is_empty()
         && let Err(error) = app.run("faces.nameFaces", json!({"faces": faces, "name": name}))
     {
@@ -328,12 +406,12 @@ pub fn lists(app: &LightcraftApp, page: &PersonPage, name: &str) -> Lists {
 
 /// Reject on a tile (or the Delete key, with any selected face as `face`) of `gallery` of the page of `lists`: the
 /// faces whose names were rejected keep their tiles, in place, until the page is left.
-pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, lists: &Lists, face: face_tile::FaceKey) {
+pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, lists: &Lists, face: face_tile::FaceKey, by: face_tile::By) {
     let (faces, order) = match gallery {
         Gallery::More(_) => (&lists.more, &lists.more_entries[..]),
         _ => (&lists.confirmed, lists.confirmed_entries.get(..lists.visible).unwrap_or(&lists.confirmed_entries)),
     };
-    if let face_tile::Rejection::Rejected(keys) = face_tile::reject(app, ctx, gallery, order, face) {
+    if let face_tile::Rejection::Rejected(keys) = face_tile::reject(app, ctx, gallery, order, face, by) {
         for key in keys {
             let Some(at) = faces.iter().position(|f| (f.photo, f.index) == key) else { continue };
             let Some(f) = faces.get(at) else { continue };
@@ -355,7 +433,7 @@ pub(crate) fn reject_selected(app: &mut LightcraftApp, ctx: &egui::Context, name
         return false;
     }
     let lists = lists(app, &page.clone(), name);
-    reject(app, ctx, &gallery, &lists, face);
+    reject(app, ctx, &gallery, &lists, face, face_tile::By::Key);
     true
 }
 
@@ -394,18 +472,18 @@ pub(crate) fn handle_bulk_key(app: &mut LightcraftApp, ctx: &egui::Context) -> b
         });
     let Some(target) = target else { return false };
     let more: Vec<&Face> = page.more.iter().filter(|f| !app.ui.rejected_faces.contains((f.photo, f.index))).collect();
-    confirm_above(app, ctx, &name, &more, target.score);
+    confirm_above(app, ctx, &name, &more, (target.photo, target.index));
     true
 }
 
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     let t = Tokens::get(ui.ctx());
     let now = ui.input(|i| i.time);
-    let page = page_for(app, name, now);
     let pass = ui.ctx().cumulative_pass_nr();
     app.ui.rejected_faces.visit(name, pass);
     app.ui.rejected_confirmed.visit(name, pass);
-    app.ui.person_rows.visit(name, pass);
+    let new_visit = app.ui.person_rows.visit(name, pass);
+    let page = page_for(app, name, now, new_visit);
     app.ui.person_rows.see(&page.confirmed);
     let shown_name = if page.name.is_empty() { name.to_string() } else { page.name.clone() };
     ui.add_space(8.0);
@@ -445,7 +523,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 register_response("person:photos", response.rect, &response);
             }
             if real_pass && clicked {
-                let _ = app.run("library.filter", json!({"person": shown_name}));
+                super::people::leave_for_photos(app, Some(&shown_name), true);
                 let _ = app.run("view.photoGrid", json!({}));
             }
         });
@@ -490,10 +568,24 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     face_tile::retain_present(app, &more_gallery, &more_entries.iter().map(|e| e.key).collect());
     let mut hit: Option<(TileEvent, Face, Gallery)> = None;
     let mut visible = lists.visible;
-    egui::ScrollArea::vertical().auto_shrink(false).show_viewport(ui, |ui, viewport| {
+    let row_h = tile_h + super::people::TILE_GAP;
+    let none_here = lists.confirmed.is_empty();
+    let mut area = egui::ScrollArea::vertical().auto_shrink(false);
+    let was = app.caches.more_seen.layout;
+    if new_visit {
+        area = area.vertical_scroll_offset(0.0);
+    } else if let Some(was) = was {
+        // a row of confirmed faces that came above the More faces moves the view by its height, so the More tile under the pointer
+        // stays there (not while the pointer is on the confirmed faces: then those stay)
+        let moved = more_top(visible, was.cols, row_h, none_here) - was.more_top;
+        let on_more = ui.ctx().pointer_latest_pos().is_none_or(|p| p.y >= was.more_y);
+        if moved != 0.0 && on_more && was.more_top + SECTION_H < was.bottom {
+            area = area.vertical_scroll_offset((was.top + moved).max(0.0));
+        }
+    }
+    area.show_viewport(ui, |ui, viewport| {
         let width = ui.available_width();
         let cols = super::people::columns(width, edge);
-        let row_h = tile_h + super::people::TILE_GAP;
         // the Confirmed section shows what its rows hold, or all when opened; a selection never reaches the faces left out
         app.ui.person_rows.set_cols(cols);
         let total = lists.confirmed.len();
@@ -502,12 +594,20 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         face_tile::retain_present(app, &confirmed_gallery, &shown_ids);
         let confirmed_rows = visible.div_ceil(cols);
         let more_rows = more.len().div_ceil(cols);
-        // no faces of theirs in these photos: a line says so where the faces would be
-        let none_here = lists.confirmed.is_empty();
-        let foot = if none_here { 0.0 } else { FOOT_H };
-        let more_top = PAD + if none_here { NOTE_H } else { confirmed_rows as f32 * row_h + foot } + 12.0;
+        // no faces of theirs in these photos (`none_here`): a line says so where the faces would be
+        let more_top = more_top(visible, cols, row_h, none_here);
         let total_h = more_top + SECTION_H + more_rows as f32 * row_h + PAD;
+        // (a row that empties at the end of More leaves room below the last tile, it never pulls the view down)
+        let total_h = if was.is_some() && !new_visit { total_h.max(viewport.bottom()) } else { total_h };
         let (area, _) = ui.allocate_exact_size(vec2(width, total_h), Sense::hover());
+        // where the More faces lie on the screen: what the next list keeps in place
+        let row_at = |y: f32| ((y - more_top - SECTION_H) / row_h).max(0.0);
+        let above = (row_at(viewport.top()).floor() as usize).min(more_rows) * cols;
+        let end = (row_at(viewport.bottom()).ceil() as usize).min(more_rows) * cols;
+        let (above, end) = (above.min(more.len()), end.min(more.len()));
+        app.caches.more_seen.shown = Some(super::unnamed::Shown { above, on_screen: end.saturating_sub(above) });
+        app.caches.more_seen.layout =
+            Some(PageLayout { cols, more_top, more_y: area.top() + more_top, top: viewport.top(), bottom: viewport.bottom() });
         // the scroll area gives the viewport relative to its content; the grids are laid out on screen, so it goes there too
         // (else the first row drawn runs ahead of the scroll offset, and far enough down no tile is drawn at all)
         let layout = Layout { name: &shown_name, viewport: viewport.translate(area.min.to_vec2()), cols, edge, ppp };
@@ -557,6 +657,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     if let Some((what, f, gallery)) = hit {
         match what {
             TileEvent::Open => {
+                // their photos, with the one clicked open; a More face is not named as them yet, so that filter would hide its photo
+                super::people::leave_for_photos(app, Some(&shown_name), matches!(gallery, Gallery::Confirmed(_)));
                 let _ = app.run("library.select", json!({"ids": [f.photo], "active": f.photo}));
                 let _ = app.run("view.detail", json!({}));
                 // Escape comes back to this page; the People button to everyone, with this person next to its title
@@ -568,8 +670,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 // on a selected tile the whole selection is confirmed, each face as the person; else this face alone
                 face_tile::confirm_own(app, &gallery, &lists.more_entries, (f.photo, f.index));
             }
-            TileEvent::ConfirmAbove => confirm_above(app, ui.ctx(), &shown_name, &suggested, f.score),
-            TileEvent::Hide => reject(app, ui.ctx(), &gallery, &lists, (f.photo, f.index)),
+            TileEvent::ConfirmAbove => confirm_above(app, ui.ctx(), &shown_name, &suggested, (f.photo, f.index)),
+            TileEvent::Hide => reject(app, ui.ctx(), &gallery, &lists, (f.photo, f.index), face_tile::By::Cross),
             _ => {}
         }
     }
@@ -597,6 +699,8 @@ fn confirmed_foot(app: &mut LightcraftApp, ui: &mut egui::Ui, entries: &[Entry],
         register(ui, "person:showAll", b.rect);
         if b.clicked() {
             app.ui.person_rows.expanded = !app.ui.person_rows.expanded;
+            // (asked for: the button stays where it is and the More faces move)
+            app.caches.more_seen.layout = None;
         }
     }
 }
@@ -668,7 +772,12 @@ fn draw_tile<'a>(app: &mut LightcraftApp, ui: &mut egui::Ui, grid: &Grid<'a>, i:
         removes: rejected,
         person: grid.layout.name,
         score: f.score,
-        above_count: grid.faces.iter().filter(|c| c.score >= f.score && !app.ui.rejected_faces.contains((c.photo, c.index))).count(),
+        above_count: grid
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(n, c)| (*n <= i || c.score == f.score) && !app.ui.rejected_faces.contains((c.photo, c.index)))
+            .count(),
         positional: false,
     });
     let suggestion = (!rejected).then_some(grid.layout.name);
@@ -703,15 +812,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_above_uses_score_including_later_ties_and_only_visible_faces() {
+    fn all_above_takes_the_tiles_through_this_one_and_later_ties_and_only_visible_faces() {
         let face = |photo, score| Face { photo, index: 0, rect: lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }, score };
-        // The tie is deliberately after a lower-score tile: an index slice would miss it.
-        let candidates = [face(1, 0.95), face(2, 0.80), face(3, 0.70), face(4, 0.80), face(5, 0.60)];
+        // (faces 3 and 6: tiles that kept their places while the scores changed)
+        let candidates = [face(1, 0.95), face(2, 0.80), face(3, 0.70), face(4, 0.80), face(5, 0.60), face(6, 0.97), face(7, 0.60)];
         let dismissed = (2_u64, 0_usize);
         let shown: Vec<&Face> = candidates.iter().filter(|f| (f.photo, f.index) != dismissed).collect();
-        assert_eq!(at_or_above(&shown, 0.80), vec![(1, 0), (4, 0)], "the dismissed face is excluded and the late tie included");
-        assert_eq!(at_or_above(&shown, 0.95), vec![(1, 0)], "the highest choice names only itself");
-        assert_eq!(at_or_above(&shown, 0.60), vec![(1, 0), (3, 0), (4, 0), (5, 0)], "the lowest choice names the full displayed range");
+        assert_eq!(at_or_above(&shown, (4, 0)), vec![(1, 0), (3, 0), (4, 0)], "every tile shown above it, without the dismissed face");
+        assert_eq!(at_or_above(&shown, (1, 0)), vec![(1, 0)], "the first names only itself, though a face further down is more alike");
+        assert_eq!(at_or_above(&shown, (5, 0)), vec![(1, 0), (3, 0), (4, 0), (5, 0), (7, 0)], "a later tie belongs to it");
+        assert!(at_or_above(&shown, (2, 0)).is_empty(), "a face that is not shown names nobody");
     }
 
     #[test]

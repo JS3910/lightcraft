@@ -421,9 +421,10 @@ sessions (in your preferences); turning it on or off sorts the list afresh, whic
 screen keep their places as usual. The subtitle says when stacks come first. For agents: `faces.unnamed` takes `stacksFirst: true`
 and says `stacksFirst` in its answer; the window's switch is the UI command `people.stacksFirst` (`{on?}`, without `on` it flips).
 A closed stack is a face tile: its name strip reads **?**; typing a name on it (or picking one) names every face in it, as one undo
-step (`faces.nameFaces` with its faces), and the stack leaves the grid. A closed stack **without a suggestion has no cross and no
-tick**, since a cross without a suggestion would remove the face boxes of many faces nobody looked at with one click; the Delete
-key on it removes nothing and says why (open the stack first). A screen reader hears **Stack of 512 faces**. **Selecting:** a stack is the faces it holds. A click on a stack's picture selects all its faces (a second click deselects them all, and Shift-click takes in the faces of every stack in the range); **Select all** takes every face of the list, those in stacks too. A stack is selected when all its faces are, and the same goes for a face of an open stack: a click on it selects or deselects the whole stack. An action on a selection that holds a stack, such as typing a name, acts on all its faces in one undo step; the Delete key on such a selection never removes the boxes of a closed stack without a suggestion (it removes those of the single faces and of open stacks, and rejects the names of faces that have one, and says why when it leaves a closed stack out). **Opening a stack:** a click on its count opens it in
+step (`faces.nameFaces` with its faces), and the stack leaves the grid. The cross on a closed stack rejects its suggestion for
+every face; on a stack **without a suggestion** (or once it was rejected) it **removes the face boxes of all its faces**, in one undo
+step, and a message says how many: things that are no faces at all are often alike enough to stack. Such a stack has no tick. The
+Delete key on it removes nothing and says why, since it acts on a whole selection, which may hold many faces nobody looked at. A screen reader hears **Stack of 512 faces**. **Selecting:** a stack is the faces it holds. A click on a stack's picture selects all its faces (a second click deselects them all, and Shift-click takes in the faces of every stack in the range); **Select all** takes every face of the list, those in stacks too. A stack is selected when all its faces are, and the same goes for a face of an open stack: a click on it selects or deselects the whole stack. An action on a selection that holds a stack, such as typing a name, acts on all its faces in one undo step; the Delete key on such a selection never removes the boxes of a closed stack without a suggestion (it removes those of the single faces and of open stacks, and rejects the names of faces that have one, and says why when it leaves a closed stack out). **Opening a stack:** a click on its count opens it in
 place (a click on the count again closes it). The stack's own tile is then its **first face**, with the same count (which closes the
 stack), and the other faces follow it in the grid, the most typical first, on a tinted background: a stack of N faces is N
 tiles, never N + 1. **Every face of an open stack, the first one too, is a tile like any single face, and behaves as if the
@@ -431,7 +432,8 @@ pictures were not stacked at all:** its tick (when a suggestion is shown) names 
 the suggested faces through it, its cross rejects the suggestion shown for that face alone, or, when it shows none, removes that
 face's box (one undo step), its name strip opens the name box for that face, and Delete acts on the selected faces. There is
 nothing extra on these tiles, no take-out button: a face that was given a name or rejected the stack's name leaves the stack,
-which keeps its place, and a stack left with one face is no stack. Each face of an open stack shows the stack's suggestion (**Agne?**),
+which keeps its place, and a stack left with one face is no stack. While a stack is open its faces keep the order they had, and
+faces that join it come last, so accepting one moves the next one under the pointer and nothing else. Each face of an open stack shows the stack's suggestion (**Agne?**),
 and a **?** only once the suggestion was rejected in this visit; a stack without a suggestion shows the **?** it always did.
 Delete on a selected open stack removes all its face boxes in one undo step (the faces are on screen, as the selected single faces
 are); on a closed stack it removes nothing, and says so in a message (open the stack first). The grid is one cell per tile
@@ -711,7 +713,18 @@ with an equal or higher similarity score. Its tooltip names the person and shows
 Hover a suggestion or focus it with the keyboard and press `A` for the same action. The batch is one undo step;
 suggestions below that score, previously confirmed faces and faces you rejected stay as they were. Nothing is named
 without this explicit action.
-**Show photos** puts their photos in the grid; **‹ People** or Escape goes back. "More" only holds faces the scan has
+**Show photos** puts their photos in the grid; **‹ People** or Escape goes back. A double click on one of their confirmed faces
+opens its photo among their photos: the person filter is set to them, so the filmstrip, the arrow keys and the grid hold only
+those. (A More face is not named as them yet, so its photo opens without the filter, which would hide it.) While photos opened from
+the People view are shown, in any view, a strip above them has a button back, **‹ Back to Ann** (**‹ Back to People** from the Unnamed
+faces; `view.returnToPeople`). It, and Escape from a photo, lead to the same place: the page as it was left, scrolled and opened up
+as it was, with the person filter there was before. The People button shows everyone, and puts that filter back too. Choosing
+another source, or taking the person filter off, ends the way back.
+**More keeps its places too.** Every confirmation changes what the person looks like to the engine, and so the score of every More
+face; the tiles on the screen stay where they are all the same, and the face after the one confirmed moves into its place, by the
+rule of the Unnamed faces (*Tiles on screen keep their places*), undo included. What is out of sight is sorted again. Opening the
+page afresh shows the most alike first. **↑** and the A key confirm the faces shown before the tile and the tile itself, not a face
+further down that has become more alike since. "More" only holds faces the scan has
 already embedded, so it fills in as the scan goes; it shows faces scoring above four fifths of the model's suggestion bar,
 since you look at each one before anything is named.
 

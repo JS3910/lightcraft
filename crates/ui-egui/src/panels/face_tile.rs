@@ -290,14 +290,23 @@ pub enum Rejection {
     Nothing,
 }
 
+/// How a reject was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// The cross on a tile.
+    Cross,
+    /// The Delete key, which acts on whatever is selected.
+    Key,
+}
+
 /// The reject button, or the Delete key, on a tile of `gallery` (`face` is a tile, or any selected face for the key):
 /// reject the names of every face it applies to (the selection when `face` is selected, else `face` alone) while any has
 /// one, else remove their face boxes. Either way one command, so one undo step.
-pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, order: &[Entry], face: FaceKey) -> Rejection {
-    // a closed stack with no suggestion has no cross: removing the boxes of many faces nobody looked at must never be one click (or
-    // a key). With a suggestion it rejects the name for every face in it. The faces of an open stack are single faces here.
-    // (a selection that holds such a stack leaves its faces out of what is removed, and the user is told why)
-    let held: HashSet<FaceKey> = order.iter().filter(|e| !e.members.is_empty() && e.suggestion.is_none()).flat_map(Entry::keys).collect();
+pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, order: &[Entry], face: FaceKey, by: By) -> Rejection {
+    // the Delete key never removes the boxes of a closed stack: the selection may hold many faces nobody looked at (it leaves them
+    // out, and the user is told why). The cross is aimed at the stack: it does. The faces of an open stack are single faces here.
+    let stacked: HashSet<FaceKey> = order.iter().filter(|e| !e.members.is_empty() && e.suggestion.is_none()).flat_map(Entry::keys).collect();
+    let held = if by == By::Key { stacked.clone() } else { HashSet::new() };
     let targets = apply_to(&selection(app, gallery), order, face);
     let plan = match plan(&targets, order) {
         Plan::Remove(keys) => {
@@ -305,7 +314,7 @@ pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, o
             if !left_out.is_empty() {
                 app.toast(
                     ctx,
-                    crate::i18n::tr("A stack's face boxes are not removed while it is closed: open the stack (click its count), then remove the faces you can see."),
+                    crate::i18n::tr("The Delete key does not remove the face boxes of a closed stack: use the cross on the stack, or open the stack (click its count) first."),
                 );
             }
             Plan::Remove(keys)
@@ -332,6 +341,10 @@ pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, o
             let faces: Vec<Value> = keys.iter().map(|(photo, index)| json!({"photo": photo, "index": index})).collect();
             match app.run("faces.removeBoxes", json!({"faces": faces})) {
                 Ok(_) => {
+                    // faces that were not all on the screen went: say how many
+                    if keys.iter().any(|k| stacked.contains(k)) {
+                        app.toast(ctx, crate::i18n::tr_format!("Removed {n} face boxes. Undo brings them back.", n = keys.len()));
+                    }
                     after_removal(app, &keys);
                     Rejection::Removed
                 }
@@ -402,7 +415,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect, tile: &FaceTile
         if hovered {
             paint_buttons(ui, b);
         }
-        explain_buttons(&resp, b, h);
+        explain_buttons(&resp, b, h, if tile.open { 0 } else { tile.count });
     }
     // the strip: always there, never dependent on hover
     let fill = if editing || name.hovered() { t.button_border } else { t.canvas };
@@ -486,7 +499,8 @@ fn buttons_for(ui: &mut egui::Ui, tile: &FaceTile, hover: &Hover, pic: Rect) -> 
     Buttons { hide: one(hover.hide, "hide", hide), above: one(hover.above, "above", above), confirm: one(hover.confirm, "confirm", confirm) }
 }
 
-fn explain_buttons(picture: &egui::Response, b: &Buttons, hover: &Hover) {
+/// The tooltips of the buttons; `count` is how many faces a closed stack holds (0 for a face).
+fn explain_buttons(picture: &egui::Response, b: &Buttons, hover: &Hover, count: usize) {
     let person = hover.person;
     if hover.confirm && !hover.positional {
         let _ = picture.clone().on_hover_text(crate::i18n::tr_format!(
@@ -503,7 +517,7 @@ fn explain_buttons(picture: &egui::Response, b: &Buttons, hover: &Hover) {
             )
         } else {
             crate::i18n::tr_format!(
-                "All above: confirm {n} faces as {person} (this face and every shown face with equal or higher similarity). Press A.",
+                "All above: confirm {n} faces as {person} (this face and every face shown before it). Press A.",
                 n = hover.above_count,
                 person = person
             )
@@ -512,7 +526,11 @@ fn explain_buttons(picture: &egui::Response, b: &Buttons, hover: &Hover) {
     }
     if let Some((_, r)) = &b.hide {
         let tip = if hover.removes {
-            crate::i18n::tr("Remove this face box from the photo").to_string()
+            if count > 1 {
+                crate::i18n::tr_format!("Remove all {n} face boxes of this stack from their photos", n = count)
+            } else {
+                crate::i18n::tr("Remove this face box from the photo").to_string()
+            }
         } else if person.is_empty() {
             crate::i18n::tr("Not this person: never suggest this name for this face again").to_string()
         } else {

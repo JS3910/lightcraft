@@ -9,6 +9,15 @@
 
 ## Unreleased
 
+### Confirming faces on a person's page no longer reshuffles them, and the way back is always there
+- On a person's page the **More** faces stay where they are while you confirm: the next face moves in under the pointer, where
+  before every confirmation could put the whole section in a new order. Undo puts a face back where it was. The faces of an open
+  stack in the Unnamed faces keep their order too.
+- Double-click one of a person's confirmed faces and its photo opens among their photos only. A **‹ Back to** button above the
+  photos, in every view, leads back to the page as you left it, with the filter you had before.
+- The × on a stack works twice, as on a single face: the first rejects the suggested name for every face, the second removes all
+  their face boxes, in one undo step. For things that are no faces at all.
+
 ### Delete in Recently Deleted deletes permanently
 - In Recently Deleted, the Delete key deletes the selected photos permanently, as Photo ▸ Delete Permanently does.
   It used to ask to move them to Recently Deleted, where they already were, and then do nothing (issue #4425).

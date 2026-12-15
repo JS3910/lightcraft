@@ -732,6 +732,8 @@ pub struct Caches {
     /// How the People view lay out last frame: what keeps the faces still on the screen when a row of person cards comes or
     /// goes above them (`panels::people`).
     pub people_layout: Option<panels::people::Layout>,
+    /// What the open person page remembers of its More section on the screen (`panels::person`).
+    pub more_seen: panels::person::MoreSeen,
     /// The question the grid asked (`Session::view_question`) and the generation of the photos it answered with, when the
     /// People view last looked (and the catalog revision then): a different question starts the faces afresh, only a different answer drops the faces of
     /// photos that left (`panels::people::follow_view`).

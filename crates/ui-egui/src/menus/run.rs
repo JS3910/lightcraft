@@ -480,6 +480,8 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             Ok(json!({"show": app.ui.face_boxes}))
         }
         "view.people" => {
+            // (the filter that opening a photo from here set goes first: it would narrow the count)
+            crate::panels::people::come_back(app);
             // Every card of the People view's photos; the page just left stays one click away (the chip next to the title)
             if let Some(name) = app.ui.person_page.take() {
                 app.ui.last_person = Some(name);
@@ -562,10 +564,19 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             let Some(name) = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) else {
                 return Some(Err("view.person: missing `name`".into()));
             };
+            crate::panels::people::come_back(app);
             app.ui.view = ViewMode::People;
             app.ui.person_from = None;
             app.ui.person_page = Some(name.to_string());
             Ok(json!({"person": name}))
+        }
+        "view.returnToPeople" => {
+            // back to the person's page (or the Unnamed faces) the photos being looked at were opened from
+            if crate::panels::people::return_from_photos(app) {
+                Ok(json!({"person": app.ui.person_page}))
+            } else {
+                Err("view.returnToPeople: no photo was opened from the People view".into())
+            }
         }
         "view.survey" => {
             app.ui.view = ViewMode::Survey;
@@ -1823,13 +1834,10 @@ fn view_back_command(app: &mut LightcraftApp, ctx: &egui::Context) -> Result<Val
     } else if matches!(app.ui.view, ViewMode::Compare | ViewMode::Survey | ViewMode::Reference) {
         app.ui.view = ViewMode::Detail;
     } else if app.ui.view == ViewMode::Detail {
-        // a photo opened from a person's page (or the unnamed faces) goes back there, any other to the grid
-        match app.ui.person_from.take() {
-            Some((name, photo)) if app.session.active().is_some_and(|a| a.0 == photo) => {
-                app.ui.view = ViewMode::People;
-                app.ui.person_page = name;
-            }
-            _ => app.ui.view = ViewMode::PhotoGrid,
+        // a photo opened from a person's page (or the unnamed faces) goes back there, also after moving on to the next
+        // photos; any other goes to the grid
+        if app.ui.person_from.take().is_none() || !crate::panels::people::return_from_photos(app) {
+            app.ui.view = ViewMode::PhotoGrid;
         }
     }
     Ok(Value::Null)

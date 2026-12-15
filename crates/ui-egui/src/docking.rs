@@ -798,7 +798,8 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
         };
         crate::panels::compare::prepare(app);
         if app.ui.view != crate::state::ViewMode::People {
-            crate::panels::people::left(app);
+            crate::panels::people::left(app, ui.ctx().cumulative_pass_nr());
+            crate::panels::people::back_strip(app, ui);
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(bg)).show(ui, |ui| match app.ui.view {
             crate::state::ViewMode::PhotoGrid | crate::state::ViewMode::SquareGrid => crate::panels::grid::show(app, ui),

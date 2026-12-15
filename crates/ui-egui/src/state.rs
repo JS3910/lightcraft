@@ -188,6 +188,9 @@ pub struct UiState {
     /// Escape goes back there (not to the grid).
     #[serde(skip)]
     pub person_from: Option<(Option<String>, u64)>,
+    /// Photos are being looked at that were opened from the People view: where to go back to, and the filter to put back.
+    #[serde(skip)]
+    pub people_trip: Option<crate::panels::people::PeopleTrip>,
     /// The last person page left: the People view offers a way back to it next to its title.
     #[serde(skip)]
     pub last_person: Option<String>,
@@ -648,6 +651,7 @@ impl Default for UiState {
             card_name: None,
             person_page: None,
             person_from: None,
+            people_trip: None,
             last_person: None,
             cull_burst: None,
             cull_stack: false,

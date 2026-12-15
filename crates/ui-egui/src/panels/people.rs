@@ -96,7 +96,87 @@ pub(super) fn fit(painter: &egui::Painter, text: &str, font: egui::FontId, max_w
     (1..chars.len()).rev().map(|n| chars[..n].iter().collect::<String>() + "…").find(|s| width(s) <= max_w).unwrap_or_else(|| "…".to_string())
 }
 
+/// Photos being looked at that were opened from the People view ([`leave_for_photos`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PeopleTrip {
+    /// The person whose page they were opened from (`None`: the Unnamed faces).
+    pub person: Option<String>,
+    /// The person filter there was before.
+    pub before: Option<String>,
+    /// The person filter that was set for it (`None`: none was).
+    pub set: Option<String>,
+    /// The source the photos come from, as text.
+    pub source: String,
+}
+
+/// Photos are opened from the People view, from the page of `person` (`None`: from the Unnamed faces). With `filter` the photos
+/// shown are narrowed to theirs. Until the People view is shown again a strip above the photos leads back ([`back_strip`]) to the
+/// same place, with the person filter there was.
+pub(crate) fn leave_for_photos(app: &mut LightcraftApp, person: Option<&str>, filter: bool) {
+    let before = app.session.filter.person.clone();
+    if filter && let Some(name) = person {
+        let _ = app.run("library.filter", json!({"person": name}));
+    }
+    let set = (app.session.filter.person != before).then(|| app.session.filter.person.clone()).flatten();
+    app.ui.people_trip = Some(PeopleTrip { person: person.map(str::to_string), before, set, source: source_of(app) });
+}
+
+/// The source the photos come from, as text: another one ends the way back.
+fn source_of(app: &LightcraftApp) -> String {
+    format!("{:?}|{:?}|{:?}", app.session.source, app.session.browse, app.session.library_folder)
+}
+
+/// The People view is shown again: the person filter that opening a photo set goes back to what it was (unless it was changed
+/// meanwhile).
+pub(crate) fn come_back(app: &mut LightcraftApp) {
+    let Some(trip) = app.ui.people_trip.take() else { return };
+    if trip.set.is_some() && app.session.filter.person == trip.set {
+        let _ = app.run("library.filter", json!({"person": trip.before}));
+    }
+}
+
+/// Back to the page (or the Unnamed faces) the photos were opened from. False when there is none.
+pub(crate) fn return_from_photos(app: &mut LightcraftApp) -> bool {
+    let Some(person) = app.ui.people_trip.as_ref().map(|t| t.person.clone()) else { return false };
+    come_back(app);
+    app.ui.person_from = None;
+    app.ui.view = crate::state::ViewMode::People;
+    app.ui.person_page = person;
+    true
+}
+
+/// The strip above photos opened from the People view: one button back to where they were opened.
+pub(crate) fn back_strip(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    if app.ui.fullscreen || app.ui.view == crate::state::ViewMode::People {
+        return;
+    }
+    let Some(trip) = &app.ui.people_trip else { return };
+    let label = match &trip.person {
+        Some(name) => crate::i18n::tr_format!("Back to {name}", name = name),
+        None => crate::i18n::tr("Back to People").to_string(),
+    };
+    let t = Tokens::get(ui.ctx());
+    egui::Panel::top("people_back").exact_size(34.0).frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
+        let full = ui.max_rect();
+        let label = fit(ui.painter(), &label, t.font(13.0), (full.width() - 70.0).clamp(0.0, 320.0));
+        let width = ui.painter().layout_no_wrap(label.clone(), t.font(13.0), Color32::WHITE).size().x + 46.0;
+        let r = Rect::from_min_size(pos2(full.left() + 12.0, full.center().y - 12.0), vec2(width.min(full.width() - 16.0), 24.0));
+        let back = Button::new(label)
+            .id_salt("people:return")
+            .icon(IconSpec::glyph(&super::detail::host::IconGlyph(crate::icons::Icon::ChevronLeft)))
+            .tooltip(crate::i18n::tr("Back to the faces this photo was opened from"))
+            .show_at(ui, r);
+        if super::detail::host::live(ui) {
+            crate::widgets::register_response("people:return", r, &back.response);
+            if back.clicked() {
+                let _ = app.run("view.returnToPeople", json!({}));
+            }
+        }
+    });
+}
+
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    come_back(app);
     follow_view(app);
     if let Some(name) = app.ui.person_page.clone() {
         return super::person::show(app, ui, &name);
@@ -294,7 +374,10 @@ pub(crate) fn follow_view(app: &mut LightcraftApp) {
         } else if seen != generation {
             // (a new catalog revision asks the lists again by itself: only photos that changed without one need this)
             if seen_revision == revision {
-                app.caches.person_page = None;
+                if let Some(page) = app.caches.person_page.as_mut() {
+                    // (out of date, as the list below)
+                    page.1 = u64::MAX;
+                }
                 if let Some(cached) = app.caches.unnamed.as_mut() {
                     // out of date (no revision is u64::MAX), but still what the tiles on screen are kept against
                     cached.0 = u64::MAX;
@@ -306,9 +389,28 @@ pub(crate) fn follow_view(app: &mut LightcraftApp) {
     app.caches.people_seen = Some((ask, generation, revision));
 }
 
-/// Another view than the People view is drawn: opening the People view again sorts the Unnamed faces afresh.
-pub(crate) fn left(app: &mut LightcraftApp) {
-    sort_unnamed_afresh(app);
+/// Another view than the People view is drawn in egui pass `pass`: opening the People view again sorts the Unnamed faces afresh.
+/// While photos opened from it are looked at ([`leave_for_photos`]) the visit goes on instead: everything stays as it was left.
+pub(crate) fn left(app: &mut LightcraftApp, pass: u64) {
+    use crate::state::ViewMode;
+    // (Escape goes back from the photo, not from the grid or the map)
+    if matches!(app.ui.view, ViewMode::PhotoGrid | ViewMode::SquareGrid | ViewMode::Map) {
+        app.ui.person_from = None;
+    }
+    let source = source_of(app);
+    // another source, or the person filter taken off: these are no longer the photos that were opened from there
+    let filter = &app.session.filter.person;
+    if app.ui.people_trip.as_ref().is_some_and(|t| t.source != source || (t.set.is_some() && *filter != t.set)) {
+        app.ui.people_trip = None;
+        app.ui.person_from = None;
+    }
+    let Some(trip) = &app.ui.people_trip else { return sort_unnamed_afresh(app) };
+    app.ui.rejected_unnamed.visit("", pass);
+    if let Some(name) = &trip.person {
+        app.ui.rejected_faces.visit(name, pass);
+        app.ui.rejected_confirmed.visit(name, pass);
+        app.ui.person_rows.visit(name, pass);
+    }
 }
 
 /// The Unnamed faces are asked for again and sorted afresh, keeping no tile in its place (open stacks close): what opening the

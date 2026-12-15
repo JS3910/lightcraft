@@ -12,6 +12,7 @@ fn settle_budget_only_expands_for_llvm_coverage_runs() {
     assert_eq!(settle_timeout_for_instrumentation(true), std::time::Duration::from_secs(600));
 }
 
+mod accept_in_place;
 mod activity;
 mod aidefringe;
 mod album_picker;
@@ -114,6 +115,7 @@ mod panel_restore;
 pub(super) mod panels;
 mod people_follow_grid;
 mod people_scroll;
+mod people_trip;
 mod people_view_scope;
 mod person_rows;
 mod person_tiles;

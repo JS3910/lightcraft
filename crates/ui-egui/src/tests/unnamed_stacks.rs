@@ -71,13 +71,22 @@ fn a_stack_is_one_tile_with_a_count_and_its_faces_have_no_tiles_of_their_own() {
 }
 
 #[test]
-fn a_stack_has_no_cross_and_no_tick() {
+fn a_stack_without_a_suggestion_has_the_cross_alone_which_removes_all_its_boxes_in_one_undo_step() {
     let (mut h, [p0, p1, p2]) = people();
     stack_up(&mut h, &[(p1, 0), (p1, 1), (p2, 0)]);
     for kind in ["hide", "confirm", "above"] {
-        assert!(widgets(&mut h, &format!("unnamed-face-{kind}:{}:0", p1.0)).is_empty(), "{kind} on the stack");
+        assert_eq!(widgets(&mut h, &format!("unnamed-face-{kind}:{}:0", p1.0)).len(), usize::from(kind == "hide"), "{kind} on the stack");
         assert_eq!(widgets(&mut h, &format!("unnamed-face-{kind}:{}:1", p0.0)).len(), usize::from(kind == "hide"), "{kind} on the single face");
     }
+    let undo = h.app.session.undo.len();
+    ok(&mut h, "ui.clickWidget", json!({"id": format!("unnamed-face-hide:{}:0", p1.0)}));
+    let boxes = |h: &Headless| [p0, p1, p2].map(|p| h.app.session.catalog.photo(p).unwrap().meta.regions.len());
+    assert_eq!(boxes(&h), [2, 0, 0], "every box of the stack, and no other");
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one step");
+    let toast = h.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.contains('3'), "it says how many went, as they were not all on the screen: {toast:?}");
+    ok(&mut h, "engine.execute", json!({"command": "edit.undo"}));
+    assert_eq!(boxes(&h), [2, 2, 1], "one undo brings them all back");
 }
 
 #[test]
@@ -248,7 +257,12 @@ fn the_cross_on_a_stack_rejects_the_suggestion_for_every_face_in_one_step_and_th
     assert!(list.faces[0].is_stack() && list.faces[0].count() == 3, "{:?}", list.faces);
     let shown = crate::panels::unnamed::entries(&list, &h.app.ui.rejected_unnamed);
     assert_eq!(shown[0].suggestion, None, "a question mark, not the name again");
-    assert_eq!(widgets(&mut h, "unnamed-face-hide:").len(), 1, "no cross on it now: it has no suggestion (only the single face has one)");
+    // a second cross: they are no faces at all, so their boxes go, in a step of its own
+    ok(&mut h, "ui.clickWidget", json!({"id": format!("unnamed-face-hide:{}:0", p1.0)}));
+    let boxes = |h: &Headless| [p0, p1, p2].map(|p| h.app.session.catalog.photo(p).unwrap().meta.regions.len());
+    assert_eq!((boxes(&h), h.app.session.undo.len()), ([2, 0, 0], undo + 2));
+    ok(&mut h, "engine.execute", json!({"command": "edit.undo"}));
+    assert_eq!(boxes(&h), [2, 2, 1]);
     ok(&mut h, "engine.execute", json!({"command": "edit.undo"}));
     assert_eq!(rejected(&h, p1), vec![Vec::<String>::new(), Vec::new()], "one undo takes the rejection back from every face");
 }

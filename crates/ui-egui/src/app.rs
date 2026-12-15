@@ -252,6 +252,14 @@ impl LightcraftApp {
         if self.ui.last_person.as_deref().is_some_and(same) {
             self.ui.last_person = Some(to.to_string());
         }
+        if let Some(trip) = self.ui.people_trip.as_mut()
+            && trip.person.as_deref().is_some_and(same)
+        {
+            trip.person = Some(to.to_string());
+            if trip.set.as_deref().is_some_and(same) {
+                trip.set = Some(to.to_string());
+            }
+        }
         if let Some((Some(name), photo)) = self.ui.person_from.clone()
             && same(&name)
         {
