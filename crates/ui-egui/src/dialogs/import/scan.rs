@@ -391,7 +391,9 @@ pub fn poll_scan(app: &mut LightcraftApp, ctx: &egui::Context) {
         })
         .collect();
     d.set_trashed(trashed);
-    d.set_transfer(task.copy, false);
+    d.from_device = task.copy;
+    let library_on_disk = app.session.library.as_ref().is_some_and(|l| l.on_disk);
+    app.ui.last_import.offer(&mut d, library_on_disk);
     // only an album the review offers (it may have been deleted while the scan ran)
     d.album = task.album.filter(|id| app.session.catalog.album(lightcraft_catalog::AlbumId(*id)).is_some_and(|a| !a.folder && !a.is_smart()));
     d.sources = task.sources;

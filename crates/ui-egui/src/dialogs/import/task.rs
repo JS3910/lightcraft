@@ -278,6 +278,7 @@ pub fn start(app: &mut LightcraftApp, d: &ImportDialog) -> Result<Value, String>
     let mut task = ImportTask::new(queue, params, undo0, false);
     task.listed = app.review_listed.take();
     app.import = Some(task);
+    app.ui.last_import.note(d);
     app.renderer.forget_imports();
     Ok(json!({"importing": total}))
 }

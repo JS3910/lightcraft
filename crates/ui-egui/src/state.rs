@@ -95,6 +95,8 @@ pub struct UiState {
     pub thumb_size: f32,
     /// Import review thumbnail size in points, independent of the library grid.
     pub import_thumb_size: f32,
+    /// Transfer, destination, folders and file names of the last import: what the next review opens with.
+    pub last_import: crate::import::LastImport,
     /// Open Edit sections by id.
     pub open_sections: Vec<String>,
     /// Open flyouts (curve, mixer, grading…).
@@ -610,6 +612,7 @@ impl Default for UiState {
             before_after: BeforeAfter::Off,
             thumb_size: 220.0,
             import_thumb_size: crate::import::THUMB_SIZE_DEFAULT,
+            last_import: Default::default(),
             open_sections: vec!["light".into()],
             open_flyouts: vec![],
             single_panel: false,

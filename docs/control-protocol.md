@@ -391,6 +391,11 @@ The shared slider also exposes `sliderValue:importThumbSize` for exact entry and
 slider by 1 pt; Return commits typed values and Escape cancels them. Slider and command
 labels, including edit/reset feedback, are localized in every shipped catalog. Previews use bounded physical-pixel buckets through 1024 px. A smaller source is tried once per bucket; scrolling releases offscreen textures, queued work and request identities. A renderable raw uses a render when its camera JPEG cannot cover the tile; preview-only raws, unavailable renders and failed renders retain the available camera JPEG.
 
+The review opens with the transfer, destination, folder structure and file-name template of the last
+import that was started from it. They are `lastImport` in the UI state (`copy`, `moveFiles`,
+`destination`, `organize`, `folderTemplate`, `rename`); `ui.set` changes them. A camera or card always
+opens on Copy. `library.import` takes nothing from them.
+
 ## Headless rendering (no window, no GPU)
 
 The egui UI can be rasterized on the CPU (`crates/ui-egui/src/softpaint.rs`, driven by

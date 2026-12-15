@@ -3,7 +3,7 @@
 //! a grid of thumbnails with checkboxes (duplicates marked and unchecked; Shift-click sets a
 //! range), the destination (add in place / copy or move into the library's `Originals/` or a
 //! chosen folder, filed by day, by month, into one folder or by a custom folder template,
-//! optionally renamed), an album (existing or new), a preset, an optional batch-edit recipe
+//! optionally renamed; as the last import had them, [`LastImport`]), an album (existing or new), a preset, an optional batch-edit recipe
 //! ("Batch edits": develop controls set on every new photo) and keywords to apply. When the scan
 //! left something out (a walk cut at its limit, folders it couldn't read, files that are not
 //! photos) one line under the count says so ([`scan_note`]). Importing runs on a worker thread
@@ -24,6 +24,7 @@ use crate::theme::Tokens;
 
 mod body;
 mod controls;
+mod last_used;
 mod scan;
 #[cfg(test)]
 mod sdk_tests;
@@ -42,6 +43,7 @@ pub use body::{DEFAULT_FOLDER_TEMPLATE, body, example_destination, source_summar
 pub(crate) use body::{DIALOG_SIZE, THUMB_SIZE_DEFAULT, note_body_room, note_dialog_bottom, thumb_size};
 #[cfg(test)]
 use body::{RECIPE_CONTROLS, note_recipe_value};
+pub use last_used::LastImport;
 pub(crate) use scan::StoppingScans;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use scan::cards_seen;
@@ -110,6 +112,9 @@ pub struct ImportDialog {
     /// The candidate clicked last: where a Shift-click range starts ([`ImportDialog::click`]).
     #[serde(skip)]
     pub last_clicked: Option<usize>,
+    /// The source is a camera or card: the review opens on Copy ([`LastImport`]).
+    #[serde(skip)]
+    pub from_device: bool,
     /// The library the scan was made in ([`lightcraft_engine::Session::library_generation`]): its duplicate
     /// decisions and album ids belong to that catalog, so the review is not shown or confirmed in another.
     #[serde(skip)]
