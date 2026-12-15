@@ -47,14 +47,11 @@ fn apply_name(region: &mut lightcraft_meta::Region, name: &Option<String>) {
 
 /// `faces.nameFaces {faces: [{photo, index, name?}], name?}`: name (or clear) many face regions at once, as one undo
 /// step: what naming a group of look-alikes does. An entry's own `name` wins; an entry without one takes the top-level
-/// `name` (none: clears it). Every name is checked before anything changes.
+/// `name` (none: clears it). Every name is checked before anything changes. However many faces: the cost grows with their number only.
 fn name_faces(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "faces.nameFaces";
     let default = name_param(p, C)?;
     let list = p.get("faces").and_then(Value::as_array).ok_or_else(|| bad(C, "missing `faces`"))?;
-    if list.len() > 5000 {
-        return Err(bad(C, "at most 5000 faces at a time"));
-    }
     let mut by_photo: std::collections::BTreeMap<u64, Vec<(usize, Option<String>)>> = std::collections::BTreeMap::new();
     for f in list {
         let (Some(photo), Some(index)) =

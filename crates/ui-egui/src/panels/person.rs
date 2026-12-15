@@ -365,7 +365,7 @@ fn confirm_above(app: &mut LightcraftApp, ctx: &egui::Context, name: &str, more:
     if !faces.is_empty()
         && let Err(error) = app.run("faces.nameFaces", json!({"faces": faces, "name": name}))
     {
-        app.toast(ctx, error);
+        app.toast_error(ctx, error);
     }
 }
 
@@ -668,7 +668,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
             }
             TileEvent::Confirm => {
                 // on a selected tile the whole selection is confirmed, each face as the person; else this face alone
-                face_tile::confirm_own(app, &gallery, &lists.more_entries, (f.photo, f.index));
+                face_tile::confirm_own(app, ui.ctx(), &gallery, &lists.more_entries, (f.photo, f.index));
             }
             TileEvent::ConfirmAbove => confirm_above(app, ui.ctx(), &shown_name, &suggested, (f.photo, f.index)),
             TileEvent::Hide => reject(app, ui.ctx(), &gallery, &lists, (f.photo, f.index), face_tile::By::Cross),

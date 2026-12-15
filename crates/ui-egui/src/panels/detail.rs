@@ -471,8 +471,10 @@ fn face_boxes(
         Some(RegionEdit::Name(index, name)) => {
             // (the box has closed or moved to the next face itself) nothing to store when the face already has exactly this
             let has = photo.meta.regions.get(index).and_then(|r| r.name.as_deref()).unwrap_or("");
-            if has != name {
-                let _ = app.run("faces.setName", json!({"id": id.0, "index": index, "name": name}));
+            if has != name
+                && let Err(error) = app.run("faces.setName", json!({"id": id.0, "index": index, "name": name}))
+            {
+                app.toast_error(ui.ctx(), error);
             }
         }
         Some(RegionEdit::Reject(index, name)) => {

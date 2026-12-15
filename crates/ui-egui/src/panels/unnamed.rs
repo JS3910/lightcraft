@@ -774,8 +774,8 @@ fn face_cell(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, shape: 
             // Escape comes back to the faces
             app.ui.person_from = Some((None, key.0));
         }
-        TileEvent::Confirm => face_tile::confirm_own(app, &Gallery::Unnamed, &order, key),
-        TileEvent::ConfirmAbove => face_tile::confirm_through(app, &order, at),
+        TileEvent::Confirm => face_tile::confirm_own(app, ui.ctx(), &Gallery::Unnamed, &order, key),
+        TileEvent::ConfirmAbove => face_tile::confirm_through(app, ui.ctx(), &order, at),
         TileEvent::Hide => reject(app, ui.ctx(), list, key, face_tile::By::Cross),
         TileEvent::Badge => toggle(app, f),
         TileEvent::None => {}

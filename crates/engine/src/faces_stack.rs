@@ -53,7 +53,7 @@ pub(crate) const BRUTE_LIMIT: usize = 4_000_000;
 /// hostile library of identical embeddings costs).
 const MAX_ALIKE: usize = 4096;
 
-/// Most faces a stack holds: naming a stack is one `faces.nameFaces` command (one undo step), which takes at most 5,000 faces.
+/// Most faces a stack holds: a face joins only after a comparison with every face already in it, so this bounds what one join costs.
 pub(crate) const MAX_STACK: usize = 4500;
 
 /// How many bins the similarities of different people are counted in, from -1 to 1 (a bin is 0.001 wide).

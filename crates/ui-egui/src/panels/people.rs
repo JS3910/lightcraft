@@ -598,12 +598,12 @@ fn name_box(app: &mut LightcraftApp, ui: &egui::Ui, person: &Person, at: egui::P
         Outcome::Open => {}
         Outcome::Save(name) => {
             app.ui.card_name = None;
-            rename_to(app, &person.name, &name);
+            rename_to(app, ui.ctx(), &person.name, &name);
         }
         Outcome::Move { save, .. } => {
             app.ui.card_name = None;
             if let Some(name) = save {
-                rename_to(app, &person.name, &name);
+                rename_to(app, ui.ctx(), &person.name, &name);
             }
         }
         Outcome::Cancel | Outcome::Untouched | Outcome::Setup => app.ui.card_name = None,
@@ -612,7 +612,7 @@ fn name_box(app: &mut LightcraftApp, ui: &egui::Ui, person: &Person, at: egui::P
 
 /// A name typed for a person: a new name renames every face; another person's asks before combining. An empty name or
 /// the name the card shows changes nothing.
-fn rename_to(app: &mut LightcraftApp, from: &str, to: &str) {
+fn rename_to(app: &mut LightcraftApp, ctx: &egui::Context, from: &str, to: &str) {
     let to = to.trim();
     if to.is_empty() || to == from {
         return;
@@ -620,8 +620,8 @@ fn rename_to(app: &mut LightcraftApp, from: &str, to: &str) {
     let other = from.to_lowercase() != to.to_lowercase() && app.session.catalog.people().iter().any(|p| p.name.to_lowercase() == to.to_lowercase());
     if other {
         app.ui.dialog = Some(crate::state::Dialog::CombinePeople { from: from.to_string(), to: to.to_string() });
-    } else {
-        let _ = app.run("faces.renamePerson", json!({"from": from, "to": to}));
+    } else if let Err(error) = app.run("faces.renamePerson", json!({"from": from, "to": to})) {
+        app.toast_error(ctx, error);
     }
 }
 

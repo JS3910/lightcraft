@@ -108,6 +108,20 @@ fn typing_a_name_on_a_stack_names_every_face_in_it_in_one_undo_step() {
 }
 
 #[test]
+fn a_name_that_cannot_be_given_says_so_and_changes_nothing() {
+    let (mut h, [_, p1, p2]) = people();
+    stack_up(&mut h, &[(p1, 0), (p1, 1), (p2, 0)]);
+    let undo = h.app.session.undo.len();
+    h.app.ui.toast = None;
+    ok(&mut h, "ui.clickWidget", json!({"id": strip(p1, 0)}));
+    ok(&mut h, "ui.text", json!({"text": "x".repeat(300)}));
+    ok(&mut h, "ui.key", json!({"key": "enter"}));
+    assert_eq!((names(&h, p1), names(&h, p2)), (vec![None, None], vec![None]));
+    assert_eq!(h.app.session.undo.len(), undo);
+    assert!(h.app.ui.toast.is_some(), "the user is told");
+}
+
+#[test]
 fn the_delete_key_never_removes_the_boxes_of_a_stack() {
     let (mut h, [_, p1, p2]) = people();
     stack_up(&mut h, &[(p1, 0), (p1, 1), (p2, 0)]);

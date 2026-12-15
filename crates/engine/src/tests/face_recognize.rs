@@ -573,7 +573,6 @@ fn many_faces_are_named_in_one_undo_step() {
         json!({"faces": [{"photo": 987_654, "index": 0}], "name": "x"}),
         json!({"faces": [{"photo": a.0, "index": 0}], "name": 7}),
         json!({"faces": [{"photo": a.0, "index": 0}], "name": "bad\u{7}name"}),
-        json!({"faces": vec![json!({"photo": a.0, "index": 0}); 5001], "name": "x"}),
     ] {
         assert!(s.execute("faces.nameFaces", &bad).is_err(), "{bad}");
     }
@@ -902,7 +901,6 @@ fn many_faces_are_named_each_with_its_own_name_in_one_undo_step() {
         json!({"faces": [{"photo": a.0, "index": 1, "name": "Ok"}, {"photo": a.0, "index": 0, "name": ["x"]}]}),
         json!({"faces": [{"photo": 987_654, "index": 0, "name": "x"}, {"photo": a.0, "index": 99, "name": "x"}]}),
         json!({"faces": [{"photo": a.0, "index": -1, "name": "x"}]}),
-        json!({"faces": vec![json!({"photo": a.0, "index": 0, "name": "x"}); 5001]}),
     ] {
         assert!(s.execute("faces.nameFaces", &bad).is_err(), "{bad}");
     }

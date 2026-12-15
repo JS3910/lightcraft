@@ -18,6 +18,11 @@
 - The × on a stack works twice, as on a single face: the first rejects the suggested name for every face, the second removes all
   their face boxes, in one undo step. For things that are no faces at all.
 
+### Any number of faces at once
+- Naming faces, rejecting a name and removing face boxes no longer stop at 5,000 faces: Select all and one click act on everything
+  selected, in one undo step.
+- When a name cannot be given to a face or a person, a message says why. Before, nothing happened.
+
 ### Delete in Recently Deleted deletes permanently
 - In Recently Deleted, the Delete key deletes the selected photos permanently, as Photo ▸ Delete Permanently does.
   It used to ask to move them to Recently Deleted, where they already were, and then do nothing (issue #4425).

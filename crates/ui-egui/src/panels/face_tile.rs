@@ -235,15 +235,17 @@ pub fn click(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], i: usi
 }
 
 /// Name faces, each with its own name, as one undo step. An empty name leaves the face alone, or with `clearing` removes
-/// its name.
-pub fn name_each(app: &mut LightcraftApp, names: &[(FaceKey, String)], clearing: bool) {
+/// its name. When the command fails the user is told why.
+pub fn name_each(app: &mut LightcraftApp, ctx: &egui::Context, names: &[(FaceKey, String)], clearing: bool) {
     let list: Vec<Value> = names
         .iter()
         .filter(|(_, n)| clearing || !n.trim().is_empty())
         .map(|((photo, index), n)| json!({"photo": photo, "index": index, "name": n}))
         .collect();
-    if !list.is_empty() {
-        let _ = app.run("faces.nameFaces", json!({"faces": list}));
+    if !list.is_empty()
+        && let Err(error) = app.run("faces.nameFaces", json!({"faces": list}))
+    {
+        app.toast_error(ctx, error);
     }
 }
 
@@ -374,16 +376,16 @@ fn after_removal(app: &mut LightcraftApp, removed: &[FaceKey]) {
 
 /// The check on a tile of `gallery`: confirm each face it applies to (the selection when `face` is selected, else `face`
 /// alone) as its own suggestion, in one undo step. Faces without a suggestion are left alone.
-pub fn confirm_own(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], face: FaceKey) {
+pub fn confirm_own(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, order: &[Entry], face: FaceKey) {
     let targets = apply_to(&selection(app, gallery), order, face);
-    name_each(app, &own_names(order, &targets), false);
+    name_each(app, ctx, &own_names(order, &targets), false);
 }
 
 /// "All above" by position: confirm every suggestion from the first tile of `order` through tile `at`, each face as its
 /// own suggestion, in one undo step. Faces without a suggestion are skipped; the selection is not touched.
-pub fn confirm_through(app: &mut LightcraftApp, order: &[Entry], at: usize) {
+pub fn confirm_through(app: &mut LightcraftApp, ctx: &egui::Context, order: &[Entry], at: usize) {
     let faces: Vec<FaceKey> = order.get(..=at).unwrap_or(order).iter().flat_map(Entry::keys).collect();
-    name_each(app, &own_names(order, &faces), false);
+    name_each(app, ctx, &own_names(order, &faces), false);
 }
 
 /// The tile's egui id for one of its parts (`face`, `name`, a button): keyboard focus and the page's A key look it up.
@@ -679,13 +681,13 @@ fn finish(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing, outcome:
         }
         Outcome::Save(name) => {
             app.ui.name_edit = None;
-            name_targets(app, list, &targets, touched.then_some(name.as_str()));
+            name_targets(app, ctx, list, &targets, touched.then_some(name.as_str()));
             None
         }
         Outcome::Move { step, save } => {
             let skip: Vec<FaceKey> = if save.is_some() { targets.clone() } else { Vec::new() };
             if let Some(name) = save.as_deref() {
-                name_targets(app, list, &targets, Some(name));
+                name_targets(app, ctx, list, &targets, Some(name));
             }
             let to = neighbour(list.order, list.at, step, &skip);
             app.ui.name_edit = None;
@@ -698,7 +700,7 @@ fn finish(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing, outcome:
 
 /// Name `targets`: all with `name` when given, else each with its own name or suggestion (faces without one are left
 /// alone). On a gallery of named faces a face that already has the name is left alone and an empty name removes it.
-fn name_targets(app: &mut LightcraftApp, list: &Listing, targets: &[FaceKey], name: Option<&str>) {
+fn name_targets(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing, targets: &[FaceKey], name: Option<&str>) {
     let confirmed = matches!(list.gallery, Gallery::Confirmed(_));
     let names: Vec<(FaceKey, String)> = targets
         .iter()
@@ -708,7 +710,7 @@ fn name_targets(app: &mut LightcraftApp, list: &Listing, targets: &[FaceKey], na
             (!(confirmed && new == own)).then_some((*k, new))
         })
         .collect();
-    name_each(app, &names, confirmed);
+    name_each(app, ctx, &names, confirmed);
 }
 
 /// The tile Tab (or Shift-Tab) leads to from position `at`, going round, skipping `skip` (faces about to be named).

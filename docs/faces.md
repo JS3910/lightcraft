@@ -479,8 +479,8 @@ stack again for the name they are suggested next, or for none (which has no cros
   changed; the cost of the first count is in the tables below.
 - *No chaining.* A face joins a stack only when it reaches the bar against **every** face already in it, so A like B and B
   like C with A not like C never end up together. (A face that reaches the bar against all faces of a stack also reaches it
-  against their average, which is what finds the stacks worth comparing face by face.) A stack holds at most 4,500 faces, so
-  naming one is a single `faces.nameFaces` command (it takes 5,000).
+  against their average, which is what finds the stacks worth comparing face by face.) A stack holds at most 4,500 faces,
+  which bounds what one more face costs to compare. Naming, rejecting and removing boxes take any number of faces in one command.
 - *Faces nothing can be said of.* A face without an embedding, one of another length than its neighbours (another model) or one
   with a non-finite number is never stacked.
 - *Where it runs.* In the same background run that scores the faces (the **Putting unnamed faces in order** row, cancellable,

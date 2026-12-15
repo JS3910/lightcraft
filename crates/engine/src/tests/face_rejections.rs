@@ -253,7 +253,6 @@ fn rejecting_refuses_hostile_arguments_and_changes_nothing() {
         json!({"faces": [{"photo": a.0, "index": 99}], "name": "Ann"}),
         json!({"faces": [{"photo": a.0, "index": 2}], "name": "Ann"}),
         json!({"faces": [{"photo": a.0, "index": 0}], "name": "Ann", "clearName": "yes"}),
-        json!({"faces": vec![json!({"photo": a.0, "index": 0}); 5001], "name": "Ann"}),
     ] {
         assert!(s.execute("faces.reject", &bad).is_err(), "{bad}");
     }
@@ -296,6 +295,25 @@ fn removing_many_face_boxes_across_photos_and_on_one_photo_is_one_undo_step() {
 }
 
 #[test]
+fn a_whole_library_of_faces_is_named_rejected_or_removed_in_one_undo_step_each() {
+    let (mut s, d, a, b) = library("huge-list");
+    let n = 6000;
+    set_regions(&mut s, a, (0..n).map(|_| region(0.1, None)).collect());
+    let faces: Vec<_> = (0..n).map(|i| json!({"photo": a.0, "index": i})).chain([json!({"photo": b.0, "index": 0})]).collect();
+    let before = (s.catalog.photo(a).unwrap().meta.regions.clone(), s.catalog.photo(b).unwrap().meta.regions.clone());
+    for (command, count) in [("faces.nameFaces", "named"), ("faces.reject", "rejected"), ("faces.removeBoxes", "removed")] {
+        let undo = s.undo.len();
+        let r = s.execute(command, &json!({"faces": faces, "name": "Zed"})).unwrap();
+        assert_eq!(r[count], json!(n + 1), "{command}: every face of the list");
+        assert_eq!(s.undo.len(), undo + 1, "{command}: one step");
+        s.execute("edit.undo", &json!({})).unwrap();
+        let after = (s.catalog.photo(a).unwrap().meta.regions.clone(), s.catalog.photo(b).unwrap().meta.regions.clone());
+        assert!(after == before, "{command}: one undo puts everything back");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn removing_face_boxes_refuses_hostile_lists_and_skips_what_is_not_there() {
     let (mut s, d, a, _) = library("rm-hostile");
     let undo = s.undo.len();
@@ -309,7 +327,6 @@ fn removing_face_boxes_refuses_hostile_lists_and_skips_what_is_not_there() {
         json!({"faces": [{"photo": a.0, "index": u64::MAX}]}),
         json!({"faces": [{"photo": a.0, "index": 99}]}),
         json!({"faces": [{"photo": 987_654, "index": 0}]}),
-        json!({"faces": vec![json!({"photo": a.0, "index": 0}); 5001]}),
     ] {
         assert!(s.execute("faces.removeBoxes", &bad).is_err(), "{bad}");
     }

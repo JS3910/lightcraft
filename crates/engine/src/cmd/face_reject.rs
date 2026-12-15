@@ -10,9 +10,6 @@ use super::face_recognize::name_value;
 use super::{CommandSpec, bad, cmd};
 use crate::{Result, Session};
 
-/// Most faces one call takes.
-const MAX_FACES: usize = 5000;
-
 /// Most names one face keeps rejected.
 const MAX_REJECTED: usize = 200;
 
@@ -72,8 +69,8 @@ fn targets(p: &Value) -> Result<Vec<Target>> {
     const C: &str = "faces.reject";
     let default = name_value(p.get("name"), C)?;
     let list = p.get("faces").and_then(Value::as_array).ok_or_else(|| bad(C, "missing `faces`"))?;
-    if list.is_empty() || list.len() > MAX_FACES {
-        return Err(bad(C, format!("between 1 and {MAX_FACES} faces at a time")));
+    if list.is_empty() {
+        return Err(bad(C, "`faces` is empty"));
     }
     let mut out = Vec::with_capacity(list.len());
     for f in list {
@@ -138,8 +135,8 @@ fn reject_faces(s: &mut Session, p: &Value) -> Result<Value> {
 fn box_targets(p: &Value) -> Result<Vec<(u64, usize)>> {
     const C: &str = "faces.removeBoxes";
     let list = p.get("faces").and_then(Value::as_array).ok_or_else(|| bad(C, "missing `faces`"))?;
-    if list.is_empty() || list.len() > MAX_FACES {
-        return Err(bad(C, format!("between 1 and {MAX_FACES} faces at a time")));
+    if list.is_empty() {
+        return Err(bad(C, "`faces` is empty"));
     }
     let mut out = Vec::with_capacity(list.len());
     for f in list {
@@ -207,7 +204,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Reject Name for Faces",
             [],
             None,
-            "{faces: [{photo, index, name?}], name?, clearName?: false} → {rejected, cleared, skipped, photos} — say the name is not these faces' (up to 5000, across photos), as one undoable step: it is kept on each face in the catalog only (never in a sidecar or a file), suggestions skip it, the person's More leaves the face out, and naming the face that name later drops it. An entry's own `name` wins over the shared one; `clearName` also clears the name of a face that is called the rejected name; without it such a face is left alone (a face would carry a name it rejects), counted in `skipped`. `rejected` counts faces whose list grew (a name already rejected, in any capitalization, changes nothing), `cleared` faces that lost their name, `skipped` faces left alone because they are called the name; missing or non-face entries are skipped and the call is refused when none exists",
+            "{faces: [{photo, index, name?}], name?, clearName?: false} → {rejected, cleared, skipped, photos} — say the name is not these faces' (however many, across photos), as one undoable step: it is kept on each face in the catalog only (never in a sidecar or a file), suggestions skip it, the person's More leaves the face out, and naming the face that name later drops it. An entry's own `name` wins over the shared one; `clearName` also clears the name of a face that is called the rejected name; without it such a face is left alone (a face would carry a name it rejects), counted in `skipped`. `rejected` counts faces whose list grew (a name already rejected, in any capitalization, changes nothing), `cleared` faces that lost their name, `skipped` faces left alone because they are called the name; missing or non-face entries are skipped and the call is refused when none exists",
             super::always,
             reject_faces
         ),
@@ -216,7 +213,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Remove Face Boxes",
             [],
             None,
-            "{faces: [{photo, index}]} → {removed, photos} — remove the face boxes of up to 5000 faces across photos as one undoable step (the boxes of one photo go together, so indexes never shift under the call), name and rejections included; Undo brings every box back. Missing, repeated or non-face entries are skipped and the call is refused when none exists. The XMP sidecar is never rewritten for this, and a removed box is not detected again on the photo: the scan keeps a record of the photos it searched",
+            "{faces: [{photo, index}]} → {removed, photos} — remove the face boxes of any number of faces across photos as one undoable step (the boxes of one photo go together, so indexes never shift under the call), name and rejections included; Undo brings every box back. Missing, repeated or non-face entries are skipped and the call is refused when none exists. The XMP sidecar is never rewritten for this, and a removed box is not detected again on the photo: the scan keeps a record of the photos it searched",
             super::always,
             remove_boxes
         ),
