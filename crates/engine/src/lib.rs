@@ -1644,8 +1644,8 @@ impl Session {
     fn held_scope(&self, f: &Filter, asks: bool) -> Filter {
         if asks {
             self.view_filter(LibrarySource::All, &Filter::default())
-        } else if self.source == LibrarySource::RecentlyAdded {
-            // (how far back it reaches was worked out for `f`: not a second pass over the library)
+        } else if self.source == LibrarySource::PreviousImport {
+            // (which import it shows was worked out for `f`: not a second pass over the library)
             Filter { imported_from: f.imported_from.clone(), ..Default::default() }
         } else {
             self.view_filter(self.source, &Filter::default())
@@ -1726,9 +1726,9 @@ impl Session {
             // cost for the hold)
             let holds = self.hold_view && (asks || self.filter != Filter::default());
             let within = holds.then(|| self.held_scope(&f, asks));
-            // Views whose photos are not the query's alone are worked out whole each time: Recently Added (how far
-            // back it reaches moves with every import) and Missing Photos.
-            let whole = matches!(self.source, LibrarySource::RecentlyAdded | LibrarySource::Missing);
+            // Views whose photos are not the query's alone are worked out whole each time: Previous Import (a new
+            // import takes the place of the one shown) and Missing Photos.
+            let whole = matches!(self.source, LibrarySource::PreviousImport | LibrarySource::Missing);
             // A view that asks about "the last N days" (itself, or through a smart album it looks into) changes
             // with the clock as well as with edits: a photo nobody touched can stop matching. It is asked whole.
             let clocked = filter_depends_on_clock(&f, &self.catalog);
@@ -1759,20 +1759,6 @@ impl Session {
                 self.source = LibrarySource::All;
                 self.library_folder = None;
                 return self.visible_unnarrowed();
-            }
-            if self.source == LibrarySource::RecentlyAdded {
-                // newest import first, whatever the sort direction (the grid groups by import day);
-                // a batch stays in file order (name, then id)
-                let cat = &self.catalog;
-                visible.sort_by(|a, b| {
-                    let key = |id: &PhotoId| cat.photo(*id).map(|p| p.imported.clone()).unwrap_or_default();
-                    let name = |id: &PhotoId| cat.photo(*id).map(|p| p.file_name.as_str());
-                    let by_name = match (name(a), name(b)) {
-                        (Some(x), Some(y)) => lightcraft_catalog::query::cmp_name(x, y),
-                        _ => std::cmp::Ordering::Equal,
-                    };
-                    key(b).cmp(&key(a)).then(by_name).then(a.cmp(b))
-                });
             }
             if self.source == LibrarySource::Missing {
                 // only the photos the query kept (library photos, not Local browse records) are checked

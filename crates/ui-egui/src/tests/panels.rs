@@ -1601,6 +1601,27 @@ fn a_parent_folder_that_tells_photos_apart_keeps_its_row() {
     assert!(has(&h, "highlight:libfolder:/pics"), "the folder being shown is shown chosen");
 }
 
+/// The number beside Previous Import is the number of photos a click on it shows, and it follows the next import.
+#[test]
+fn previous_import_counts_the_photos_it_shows() {
+    let mut h = folders_app(&["/pics/a.jpg", "/pics/b.jpg", "/pics/c.jpg"]);
+    let add = |h: &mut Headless, name: &str, at: &str| {
+        let id = h.app.session.catalog.alloc_photo_id();
+        let source = lightcraft_catalog::Source::File { path: format!("/pics/{name}") };
+        let photo = lightcraft_catalog::Photo::new(id, source, name, "JPEG", 60, 40, at);
+        h.app.session.catalog.apply(lightcraft_catalog::Op::AddPhoto { photo: Box::new(photo) }).unwrap();
+    };
+    add(&mut h, "d.jpg", "2099-01-01T10:00:00");
+    add(&mut h, "e.jpg", "2099-01-01T10:00:00");
+    h.step();
+    click(&mut h, "source:previousImport");
+    assert!(has(&h, "count:previousImport"));
+    let counted = |h: &mut Headless| h.app.caches.counts(&h.app.session.catalog).previous_import;
+    assert_eq!((counted(&mut h), h.app.session.visible().len()), (2, 2));
+    add(&mut h, "f.jpg", "2099-01-01T10:05:00");
+    assert_eq!((counted(&mut h), h.app.session.visible().len()), (1, 1), "the newer import takes its place");
+}
+
 /// Each disk is a row of its own; the startup disk's row only opens and closes, another disk's
 /// row also chooses everything on that disk.
 #[test]

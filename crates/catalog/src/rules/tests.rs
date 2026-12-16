@@ -272,7 +272,7 @@ fn same_content_as_another_photo() {
     copy.apply(Op::SetDeleted { id: PhotoId(2), deleted: true }).unwrap();
     assert_eq!(copy.touched_since(before), Some(vec![PhotoId(1), PhotoId(2)]));
     // the Local photo is imported for real
-    cat.apply(Op::SetLocal { id: PhotoId(7), local: false }).unwrap();
+    cat.apply(Op::SetLocal { id: PhotoId(7), local: false, imported: None }).unwrap();
     assert_eq!(same(&cat), vec![1, 2, 6, 7]);
     // a file's content changed (Reload): it leaves one pair and joins another
     let p = cat.photo(PhotoId(1)).unwrap().clone();

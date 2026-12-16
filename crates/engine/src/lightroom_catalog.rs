@@ -1474,7 +1474,7 @@ pub(crate) fn apply_prepared(s: &mut crate::Session, mut data: CatalogImport, co
             }
             if was_local && promoted.insert(p.id) {
                 imported += 1;
-                ops.push(Op::SetLocal { id: p.id, local: false });
+                ops.push(Op::SetLocal { id: p.id, local: false, imported: Some(now.clone()) });
             }
             ops.extend([
                 Op::SetRating { id: p.id, rating: p.rating },

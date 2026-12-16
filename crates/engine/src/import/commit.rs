@@ -289,7 +289,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                     crate::cmd::convert::reload_ops(&s.catalog, id, info, &mut ops, &mut Vec::new());
                 }
                 if s.catalog.photo(id).is_some_and(|p| p.local) {
-                    ops.push(Op::SetLocal { id, local: false });
+                    ops.push(Op::SetLocal { id, local: false, imported: Some(now.clone()) });
                 }
                 note_no_backup_in_place(s, opts, id, &mut report);
                 // "Import as new": a trashed photo with the same content is replaced, as for a new file

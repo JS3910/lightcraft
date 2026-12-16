@@ -225,7 +225,7 @@ impl Review {
         let browse = json!(s.browse);
         let filter = json!(s.filter);
         let source = json!(s.source);
-        let forward = Op::Batch { ops: targets.iter().map(|id| Op::SetLocal { id: *id, local: false }).collect() };
+        let forward = Op::Batch { ops: targets.iter().map(|id| Op::SetLocal { id: *id, local: false, imported: Some((s.clock)()) }).collect() };
         let mut expected = before.clone();
         let inverse = expected.apply(forward.clone()).unwrap();
         let chrome = self.chrome();

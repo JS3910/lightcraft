@@ -79,9 +79,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             let src = app.session.source;
             // photos whose files can't be found (checked every few seconds, not every frame)
             let missing = missing_count(app, ui);
+            let mut previous = SideRow::new("previousImport", "clock", crate::i18n::tr("Previous Import")).count(Some(counts.previous_import));
+            if let (Some(day), Some(time)) = (counts.imported_at.get(..10), counts.imported_at.get(11..16)) {
+                let day = crate::i18n::date_group_label(day, false);
+                previous = previous.tip(crate::i18n::tr_format!("Imported {day}, {time}", day = day, time = time));
+            }
             let mut sources = vec![
                 SideRow::new("all", "image", crate::i18n::tr("All Photos")).count(Some(total)),
-                SideRow::new("recentlyAdded", "clock", crate::i18n::tr("Recently Added")),
+                previous,
                 SideRow::new("picks", "flag", crate::i18n::tr("Picks")).count(Some(picks)),
             ];
             if missing > 0 || src == LibrarySource::Missing {
@@ -90,7 +95,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             sources.push(SideRow::new("recentlyDeleted", "trash", crate::i18n::tr("Recently Deleted")).count(Some(deleted)));
             let chosen = match src {
                 LibrarySource::All => Some("all"),
-                LibrarySource::RecentlyAdded => Some("recentlyAdded"),
+                LibrarySource::PreviousImport => Some("previousImport"),
                 LibrarySource::Picks => Some("picks"),
                 LibrarySource::Missing => Some("missing"),
                 LibrarySource::RecentlyDeleted => Some("recentlyDeleted"),

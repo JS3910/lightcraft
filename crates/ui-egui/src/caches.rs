@@ -1,9 +1,12 @@
 use super::{Caches, album_picker, i18n, panels};
 
 /// The left panel's counts.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct LibraryCounts {
     pub total: usize,
+    /// The photos of the latest import, and its time (empty: nothing was imported).
+    pub previous_import: usize,
+    pub imported_at: String,
     pub picks: usize,
     pub deleted: usize,
 }
@@ -193,18 +196,23 @@ impl Caches {
             }
         }
     }
-    /// All Photos / Picks / Recently Deleted counts.
+    /// All Photos / Previous Import / Picks / Recently Deleted counts.
     pub fn counts(&mut self, cat: &lightcraft_catalog::Catalog) -> LibraryCounts {
-        if let Some((r, c)) = self.counts
-            && still_right(cat, r, READS_FLAG)
+        if let Some((r, c)) = &mut self.counts
+            && still_right(cat, *r, READS_FLAG)
         {
-            self.counts = Some((cat.revision, c));
-            return c;
+            *r = cat.revision;
+            return c.clone();
         }
         let mut c = LibraryCounts::default();
+        let mut latest = "";
         for p in cat.photos() {
             if p.in_library() {
                 c.total += 1;
+                if p.imported.as_str() > latest {
+                    (latest, c.previous_import) = (&p.imported, 0);
+                }
+                c.previous_import += usize::from(p.imported == latest);
                 if p.flag == lightcraft_catalog::Flag::Pick {
                     c.picks += 1;
                 }
@@ -212,7 +220,8 @@ impl Caches {
                 c.deleted += 1;
             }
         }
-        self.counts = Some((cat.revision, c));
+        c.imported_at = latest.to_string();
+        self.counts = Some((cat.revision, c.clone()));
         c
     }
     /// Everyone named on a face in the library (for completing a name as it is typed).

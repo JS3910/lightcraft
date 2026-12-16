@@ -129,6 +129,9 @@ pub enum Op {
     SetLocal {
         id: PhotoId,
         local: bool,
+        /// The photo's import time from now on, when it joins the library: not the time it was first browsed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        imported: Option<String>,
     },
     SetVersions {
         id: PhotoId,
@@ -1054,9 +1057,10 @@ impl Catalog {
                 let p = self.photo_mut(id)?;
                 Op::SetDeleted { id, deleted: std::mem::replace(&mut p.deleted, deleted) }
             }
-            Op::SetLocal { id, local } => {
+            Op::SetLocal { id, local, imported } => {
                 let p = self.photo_mut(id)?;
-                Op::SetLocal { id, local: std::mem::replace(&mut p.local, local) }
+                let imported = imported.map(|at| std::mem::replace(&mut p.imported, at));
+                Op::SetLocal { id, local: std::mem::replace(&mut p.local, local), imported }
             }
             Op::SetVersions { id, mut versions } => {
                 let p = self.photo_mut(id)?;

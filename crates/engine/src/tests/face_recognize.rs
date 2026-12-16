@@ -856,7 +856,7 @@ fn rename_person_covers_more_than_the_person_query_and_rejects_bad_input() {
     assert_eq!(s.catalog.photo(b).unwrap().meta.regions[0].name.as_deref(), Some("Ann"));
     let local = s.catalog.photos().map(|p| p.id).find(|id| *id != a && *id != b).unwrap();
     set_regions(&mut s, local, vec![region(0.1, Some("Ada"))]);
-    s.commit("browse", Op::SetLocal { id: local, local: true }).unwrap();
+    s.commit("browse", Op::SetLocal { id: local, local: true, imported: None }).unwrap();
     let r = s.execute("faces.renamePerson", &json!({"from": "Ada", "to": "Bea"})).unwrap();
     assert_eq!(r["photos"], 1, "the browsed photo is not another person and is not renamed");
     assert_eq!(s.catalog.photo(a).unwrap().meta.regions[0].name.as_deref(), Some("Bea"));

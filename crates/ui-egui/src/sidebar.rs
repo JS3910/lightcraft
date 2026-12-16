@@ -2,7 +2,7 @@
 //! which are folded shut. No drawing here (that is `panels/left.rs`); this is the arrangement
 //! itself, saved with the UI state and changed by the `view.sidebar*` commands.
 //!
-//! My Photos (All Photos, Recently Added, Picks, Missing Photos, Recently Deleted) is not a
+//! My Photos (All Photos, Previous Import, Picks, Missing Photos, Recently Deleted) is not a
 //! section: it stays at the top and can't be hidden, moved or folded.
 
 use serde::{Deserialize, Serialize};

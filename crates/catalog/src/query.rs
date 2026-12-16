@@ -71,7 +71,7 @@ pub struct Filter {
     pub date_to: Option<String>,
     /// Import date prefix.
     pub imported: Option<String>,
-    /// Imported at or after this time (ISO; Recently Added).
+    /// Imported at or after this time (ISO; Previous Import).
     pub imported_from: Option<String>,
     /// Photo Merge results: `hdr`, `panorama`, `hdrPanorama` or `any` (see [`merged_kind`]).
     pub merged: Option<String>,

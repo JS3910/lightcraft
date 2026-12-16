@@ -1158,53 +1158,53 @@ fn missing_files_are_found_and_relinked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Previous Import holds the photos of the latest import and no others, also one only browsed in Local before; undoing
+/// an import gives the one before it back.
 #[test]
-fn recently_added_covers_recent_imports_newest_first() {
-    let dir = std::env::temp_dir().join(format!("lc-recent-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let png = |name: &str, seed: u8| {
-        let img = lightcraft_raster::Rgba8::from_fn(16, 12, |x, y| [(x * 9) as u8, (y * 11) as u8, seed, 255]);
-        let b = crate::export::encode_image(&img, &crate::export::ExportOptions { format: crate::export::ExportFormat::Png, ..Default::default() })
-            .unwrap();
-        std::fs::write(dir.join(name), b).unwrap();
-        dir.join(name).to_string_lossy().to_string()
-    };
+fn previous_import_is_the_latest_import_alone() {
+    let dir = temp_dir("previous-import");
+    let names = ["a.png", "b.png", "c.png", "d.png"];
+    let paths: Vec<String> = names.iter().map(|n| dir.join(n).to_string_lossy().to_string()).collect();
+    for (seed, name) in names.iter().enumerate() {
+        write_png(&dir.join(name), seed as u8);
+    }
     let mut s = Session::new().with_fs();
-    // three imports: 60 days ago, 10 days ago, today
-    for (when, name, seed) in [("2026-08-01T09:00:00", "old.png", 1), ("2026-09-20T09:00:00", "mid.png", 2), ("2026-09-30T09:00:00", "new.png", 3)] {
-        let path = png(name, seed);
-        let w = when.to_string();
-        s.clock = Box::new(move || w.clone());
-        s.execute("library.import", &serde_json::json!({"paths": [path]})).unwrap();
-    }
-    s.execute("library.source", &serde_json::json!({"kind": "recentlyAdded"})).unwrap();
-    let names: Vec<String> = s.visible_cloned().iter().map(|id| s.catalog.photo(*id).unwrap().file_name.clone()).collect();
-    assert_eq!(names, ["new.png", "mid.png"], "the last 30 days, newest import first");
+    let at = |s: &mut Session, when: &str| {
+        let when = when.to_string();
+        s.clock = Box::new(move || when.clone());
+    };
+    let shown = |s: &mut Session| {
+        let mut names: Vec<String> = s.visible_cloned().iter().map(|id| s.catalog.photo(*id).unwrap().file_name.clone()).collect();
+        names.sort();
+        names
+    };
+    s.execute("library.source", &json!({"kind": "previousImport"})).unwrap();
+    assert!(shown(&mut s).is_empty(), "nothing was imported yet");
+    at(&mut s, "2026-09-30T08:00:00");
+    s.execute("library.browse", &json!({"path": dir.to_string_lossy()})).unwrap();
+    s.execute("library.source", &json!({"kind": "previousImport"})).unwrap();
+    assert!(shown(&mut s).is_empty(), "browsing is no import");
+    at(&mut s, "2026-09-30T09:00:00");
+    s.execute("library.import", &json!({"paths": &paths[..2]})).unwrap();
+    assert_eq!(shown(&mut s), ["a.png", "b.png"]);
+    at(&mut s, "2026-09-30T09:05:00");
+    s.execute("library.import", &json!({"paths": &paths[2..3]})).unwrap();
+    assert_eq!(shown(&mut s), ["c.png"], "not the import of the same day before it");
+    at(&mut s, "2026-09-30T09:10:00");
+    let browsed = s.catalog.photos().find(|p| p.file_name == "d.png").unwrap().id;
+    s.execute("photo.addToLibrary", &json!({"ids": [browsed.0]})).unwrap();
+    assert_eq!(shown(&mut s), ["d.png"], "added from Local");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(shown(&mut s), ["c.png"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A view saved while Recently Added still existed opens in Previous Import instead of being refused.
 #[test]
-fn recently_added_keeps_an_import_batch_in_file_order() {
-    use lightcraft_catalog::{Op, Photo, PhotoId, Source};
-    let mut s = Session::new();
-    // one import batch: one `imported` string, ids running opposite to the names
-    let mut by_name = Vec::new();
-    for (n, name) in ["IMG_0001.png", "IMG_0002.png", "IMG_0003.png", "IMG_0004.png"].iter().enumerate() {
-        let id = PhotoId(5000 - n as u64);
-        let p = Photo::new(id, Source::File { path: name.to_string() }, name, "PNG", 16, 12, "2026-09-30T09:00:00");
-        s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
-        by_name.push(name.to_string());
-    }
-    s.clock = Box::new(|| "2026-10-01T09:00:00".to_string());
-    for ascending in [true, false] {
-        s.execute("library.sort", &serde_json::json!({"key": "captureDate", "ascending": ascending})).unwrap();
-        s.execute("library.source", &serde_json::json!({"kind": "recentlyAdded"})).unwrap();
-        let names: Vec<String> = s.visible_cloned().iter().map(|id| s.catalog.photo(*id).unwrap().file_name.clone()).collect();
-        assert_eq!(names, by_name, "ascending: {ascending}");
-    }
+fn a_view_saved_in_recently_added_opens_in_previous_import() {
+    let source: crate::LibrarySource = serde_json::from_value(json!({"kind": "recentlyAdded"})).unwrap();
+    assert_eq!(source, crate::LibrarySource::PreviousImport);
 }
-
 /// Copy imports: a destination folder, flat / by-month folders, renamed copies (numbered in
 /// import order), and a metadata preset on every photo.
 #[test]
