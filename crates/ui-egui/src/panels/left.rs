@@ -29,7 +29,7 @@ pub use albums::{album_drag_feedback, auto_scroll_speed};
 pub(crate) use dates::browse_all_photos;
 use dates::date_rows;
 pub(crate) use folders::{created_text, folder_row_of, move_photos, moved_text};
-use folders::{folder_rows, reveal_chosen};
+use folders::{folder_rows, listed_folders, reveal_chosen};
 use keywords::keyword_rows;
 pub(crate) use local::{fs_cached, fs_cached_running, same_folder};
 use local::{local_now, local_rows};
@@ -155,9 +155,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                     }
                     SidebarSection::Folders => {
                         let tree = app.caches.folder_tree(&app.session.catalog);
-                        section(app, ui, s, tree.len(), |app, ui| {
+                        let rows = listed_folders(app, &tree);
+                        section(app, ui, s, rows.len(), |app, ui| {
                             reveal_chosen(app, ui, &tree);
-                            folder_rows(app, ui, &tree);
+                            folder_rows(app, ui, rows);
                         })
                     }
                     SidebarSection::Keywords => {

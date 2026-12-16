@@ -375,6 +375,10 @@ pub(super) fn sections_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, on: Opti
             }
         }
         rule(ui);
+        if section == SidebarSection::Folders {
+            super::folders::parent_folders_item(app, ui);
+            rule(ui);
+        }
     }
     for s in app.ui.sidebar.sections().iter().filter(|s| s.id.available()) {
         let shown =

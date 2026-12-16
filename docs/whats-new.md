@@ -9,6 +9,12 @@
 
 ## Unreleased
 
+### Folders no longer spends rows on the folders every photo shares
+- The Folders list in the sidebar starts where your photos part, at the years for example, without the rows for the disk and
+  the folders above them. With photos on several disks, each disk keeps its row.
+- To see or use the folders above, right-click the Folders header or any folder in it and choose **Parent Folders**. The
+  choice is remembered.
+
 ### The Delete question answers to the keyboard and remembers your choice
 - The question opens on the way to delete you confirmed last, Move to Recently Deleted or Delete from Disk, also after a
   restart. A choice you cancel is not remembered.

@@ -161,6 +161,9 @@ pub struct UiState {
     pub grid_info: String,
     /// Photo counts next to sources and albums in the left panel.
     pub show_counts: bool,
+    /// Whether the Folders section lists the folders above the library's too (`view.parentFolders`): off, the ones all its
+    /// photos share are left out. Saved.
+    pub show_parent_folders: bool,
     /// Face / pet boxes (read from XMP) over the photo in the loupe.
     pub face_boxes: bool,
     /// What the loupe toolbar says about who is in the photo on show (empty: nothing); set while it is drawn.
@@ -642,6 +645,7 @@ impl Default for UiState {
             show_filenames: true,
             grid_info: "filename".into(),
             show_counts: true,
+            show_parent_folders: false,
             face_boxes: true,
             face_summary: String::new(),
             quiet_faces: Default::default(),

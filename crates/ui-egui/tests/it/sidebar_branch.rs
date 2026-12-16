@@ -125,6 +125,8 @@ fn option_click_opens_and_folds_folders_keywords_and_dates() {
     click(&mut h, &toggle("date", "2026"), true);
     assert!(!has(&h, "source:date:2026-01"));
     // Folders: This Computer, down to the last folder
+    h.app.run("view.parentFolders", json!({"show": true})).unwrap();
+    frames(&mut h);
     let top = toggle("libraryFolder", "/");
     let (below, deepest) = ("source:libfolder:/lc-branch", "source:libfolder:/lc-branch/a/b/c");
     assert!(has(&h, below) && !has(&h, deepest), "This Computer starts open, the folders in it as they begin");
