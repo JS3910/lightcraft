@@ -10,6 +10,7 @@ use std::sync::Arc;
 use craft::behavior::Metrics;
 use craft::theme::{Stateful, States};
 use craft::ui::contract::{Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, Props as _, Role, Show as _};
+use craft::ui::runtime::focus::{ActivateKeys, KeyUse};
 use craft::ui::style::{ComponentStyle, FocusLook, StyleCx, SurfaceLook};
 use egui::{Color32, CornerRadius, Galley, Response, Stroke, Ui, Vec2, vec2};
 
@@ -52,13 +53,18 @@ struct DenseTextButton {
     active: bool,
     galley: Arc<Galley>,
     opacity: f32,
+    /// One of a dialog's choices ([`super::choice_button`]): Space chooses it, the arrows are its caller's, and Return is
+    /// left to the dialog's confirm.
+    choice: bool,
 }
 
 impl DenseTextButton {
     fn new(ui: &Ui, label: &str, active: bool) -> Self {
         let t = Tokens::get(ui.ctx());
         let galley = ui.painter().layout_no_wrap(label.to_owned(), t.semibold(11.5), t.text);
-        Self { common: Common::new(), palette: Palette::from(&t), active, galley, opacity: ui.opacity() }.label(label.to_owned()).selected(active)
+        Self { common: Common::new(), palette: Palette::from(&t), active, galley, opacity: ui.opacity(), choice: false }
+            .label(label.to_owned())
+            .selected(active)
     }
 
     fn desired_size(&self) -> Vec2 {
@@ -89,6 +95,10 @@ impl Component for DenseTextButton {
             focus: FocusLook::new(Stroke::new(2.0, p.focus), -2.0),
             metrics: Metrics::new(),
         }
+    }
+
+    fn keys(&self) -> KeyUse {
+        if self.choice { Self::KEYS.with_activate(ActivateKeys::Space).with_moves() } else { Self::KEYS }
     }
 
     fn measure(&mut self, _: &MeasureCx<'_, Self>) -> Vec2 {
@@ -146,9 +156,10 @@ impl Outcome for TextButtonOutput {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, id: &str, label: &str, active: bool) -> TextButtonOutput {
+pub(super) fn show(ui: &mut Ui, id: &str, label: &str, active: bool, choice: bool) -> TextButtonOutput {
     let label = if id.starts_with("labelSet-") { label } else { crate::i18n::tr(label) };
-    let button = DenseTextButton::new(ui, label, active);
+    let mut button = DenseTextButton::new(ui, label, active);
+    button.choice = choice;
     // Use the existing egui layout allocation, not SDK flow allocation, to retain horizontal_wrapped
     // rows and RTL placement. It reserves the room and senses nothing: only the SDK leaf owns clicks.
     let (_, rect) = ui.allocate_space(button.desired_size());

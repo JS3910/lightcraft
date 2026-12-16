@@ -9,6 +9,12 @@
 
 ## Unreleased
 
+### The Delete question answers to the keyboard and remembers your choice
+- The question opens on the way to delete you confirmed last, Move to Recently Deleted or Delete from Disk, also after a
+  restart. A choice you cancel is not remembered.
+- An arrow key or Tab goes to the other way, Return does the one highlighted, and Escape cancels. Return also answers the
+  question before Delete Permanently and Empty Recently Deleted.
+
 ### Confirming faces on a person's page no longer reshuffles them, and the way back is always there
 - On a person's page the **More** faces stay where they are while you confirm: the next face moves in under the pointer, where
   before every confirmation could put the whole section in a new order. Undo puts a face back where it was. The faces of an open

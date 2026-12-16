@@ -2888,6 +2888,72 @@ fn the_delete_question_offers_delete_from_disk_and_delete_permanently_asks_first
     assert!(h.app.session.catalog.photo(second).is_none());
 }
 
+/// The Delete question is answered from the keyboard alone, and opens on the way confirmed last; a way only looked
+/// at and cancelled is not remembered.
+#[test]
+fn the_delete_question_takes_the_keyboard_and_remembers_the_way_confirmed() {
+    use crate::state::Dialog;
+    let mut h = demo([1400.0, 900.0], json!({"view": "photoGrid"}));
+    h.app.session.trash = Some(std::sync::Arc::new(|paths: &[std::path::PathBuf]| paths.iter().map(|_| Ok(())).collect()));
+    let ids = h.app.session.visible_cloned();
+    let key = |h: &mut Headless, key: &str| {
+        let r = h.request("ui.key", json!({"key": key}), T);
+        assert_eq!(r["ok"], true, "{r}");
+        h.settle(SETTLE);
+    };
+    let ask = |h: &mut Headless, photo: lightcraft_catalog::PhotoId| {
+        exec(h, "library.select", json!({"ids": [photo.0]}));
+        key(h, "delete");
+    };
+    let chosen = |h: &Headless| match h.app.ui.dialog {
+        Some(Dialog::ConfirmDelete { disk, .. }) => disk,
+        ref other => panic!("the question is open: {other:?}"),
+    };
+
+    // looked at and cancelled: nothing is deleted, and nothing is remembered
+    ask(&mut h, ids[0]);
+    assert!(!chosen(&h));
+    key(&mut h, "right");
+    assert!(chosen(&h), "an arrow chooses the other way");
+    key(&mut h, "Escape");
+    assert_eq!(h.app.ui.dialog, None);
+    ask(&mut h, ids[0]);
+    assert!(!chosen(&h), "a cancelled way is not remembered");
+
+    // Return as it opens does the way shown
+    key(&mut h, "Enter");
+    assert_eq!(h.app.ui.dialog, None);
+    assert!(h.app.session.catalog.photo(ids[0]).is_some_and(|p| p.deleted), "in Recently Deleted");
+
+    // the other way, with an arrow
+    ask(&mut h, ids[1]);
+    key(&mut h, "right");
+    key(&mut h, "Enter");
+    assert!(h.app.session.catalog.photo(ids[1]).is_none(), "deleted from disk");
+
+    // remembered: Return alone deletes from disk now, and Tab or an arrow still reaches the other way
+    ask(&mut h, ids[2]);
+    assert!(chosen(&h), "it opens on the way confirmed last");
+    key(&mut h, "Enter");
+    assert!(h.app.session.catalog.photo(ids[2]).is_none());
+    ask(&mut h, ids[3]);
+    h.request("ui.key", json!({"key": "Tab", "shift": true}), T);
+    h.settle(SETTLE);
+    assert!(!chosen(&h), "what has the focus is what is chosen");
+    key(&mut h, "Enter");
+    assert!(h.app.session.catalog.photo(ids[3]).is_some_and(|p| p.deleted), "Return did the way highlighted");
+    ask(&mut h, ids[4]);
+    assert!(!chosen(&h), "and that one is remembered in turn");
+    h.request("ui.dialog.cancel", json!({}), T);
+
+    // Delete Permanently has the one way: Return does it
+    exec(&mut h, "library.source", json!({"kind": "recentlyDeleted"}));
+    ask(&mut h, ids[0]);
+    assert_eq!(h.app.ui.dialog, Some(Dialog::DeleteFromDisk { count: 1, empty: false }));
+    key(&mut h, "Enter");
+    assert!(h.app.session.catalog.photo(ids[0]).is_none());
+}
+
 /// In Recently Deleted, the Delete key deletes the selected photos permanently, as the menus' Delete
 /// Permanently does there, with "Confirm before moving photos to Recently Deleted" on or off. It used
 /// to ask to move them to Recently Deleted, where they already were, and then do nothing (#4425).

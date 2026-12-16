@@ -559,7 +559,13 @@ pub fn flyout_row(ui: &mut Ui, id: &str, title: &str, icon: Icon, open: bool) ->
 /// Its output keeps framework activation through tooltip chains; a menu it opens is a framework `Menu`
 /// opened by its response with `Trigger::Click`.
 pub fn text_button(ui: &mut Ui, id: &str, label: &str, active: bool) -> TextButtonOutput {
-    text_button::show(ui, id, label, active)
+    text_button::show(ui, id, label, active, false)
+}
+
+/// A [`text_button`] that is one of a dialog's choices: Space or a click chooses it, the arrows are for the caller to
+/// read (`Intent::Move`), and Return goes to the dialog's confirm instead of pressing it.
+pub fn choice_button(ui: &mut Ui, id: &str, label: &str, active: bool) -> TextButtonOutput {
+    text_button::show(ui, id, label, active, true)
 }
 
 /// The width of a [`text_button`] whose label is `text_width` wide.

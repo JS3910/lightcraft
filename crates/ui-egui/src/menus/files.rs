@@ -37,7 +37,9 @@ pub fn confirm_delete(app: &mut LightcraftApp) -> bool {
     if count == 0 {
         return false;
     }
-    app.ui.dialog = Some(Dialog::ConfirmDelete { count, disk: false });
+    // it opens on the way confirmed last, where both can be offered
+    let disk = app.ui.settings.delete_from_disk && app.session.trash.is_some();
+    app.ui.dialog = Some(Dialog::ConfirmDelete { count, disk });
     true
 }
 

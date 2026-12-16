@@ -129,6 +129,8 @@ pub struct AppSettings {
     /// `confirmDelete: false` by default (#1239).
     #[serde(rename = "askBeforeDelete")]
     pub confirm_delete: bool,
+    /// The way to delete the Delete question opens on: the one confirmed last (true: Delete from Disk).
+    pub delete_from_disk: bool,
     /// Ask before photos dropped on a Folders row move there on disk (the dialog's "Don't ask
     /// again" turns it off).
     pub ask_before_move: bool,
@@ -238,6 +240,7 @@ impl Default for AppSettings {
             startup_view: StartupView::Last,
             check_for_updates_at_start: true,
             confirm_delete: true,
+            delete_from_disk: false,
             ask_before_move: true,
             close_dialogs_outside: false,
             import_dropped_directly: false,

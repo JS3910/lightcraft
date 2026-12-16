@@ -237,7 +237,14 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
         }
         Dialog::Merge { opts } => crate::merge::start_final(app, opts),
         Dialog::Import { opts } => crate::import::start(app, opts),
-        Dialog::ConfirmDelete { disk, .. } => app.run("photo.delete", if *disk { json!({"disk": true}) } else { json!({}) }),
+        Dialog::ConfirmDelete { disk, .. } => {
+            let r = app.run("photo.delete", if *disk { json!({"disk": true}) } else { json!({}) });
+            // the next question opens on this way (only a choice that was offered, and that worked)
+            if r.is_ok() && app.session.trash.is_some() {
+                app.ui.settings.delete_from_disk = *disk;
+            }
+            r
+        }
         Dialog::DeleteFromDisk { empty: true, .. } => app.run("library.emptyRecentlyDeleted", json!({})),
         Dialog::DeleteFromDisk { .. } => app.run("photo.deletePermanently", json!({})),
         Dialog::MovePhotos { ids, folder, dont_ask, library, .. } => {

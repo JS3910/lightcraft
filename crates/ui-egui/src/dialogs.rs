@@ -689,6 +689,7 @@ fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
         dlg,
         Closing {
             at_start: &at_start,
+            opening: replaced,
             informational,
             ok_at,
             confirm,
@@ -708,6 +709,8 @@ fn shell(app: &mut LightcraftApp, host: &mut egui::Ui, blocked: bool) {
 /// framework and the footer reported.
 struct Closing<'a> {
     at_start: &'a Dialog,
+    /// This pass is the dialog's first.
+    opening: bool,
     informational: bool,
     ok_at: Option<usize>,
     confirm: bool,
@@ -727,8 +730,21 @@ struct Closing<'a> {
 fn settle_dialog(app: &mut LightcraftApp, ctx: &egui::Context, mut dlg: Dialog, closing: Closing<'_>) {
     use craft::ui::runtime::overlay::CloseReason;
 
-    let Closing { at_start, informational, ok_at, mut confirm, mut close, raw_blocked, blocked, window, title_bar, popup_was_open, closed, picked } =
-        closing;
+    let Closing {
+        at_start,
+        opening,
+        informational,
+        ok_at,
+        mut confirm,
+        mut close,
+        raw_blocked,
+        blocked,
+        window,
+        title_bar,
+        popup_was_open,
+        closed,
+        picked,
+    } = closing;
     let import = matches!(dlg, Dialog::Import { .. });
     // The startup dialog is recorded once it was presented, not when the logic tick picked it: a host that runs
     // `logic` and quits before a visible frame does not burn the tour, and a crash while it is up still does not
@@ -755,6 +771,8 @@ fn settle_dialog(app: &mut LightcraftApp, ctx: &egui::Context, mut dlg: Dialog, 
             // Escape that closed a popup in the dialog (a dropdown, a date picker's calendar), or a key the shortcuts
             // editor took while recording, leaves the dialog open
             Some(CloseReason::Escape) if popup_was_open || crate::widgets::escape_taken(ctx) => {}
+            // the Return that opened the dialog (on a menu item) is not its answer
+            Some(CloseReason::Enter) if opening => {}
             // Return with nothing focused in a dialog whose confirm can't take it
             Some(CloseReason::Enter) => confirm |= can_confirm(app, &dlg, informational),
             Some(_) => close = true,
@@ -1980,9 +1998,61 @@ fn delete_effects_body(ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dialog) {
     ui.label(egui::RichText::new(crate::i18n::tr("Masks keep their sliders. Export presets first to keep a copy.")).color(t.text_dim));
 }
 
+/// The two ways to delete, as a pair of buttons. The chosen one has the focus as the question opens, so the whole
+/// question is answered from the keyboard: an arrow or Tab goes to the other way and chooses it, Return confirms the
+/// dialog (`return_confirms`), Escape cancels. The choice goes where the focus goes, so what Return does is what is
+/// highlighted.
+fn delete_choice(ui: &mut egui::Ui, disk: &mut bool) {
+    use craft::ui::runtime::focus::{self, FocusTarget};
+    use craft::ui::runtime::keys::{self, Intent, MoveMods, NavMove};
+
+    let live = ui.is_enabled() && !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
+    let mut take_focus = just_opened(ui, "delete-choice");
+    let shown = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let chosen = *disk;
+            [(false, "Move to Recently Deleted"), (true, "Delete from Disk")].map(|(to_disk, label)| {
+                let button = crate::widgets::choice_button(ui, &format!("deleteHow-{}", usize::from(to_disk)), label, chosen == to_disk);
+                if button.clicked() {
+                    *disk = to_disk;
+                    take_focus = true;
+                }
+                (to_disk, button.response.id)
+            })
+        })
+        .inner;
+    if !live {
+        return;
+    }
+    let focused = ui.memory(|m| m.focused());
+    let last_id = egui::Id::unique("lightcraft.dialog.delete-choice");
+    let last: Option<egui::Id> = ui.data(|d| d.get_temp(last_id));
+    if let Some((to_disk, id)) = shown.iter().copied().find(|(_, id)| Some(*id) == focused) {
+        let mut intents = keys::intents_of(ui.ctx(), Some(id), false);
+        // (one step for each press: a press there and back in one pass ends where it began)
+        let steps = [NavMove::Back, NavMove::Forward, NavMove::Up, NavMove::Down]
+            .into_iter()
+            .filter(|step| intents.take_exact(&Intent::Move(*step, MoveMods::PLAIN)))
+            .count();
+        if steps > 0 {
+            keys::settle(ui.ctx(), Some(id), &intents);
+            *disk = to_disk ^ (steps % 2 == 1);
+            take_focus = true;
+        } else if !take_focus && last != focused {
+            // Tab brought the focus here (only as it arrives: a choice made through automation stays)
+            *disk = to_disk;
+        }
+    }
+    if take_focus && let Some((_, id)) = shown.iter().find(|(to_disk, _)| to_disk == disk) {
+        focus::request(ui.ctx(), FocusTarget::Id(*id));
+    }
+    let focused = ui.memory(|m| m.focused()).unwrap_or(egui::Id::NULL);
+    ui.data_mut(|d| d.insert_temp(last_id, focused));
+}
 /// The body of the ConfirmDelete and DeleteFromDisk dialogs. Where files can be deleted from disk, Delete Photos
-/// offers both ways to delete as a pair of buttons, one of them chosen (Move to Recently Deleted as it opens); the
-/// dialog's confirm button is named after the one chosen.
+/// offers both ways to delete as a pair of buttons, one of them chosen (the way confirmed last, as it opens); the
+/// dialog's confirm button is named after the one chosen. See [`delete_choice`] for its keys.
 fn delete_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dialog) {
     let photos = |count: usize| {
         if count == 1 { crate::i18n::tr("this photo").to_string() } else { crate::i18n::tr_format!("these {count} photos", count = count) }
@@ -2002,14 +2072,7 @@ fn delete_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dia
         Dialog::ConfirmDelete { count, disk } if app.session.trash.is_some() => {
             ui.label(crate::i18n::tr_format!("Delete {what}?", what = photos(*count)));
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for (i, (to_disk, label)) in [(false, "Move to Recently Deleted"), (true, "Delete from Disk")].into_iter().enumerate() {
-                    if crate::widgets::text_button(ui, &format!("deleteHow-{i}"), label, *disk == to_disk).clicked() {
-                        *disk = to_disk;
-                    }
-                }
-            });
+            delete_choice(ui, disk);
             ui.add_space(4.0);
             if *disk {
                 from_disk(ui);
