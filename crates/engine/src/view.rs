@@ -214,8 +214,9 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
             add(format!("{name}: {x}"), json!({key: Null}));
         }
     }
-    if let Some(l) = &f.lora {
-        add(format!("LoRA: {}", l.describe()), json!({"lora": Null}));
+    let lora = f.lora.as_ref().map(|l| (format!("LoRA: {}", l.describe()), json!({"lora": Null})));
+    for (label, clear) in lora.into_iter().chain(several_people(f)) {
+        add(label, clear);
     }
     if let Some(d) = &f.date {
         add(format!("Date: {}", date_label(d)), json!({"date": Null}));
@@ -242,6 +243,12 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
         add(format!("Only {n} photos"), json!({"only": [], "onlyNone": false}));
     }
     v
+}
+
+/// The chip of a filter by several people, and what clears it.
+fn several_people(f: &Filter) -> Option<(String, serde_json::Value)> {
+    let names = f.people.join(if f.people_all { " and " } else { " or " });
+    (!f.people.is_empty()).then(|| (format!("People: {names}"), serde_json::json!({"people": [], "peopleAll": false})))
 }
 
 /// `2026-01-16` → "January 16, 2026"; `2026-01` → "January 2026"; anything else as is.

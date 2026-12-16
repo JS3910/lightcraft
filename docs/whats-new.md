@@ -35,6 +35,14 @@
 - Dragging the sliders changes the open photo, as before, unless Auto Sync is on.
 - The option "Flag and delete whole stacks" in Settings is gone.
 
+### Filter by one person or several, from the sidebar or the filter bar
+- The left sidebar has a **People** section: everyone named on a face, with how many photos they are in. Click someone to see
+  their photos, and again to see all photos. Ctrl-click (⌘-click on a Mac) adds more people or takes them out. Right-click
+  opens their page or renames them.
+- The filter bar has a **People** menu to tick people in, next to Keyword. With several ticked, choose photos with **Any of
+  Them** or with **All of Them** together. Save the choice as a filter preset to get a group back with one click.
+- In a sidebar you arranged yourself, People comes last: drag it by its header to where you want it.
+
 ### The Delete question answers to the keyboard and remembers your choice
 - The question opens on the way to delete you confirmed last, Move to Recently Deleted or Delete from Disk, also after a
   restart. A choice you cancel is not remembered.

@@ -521,6 +521,15 @@ fn people_from_named_face_regions() {
     assert!(q(Filter { person: Some("Rex".into()), ..Default::default() }).is_empty(), "a pet is not a person");
     assert_eq!(q(Filter { text: "person:SAM".into(), ..Default::default() }), vec![e], "the search token finds a person, any case");
     assert!(q(Filter { person: Some("Jane Doe".into()), ..Default::default() }).contains(&a));
+    // several people: any of them, or all of them in one photo
+    let of = |names: &[&str], all: bool| {
+        let mut got = q(Filter { people: names.iter().map(|n| n.to_string()).collect(), people_all: all, ..Default::default() });
+        got.sort();
+        got
+    };
+    assert_eq!(of(&["jane doe", " Sam "], false), vec![a, b, e]);
+    assert_eq!(of(&["Jane Doe", "John Roe"], true), vec![b], "only the photo with both");
+    assert_eq!(of(&["Jane Doe", "Sam"], true), vec![]);
 
     // other filters narrow who is offered (so picking a person never ends in an empty grid); the
     // `person` filter itself does not
@@ -537,7 +546,28 @@ fn people_from_named_face_regions() {
         names(Filter { rating: 1, ..Default::default() }),
         "the person filter is ignored"
     );
+    assert_eq!(names(Filter { people: vec!["Sam".into(), "Nobody".into()], rating: 1, ..Default::default() }).len(), 2, "so are several people");
     assert_eq!(names(Filter { rating: 5, ..Default::default() }), vec![], "nobody in the filtered photos");
+}
+
+/// However the people were chosen, one person is one `person`; several are each there once.
+#[test]
+fn the_people_of_a_filter_are_tidied_and_follow_a_rename() {
+    let people = |names: &[&str], all: bool| {
+        let mut f = Filter { people: names.iter().map(|n| n.to_string()).collect(), people_all: all, ..Default::default() };
+        f.tidy_people();
+        f
+    };
+    assert_eq!(people(&[" Ann ", "ann", ""], true), Filter { person: Some("Ann".into()), ..Default::default() });
+    let mut f = people(&["Ann", "Bob", "Cid"], true);
+    f.rename_person("bob", "Ann");
+    assert_eq!((f.people_shown(), f.people_all), (vec!["Ann", "Cid"], true), "two people who became one are there once");
+    f.rename_person("Cid", "Ann");
+    assert_eq!(f, Filter { person: Some("Ann".into()), ..Default::default() });
+    // looking for more photos of someone: whoever else has to be there still has to
+    assert_eq!(people(&["Ann", "Bob"], true).without_person("ANN"), Filter { person: Some("Bob".into()), ..Default::default() });
+    assert_eq!(people(&["Ann", "Bob"], false).without_person("Ann"), Filter::default());
+    assert_eq!(people(&["Ann", "Bob"], false).without_person("Cid"), people(&["Ann", "Bob"], false));
 }
 
 /// A name spelled two ways is shown as the lowest photo id spells it, whatever order the photos come in

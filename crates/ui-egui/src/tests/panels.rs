@@ -263,14 +263,14 @@ fn the_sidebar_draws_its_sections_as_arranged() {
     // (Local is not on every platform)
     let listed = |drawn: &[String]| drawn.iter().filter(|s| s.as_str() != "local").cloned().collect::<Vec<_>>();
     let usual = sections_drawn(&h);
-    assert_eq!(listed(&usual), ["albums", "byDate", "folders", "keywords"], "{usual:?}");
+    assert_eq!(listed(&usual), ["albums", "byDate", "folders", "people", "keywords"], "{usual:?}");
     // the demo library was imported from no folder: Folders says so in place of rows
     assert!(has(&h, "sidebarEmpty:folders") && !has(&h, "sidebarEmpty:keywords"));
     let r = h.request("ui.set", json!({"sidebar": [{"id": "keywords"}, {"id": "byDate", "hidden": true}, {"id": "albums"}]}), T);
     assert_eq!(r["ok"], true, "{r}");
     h.settle(SETTLE);
     let drawn = sections_drawn(&h);
-    assert_eq!(listed(&drawn), ["keywords", "albums", "folders"], "{drawn:?}");
+    assert_eq!(listed(&drawn), ["keywords", "albums", "folders", "people"], "{drawn:?}");
     assert!(!h.app.widgets.iter().any(|(w, _)| w.starts_with("source:date:")), "a hidden section draws no rows");
     // every header sits the same gap below the last row above it
     let mut rows: Vec<egui::Rect> =
@@ -418,7 +418,7 @@ fn a_new_album_brings_a_hidden_albums_section_back() {
 fn sidebar_commands_refuse_what_they_cannot_read() {
     let mut h = demo([1400.0, 900.0], json!({"view": "photoGrid", "leftPanel": true}));
     for (params, says) in [
-        (json!({}), "`section` is needed (albums|local|byDate|folders|keywords)"),
+        (json!({}), "`section` is needed (albums|local|byDate|folders|people|keywords)"),
         (json!({"section": 3}), "`section` is needed"),
         (json!({"section": "map"}), "unknown section `map`"),
         (json!({"section": "albums", "show": "no"}), "`show` must be true or false"),
@@ -466,7 +466,7 @@ fn dragging_a_header_moves_its_section() {
     let usual = sections_drawn(&h);
     let with_local = usual.contains(&"local".to_string());
     let listed = |ids: &[&str]| ids.iter().filter(|s| with_local || **s != "local").map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(usual, listed(&["albums", "local", "byDate", "folders", "keywords"]));
+    assert_eq!(usual, listed(&["albums", "local", "byDate", "folders", "people", "keywords"]));
     assert!(has(&h, "sidebarEmpty:keywords"), "no keywords in this library: the section says so and stays");
     // Folders, dragged to just above Albums
     let (from, to) = (header(&h, "folders").center(), header(&h, "albums").center() - egui::vec2(0.0, 12.0));
@@ -500,12 +500,12 @@ fn dragging_a_header_moves_its_section() {
     h.step();
     assert_eq!(h.app.ui.dragging_section, None);
     assert!(!has(&h, "sidebarSectionDrop"));
-    assert_eq!(sections_drawn(&h), listed(&["folders", "albums", "local", "byDate", "keywords"]));
+    assert_eq!(sections_drawn(&h), listed(&["folders", "albums", "local", "byDate", "people", "keywords"]));
     // dragged below everything: last
     let end = egui::pos2(header(&h, "keywords").center().x, widget(&h, "panel:left_panel").bottom() - 20.0);
     let from = header(&h, "albums").center();
     drag_between(&mut h, from, end, Vec::new());
-    assert_eq!(sections_drawn(&h), listed(&["folders", "local", "byDate", "keywords", "albums"]));
+    assert_eq!(sections_drawn(&h), listed(&["folders", "local", "byDate", "people", "keywords", "albums"]));
     // kept with the UI state
     let back = serde_json::from_value::<crate::UiState>(serde_json::to_value(&h.app.ui).unwrap()).unwrap().sanitized();
     assert_eq!(back.sidebar, h.app.ui.sidebar);
@@ -573,6 +573,7 @@ fn a_section_moves_up_and_down_from_its_menu() {
     // (Local is not on every platform: taken out, so the same sections are there everywhere)
     exec(&mut h, "view.sidebarSection", json!({"section": "local", "show": false}));
     exec(&mut h, "view.sidebarSection", json!({"section": "folders", "show": false}));
+    exec(&mut h, "view.sidebarSection", json!({"section": "people", "show": false}));
     assert_eq!(sections_drawn(&h), ["albums", "byDate", "keywords"]);
     right_click(&mut h, "sidebarSection:keywords");
     click(&mut h, "sidebarMenu:moveUp");

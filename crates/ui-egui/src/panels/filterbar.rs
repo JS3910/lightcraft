@@ -1,5 +1,5 @@
 //! The library filter bar above the grid: rating (≥ / = / ≤), flags, colour labels, kind,
-//! edited state and camera / lens / keyword pickers — every control drives `library.filter`.
+//! edited state and camera / lens / keyword / people pickers — every control drives `library.filter`.
 //! "Save as Smart Album…" keeps the current view as a live album; "Clear" resets the filter.
 
 #[cfg(test)]
@@ -28,7 +28,9 @@ use crate::widgets::register;
 
 pub const HEIGHT: f32 = 40.0;
 /// Bar width (points) below which the controls take two rows.
-const WIDE: f32 = 1240.0;
+const WIDE: f32 = 1620.0;
+/// What the LoRA picker adds to that, with the strengths of a chosen one.
+const LORA_WIDE: f32 = 260.0;
 
 /// Colour-label swatches (UI colours, our own choice).
 pub use crate::theme::label_color;
@@ -178,8 +180,7 @@ fn lora_picker(app: &mut LightcraftApp, ui: &mut egui::Ui, current: Option<&ligh
         (n.clone(), json!({"lora": {"name": n, "min": null, "max": null}}), on)
     }));
     let shown = current.map_or("LoRA", |c| c.name.as_str());
-    let shown = if shown.chars().count() > 22 { format!("{}…", shown.chars().take(21).collect::<String>()) } else { shown.to_string() };
-    picker(app, ui, "lora", &shown, current.is_some(), items);
+    picker(app, ui, "lora", &cut(shown), current.is_some(), items);
     let Some(current) = current else { return };
     for (key, hint, name, value) in [("min", "from", "Lowest strength", current.min), ("max", "to", "Highest strength", current.max)] {
         let stored = value.map(|v| v.to_string()).unwrap_or_default();
@@ -206,6 +207,83 @@ fn lora_picker(app: &mut LightcraftApp, ui: &mut egui::Ui, current: Option<&ligh
             ui.data_mut(|d| d.insert_temp(draft, (stored, text)));
         }
     }
+}
+
+/// Filter by exactly these people: photos with any of them, or (`all`) with all of them. None: everyone's.
+pub(crate) fn filter_people(app: &mut LightcraftApp, names: Vec<String>, all: bool) {
+    filter(app, json!({"person": Value::Null, "people": names, "peopleAll": all}));
+}
+
+/// Add `name` to the people the filter names, or take them out; any or all of them stays as it was.
+pub(crate) fn toggle_person(app: &mut LightcraftApp, name: &str) {
+    let f = &app.session.filter;
+    let mut names: Vec<String> = f.people_shown().into_iter().map(str::to_string).collect();
+    if f.names_person(name) {
+        names.retain(|n| n.trim().to_lowercase() != name.trim().to_lowercase());
+    } else {
+        names.push(name.to_string());
+    }
+    let all = f.people_all;
+    filter_people(app, names, all);
+}
+
+/// The People dropdown: everyone named in the library, to tick one or more of (the menu stays open for it), and with
+/// several ticked whether a photo needs any or all of them.
+fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    let people = app.caches.people_by_name(&app.session.catalog);
+    let f = &app.session.filter;
+    let chosen: Vec<String> = f.people_shown().into_iter().map(str::to_string).collect();
+    let (all, several) = (f.people_all, f.people.len() > 1);
+    let joined = chosen.join(&format!(" {} ", if all { crate::i18n::tr("and") } else { crate::i18n::tr("or") }));
+    let shown = if chosen.is_empty() { crate::i18n::tr("People").to_string() } else { cut(&joined) };
+    let face = dropdown_face(ui, "filter-people", &shown, !chosen.is_empty());
+    if measuring(ui) {
+        return;
+    }
+    let mut action: Option<Box<dyn FnOnce(&mut LightcraftApp)>> = None;
+    note_opening(ui, &face);
+    let menu = Menu::new(crate::i18n::tr("People")).id_salt("filter-people-menu").opened_by(&face, Trigger::Click).show(ui, |ui, _| {
+        let row = |ui: &mut egui::Ui, widget: String, item: MenuItem<'_>| {
+            let out = item.id_salt(widget.clone()).show(ui);
+            if measuring(ui) {
+                return false;
+            }
+            crate::widgets::register_response(widget, out.response.rect, &out.response);
+            out.ran
+        };
+        if row(ui, "filter:people-none".into(), MenuItem::new(crate::i18n::tr("Anyone")).radio_mark(chosen.is_empty())) {
+            action = Some(Box::new(|app| filter_people(app, Vec::new(), false)));
+        }
+        for (widget, label, value) in [("any", "Any of Them", false), ("all", "All of Them", true)] {
+            let item = MenuItem::new(crate::i18n::tr(label)).radio_mark(several && all == value).enabled(several).keep_open(true);
+            if row(ui, format!("filter:people-{widget}"), item) && several {
+                let names = chosen.clone();
+                action = Some(Box::new(move |app| filter_people(app, names, value)));
+            }
+        }
+        craft::ui::display::Divider::horizontal().show(ui);
+        if people.is_empty() {
+            MenuItem::heading(crate::i18n::tr("No named people yet")).show(ui);
+        }
+        for (name, _) in people.iter() {
+            // (a name is the user's: shown as written, never read for a mnemonic marker)
+            let ticked = app.session.filter.names_person(name);
+            let item = MenuItem::new(name.replace('&', "&&")).check(ticked).keep_open(true);
+            if row(ui, format!("filter:person-{name}"), item) {
+                let name = name.clone();
+                action = Some(Box::new(move |app| toggle_person(app, &name)));
+            }
+        }
+    });
+    menu_closed(ui, &face, menu.output.closed.is_some());
+    if let Some(act) = action {
+        act(app);
+    }
+}
+
+/// A dropdown's value, cut where it would take too much of the bar.
+fn cut(shown: &str) -> String {
+    if shown.chars().count() > 22 { format!("{}…", shown.chars().take(21).collect::<String>()) } else { shown.to_string() }
 }
 
 /// The media-kind dropdown: a framework menu of radio rows from the framework button that opens it.
@@ -337,7 +415,8 @@ fn presets_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, filtering: bool) {
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     // one row when there is room, else the metadata pickers and actions go to a second row
-    let two_rows = ui.available_width() < WIDE;
+    let with_lora = app.session.filter.lora.is_some() || !app.caches.filter_values(&app.session.catalog).loras.is_empty();
+    let two_rows = ui.available_width() < WIDE + if with_lora { LORA_WIDE } else { 0.0 };
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), if two_rows { 2.0 * HEIGHT - 8.0 } else { HEIGHT }), Sense::hover());
     ui.painter().rect_filled(bar, 0.0, t.chrome);
     ui.painter().line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, t.divider));
@@ -485,9 +564,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let mut items = vec![(format!("Any {}", all_label.to_lowercase()), json!({key: Value::Null}), current.is_none())];
         items.extend(values.into_iter().map(|v| (v.clone(), json!({key: v.clone()}), current.as_deref() == Some(v.as_str()))));
         let shown = current.clone().unwrap_or_else(|| all_label.to_string());
-        let shown = if shown.chars().count() > 22 { format!("{}…", shown.chars().take(21).collect::<String>()) } else { shown };
-        picker(app, ui, id, &shown, current.is_some(), items);
+        picker(app, ui, id, &cut(&shown), current.is_some(), items);
     }
+    people_picker(app, ui);
 
     // the LoRAs an image generator used (nothing in a library of photographs)
     if !loras.is_empty() || f.lora.is_some() {

@@ -1915,13 +1915,14 @@ impl Session {
 
     /// [`Session::people_view_photos`] for More on the page of `person`: a person filter naming that same person (trimmed,
     /// any capitalization) is left out, so filtering to someone still shows the faces that might be them; every other
-    /// filter, and a person filter naming anyone else, still applies. With that exception the photos are the view's with the
+    /// filter, and a person filter naming anyone else, still applies (see `Filter::without_person` for several people). With that exception the photos are the view's with the
     /// person filter left out: the same question asked by [`Self::query_view`], so a held view holds the same photos here
     /// as in the grid (the photos it holds are those it showed, which the person filter may have narrowed: a held photo
     /// that only the person filter had left out is not among them). Worked out again when the grid's photos change.
     pub fn people_view_photos_for_more(&mut self, person: &str) -> Vec<PhotoId> {
         let key = person.trim().to_lowercase();
-        if !self.filter.person.as_deref().is_some_and(|n| n.trim().to_lowercase() == key) {
+        let filter = self.filter.without_person(person);
+        if filter == self.filter {
             return self.people_view_photos();
         }
         // (brings the held photos, `self.base`, up to date)
@@ -1932,7 +1933,6 @@ impl Session {
         {
             return ids.clone();
         }
-        let filter = Filter { person: None, ..self.filter.clone() };
         lightcraft_catalog::rules::set_now(Some((self.clock)()));
         let f = self.view_filter(self.source, &filter);
         let holds = self.hold_view && (self.source_asks() || filter != Filter::default());

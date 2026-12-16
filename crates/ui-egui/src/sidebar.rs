@@ -15,13 +15,20 @@ pub enum SidebarSection {
     Local,
     ByDate,
     Folders,
+    People,
     Keywords,
 }
 
 impl SidebarSection {
     /// Every section, in the order a new library shows them.
-    pub const ALL: [SidebarSection; 5] =
-        [SidebarSection::Albums, SidebarSection::Local, SidebarSection::ByDate, SidebarSection::Folders, SidebarSection::Keywords];
+    pub const ALL: [SidebarSection; 6] = [
+        SidebarSection::Albums,
+        SidebarSection::Local,
+        SidebarSection::ByDate,
+        SidebarSection::Folders,
+        SidebarSection::People,
+        SidebarSection::Keywords,
+    ];
 
     /// The name commands, the saved UI state and widget ids (`sidebarSection:<id>`) use.
     pub const fn id(self) -> &'static str {
@@ -30,6 +37,7 @@ impl SidebarSection {
             SidebarSection::Local => "local",
             SidebarSection::ByDate => "byDate",
             SidebarSection::Folders => "folders",
+            SidebarSection::People => "people",
             SidebarSection::Keywords => "keywords",
         }
     }
@@ -41,6 +49,7 @@ impl SidebarSection {
             SidebarSection::Local => "Local",
             SidebarSection::ByDate => "By Date",
             SidebarSection::Folders => "Folders",
+            SidebarSection::People => "People",
             SidebarSection::Keywords => "Keywords",
         }
     }
@@ -52,6 +61,7 @@ impl SidebarSection {
             SidebarSection::Local => "No folders to browse",
             SidebarSection::ByDate => "No photos yet",
             SidebarSection::Folders => "No imported folders yet",
+            SidebarSection::People => "No named people yet",
             SidebarSection::Keywords => "No keywords yet",
         }
     }
@@ -271,7 +281,7 @@ impl SidebarLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::SidebarSection::{Albums, ByDate, Folders, Keywords, Local};
+    use super::SidebarSection::{Albums, ByDate, Folders, Keywords, Local, People};
     use super::*;
     use serde_json::json;
 
@@ -287,7 +297,7 @@ mod tests {
     #[test]
     fn a_new_sidebar_shows_every_section_open_in_the_usual_order() {
         let layout = SidebarLayout::default();
-        assert_eq!(order(&layout), [Albums, Local, ByDate, Folders, Keywords]);
+        assert_eq!(order(&layout), [Albums, Local, ByDate, Folders, People, Keywords]);
         assert!(layout.sections().iter().all(|s| !s.hidden && !s.collapsed));
         assert!(layout.is_default());
     }
@@ -318,7 +328,7 @@ mod tests {
             null,
             {"id": "albums", "hidden": "yes", "collapsed": 1}
         ]));
-        assert_eq!(order(&layout), [Keywords, Folders, Albums, Local, ByDate]);
+        assert_eq!(order(&layout), [Keywords, Folders, Albums, Local, ByDate, People]);
         assert!(layout.is_collapsed(Keywords) && !layout.is_hidden(Keywords), "the first entry for a section counts");
         assert!(!layout.is_hidden(Albums) && !layout.is_collapsed(Albums), "a flag that isn't true or false is off");
     }
@@ -339,10 +349,10 @@ mod tests {
         let mut layout = SidebarLayout::default();
         layout.set_collapsed(ByDate, true);
         layout.set_hidden(ByDate, true);
-        assert_eq!(layout.shown().collect::<Vec<_>>(), [Albums, Local, Folders, Keywords]);
+        assert_eq!(layout.shown().collect::<Vec<_>>(), [Albums, Local, Folders, People, Keywords]);
         assert!(!layout.is_default());
         layout.set_hidden(ByDate, false);
-        assert_eq!(layout.shown().collect::<Vec<_>>(), [Albums, Local, ByDate, Folders, Keywords]);
+        assert_eq!(layout.shown().collect::<Vec<_>>(), [Albums, Local, ByDate, Folders, People, Keywords]);
         assert!(layout.is_collapsed(ByDate));
     }
 
@@ -361,14 +371,14 @@ mod tests {
     fn a_section_moves_above_another_or_to_the_end() {
         let mut layout = SidebarLayout::default();
         assert!(layout.move_before(Keywords, Some(Local)));
-        assert_eq!(order(&layout), [Albums, Keywords, Local, ByDate, Folders]);
+        assert_eq!(order(&layout), [Albums, Keywords, Local, ByDate, Folders, People]);
         assert!(layout.move_before(Albums, None));
-        assert_eq!(order(&layout), [Keywords, Local, ByDate, Folders, Albums]);
+        assert_eq!(order(&layout), [Keywords, Local, ByDate, Folders, People, Albums]);
         // nothing to do: above itself, where it already is
         assert!(!layout.move_before(Local, Some(Local)));
         assert!(!layout.move_before(Local, Some(ByDate)));
         assert!(!layout.move_before(Albums, None));
-        assert_eq!(order(&layout), [Keywords, Local, ByDate, Folders, Albums]);
+        assert_eq!(order(&layout), [Keywords, Local, ByDate, Folders, People, Albums]);
     }
 
     /// Given a hidden section between two shown ones, when the upper one is dropped right where
@@ -382,7 +392,7 @@ mod tests {
         assert_eq!(layout, was);
         // a hidden section can still be put elsewhere (it shows there when it is shown again)
         assert!(layout.move_before(Local, None));
-        assert_eq!(order(&layout), [Albums, ByDate, Folders, Keywords, Local]);
+        assert_eq!(order(&layout), [Albums, ByDate, Folders, People, Keywords, Local]);
     }
 
     /// Moving a section keeps whether it is hidden or folded.
@@ -402,12 +412,12 @@ mod tests {
         // down past the hidden By Date in one step
         assert!(layout.can_move(Local, false));
         assert!(layout.move_by(Local, false));
-        assert_eq!(layout.shown().collect::<Vec<_>>(), [Albums, Folders, Local, Keywords]);
-        assert!(layout.move_by(Local, false));
-        assert_eq!(layout.shown().collect::<Vec<_>>(), [Albums, Folders, Keywords, Local]);
+        assert_eq!(layout.shown().collect::<Vec<_>>(), [Albums, Folders, Local, People, Keywords]);
+        assert!(layout.move_by(Local, false) && layout.move_by(Local, false));
+        assert_eq!(layout.shown().collect::<Vec<_>>(), [Albums, Folders, People, Keywords, Local]);
         assert!(!layout.can_move(Local, false) && !layout.move_by(Local, false), "the last can't go down");
         assert!(layout.move_by(Folders, true));
-        assert_eq!(layout.shown().collect::<Vec<_>>(), [Folders, Albums, Keywords, Local]);
+        assert_eq!(layout.shown().collect::<Vec<_>>(), [Folders, Albums, People, Keywords, Local]);
         assert!(!layout.can_move(Folders, true) && !layout.move_by(Folders, true), "the first can't go up");
         assert!(!layout.can_move(ByDate, true) && !layout.move_by(ByDate, true), "a hidden section doesn't move");
     }
@@ -426,7 +436,7 @@ mod tests {
     #[test]
     fn an_arrangement_that_is_asked_for_is_read_strictly() {
         let layout = SidebarLayout::parse(&json!(["keywords", {"id": "albums", "hidden": true, "collapsed": null}])).unwrap();
-        assert_eq!(order(&layout), [Keywords, Albums, Local, ByDate, Folders]);
+        assert_eq!(order(&layout), [Keywords, Albums, Local, ByDate, Folders, People]);
         assert!(layout.is_hidden(Albums) && !layout.is_collapsed(Albums));
         assert!(SidebarLayout::parse(&json!([])).unwrap().is_default());
         for (asked, says) in [
@@ -450,6 +460,6 @@ mod tests {
             assert_eq!(serde_json::to_value(s).unwrap(), json!(s.id()));
         }
         assert_eq!(SidebarSection::from_id("Albums"), None);
-        assert_eq!(SidebarSection::ids(), "albums|local|byDate|folders|keywords");
+        assert_eq!(SidebarSection::ids(), "albums|local|byDate|folders|people|keywords");
     }
 }
