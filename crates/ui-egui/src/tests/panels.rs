@@ -1727,11 +1727,7 @@ fn show_parent_folder_at_the_limit_says_why_and_changes_nothing() {
     h.step();
     right_click(&mut h, "source:libfolder:/Volumes/a0/a/b");
     click(&mut h, "folderShowParent");
-    assert!(
-        h.app.ui.toast.as_ref().is_some_and(|t| t.0.contains("parent folders are shown already")),
-        "{:?}",
-        h.app.ui.toast
-    );
+    assert!(h.app.ui.toast.as_ref().is_some_and(|t| t.0.contains("parent folders are shown already")), "{:?}", h.app.ui.toast);
     assert_eq!(h.app.ui.folder_parents, before, "a refusal changes nothing");
     assert!(!has(&h, "source:libfolder:/Volumes/a0/a"));
 }

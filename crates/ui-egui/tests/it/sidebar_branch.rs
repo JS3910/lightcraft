@@ -109,6 +109,8 @@ fn option_click_opens_and_folds_folders_keywords_and_dates() {
         ("/lc-branch/a/b/c/one.jpg", &["Places|Europe|France"], "2026-01-05T10:00:00"),
         ("/lc-branch/a/b/two.jpg", &["Places|Europe|Spain"], "2026-01-06T10:00:00"),
         ("/lc-branch/a/three.jpg", &["Places|Asia"], "2026-02-07T10:00:00"),
+        // (a photo of its own, so the folder has a row: one that only leads on is passed over)
+        ("/lc-branch/four.jpg", &["Places|Asia"], "2026-02-07T10:00:00"),
     ]));
     // Keywords
     assert!(has(&h, "source:keyword:Places") && !has(&h, "source:keyword:Places|Europe"), "keywords start folded");
