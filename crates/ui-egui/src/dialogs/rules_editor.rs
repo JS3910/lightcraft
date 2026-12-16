@@ -50,6 +50,7 @@ pub fn default_value(field: &str, op: &str) -> Value {
         (Some(Kind::Circle), _) => json!({"lat": 0.0, "lon": 0.0, "radius": 1000.0}),
         // picked from the list
         (Some(Kind::Album), _) => Value::Null,
+        (Some(Kind::Lora), _) => json!({"name": "", "min": "", "max": ""}),
         _ => json!(""),
     }
 }
@@ -190,6 +191,21 @@ fn circle_value(ui: &mut egui::Ui, v: &mut Value) {
     }
 }
 
+/// A LoRA rule's name, and the lowest and highest strength (empty: any).
+fn lora_value(ui: &mut egui::Ui, v: &mut Value, salt: &str) {
+    let part = |key: &str| v.get(key).cloned().unwrap_or(Value::Null);
+    let before = [part("name"), part("min"), part("max")];
+    let [mut name, mut min, mut max] = before.clone();
+    text_value(ui, &mut name, 140.0, "", salt);
+    ui.label(crate::i18n::tr("strength"));
+    text_value(ui, &mut min, 44.0, "any", &format!("{salt}-a"));
+    ui.label(crate::i18n::tr("to"));
+    text_value(ui, &mut max, 44.0, "any", &format!("{salt}-b"));
+    if [&name, &min, &max] != before.each_ref() {
+        *v = json!({"name": name, "min": min, "max": max});
+    }
+}
+
 /// The value editor for one rule.
 fn value_editor(ui: &mut egui::Ui, field: &str, op: &str, v: &mut Value, salt: &str, env: &Env) {
     match (field_kind(field), op) {
@@ -197,6 +213,7 @@ fn value_editor(ui: &mut egui::Ui, field: &str, op: &str, v: &mut Value, salt: &
         (Some(Kind::Album), _) => album_value(ui, v, salt, env),
         (Some(Kind::Area), _) => area_value(ui, v),
         (Some(Kind::Circle), _) => circle_value(ui, v),
+        (Some(Kind::Lora), _) => lora_value(ui, v, salt),
         (Some(Kind::Date), "inLast" | "notInLast") => {
             // shown as stored ({n, unit}, or a plain number of days) and only written when changed:
             // drawing never turns "0 days" into 1 or 20,000 into the spinner's 10,000
@@ -480,7 +497,7 @@ mod tests {
                 // only a text rule (nothing to look for yet) and Album (no album picked yet) wait for
                 // input; every other default is a rule that means something
                 let problems = rs.check(&cat);
-                let waits = matches!(kind, Kind::Text | Kind::Keywords) || *field == "album";
+                let waits = matches!(kind, Kind::Text | Kind::Keywords | Kind::Lora) || *field == "album";
                 assert!(problems.is_empty() || waits && !matches!(*op, "isEmpty" | "isNotEmpty"), "{field} {op}: {problems:?}");
                 let _ = rs.matches(&p, &cat);
                 let v = default_value(field, op);
@@ -492,6 +509,7 @@ mod tests {
                     Kind::Area => lightcraft_catalog::rules::GpsArea::parse(v).is_ok(),
                     Kind::Circle => lightcraft_catalog::rules::GpsCircle::parse(v).is_ok(),
                     Kind::Album => v.is_null(),
+                    Kind::Lora => v["name"].is_string(),
                     Kind::Text | Kind::Keywords | Kind::Date => v.is_string(),
                 };
                 match *op {

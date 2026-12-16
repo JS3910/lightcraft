@@ -1,0 +1,91 @@
+//! What an image generator made photos with, as keywords and in the photo's metadata: at import, and with
+//! `photo.addGenerationKeywords` for photos imported before.
+
+use std::path::{Path, PathBuf};
+
+use lightcraft_catalog::{Catalog, Op, Photo, Source};
+use serde_json::{Value, json};
+
+use crate::Session;
+use crate::import::{ImportMode, import};
+
+const SWARM: &str =
+    r#"{"sui_image_params": {"prompt": "a lighthouse", "model": "art/dusk", "seed": 1, "loras": ["l/waves", "l/off"], "loraweights": ["0.5", "0"]}}"#;
+const TEXT: &str = "a lighthouse <lora:WAVES:0.8>\nSteps: 20, Sampler: Euler a, Seed: 2, Model: noon";
+
+/// Write a small PNG holding `parameters` (none when empty).
+fn png(path: &Path, seed: u8, parameters: &str) {
+    use crate::export::{ExportFormat, ExportOptions, encode_image};
+    let img = lightcraft_raster::Rgba8::from_fn(16, 12, |x, y| [(x * 9) as u8, (y * 11) as u8, seed, 255]);
+    let mut bytes = encode_image(&img, &ExportOptions { format: ExportFormat::Png, ..Default::default() }).unwrap();
+    if !parameters.is_empty() {
+        let data = [b"tEXtparameters\0".as_slice(), parameters.as_bytes()].concat();
+        let len = u32::try_from(data.len() - 4).unwrap().to_be_bytes();
+        // after the signature and the IHDR chunk
+        bytes.splice(33..33, [len.as_slice(), &data, &crc32fast::hash(&data).to_be_bytes()].concat());
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+fn folder(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lc-recipe-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (seed, name, text) in [(1, "a.png", SWARM), (2, "b.png", TEXT), (3, "plain.png", "")] {
+        png(&dir.join(name), seed, text);
+    }
+    dir
+}
+
+fn keywords(s: &Session, name: &str) -> Vec<String> {
+    s.catalog.photos().find(|p| p.file_name == name).unwrap().meta.keywords.clone()
+}
+
+#[test]
+fn an_import_tags_what_made_each_photo() {
+    let dir = folder("import");
+    let mut s = Session::new().with_fs();
+    s.catalog = Catalog::new();
+    let report = import(&mut s, &[dir.to_string_lossy().to_string()], ImportMode::Add).unwrap();
+    assert_eq!(report.imported.len(), 3);
+    assert_eq!(keywords(&s, "a.png"), ["Model|dusk", "LORA|waves"], "nothing for the LoRA at 0");
+    let b = keywords(&s, "b.png");
+    assert!(b[0] == "Model|noon" && b[1].eq_ignore_ascii_case("LORA|waves") && b.len() == 2, "{b:?}");
+    assert!(keywords(&s, "plain.png").is_empty());
+    assert!(s.catalog.export_keywords(&b).flat.is_empty(), "how a photo was made is not exported");
+    // the strengths tell the two apart
+    let shown = |s: &mut Session, lora: Value| s.execute("library.filter", &json!({"lora": lora})).unwrap()["count"].clone();
+    assert_eq!(shown(&mut s, json!({"name": "waves"})), 2);
+    assert_eq!(shown(&mut s, json!({"min": 0.6})), 1);
+    assert_eq!(shown(&mut s, Value::Null), 3);
+    // one step back takes the photos and the keywords away together
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(s.catalog.photos().count() == 0 && !s.catalog.has_keyword("LORA"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn photos_imported_before_are_read_and_tagged() {
+    let dir = folder("command");
+    let mut s = Session::new().with_fs();
+    s.catalog = Catalog::new();
+    for name in ["a.png", "b.png", "plain.png", "gone.png"] {
+        let id = s.catalog.alloc_photo_id();
+        let path = dir.join(name).to_string_lossy().to_string();
+        let mut p = Photo::new(id, Source::File { path }, name, "PNG", 16, 12, "2026-01-01");
+        p.meta.keywords = vec!["sea".into()];
+        s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    }
+    let done = s.execute("photo.addGenerationKeywords", &json!({})).unwrap();
+    assert_eq!(done, json!({"tagged": 2, "none": 1, "unreadable": 1}));
+    assert_eq!(keywords(&s, "a.png"), ["sea", "Model|dusk", "LORA|waves"]);
+    assert_eq!(keywords(&s, "plain.png"), ["sea"]);
+    // a keyword the user takes off stays off: photos read before are not read again unless they are named
+    s.execute("keyword.delete", &json!({"keyword": "Model"})).unwrap();
+    assert_eq!(s.execute("photo.addGenerationKeywords", &json!({})).unwrap()["tagged"], 0);
+    assert_eq!(keywords(&s, "a.png"), ["sea", "LORA|waves"]);
+    let a = s.catalog.photos().find(|p| p.file_name == "a.png").unwrap().id;
+    assert_eq!(s.execute("photo.addGenerationKeywords", &json!({"ids": [a.0]})).unwrap()["tagged"], 1);
+    assert!(keywords(&s, "a.png").contains(&"Model|dusk".to_string()) && !keywords(&s, "b.png").contains(&"Model|noon".to_string()));
+    let _ = std::fs::remove_dir_all(&dir);
+}

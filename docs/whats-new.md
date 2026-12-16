@@ -9,6 +9,16 @@
 
 ## Unreleased
 
+### Generated pictures get keywords for their model, LoRAs and embeddings
+- Pictures made with SwarmUI, Automatic1111, Forge or SD.Next get keywords when you import them: **Model**, **Refiner** (when it
+  is another model), **LORA**, **Embedding** and **Negative embedding**, each with the names inside it. They are left out of
+  exported files.
+- For photos already in the library, choose **Photo ▸ Metadata ▸ Add Generation Keywords** once. It reads the files in the
+  background and changes none of them. It can't be undone in one step; to take the keywords off, delete the keyword.
+- The Info panel shows each LoRA with its strength, and the seed, steps, CFG scale and sampler. The filter bar's **LoRA** and
+  the LoRA rule of smart albums take a range of strengths, and a view of one LoRA can be sorted by **LoRA Strength**.
+- A LoRA at strength 0 is left out, because it changes nothing. The prompts are not stored.
+
 ### Folders no longer spends rows on the folders every photo shares
 - The Folders list in the sidebar starts where your photos part, at the years for example, without the rows for the disk and
   the folders above them. With photos on several disks, each disk keeps its row.

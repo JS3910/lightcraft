@@ -144,7 +144,7 @@ fn value_row(ui: &mut egui::Ui, salt: impl egui::AsIdSalt, caption: &str, checke
 
 /// A dropdown showing `current`; `items` are (label, filter patch, selected).
 fn picker(app: &mut LightcraftApp, ui: &mut egui::Ui, id: &str, current: &str, active: bool, items: Vec<(String, Value, bool)>) {
-    let user_names = matches!(id, "camera" | "lens" | "keyword");
+    let user_names = matches!(id, "camera" | "lens" | "keyword" | "lora");
     let shown = if active && user_names { current.to_owned() } else { crate::i18n::tr(current).to_owned() };
     let face = dropdown_face(ui, &format!("filter-{id}"), &shown, active);
     let mut chosen = None;
@@ -166,6 +166,45 @@ fn picker(app: &mut LightcraftApp, ui: &mut egui::Ui, id: &str, current: &str, a
     menu_closed(ui, &face, menu.output.closed.is_some());
     if let Some(p) = chosen {
         filter(app, p);
+    }
+}
+
+/// The LoRA dropdown and, with one chosen, the lowest and highest strength to show (empty: any).
+fn lora_picker(app: &mut LightcraftApp, ui: &mut egui::Ui, current: Option<&lightcraft_catalog::LoraFilter>, names: Vec<String>) {
+    let mut items = vec![("Any LoRA".to_string(), json!({"lora": Value::Null}), current.is_none())];
+    items.extend(names.into_iter().map(|n| {
+        let on = current.is_some_and(|c| c.name.to_lowercase() == n.to_lowercase());
+        // another LoRA starts without the last one's range
+        (n.clone(), json!({"lora": {"name": n, "min": null, "max": null}}), on)
+    }));
+    let shown = current.map_or("LoRA", |c| c.name.as_str());
+    let shown = if shown.chars().count() > 22 { format!("{}…", shown.chars().take(21).collect::<String>()) } else { shown.to_string() };
+    picker(app, ui, "lora", &shown, current.is_some(), items);
+    let Some(current) = current else { return };
+    for (key, hint, name, value) in [("min", "from", "Lowest strength", current.min), ("max", "to", "Highest strength", current.max)] {
+        let stored = value.map(|v| v.to_string()).unwrap_or_default();
+        let draft = egui::Id::unique(("filter-lora", key));
+        // what is being typed, until it is entered; a filter changed elsewhere shows at once
+        let typed = ui.data(|d| d.get_temp::<(String, String)>(draft)).filter(|(from, _)| *from == stored);
+        let mut text = typed.map_or_else(|| stored.clone(), |(_, text)| text);
+        let r = crate::text_field::TextField::singleline(&format!("field:loraStrength:{key}"), &mut text)
+            .hint(crate::i18n::tr(hint))
+            .label(crate::i18n::tr(name))
+            .width(46.0)
+            .show(ui);
+        if measuring(ui) {
+            continue;
+        }
+        if r.committed() && text.trim() != stored {
+            ui.data_mut(|d| d.remove::<(String, String)>(draft));
+            let number = text.trim().replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite());
+            // (text that is no number goes back to what is filtered)
+            if number.is_some() || text.trim().is_empty() {
+                filter(app, json!({"lora": {key: number}}));
+            }
+        } else {
+            ui.data_mut(|d| d.insert_temp(draft, (stored, text)));
+        }
     }
 }
 
@@ -437,7 +476,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // metadata pickers
     let ui: &mut egui::Ui = if two_rows { &mut row2 } else { &mut row1 };
     let values = app.caches.filter_values(&app.session.catalog);
-    let (cameras, lenses, keywords) = (values.cameras.clone(), values.lenses.clone(), values.keywords.clone());
+    let (cameras, lenses, keywords, loras) = (values.cameras.clone(), values.lenses.clone(), values.keywords.clone(), values.loras.clone());
     for (id, key, all_label, current, values) in [
         ("camera", "camera", "Camera", f.camera.clone(), cameras),
         ("lens", "lens", "Lens", f.lens.clone(), lenses),
@@ -448,6 +487,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let shown = current.clone().unwrap_or_else(|| all_label.to_string());
         let shown = if shown.chars().count() > 22 { format!("{}…", shown.chars().take(21).collect::<String>()) } else { shown };
         picker(app, ui, id, &shown, current.is_some(), items);
+    }
+
+    // the LoRAs an image generator used (nothing in a library of photographs)
+    if !loras.is_empty() || f.lora.is_some() {
+        lora_picker(app, ui, f.lora.as_ref(), loras);
     }
 
     // save / clear

@@ -41,6 +41,7 @@ pub(crate) struct AlbumRecount {
 pub struct FilterValues {
     pub cameras: Vec<String>,
     pub lenses: Vec<String>,
+    pub loras: Vec<String>,
     pub keywords: Vec<String>,
 }
 
@@ -238,7 +239,7 @@ impl Caches {
         self.date_groups = Some((cat.revision, g.clone()));
         g
     }
-    /// Cameras, lenses and keywords in the library (filter bar pickers).
+    /// Cameras, lenses, LoRAs and keywords in the library (filter bar pickers).
     pub fn filter_values(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<FilterValues> {
         match &self.filter_values {
             Some((r, v)) if *r == cat.revision => v.clone(),
@@ -250,7 +251,13 @@ impl Caches {
                     v
                 };
                 let lib = || cat.photos().filter(|p| p.in_library());
+                // (one entry per name whatever its case: the filter doesn't tell them apart)
+                let mut loras = std::collections::BTreeMap::new();
+                for l in lib().filter_map(|p| p.meta.recipe.as_deref()).flat_map(|r| &r.loras) {
+                    loras.entry(l.name.to_lowercase()).or_insert_with(|| l.name.clone());
+                }
                 let v = std::sync::Arc::new(FilterValues {
+                    loras: loras.into_values().collect(),
                     cameras: distinct(lib().map(|p| p.meta.camera.clone()).collect()),
                     lenses: distinct(lib().map(|p| p.meta.lens.clone()).collect()),
                     keywords: cat.keywords().into_iter().map(|(k, _)| k).collect(),

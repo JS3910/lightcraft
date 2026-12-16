@@ -234,6 +234,11 @@ pub struct Meta {
     /// when unknown, so older catalogs read unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<lightcraft_meta::Generation>,
+    /// The model, LoRAs (with their strengths), embeddings and settings an image generator made the file with, read
+    /// from the same parameters at import, or by Add Generation Keywords for a photo imported before. Read-only: never
+    /// written to XMP. Left out of the catalog JSON when unknown, so older catalogs read unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<Box<lightcraft_meta::Recipe>>,
 }
 
 impl Meta {

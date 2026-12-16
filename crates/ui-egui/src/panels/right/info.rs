@@ -61,6 +61,10 @@ pub(super) fn info(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             }
         });
     });
+    if let Some(r) = p.meta.recipe.as_deref() {
+        divider(ui);
+        padded(ui, |ui| generation_card(ui, r));
+    }
     divider(ui);
     // with several photos selected: Target Photo shows this photo's values, Selected Photos what
     // the selection shares (a field where they differ is empty and says Mixed)
@@ -307,6 +311,47 @@ fn camera_card(ui: &mut egui::Ui, p: &lightcraft_catalog::Photo) {
             register(ui, "info:focus", r.response.rect);
         }
     });
+}
+
+/// What an image generator made the photo with: the models, each LoRA with its strength, the embeddings and the main
+/// settings. The text can be selected, to copy a seed or a name.
+fn generation_card(ui: &mut egui::Ui, r: &lightcraft_meta::Recipe) {
+    let t = Tokens::get(ui.ctx());
+    let top = ui.label(egui::RichText::new(crate::i18n::tr("Generation")).color(t.text)).rect;
+    ui.add_space(3.0);
+    for (label, value) in generation_rows(r) {
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(vec2(96.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(96.0);
+                ui.label(egui::RichText::new(crate::i18n::tr(label)).size(12.0).color(t.text_label));
+            });
+            ui.add(egui::Label::new(egui::RichText::new(value).size(12.0).color(t.text)).wrap().selectable(true));
+        });
+    }
+    register(ui, "info:generation", top.union(ui.min_rect()));
+}
+
+/// The rows of [`generation_card`]: (label, value), a LoRA and an embedding on a row each.
+fn generation_rows(r: &lightcraft_meta::Recipe) -> Vec<(&'static str, String)> {
+    let number = |n: Option<f64>| n.map(|n| n.to_string()).unwrap_or_default();
+    let mut rows = vec![
+        ("Model", r.model.clone()),
+        ("Refiner", r.refiner.clone()),
+        ("Refiner share", r.refiner_control.map(|c| format!("{:.0}%", c * 100.0)).unwrap_or_default()),
+        ("Refiner upscale", r.refiner_upscale.map(|u| format!("{u}×")).unwrap_or_default()),
+    ];
+    rows.extend(r.loras.iter().map(|l| ("LoRA", l.strength.map_or_else(|| l.name.clone(), |s| format!("{}  {s}", l.name)))));
+    rows.extend(r.embeddings.iter().map(|e| ("Embedding", e.clone())));
+    rows.extend(r.negative_embeddings.iter().map(|e| ("Negative embedding", e.clone())));
+    rows.extend([
+        ("Seed", r.seed.clone()),
+        ("Steps", r.steps.map(|s| s.to_string()).unwrap_or_default()),
+        ("CFG scale", number(r.cfg)),
+        ("Sampler", r.sampler.clone()),
+        ("Scheduler", r.scheduler.clone()),
+    ]);
+    rows.retain(|(_, value)| !value.is_empty());
+    rows
 }
 
 /// The camera's focus mode, AF area and tracking in the interface language ("AF-C · Wide · Animal Eye

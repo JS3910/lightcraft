@@ -380,6 +380,7 @@ const SUBMENUS: &[(&str, &str, &[&str])] = &[
             "photo.saveMetadataToFile",
             "photo.readMetadataFromFile",
             "photo.readFocusPoints",
+            "photo.addGenerationKeywords",
             "---",
             "dialog.captureTime",
             "photo.tagFromTracklog",
@@ -852,10 +853,14 @@ pub(crate) fn expanded(app: &LightcraftApp, name: &str) -> Option<Vec<MenuNode>>
                 ("File Name", FileName, "fileName"),
                 ("Rating", Rating, "rating"),
                 ("File Size", FileSize, "fileSize"),
+                ("LoRA Strength", LoraStrength, "loraStrength"),
                 ("Random", Random, "random"),
             ]
             .into_iter()
-            .map(|(label, key, k)| item("library.sort", json!({"key": k}), label, None, true, Some(cur.key == key)))
+            .map(|(label, key, k)| {
+                let enabled = key != LoraStrength || crate::recipe::sortable(app);
+                item("library.sort", json!({"key": k}), label, None, enabled, Some(cur.key == key))
+            })
             .collect();
             v.push(item("library.shuffle", json!({}), "Reshuffle", None, cur.key == Random, None));
             v.push(MenuNode::Separator);

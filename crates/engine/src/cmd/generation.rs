@@ -23,6 +23,12 @@ use crate::{Result, Session};
 /// The file types an image generator's parameters are read from.
 const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 
+/// Whether a file is of a type an image generator writes its parameters into.
+pub(super) fn holds_parameters(path: &str) -> bool {
+    let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    ext.is_some_and(|e| EXTENSIONS.contains(&e.as_str()))
+}
+
 /// What a run works on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
@@ -41,10 +47,7 @@ pub fn plan(s: &mut Session, p: &Value) -> Result<Plan> {
         .filter_map(|id| s.catalog.photo(*id))
         .filter(|ph| ph.in_library() && ph.copy_of.is_none() && ph.meta.generation.is_none() && s.catalog.stack_of(ph.id).is_none())
         .filter_map(|ph| match &ph.source {
-            Source::File { path } => {
-                let ext = std::path::Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
-                EXTENSIONS.contains(&ext.as_str()).then(|| Item { id: ph.id, path: path.clone(), ticket: 0 })
-            }
+            Source::File { path } => holds_parameters(path).then(|| Item { id: ph.id, path: path.clone(), ticket: 0 }),
             Source::Demo { .. } => None,
         })
         .collect();

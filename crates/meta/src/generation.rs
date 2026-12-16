@@ -29,19 +29,23 @@ pub struct Generation {
 /// Embedded parameters longer than this are not read (SwarmUI's are a few kilobytes).
 const MAX_TEXT: usize = 4 << 20;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-const MARKER: &str = "sui_image_params";
+pub(crate) const MARKER: &str = "sui_image_params";
 
 /// The generation a JPEG, PNG or WebP file's embedded SwarmUI parameters describe. `None` for any other file, a file
 /// without the parameters, and parameters that cannot be read.
 pub fn generation(bytes: &[u8]) -> Option<Generation> {
-    let text = if bytes.starts_with(PNG_SIGNATURE) {
-        png_parameters(bytes).or_else(|| user_comment(bytes))
+    from_json(&parameters(bytes, |t| t.contains(MARKER))?)
+}
+
+/// The text an image generator embedded in a JPEG, PNG or WebP file, when it `is` one the caller reads.
+pub(crate) fn parameters(bytes: &[u8], is: impl Fn(&str) -> bool) -> Option<String> {
+    if bytes.starts_with(PNG_SIGNATURE) {
+        png_parameters(bytes, &is).or_else(|| user_comment(bytes, &is))
     } else if bytes.starts_with(&[0xff, 0xd8]) || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")) {
-        user_comment(bytes)
+        user_comment(bytes, &is)
     } else {
         None
-    }?;
-    from_json(&text)
+    }
 }
 
 /// The generation a SwarmUI parameters text describes: a JSON object, possibly after other text.
@@ -119,8 +123,8 @@ fn duration(v: &Value) -> Option<f64> {
     (seconds.is_finite() && seconds >= 0.0).then_some(seconds)
 }
 
-/// The text of the file's Exif `UserComment`, when it holds SwarmUI's parameters.
-fn user_comment(bytes: &[u8]) -> Option<String> {
+/// The text of the file's Exif `UserComment`, when it `is` a generator's parameters.
+fn user_comment(bytes: &[u8], is: &dyn Fn(&str) -> bool) -> Option<String> {
     let exif = crate::embedded(bytes).exif?;
     let tiff = craft_tiff::Tiff::parse(crate::strip_exif_header(&exif)).ok()?;
     let raw = tiff.exif()?.bytes(craft_tiff::tags::USER_COMMENT)?;
@@ -141,11 +145,11 @@ fn user_comment(bytes: &[u8]) -> Option<String> {
     } else {
         vec![String::from_utf8_lossy(text).into_owned(), String::from_utf8_lossy(raw).into_owned(), utf16(false), utf16(true)]
     };
-    readings.into_iter().find(|t| t.contains(MARKER))
+    readings.into_iter().find(|t| is(t))
 }
 
-/// The text of a PNG's `parameters` text chunk (`tEXt`, or an uncompressed `iTXt`).
-fn png_parameters(bytes: &[u8]) -> Option<String> {
+/// The text of a PNG's `parameters` text chunk (`tEXt`, or an uncompressed `iTXt`), when it `is` a generator's.
+fn png_parameters(bytes: &[u8], is: &dyn Fn(&str) -> bool) -> Option<String> {
     let mut at = PNG_SIGNATURE.len();
     loop {
         let header = bytes.get(at..at.checked_add(8)?)?;
@@ -165,7 +169,7 @@ fn png_parameters(bytes: &[u8]) -> Option<String> {
                     if let Some(text) = text {
                         // (tEXt is Latin-1 by the specification; generators write UTF-8 into it)
                         let text = String::from_utf8(text.to_vec()).unwrap_or_else(|_| text.iter().map(|b| char::from(*b)).collect());
-                        if text.contains(MARKER) {
+                        if is(&text) {
                             return Some(text);
                         }
                     }

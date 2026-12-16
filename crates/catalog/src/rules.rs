@@ -59,6 +59,9 @@ pub enum Kind {
     /// A circle on Earth, `{lat, lon, radius}` (degrees, metres; [`GpsCircle`]): the photo's GPS
     /// position is within `radius` of the centre (along the Earth's surface) or not.
     Circle,
+    /// A LoRA an image generator used, `{name, min?, max?}` ([`crate::LoraFilter`]): by its name, at any strength or
+    /// at one in the range.
+    Lora,
 }
 
 /// The fields rules can test: (id, label, kind), in field-menu order ([`TOP_LEVEL_FIELDS`], then
@@ -94,6 +97,7 @@ pub const FIELDS: &[(&str, &str, Kind)] = &[
     ("keywordCount", "Keyword Count", Kind::Number),
     ("person", "People", Kind::Keywords),
     ("personCount", "People Count", Kind::Number),
+    ("lora", "LoRA", Kind::Lora),
     // Description
     ("title", "Title", Kind::Text),
     ("caption", "Caption", Kind::Text),
@@ -146,7 +150,7 @@ pub const FIELD_GROUPS: &[(&str, &[&str])] = &[
     ("Source", &["album", "virtualCopy", "copyName", "stacked"]),
     ("File", &["fileName", "extension", "filePath", "kind", "format", "duration", "sameContent"]),
     ("Date", &["captureDate", "importDate", "editDate"]),
-    ("Keywords & People", &["keywords", "keywordCount", "person", "personCount"]),
+    ("Keywords & People", &["keywords", "keywordCount", "person", "personCount", "lora"]),
     ("Description", &["title", "caption", "altText", "creator", "copyright", "copyrightStatus"]),
     ("Camera Info", &["camera", "lens", "focalLength", "aperture", "shutterSpeed", "iso", "flash", "exposureBias", "cameraSerial"]),
     ("Location", &["location", "city", "state", "country", "hasGps", "gpsArea", "gpsRadius"]),
@@ -301,6 +305,9 @@ fn field_problem(field: &str, op: &str, value: &Value, cat: &Catalog, owner: Opt
         }),
         Kind::Circle => GpsCircle::parse(value).err().map(|issue| {
             (issue, format!("`{field}` needs {{lat, lon, radius}}: a centre in degrees (latitude −90…90, longitude −180…180) and a radius of 1 m to 1000 km, not {value}"))
+        }),
+        Kind::Lora => crate::LoraFilter::parse(value).err().map(|issue| {
+            (issue, format!("`{field}` needs {{name, min?, max?}}: a LoRA's name and, if wanted, the lowest and highest strength, not {value}"))
         }),
         Kind::Number => {
             let each = match value {
@@ -845,6 +852,7 @@ pub fn ops_for(kind: Kind) -> &'static [(&'static str, &'static str)] {
         ],
         Kind::Choice(_) | Kind::Album => &[("is", "is"), ("isNot", "isn't")],
         Kind::Bool => &[("is", "is")],
+        Kind::Lora => &[("contains", "contains"), ("notContains", "doesn't contain"), ("is", "is"), ("isNot", "isn't")],
         Kind::Area | Kind::Circle => &[("inside", "is inside"), ("outside", "is outside")],
     }
 }
@@ -1309,6 +1317,10 @@ impl Rule {
             "keywords" => names_op(op, &m.keywords, &want),
             "keywordCount" => num_op(op, Some(p.keyword_count() as f64), value),
             "person" => names_op(op, &p.people(), &want),
+            "lora" => {
+                let within = matches!(op, "contains" | "notContains");
+                crate::LoraFilter::parse(value).is_ok_and(|l| l.matches(p, within) == matches!(op, "is" | "contains"))
+            }
             "personCount" => num_op(op, Some(p.people().len() as f64), value),
             "text" => match cat.rule_text_of(p) {
                 Some(have) => text_op_lowered(op, have, &want),
@@ -1388,9 +1400,9 @@ impl Rule {
                     Some(_) => COST_SMALL,
                 }),
                 "text" | "filePath" | "location" => COST_TEXT,
-                "keywords" | "person" | "personCount" | "stacked" | "copyName" | "fileName" | "extension" | "format" | "title" | "caption"
-                | "altText" | "city" | "state" | "country" | "camera" | "lens" | "creator" | "copyright" | "captureDate" | "importDate"
-                | "editDate" | "shutterSpeed" | "aspect" | "flash" | "cameraSerial" | "exposureBias" => COST_SMALL,
+                "keywords" | "person" | "personCount" | "lora" | "stacked" | "copyName" | "fileName" | "extension" | "format" | "title"
+                | "caption" | "altText" | "city" | "state" | "country" | "camera" | "lens" | "creator" | "copyright" | "captureDate"
+                | "importDate" | "editDate" | "shutterSpeed" | "aspect" | "flash" | "cameraSerial" | "exposureBias" => COST_SMALL,
                 _ => COST_SCALAR,
             },
         }
@@ -1542,6 +1554,9 @@ impl RuleSet {
                         _ if field == "album" && cat.is_some() => album_name(value, cat),
                         _ if field_kind(field) == Some(Kind::Area) => GpsArea::parse(value).map_or_else(|_| value.to_string(), |a| a.describe()),
                         _ if field_kind(field) == Some(Kind::Circle) => GpsCircle::parse(value).map_or_else(|_| value.to_string(), |c| c.describe()),
+                        _ if field_kind(field) == Some(Kind::Lora) => {
+                            crate::LoraFilter::parse(value).map_or_else(|_| value.to_string(), |l| l.describe())
+                        }
                         _ if field_kind(field) == Some(Kind::Bool) => {
                             bool_value(value).map_or_else(|| value.to_string(), |b| bool_label(b).to_lowercase())
                         }

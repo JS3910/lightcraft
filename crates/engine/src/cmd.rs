@@ -45,6 +45,7 @@ pub mod previews;
 mod print;
 mod query;
 pub mod recheck;
+pub mod recipe;
 pub mod reload;
 pub mod similar;
 mod slideshow;
@@ -201,6 +202,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(face_recognize::specs());
         v.extend(face_reject::specs());
         v.extend(focus::specs());
+        v.extend(recipe::specs());
         v.extend(activity::specs());
         v
     })

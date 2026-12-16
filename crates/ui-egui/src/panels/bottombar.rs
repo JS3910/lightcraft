@@ -478,8 +478,13 @@ fn sort_rows(app: &LightcraftApp, ui: &mut egui::Ui, enabled: bool, pick: &mut O
         ("File Name", FileName, "fileName"),
         ("Rating", Rating, "rating"),
         ("File Size", FileSize, "fileSize"),
+        ("LoRA Strength", LoraStrength, "loraStrength"),
         ("Random", Random, "random"),
     ] {
+        // only where the view is of one LoRA
+        if key == LoraStrength && cur.key != LoraStrength && !crate::recipe::sortable(app) {
+            continue;
+        }
         if sort_choice(ui, &format!("sort:key:{k}"), label, cur.key == key, enabled) {
             *pick = Some(("library.sort", json!({"key": k})));
         }

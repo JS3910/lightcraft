@@ -262,6 +262,8 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     let mut report = ImportReport { scanned: prepared.scanned, skipped: prepared.skipped, ..Default::default() };
     let mut default_denoiser = None;
     let mut ops = Vec::new();
+    // made when a file says what generated it (it goes through the library's keywords)
+    let mut tagger: Option<lightcraft_catalog::RecipeTagger> = None;
     // Move: placed at the destination, sources untouched until the records are committed
     // (with its backup: where it was made, or why it wasn't, so the source stays)
     let mut placed: Vec<(crate::import_move::Placed, Option<Result<PathBuf, String>>)> = Vec::new();
@@ -369,6 +371,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                 if let Some(mp) = opts.metadata_preset.as_ref().and_then(|n| s.metadata_presets.iter().find(|m| m.name.eq_ignore_ascii_case(n))) {
                     crate::cmd::metadata::apply_to(&mut p.meta, &mp.fields);
                 }
+                tag_recipe(s, &mut tagger, &mut p);
                 for k in &opts.keywords {
                     let k = lightcraft_catalog::keywords::clean(k);
                     if !k.is_empty() && !p.meta.keywords.iter().any(|x| x.eq_ignore_ascii_case(&k)) {
@@ -406,6 +409,8 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
             }
         }
     }
+    // (browsing a folder in Local lists no keywords)
+    ops.extend(tagger.filter(|_| !opts.local).map(|mut t| t.listing_ops()).unwrap_or_default());
     // (built against the catalog as it is: one op list for all of them, ahead of the additions)
     if !purge.is_empty() {
         ops.insert(0, s.catalog.delete_photos_permanently_ops(&purge));
@@ -431,6 +436,13 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
         finish_moves(s, placed, log0, &mut report);
     }
     Ok(report)
+}
+
+/// Give a photo the keywords of what an image generator made it with. The tagger is made for the first photo that has any.
+fn tag_recipe(s: &Session, tagger: &mut Option<lightcraft_catalog::RecipeTagger>, p: &mut Photo) {
+    if p.meta.recipe.is_some() {
+        tagger.get_or_insert_with(|| lightcraft_catalog::RecipeTagger::new(&s.catalog)).tag(&mut p.meta);
+    }
 }
 
 /// Stack the files one run of an image generator wrote as they come in, the run's final image on top

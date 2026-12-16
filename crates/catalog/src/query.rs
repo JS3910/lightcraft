@@ -65,6 +65,9 @@ pub struct Filter {
     pub camera: Option<String>,
     /// Lens (case-insensitive substring).
     pub lens: Option<String>,
+    /// A LoRA an image generator used, and the strengths to show ([`crate::recipe`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora: Option<crate::LoraFilter>,
     /// Capture date range, inclusive: `dateFrom` is compared as a lower bound (`2026-04-01`),
     /// `dateTo` as a prefix upper bound (`2026-04` includes all of April).
     pub date_from: Option<String>,
@@ -98,6 +101,8 @@ pub enum SortKey {
     FileName,
     Rating,
     FileSize,
+    /// The strength of the LoRA the view is filtered by ([`Filter::sorts_by_lora`]); by file name when it is by none.
+    LoraStrength,
     /// A shuffle fixed by [`Sort::seed`]: the same seed always gives the same order, and photos
     /// added or edited later never reshuffle the others. Pick a new seed to reshuffle.
     Random,
@@ -117,6 +122,11 @@ pub struct Sort {
 impl Sort {
     /// Which of two photos comes first in this order (never `Equal` for two photos: the id decides last).
     pub fn order(&self, a: &Photo, b: &Photo) -> std::cmp::Ordering {
+        self.order_by(a, b, None)
+    }
+
+    /// [`Sort::order`], with the LoRA [`SortKey::LoraStrength`] goes by.
+    fn order_by(&self, a: &Photo, b: &Photo, lora: Option<&crate::recipe::SortedLora>) -> std::cmp::Ordering {
         let o = match self.key {
             SortKey::CaptureDate => a.captured.cmp(&b.captured).then_with(|| a.imported.cmp(&b.imported)),
             SortKey::ImportDate => a.imported.cmp(&b.imported),
@@ -124,6 +134,10 @@ impl Sort {
             SortKey::FileName => cmp_name(&a.file_name, &b.file_name),
             SortKey::Rating => a.rating.cmp(&b.rating),
             SortKey::FileSize => a.file_size.cmp(&b.file_size),
+            SortKey::LoraStrength => lora.map_or(Equal, |l| match (l.strength(a), l.strength(b)) {
+                (Some(x), Some(y)) => x.total_cmp(&y),
+                (x, y) => x.is_some().cmp(&y.is_some()),
+            }),
             SortKey::Random => shuffle_rank(self.seed, a.id).cmp(&shuffle_rank(self.seed, b.id)),
         }
         // Ties (one import batch, a burst within a second, equal ratings) sort by file name, the
@@ -385,6 +399,9 @@ impl Filter {
                 v.push(format!("{name} {x}"));
             }
         }
+        if let Some(l) = &self.lora {
+            v.push(format!("LoRA {}", l.describe()));
+        }
         match (&self.date_from, &self.date_to) {
             (Some(a), Some(b)) => v.push(format!("captured {a} – {b}")),
             (Some(a), None) => v.push(format!("captured from {a}")),
@@ -560,6 +577,11 @@ impl Filter {
         {
             return false;
         }
+        if let Some(l) = &self.lora
+            && !l.matches(p, false)
+        {
+            return false;
+        }
         if let Some(d) = &self.date
             && !p.captured.as_deref().is_some_and(|c| c.starts_with(d.as_str()))
         {
@@ -627,8 +649,13 @@ impl Catalog {
             .map(|p| p.as_ref())
             .filter(|p| filter.matches_in(p, self, &prepared) || (keep.contains(&p.id) && within.matches_in(p, self, &within_prepared)))
             .collect();
-        v.sort_by(|a, b| sort.order(a, b));
+        let lora = self.sorted_lora(filter, sort);
+        v.sort_by(|a, b| sort.order_by(a, b, lora.as_ref()));
         v.into_iter().map(|p| p.id).collect()
+    }
+
+    fn sorted_lora(&self, filter: &Filter, sort: &Sort) -> Option<crate::recipe::SortedLora> {
+        (sort.key == SortKey::LoraStrength).then(|| crate::recipe::SortedLora::of(filter, self)).flatten()
     }
 
     /// The list `was` (a [`Catalog::query`] of `filter` in `sort` order, or a [`Catalog::query_keeping`]), after ops
@@ -640,12 +667,13 @@ impl Catalog {
         let listed: std::collections::HashSet<PhotoId> = was.iter().copied().filter(|id| touched.binary_search(id).is_ok()).collect();
         let mut ids: Vec<PhotoId> = was.iter().copied().filter(|id| !listed.contains(id)).collect();
         let (prepared, within_prepared) = (filter.prepare_one(self), within.map(|w| w.prepare_one(self)));
+        let lora = self.sorted_lora(filter, sort);
         for id in touched {
             let Some(p) = self.photo(*id) else { continue };
             let kept = within.zip(within_prepared.as_ref()).is_some_and(|(w, wp)| listed.contains(id) && w.matches_in(p, self, wp));
             if filter.matches_in(p, self, &prepared) || kept {
                 // (the list is in order without the touched photos, and stays so as each is put back)
-                let at = ids.partition_point(|other| self.photo(*other).is_some_and(|o| sort.order(o, p).is_lt()));
+                let at = ids.partition_point(|other| self.photo(*other).is_some_and(|o| sort.order_by(o, p, lora.as_ref()).is_lt()));
                 ids.insert(at, *id);
             }
         }

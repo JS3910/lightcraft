@@ -22,6 +22,7 @@ pub mod heif;
 mod iptc;
 pub mod mrw;
 mod psd;
+mod recipe;
 mod xmp;
 
 pub use craft_metadata::DateTime;
@@ -56,6 +57,7 @@ pub use focus::FocusPoint;
 pub use generation::{Generation, generation};
 pub use iptc::parse_iptc;
 pub use lightcraft_geom::{Orientation, Rect};
+pub use recipe::{Lora, Recipe, recipe};
 pub use xmp::{CRS_NS, LC_NS, XmpData, XmpError, XmpValue, parse_xmp, write_xmp, write_xmp_lc};
 
 /// Which properties [`merge_xmp`] takes from the fresh packet.

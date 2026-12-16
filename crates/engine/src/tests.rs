@@ -67,6 +67,7 @@ mod preview_prep;
 mod print;
 mod process;
 mod recheck;
+mod recipe;
 mod relocate;
 mod saved_locations;
 mod segment;
