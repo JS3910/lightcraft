@@ -244,9 +244,7 @@ fn already_current() -> String {
 /// checked by the command instead (`explicit_targets`).
 fn has_outdated_process(s: &Session) -> std::result::Result<(), String> {
     has_selection(s)?;
-    let sel = &s.selection;
-    let targets = if sel.ids.is_empty() { sel.active.as_slice() } else { sel.ids.as_slice() };
-    if targets.iter().any(|id| outdated(s, *id)) { Ok(()) } else { Err(already_current()) }
+    if s.selected().iter().any(|id| outdated(s, *id)) { Ok(()) } else { Err(already_current()) }
 }
 
 /// The photos a call names (`ids`, or `id`), each of which must be in the library; `None` when it
@@ -1231,9 +1229,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let d = s.develop_of(id).unwrap_or_default();
                 let partial = lightcraft_develop::extract_groups(&d, &groups);
                 let ops = s
-                    .selection
-                    .ids
-                    .clone()
+                    .selected()
                     .into_iter()
                     .filter(|x| *x != id)
                     .filter_map(|x| s.develop_of(x).map(|d| (x, d)))

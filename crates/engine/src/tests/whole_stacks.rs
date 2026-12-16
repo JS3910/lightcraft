@@ -1,137 +1,113 @@
-//! "Flag and delete whole stacks" (`library.wholeStacks`): a collapsed stack is flagged and deleted as one thing.
+//! A selected collapsed stack is all its photos: what a command given to the selection reaches.
 
 use lightcraft_catalog::{Flag, PhotoId};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{Selection, Session};
 
-/// The demo library with its first three photos in a collapsed stack (`[top, second, third]`) and the setting as
-/// `on`; the top is selected.
-fn stacked(on: bool) -> (Session, [PhotoId; 3]) {
+/// The demo library, its first six photos unflagged and in two collapsed stacks of three, nothing selected but the
+/// first stack's top.
+fn stacked() -> (Session, [PhotoId; 3], [PhotoId; 3]) {
     let mut s = super::demo();
     let vis = s.visible_cloned();
-    let stack = [vis[0], vis[1], vis[2]];
-    let ids: Vec<u64> = stack.iter().map(|id| id.0).collect();
-    s.selection = Selection::single(stack[0]);
-    // (the demo photos come with flags)
-    s.execute("photo.unflag", &json!({"ids": ids})).unwrap();
-    s.execute("stack.group", &json!({"ids": ids, "top": ids[0]})).unwrap();
-    assert_eq!(s.execute("library.wholeStacks", &json!({"on": on})).unwrap(), json!({"on": on}));
-    s.selection = Selection::single(stack[0]);
-    (s, stack)
+    let (one, two) = ([vis[0], vis[1], vis[2]], [vis[3], vis[4], vis[5]]);
+    for stack in [one, two] {
+        let ids = stack.map(|id| id.0);
+        // (the demo photos come with flags)
+        s.execute("photo.unflag", &json!({"ids": ids})).unwrap();
+        s.execute("stack.group", &json!({"ids": ids, "top": ids[0]})).unwrap();
+    }
+    s.selection = Selection::single(one[0]);
+    (s, one, two)
 }
 
 fn flags(s: &Session, of: [PhotoId; 3]) -> [Flag; 3] {
     of.map(|id| s.catalog.photo(id).unwrap().flag)
 }
 
-fn ids(reply: &Value) -> Vec<u64> {
-    let mut ids: Vec<u64> = reply["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-    ids.sort_unstable();
-    ids
-}
-
-fn expand(s: &mut Session, stack: [PhotoId; 3], open: bool) {
-    s.execute("stack.toggle", &json!({"ids": [stack[0].0], "collapsed": !open})).unwrap();
+fn deleted(s: &Session, of: [PhotoId; 3]) -> [bool; 3] {
+    of.map(|id| s.catalog.photo(id).unwrap().deleted)
 }
 
 #[test]
-fn with_the_setting_off_a_collapsed_stack_is_its_top_photo() {
-    let (mut s, stack) = stacked(false);
-    assert_eq!(s.execute("photo.reject", &json!({})).unwrap(), json!({"changed": 1}));
-    assert_eq!(flags(&s, stack), [Flag::Reject, Flag::None, Flag::None]);
+fn select_all_then_a_flag_or_delete_leaves_nothing_behind() {
+    for (command, filter) in [("photo.pick", "none"), ("photo.reject", "none"), ("photo.unflag", "pick"), ("photo.delete", "none")] {
+        let (mut s, one, two) = stacked();
+        if filter == "pick" {
+            s.execute("photo.pick", &json!({"ids": one.iter().chain(&two).map(|id| id.0).collect::<Vec<_>>()})).unwrap();
+        }
+        s.execute("library.filter", &json!({"flag": filter})).unwrap();
+        s.execute("library.selectAll", &json!({})).unwrap();
+        s.execute(command, &json!({})).unwrap();
+        assert!(s.visible().is_empty(), "{command} left photos in the view");
+    }
+}
+
+#[test]
+fn a_command_on_a_collapsed_stack_reaches_every_photo_in_one_undo_step() {
+    let (mut s, stack, other) = stacked();
+    for (command, flag) in [("photo.pick", Flag::Pick), ("photo.reject", Flag::Reject)] {
+        assert_eq!(s.execute(command, &json!({})).unwrap()["changed"], 3);
+        assert_eq!(flags(&s, stack), [flag; 3]);
+        assert_eq!(flags(&s, other), [Flag::None; 3], "the stack that is not selected is left alone");
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(flags(&s, stack), [Flag::None; 3]);
+    }
+    s.execute("photo.rate", &json!({"rating": 4})).unwrap();
+    s.execute("photo.setMeta", &json!({"addKeywords": ["whole stack"]})).unwrap();
+    s.execute("develop.quickAdjust", &json!({"control": "light.exposure", "delta": 0.5})).unwrap();
+    for id in stack {
+        let photo = s.catalog.photo(id).unwrap();
+        assert_eq!(photo.rating, 4);
+        assert!(photo.meta.keywords.iter().any(|k| k == "whole stack"));
+        assert!(s.develop_of(id).unwrap().light.exposure > 0.0);
+    }
+    s.execute("photo.delete", &json!({})).unwrap();
+    assert_eq!((deleted(&s, stack), deleted(&s, other)), ([true; 3], [false; 3]));
+}
+
+#[test]
+fn auto_sync_and_sync_reach_the_photos_folded_under_the_active_one() {
+    let (mut s, stack, _) = stacked();
+    let exposure = |s: &Session| stack.map(|id| s.develop_of(id).unwrap().light.exposure);
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 1.0})).unwrap();
+    assert_ne!(exposure(&s)[0], exposure(&s)[1], "without Auto Sync an edit is the open photo's");
+    s.execute("develop.sync", &json!({})).unwrap();
+    assert_eq!(exposure(&s), [exposure(&s)[0]; 3]);
+    s.execute("develop.autoSync", &json!({"on": true})).unwrap();
+    s.execute("develop.set", &json!({"control": "light.exposure", "value": 2.0})).unwrap();
+    assert_eq!(exposure(&s), [2.0; 3]);
+}
+
+#[test]
+fn an_open_stack_and_named_photos_are_the_photos_themselves() {
+    let (mut s, stack, _) = stacked();
+    s.execute("photo.reject", &json!({"ids": [stack[0].0]})).unwrap();
+    assert_eq!(flags(&s, stack), [Flag::Reject, Flag::None, Flag::None], "ids name exactly those photos");
+    s.execute("stack.toggle", &json!({"collapsed": false})).unwrap();
+    s.selection = Selection::single(stack[1]);
     s.execute("photo.pick", &json!({})).unwrap();
-    assert_eq!(flags(&s, stack), [Flag::Pick, Flag::None, Flag::None]);
-    assert_eq!(s.execute("photo.delete", &json!({})).unwrap(), json!({"changed": 1}));
-    assert!(s.catalog.photo(stack[0]).unwrap().deleted);
-    assert!(!s.catalog.photo(stack[1]).unwrap().deleted && !s.catalog.photo(stack[2]).unwrap().deleted);
+    assert_eq!(flags(&s, stack), [Flag::Reject, Flag::Pick, Flag::None]);
 }
 
 #[test]
-fn a_flag_on_a_collapsed_stack_reaches_every_photo_in_it() {
-    let (mut s, stack) = stacked(true);
-    let mut all: Vec<u64> = stack.iter().map(|id| id.0).collect();
-    all.sort_unstable();
-    let reply = s.execute("photo.reject", &json!({})).unwrap();
-    assert_eq!((reply["changed"].as_u64(), ids(&reply)), (Some(3), all.clone()), "the reply names the photos it did not have to be told about");
-    assert_eq!(flags(&s, stack), [Flag::Reject; 3]);
-    // one step back for the whole stack
-    s.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(flags(&s, stack), [Flag::None; 3]);
-    // a flag that comes to reject by another road is the same
-    s.execute("photo.decreaseFlag", &json!({})).unwrap();
-    assert_eq!(flags(&s, stack), [Flag::Reject; 3]);
-    s.execute("photo.unflag", &json!({})).unwrap();
-    assert_eq!(flags(&s, stack), [Flag::None; 3]);
-    // a photo outside any stack is flagged alone
-    let loose = s.visible_cloned()[1];
-    let reply = s.execute("photo.reject", &json!({"ids": [loose.0]})).unwrap();
-    assert_eq!(ids(&reply), [loose.0]);
-    assert_eq!(flags(&s, stack), [Flag::None; 3]);
-}
-
-#[test]
-fn a_pick_is_the_photo_kept_of_its_stack() {
-    let (mut s, stack) = stacked(true);
-    s.execute("photo.pick", &json!({})).unwrap();
-    assert_eq!(flags(&s, stack), [Flag::Pick, Flag::Reject, Flag::Reject]);
-    // inside the open stack: a second pick keeps the first, a reject or an unflag is that photo's alone
-    expand(&mut s, stack, true);
-    let reply = s.execute("photo.pick", &json!({"ids": [stack[1].0]})).unwrap();
-    assert_eq!(ids(&reply), [stack[1].0], "the third photo is a reject already and the first stays a pick");
-    assert_eq!(flags(&s, stack), [Flag::Pick, Flag::Pick, Flag::Reject]);
-    s.execute("photo.unflag", &json!({"ids": [stack[2].0]})).unwrap();
-    assert_eq!(flags(&s, stack), [Flag::Pick, Flag::Pick, Flag::None]);
-    s.execute("photo.reject", &json!({"ids": [stack[1].0]})).unwrap();
-    assert_eq!(flags(&s, stack), [Flag::Pick, Flag::Reject, Flag::None]);
-    // two photos of one stack picked in one call are both kept, and the third is not
-    s.execute("photo.unflag", &json!({"ids": [stack[0].0, stack[1].0]})).unwrap();
-    s.execute("photo.pick", &json!({"ids": [stack[0].0, stack[1].0]})).unwrap();
-    assert_eq!(flags(&s, stack), [Flag::Pick, Flag::Pick, Flag::Reject]);
-    // collapsed again, rejecting the stack rejects its picks too
-    expand(&mut s, stack, false);
-    s.selection = Selection::single(stack[0]);
-    s.execute("photo.reject", &json!({})).unwrap();
-    assert_eq!(flags(&s, stack), [Flag::Reject; 3]);
-}
-
-#[test]
-fn delete_takes_the_photos_of_a_collapsed_stack_that_the_filter_passes() {
-    let deleted = |s: &Session, of: [PhotoId; 3]| of.map(|id| s.catalog.photo(id).unwrap().deleted);
-    // no filter: the whole stack, in one undo step
-    let (mut s, stack) = stacked(true);
-    assert_eq!(crate::cmd::library::delete_targets(&mut s, &json!({})).unwrap(), stack, "what a confirmation counts");
-    let reply = s.execute("photo.delete", &json!({})).unwrap();
-    assert_eq!(reply["changed"], 3);
-    assert_eq!(deleted(&s, stack), [true; 3]);
-    s.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(deleted(&s, stack), [false; 3]);
-    assert_eq!(s.catalog.stack_of(stack[0]).map(|st| st.photos.clone()), Some(stack.to_vec()), "undo puts the stack back");
-    // the filter on rejects: the stack shows a reject, and its pick is not deleted with it
+fn photos_the_filter_hides_are_not_part_of_the_selected_stack() {
+    let (mut s, stack, _) = stacked();
+    s.execute("photo.reject", &json!({"ids": [stack[1].0, stack[2].0]})).unwrap();
     s.execute("photo.pick", &json!({"ids": [stack[0].0]})).unwrap();
     s.execute("library.filter", &json!({"flag": "reject"})).unwrap();
-    let shown = s.visible_cloned();
-    assert!(shown.contains(&stack[1]) && !shown.contains(&stack[0]), "the first reject stands in for the stack");
+    assert!(s.visible().contains(&stack[1]), "the first reject stands in for the stack");
     s.selection = Selection::single(stack[1]);
-    let reply = s.execute("photo.delete", &json!({})).unwrap();
-    assert_eq!(ids(&reply).len(), 2);
-    assert_eq!(deleted(&s, stack), [false, true, true]);
-    // in an open stack Delete takes the photos named
-    let (mut s, stack) = stacked(true);
-    expand(&mut s, stack, true);
-    s.execute("photo.delete", &json!({"ids": [stack[1].0]})).unwrap();
-    assert_eq!(deleted(&s, stack), [false, true, false]);
+    s.execute("photo.delete", &json!({})).unwrap();
+    assert_eq!(deleted(&s, stack), [false, true, true], "the pick stays");
 }
 
 #[test]
-fn the_setting_is_asked_for_plainly_and_other_commands_do_not_follow_it() {
-    let (mut s, stack) = stacked(true);
-    assert!(s.execute("library.wholeStacks", &json!({"on": "yes"})).is_err());
-    assert!(s.whole_stacks, "a refused call changes nothing");
-    let ratings = |s: &Session| stack.map(|id| s.catalog.photo(id).unwrap().rating);
-    let before = ratings(&s);
-    let other = if before[0] == 4 { 3 } else { 4 };
-    s.execute("photo.rate", &json!({"rating": other})).unwrap();
-    assert_eq!(ratings(&s), [other, before[1], before[2]], "a rating is the top photo's alone");
-    assert_eq!(s.execute("library.wholeStacks", &json!({})).unwrap(), json!({"on": false}), "no value toggles");
+fn output_and_taking_out_of_the_stack_use_the_photo_that_is_shown() {
+    let (mut s, stack, other) = stacked();
+    s.selection = Selection { ids: vec![stack[0], other[0]], active: Some(stack[0]) };
+    assert_eq!(s.shown_targets(&json!({})).unwrap(), [stack[0], other[0]], "export, print and editors");
+    s.execute("stack.remove", &json!({})).unwrap();
+    assert!(s.catalog.stack_of(stack[0]).is_none());
+    assert_eq!(s.catalog.stack_of(stack[1]).map(|st| st.photos.clone()), Some(vec![stack[1], stack[2]]));
 }

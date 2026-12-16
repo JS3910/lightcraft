@@ -362,11 +362,10 @@ fn apply_effect(s: &mut Session, p: &Value) -> Result<Value> {
     // with `photos: "selected"`, the other selected photos' masks of the same names too
     let others: Vec<(PhotoId, DevelopSettings)> = if str_param(p, "photos") == Some("selected") {
         let names: Vec<String> = d.masks.iter().filter(|m| ids.contains(&m.id)).map(|m| m.name.clone()).collect();
-        s.selection
-            .ids
-            .iter()
-            .filter(|x| **x != id)
-            .filter_map(|x| s.develop_of(*x).map(|o| (*x, o)))
+        s.selected()
+            .into_iter()
+            .filter(|x| *x != id)
+            .filter_map(|x| s.develop_of(x).map(|o| (x, o)))
             .filter_map(|(x, o)| {
                 let found = masks_named(&o, &names);
                 (!found.is_empty()).then(|| (x, set_masks(&o, &found)))

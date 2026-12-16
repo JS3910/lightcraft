@@ -808,27 +808,27 @@ fn fire_alias(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, params: se
     }
 }
 
-/// How a flag given to `photo` reaches its stack while "Flag and delete whole stacks" is on: `Some(collapsed)` for a
-/// stacked photo, `None` for any other photo and while the setting is off. Asked before the flag is given (Auto
-/// Advance moves on after it).
-fn flagged_stack(app: &LightcraftApp, photo: Option<lightcraft_catalog::PhotoId>) -> Option<bool> {
-    photo.filter(|_| app.session.whole_stacks).and_then(|id| app.session.catalog.stack_of(id)).map(|st| st.collapsed)
+/// How many photos a flag key acts on: the selection, or in Compare and Survey the active photo, with its stacks.
+fn flagged_count(app: &LightcraftApp) -> usize {
+    match app.session.active().filter(|_| crate::panels::compare::culling(app)) {
+        Some(active) => app.session.with_stacks(&[active]).len(),
+        None => app.session.selected().len(),
+    }
 }
 
-/// The toast naming a flag, and what it did to the rest of the photo's stack ([`flagged_stack`]).
-fn flag_toast(app: &mut LightcraftApp, ctx: &egui::Context, flag: lightcraft_catalog::Flag, stack: Option<bool>) {
+/// The toast naming a flag, and to how many photos it went when there were several (`n`).
+fn flag_toast(app: &mut LightcraftApp, ctx: &egui::Context, flag: lightcraft_catalog::Flag, n: usize) {
     use lightcraft_catalog::Flag;
-    app.toast(
-        ctx,
-        crate::i18n::tr(match (flag, stack) {
-            (Flag::Pick, Some(_)) => "Flagged as Pick · the stack's other photos rejected",
-            (Flag::Pick, None) => "Flagged as Pick",
-            (Flag::Reject, Some(true)) => "Whole stack flagged as Reject",
-            (Flag::Reject, _) => "Flagged as Reject",
-            (Flag::None, Some(true)) => "Whole stack unflagged",
-            (Flag::None, _) => "Unflagged",
-        }),
-    );
+    let what = crate::i18n::tr(match flag {
+        Flag::Pick => "Flagged as Pick",
+        Flag::Reject => "Flagged as Reject",
+        Flag::None => "Unflagged",
+    });
+    if n > 1 {
+        app.toast(ctx, crate::i18n::tr_format!("{what} · {n} photos", what = what, n = n));
+    } else {
+        app.toast(ctx, what);
+    }
 }
 
 /// Run one fired command.
@@ -860,9 +860,9 @@ fn fire_command(app: &mut LightcraftApp, ctx: &egui::Context, f: &str, rotate_fi
         app.toast(ctx, e);
     }
     match f {
-        "photo.pick" => flag_toast(app, ctx, lightcraft_catalog::Flag::Pick, None),
-        "photo.reject" => flag_toast(app, ctx, lightcraft_catalog::Flag::Reject, None),
-        "photo.unflag" => flag_toast(app, ctx, lightcraft_catalog::Flag::None, None),
+        "photo.pick" => flag_toast(app, ctx, lightcraft_catalog::Flag::Pick, 1),
+        "photo.reject" => flag_toast(app, ctx, lightcraft_catalog::Flag::Reject, 1),
+        "photo.unflag" => flag_toast(app, ctx, lightcraft_catalog::Flag::None, 1),
         "edit.undo" => app.toast(ctx, crate::i18n::tr("Undo")),
         "edit.redo" => app.toast(ctx, crate::i18n::tr("Redo")),
         _ => {}
@@ -943,21 +943,21 @@ fn fire_flag_key(app: &mut LightcraftApp, ctx: &egui::Context, f: &str) -> bool 
     if matches!(f, "photo.cycleFlag" | "photo.increaseFlag" | "photo.decreaseFlag") {
         // `, ⌘↑, ⌘↓: step the flag; the toast names the active photo's new state (read before Auto Advance moves on)
         let active = app.session.active();
-        let stack = flagged_stack(app, active);
+        let n = flagged_count(app);
         cull(app, f, json!({}), false);
         if let Some(flag) = active.and_then(|id| app.session.catalog.photo(id)).map(|p| p.flag) {
-            flag_toast(app, ctx, flag, stack);
+            flag_toast(app, ctx, flag, n);
         }
         true
     } else if matches!(f, "photo.pick" | "photo.reject" | "photo.unflag") && tool_panel(app) != crate::state::RightPanel::Crop {
-        let stack = flagged_stack(app, app.session.active());
+        let n = flagged_count(app);
         cull(app, f, json!({}), false);
         let flag = match f {
             "photo.pick" => lightcraft_catalog::Flag::Pick,
             "photo.reject" => lightcraft_catalog::Flag::Reject,
             _ => lightcraft_catalog::Flag::None,
         };
-        flag_toast(app, ctx, flag, stack);
+        flag_toast(app, ctx, flag, n);
         true
     } else {
         false

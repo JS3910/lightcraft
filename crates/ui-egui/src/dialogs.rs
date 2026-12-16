@@ -1778,7 +1778,7 @@ fn contact_sheet_body(app: &mut LightcraftApp, ui: &mut egui::Ui, dlg: &mut Dial
     let Dialog::ContactSheet { options } = dlg else { return };
     options.columns = options.columns.clamp(1, 8);
     options.rows = options.rows.clamp(1, 10);
-    let n = app.session.selected().len();
+    let n = app.session.selected_shown().len();
     let pages = n.div_ceil(options.columns * options.rows);
     ui.label(contact_sheet_summary(n, pages));
     field(ui, "Paper", |ui| {

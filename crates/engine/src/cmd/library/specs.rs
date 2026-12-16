@@ -2,8 +2,8 @@ use super::filters::{covers_other_disks, merge_rules, view_rules};
 use super::gps::parse_gps;
 use super::import::{import_batch_done, import_params, list_auto_import_folder};
 use super::selection::{
-    album_param, album_targets, album_targets_or_err, change_rating, cull, delete_scope, flip, for_targets, has_library, mark_deleted,
-    opt_album_param, rotate, row_step, select_after_deletion, select_by, set_flags, step, strs,
+    album_param, album_targets, album_targets_or_err, change_flag, change_rating, cull, flip, for_targets, has_library, mark_deleted,
+    opt_album_param, rotate, row_step, select_after_deletion, select_by, step, strs,
 };
 use super::{
     Album, AlbumId, ColorLabel, CommandSpec, CopyrightStatus, Filter, Flag, GroupBy, LibrarySource, Op, PhotoId, Result, Selection, Session, Sort,
@@ -412,31 +412,6 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         cmd!(
-            "library.wholeStacks",
-            "Flag and Delete Whole Stacks",
-            [],
-            None,
-            "{on?: bool (toggles when omitted)} → {on} — when on, a collapsed stack is flagged and deleted as one thing: `photo.reject` and `photo.unflag` (and the other flag commands when they come to reject or unflagged) on a photo of a collapsed stack reach every photo in it; a pick given to a stacked photo, collapsed or open, makes the stack's other photos that are not picks rejects (picking a second photo keeps both); `photo.delete` on a photo of a collapsed stack takes every photo of the stack that the view's source and filter pass. In an open stack reject, unflag and delete act on the photos named. A photo named in the call always gets what the call gives it, and the flag commands' replies add `ids`, the photos whose flag was written. Ratings, labels, keywords and export are not changed by this. Off (the default): every command acts on the photos named. Kept with the library's preferences; asking for the state it already has changes nothing",
-            always,
-            |s, p| {
-                let on = match p.get("on") {
-                    None | Some(Value::Null) => !s.whole_stacks,
-                    Some(Value::Bool(on)) => *on,
-                    Some(_) => return Err(bad("library.wholeStacks", "on must be true or false")),
-                };
-                if on != s.whole_stacks {
-                    let was = s.whole_stacks;
-                    s.whole_stacks = on;
-                    if let Err(e) = s.save_prefs() {
-                        // not kept: not changed either, so asking again does what was asked
-                        s.whole_stacks = was;
-                        return Err(e);
-                    }
-                }
-                Ok(json!({"on": s.whole_stacks}))
-            }
-        ),
-        cmd!(
             "library.shuffle",
             "Reshuffle",
             ["View", "Sort"],
@@ -637,7 +612,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_selection,
             |s, p| {
                 let f = str_param(p, "flag").and_then(Flag::parse).ok_or_else(|| bad("photo.flag", "flag must be pick|reject|none"))?;
-                cull(s, p, |s| set_flags(s, p, "Set Flag", true, |_| f))
+                cull(s, p, |s| for_targets(s, p, "Set Flag", |id| Some(Op::SetFlag { id, flag: f })))
             }
         ),
         // Classic: ` cycles the flag; Cmd+Up / Cmd+Down raise / lower it (Ctrl on Windows and Linux)
@@ -650,7 +625,7 @@ pub fn specs() -> Vec<CommandSpec> {
             has_selection,
             |s, p| {
                 cull(s, p, |s| {
-                    set_flags(s, p, "Cycle Flag", false, |f| match f {
+                    change_flag(s, p, "Cycle Flag", |f| match f {
                         Flag::None => Flag::Pick,
                         Flag::Pick => Flag::Reject,
                         Flag::Reject => Flag::None,
@@ -665,7 +640,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Some("Cmd+Up"),
             "{ids?, advance?: bool} — reject -> unflagged -> pick (stops at pick); when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
             has_selection,
-            |s, p| { cull(s, p, |s| set_flags(s, p, "Increase Flag Status", false, |f| if f == Flag::Reject { Flag::None } else { Flag::Pick })) }
+            |s, p| { cull(s, p, |s| change_flag(s, p, "Increase Flag Status", |f| if f == Flag::Reject { Flag::None } else { Flag::Pick })) }
         ),
         cmd!(
             "photo.decreaseFlag",
@@ -674,7 +649,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Some("Cmd+Down"),
             "{ids?, advance?: bool} — pick -> unflagged -> reject (stops at reject); when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
             has_selection,
-            |s, p| { cull(s, p, |s| set_flags(s, p, "Decrease Flag Status", false, |f| if f == Flag::Pick { Flag::None } else { Flag::Reject })) }
+            |s, p| { cull(s, p, |s| change_flag(s, p, "Decrease Flag Status", |f| if f == Flag::Pick { Flag::None } else { Flag::Reject })) }
         ),
         cmd!(
             "photo.pick",
@@ -683,7 +658,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Some("P"),
             "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
             has_selection,
-            |s, p| { cull(s, p, |s| set_flags(s, p, "Flag as Pick", true, |_| Flag::Pick)) }
+            |s, p| { cull(s, p, |s| for_targets(s, p, "Flag as Pick", |id| Some(Op::SetFlag { id, flag: Flag::Pick }))) }
         ),
         cmd!(
             "photo.reject",
@@ -692,7 +667,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Some("X"),
             "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
             has_selection,
-            |s, p| { cull(s, p, |s| set_flags(s, p, "Flag as Reject", true, |_| Flag::Reject)) }
+            |s, p| { cull(s, p, |s| for_targets(s, p, "Flag as Reject", |id| Some(Op::SetFlag { id, flag: Flag::Reject }))) }
         ),
         cmd!(
             "photo.unflag",
@@ -701,7 +676,7 @@ pub fn specs() -> Vec<CommandSpec> {
             Some("U"),
             "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
             has_selection,
-            |s, p| { cull(s, p, |s| set_flags(s, p, "Unflag", true, |_| Flag::None)) }
+            |s, p| { cull(s, p, |s| for_targets(s, p, "Unflag", |id| Some(Op::SetFlag { id, flag: Flag::None }))) }
         ),
         cmd!(
             "photo.label",
@@ -803,13 +778,11 @@ pub fn specs() -> Vec<CommandSpec> {
             "Delete Photo",
             ["Photo"],
             Some("Delete"),
-            "{ids?, disk?: bool} → {changed, ids?} — moves to Recently Deleted (the file stays where it is; one undo step). With `disk: true` it deletes from disk instead, as `photo.deletePermanently` does and with its reply. With `library.wholeStacks` on, a photo of a collapsed stack stands for the stack: every photo of it that the view's source and filter pass goes too, and `ids` lists the photos deleted",
+            "{ids?, disk?: bool} → {changed} — moves to Recently Deleted (the file stays where it is; one undo step). With `disk: true` it deletes from disk instead, as `photo.deletePermanently` does and with its reply.",
             has_selection,
             |s, p| {
                 let before = s.visible_cloned();
                 let targets = s.targets(p)?;
-                // (a collapsed stack as one thing, when the library says so)
-                let targets = delete_scope(s, targets);
                 // an open drag ends first, as its own undo step (the selection moves on)
                 s.end_interaction()?;
                 if bool_or(p, "disk", false) {
@@ -821,11 +794,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 let n = mark_deleted(s, &targets, "Delete")?;
                 select_after_deletion(s, &before);
-                Ok(if s.whole_stacks {
-                    json!({"changed": n, "ids": targets.iter().map(|id| id.0).collect::<Vec<_>>()})
-                } else {
-                    json!({"changed": n})
-                })
+                Ok(json!({"changed": n}))
             }
         ),
         cmd!("photo.restore", "Restore", ["Photo"], None, "{ids?}", has_selection, |s, p| for_targets(s, p, "Restore", |id| Some(Op::SetDeleted {

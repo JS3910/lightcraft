@@ -649,7 +649,10 @@ fn queue(s: &mut Session, p: &Value) -> Result<Value> {
     let ids = match super::photo_ids(p, C)? {
         Some(ids) => ids,
         None => match str_param(p, "scope").unwrap_or("selected") {
-            "selected" => s.selection.active.iter().chain(s.selection.ids.iter()).copied().collect(),
+            "selected" => {
+                let shown: Vec<_> = s.selection.active.iter().chain(s.selection.ids.iter()).copied().collect();
+                s.with_stacks(&shown)
+            }
             "visible" => s.visible_cloned().to_vec(),
             "withAmount" => s.catalog.photos().filter(|ph| ph.develop.denoise_amount() > 0.0).map(|ph| ph.id).collect(),
             other => return Err(bad(C, format!("unknown scope `{other}`: use selected, visible or withAmount"))),

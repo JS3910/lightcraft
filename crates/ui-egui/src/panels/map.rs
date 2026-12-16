@@ -351,8 +351,7 @@ pub fn command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Result<Va
             });
             let placed = app
                 .session
-                .selection
-                .ids
+                .selected()
                 .iter()
                 .any(|id| app.session.catalog.photo(*id).is_some_and(|ph| lightcraft_engine::map::from_gps(ph.meta.gps).is_some()));
             let m = &app.ui.map;
@@ -725,7 +724,7 @@ fn navigate(
         && pointer.is_some_and(|p| zone.contains(p))
     {
         let to = vp.to_lat_lon(local(d.at));
-        if let Err(e) = app.run("photo.setGps", json!({"ids": [d.id], "lat": to.lat, "lon": to.lon})) {
+        if let Err(e) = app.run("photo.setGps", json!({"ids": stacked(app, &[d.id]), "lat": to.lat, "lon": to.lon})) {
             app.toast(ui.ctx(), e);
         }
         refresh_points(app);
@@ -1106,6 +1105,12 @@ fn draw_pins(
     input
 }
 
+/// The photos of pins to change: a collapsed stack's pin is the stack, with all its photos.
+fn stacked(app: &LightcraftApp, ids: &[u64]) -> Vec<u64> {
+    let ids: Vec<_> = ids.iter().copied().map(lightcraft_catalog::PhotoId).collect();
+    app.session.with_stacks(&ids).iter().map(|p| p.0).collect()
+}
+
 /// A right-click on a pin opens its photos' menu: Remove GPS Coordinates (`photo.removeGps`).
 /// A right-click on the empty map opens nothing.
 fn pin_menu(app: &mut LightcraftApp, resp: &egui::Response, clusters: &[Cluster], local: impl Fn(Pos2) -> Point, map_ui: &mut crate::state::MapUi) {
@@ -1122,7 +1127,7 @@ fn pin_menu(app: &mut LightcraftApp, resp: &egui::Response, clusters: &[Cluster]
         let b = ui.button(crate::i18n::tr(label));
         crate::widgets::register(ui, "map:pinMenu:removeGps", b.rect);
         if b.clicked() {
-            if let Err(e) = app.run("photo.removeGps", json!({"ids": ids})) {
+            if let Err(e) = app.run("photo.removeGps", json!({"ids": stacked(app, &ids)})) {
                 app.toast(ui.ctx(), e);
             }
             done = true;

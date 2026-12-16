@@ -584,7 +584,7 @@ pub fn checked(app: &LightcraftApp, id: &str) -> Option<bool> {
 
 /// Labels that follow the state ("Undo Exposure", "Delete 3 Photos").
 fn live_label(app: &LightcraftApp, id: &str, label: &str) -> String {
-    let n = app.session.selection.ids.len();
+    let n = if matches!(id, "photo.delete" | "photo.virtualCopy" | "dialog.rename") { app.session.selected().len() } else { 0 };
     match id {
         "edit.undo" => {
             app.session.undo.last().map(|e| crate::i18n::tr_format!("Undo {}", crate::i18n::tr(&e.label))).unwrap_or_else(|| "Undo".into())

@@ -25,6 +25,16 @@
 - To see or use the folders above, right-click the Folders header or any folder in it and choose **Parent Folders**. The
   choice is remembered.
 
+### A collapsed stack is all its photos
+- Whatever you do to a selected, collapsed stack now reaches every photo in it: flags, ratings, color labels, keywords and
+  other info, albums, moving and renaming files, pasted settings, presets, rotating and Delete. Select All followed by
+  Reject or Delete leaves nothing behind. Before, only the photo on top changed, and the next one took its place.
+- Pick (P) picks every photo in the stack. To choose between them, open the stack (S) and flag its photos one by one.
+- Only the photos the current filter shows count: with the filter on rejects, deleting a stack keeps a pick inside it.
+- Export, Print, the contact sheet and Edit In still take the photo on top only.
+- Dragging the sliders changes the open photo, as before, unless Auto Sync is on.
+- The option "Flag and delete whole stacks" in Settings is gone.
+
 ### The Delete question answers to the keyboard and remembers your choice
 - The question opens on the way to delete you confirmed last, Move to Recently Deleted or Delete from Disk, also after a
   restart. A choice you cancel is not remembered.
@@ -160,14 +170,6 @@
   stack with the final image on top, so the grid shows one photo for each generation. Photo ▸ Stack ▸ Auto-Stack by
   Generation does the same for photos already in the library. Open a stack (S) to see the stages, and use Set as Top
   of Stack (Shift+S) when an earlier stage is the better picture.
-
-### Flag and delete whole stacks
-- Settings ▸ General ▸ Culling has a new option, "Flag and delete whole stacks", off unless you turn it on. With it
-  on, a collapsed stack is culled as one thing: Reject (X) and Unflag (U) reach every photo in it, and Pick (P) keeps
-  the photo you picked and rejects the rest of its stack. Open the stack to pick another photo as well, or to reject
-  one photo alone. Delete on a collapsed stack takes every photo of it that the current filter shows, so with the
-  filter on rejects a pick inside the stack stays, and the confirmation counts the photos that go. Each of these is
-  one undo step. Ratings, labels and keywords still go to the top photo only.
 
 ## 2026-11-30
 

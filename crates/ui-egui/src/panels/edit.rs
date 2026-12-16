@@ -254,7 +254,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
             reload_preview_only(app, ui.ctx(), id);
         }
     }
-    let n = app.session.selection.ids.len();
+    let n = app.session.selected().len();
     if n > 1 && matches!(app.ui.view, crate::state::ViewMode::PhotoGrid | crate::state::ViewMode::SquareGrid) {
         quick_develop(app, ui, n);
     }

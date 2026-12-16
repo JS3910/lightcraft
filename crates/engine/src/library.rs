@@ -373,8 +373,6 @@ struct PrefsFile {
     slide_titles: crate::slide_title::TitleSettings,
     /// A view holds the photos it shows until it is refreshed (`library.holdView`).
     hold_view: bool,
-    /// A collapsed stack is flagged and deleted as one thing (`library.wholeStacks`).
-    whole_stacks: bool,
     /// Saved map locations of older builds (`{id, name, lat, lon, radius, isPrivate}`): read once
     /// into `locations.json`, and written back here only until that file is confirmed. Read
     /// leniently (one bad entry costs only itself).
@@ -893,7 +891,6 @@ impl Session {
         self.slide_titles = prefs.slide_titles.sanitized();
         self.forget_local_days = prefs.forget_local_days.unwrap_or(lightcraft_catalog::DEFAULT_FORGET_DAYS);
         self.hold_view = prefs.hold_view;
-        self.whole_stacks = prefs.whole_stacks;
         self.load_locations(files.as_mut(), &mut settings, prefs.saved_locations);
         // (only ids of this library's photos: the file may be older than the catalog)
         self.gps_edited = prefs
@@ -1435,7 +1432,6 @@ impl Session {
             slide_overlays: self.slide_overlays.clone(),
             slide_titles: self.slide_titles.clone(),
             hold_view: self.hold_view,
-            whole_stacks: self.whole_stacks,
             saved_locations: self.legacy_locations.clone(),
             map_source: Some(self.map.source().clone()),
             gps_owned: {

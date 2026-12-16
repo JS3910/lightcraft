@@ -32,8 +32,7 @@ pub fn confirm_delete(app: &mut LightcraftApp) -> bool {
     if !app.ui.settings.confirm_delete {
         return false;
     }
-    // what Delete would take: with "Flag and delete whole stacks" on, a collapsed stack counts with all its photos in view
-    let count = lightcraft_engine::cmd::library::delete_targets(&mut app.session, &json!({})).map_or(0, |photos| photos.len());
+    let count = app.session.selected().len();
     if count == 0 {
         return false;
     }
@@ -247,7 +246,7 @@ pub(super) fn open_original_in(app: &mut LightcraftApp, ctx: &egui::Context, p: 
 }
 
 fn open_originals(app: &mut LightcraftApp, p: &Value) -> Result<Value, String> {
-    let mut ids = app.session.targets(p).map_err(|e| e.to_string())?;
+    let mut ids = app.session.shown_targets(p).map_err(|e| e.to_string())?;
     ids.dedup();
     if ids.is_empty() {
         return Err("no photo selected".into());
