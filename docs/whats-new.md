@@ -18,6 +18,11 @@
 - The × on a stack works twice, as on a single face: the first rejects the suggested name for every face, the second removes all
   their face boxes, in one undo step. For things that are no faces at all.
 
+### Confirming faces of someone with thousands of them no longer makes you wait
+- On a person's page every confirmed or rejected face, and any other change to the library, compared all unnamed faces with all
+  of that person's faces again. Now only what changed is compared: for a person with 4,000 faces among 90,000 unnamed ones, 0.09
+  seconds after a click instead of 1.5. Opening the page takes as long as before.
+
 ### Any number of faces at once
 - Naming faces, rejecting a name and removing face boxes no longer stop at 5,000 faces: Select all and one click act on everything
   selected, in one undo step.

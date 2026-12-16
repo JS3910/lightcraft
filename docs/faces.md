@@ -616,10 +616,27 @@ Reading the tables:
   same list work each time, which is why the three figures match). A view of several hundred thousand unnamed faces is where it
   would be felt, and where the next step would be keeping the fingerprints between calls.
 - **More** on a person's page is out of scope here: it is the person's unnamed look-alikes against every face of theirs,
-  on the calling thread, and costs 4 to 28 ms at these sizes (more for a person with thousands of faces).
+  on the calling thread, and costs 4 to 28 ms at these sizes (for a person with thousands of faces, see "What More costs").
 - A first arrangement of 30,000 faces against 6,000 named takes 1.7 s with 8 threads and 3.8 s with 4: the longest the Unnamed
   section shows its status; narrowing the source or the filters (the People view follows the grid) keeps it small.
 
+
+**What More costs.** Opening a person's page scores every unnamed face against every face of theirs. For each unnamed face the
+similarities of the person's closest faces are then kept, for the person last asked about (`crates/engine/src/faces_more.rs`),
+so a naming or a new face from the scan costs the comparisons with that one face, and a rejection, a rating or an edit costs
+none. A name taken off again is one comparison for each unnamed face too, and the few it was among the closest of are scored
+against all of the person's faces. The scores are exactly those of scoring from scratch; the tests compare after every step of
+random changes. All of it, the first time included, is still on the calling thread.
+
+Measured in a release build with synthetic embeddings on 32 threads (`cargo test --release -p lightcraft-engine --lib
+face_person_cost_of_more -- --ignored --nocapture`, one run), the whole of `faces.person`; before, every ask cost what the first does:
+
+| Person's faces | Unnamed faces | First | Unchanged | After a naming | After a rejection | After undoing both |
+|---|---|---|---|---|---|---|
+| 500 | 20,000 | 41 ms | 19 ms | 19 ms | 20 ms | 19 ms |
+| 4,000 | 90,000 | 1.53 s | 75 ms | 88 ms | 78 ms | 81 ms |
+
+What is left after the first is going through the library for the faces and making the answer.
 
 **What the stacks cost.** The stacking is part of the run above, after the scoring, and only on that thread; the window's
 thread does nothing more than list the stacks the last run found (the calling-thread columns are what they are without stacks, give or take 10 ms: see below).

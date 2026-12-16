@@ -479,7 +479,6 @@ mod imp {
     use lightcraft_faces::runtime::Embedder;
     use lightcraft_geom::Rect;
     use lightcraft_meta::{Region, RegionKind};
-    use rayon::prelude::*;
     use serde_json::{Value, json};
 
     use super::super::bad;
@@ -982,7 +981,8 @@ mod imp {
     /// The unnamed faces that look most like the person whose lower-cased name is `key`, best first, at most `limit`: each
     /// is scored like a suggestion (the mean of its two closest faces of theirs) and kept above four fifths of the
     /// model's suggestion bar, since a person looks at these before anything is named. Only faces already embedded can be
-    /// found; `ready` says whether recognition is running at all.
+    /// found; `ready` says whether recognition is running at all. The scores are kept for the next ask about the same person
+    /// ([`crate::faces_more`]), which then works out only what changed.
     ///
     /// With `scope`, only faces in those photos are candidates; the person's gallery is always all their faces in the library.
     pub fn similar(s: &mut Session, key: &str, limit: usize, scope: Option<&std::collections::HashSet<PhotoId>>) -> Similar {
@@ -993,7 +993,8 @@ mod imp {
         }
         let Ok(embedder) = current_with(s, "faces.person", false) else { return none };
         let pending = s.faces.queue.len() + s.faces.in_flight.len();
-        let (mut gallery, mut candidates): (Vec<Arc<[f32]>>, Vec<(u64, usize, Rect, Arc<[f32]>)>) = (Vec::new(), Vec::new());
+        // (the candidates' places and their embeddings, in the same order)
+        let (mut gallery, mut places, mut faces) = (Vec::<Arc<[f32]>>::new(), Vec::<(u64, usize, Rect)>::new(), Vec::<Arc<[f32]>>::new());
         for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
             for (index, r) in ph.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Face) {
                 let Some(e) = s.faces.index.get(ph.id.0, &r.rect) else { continue };
@@ -1001,7 +1002,10 @@ mod imp {
                     Some(n) if n.trim().to_lowercase() == key => gallery.push(e.clone()),
                     Some(_) => {}
                     // a face that rejected this person is not offered to them again
-                    None if !r.rejects(key) && scope.is_none_or(|v| v.contains(&ph.id)) => candidates.push((ph.id.0, index, r.rect, e.clone())),
+                    None if !r.rejects(key) && scope.is_none_or(|v| v.contains(&ph.id)) => {
+                        places.push((ph.id.0, index, r.rect));
+                        faces.push(e.clone());
+                    }
                     None => {}
                 }
             }
@@ -1011,15 +1015,13 @@ mod imp {
             return ready;
         }
         let bar = embedder.manifest().thresholds.match_cosine.unwrap_or(DEFAULT_THRESHOLD) * 0.8;
-        let refs: Vec<&[f32]> = gallery.iter().map(|e| &e[..]).collect();
-        // every unnamed face against every face of theirs: some 400 million comparisons for a person with 4 000 faces
-        // in a library of 90 000, so on every core (minutes on one)
-        let mut scored: Vec<(f32, u64, usize, Rect)> = candidates
-            .into_par_iter()
-            .filter_map(|(photo, index, rect, e)| {
-                let score = matching::person_score(&e, &refs, matching::TOP_FACES)?;
-                (score >= bar).then_some((score, photo, index, rect))
-            })
+        // the first time, every unnamed face against every face of theirs: some 400 million comparisons for a person with
+        // 4 000 faces in a library of 90 000, so on every core (minutes on one)
+        let scores = s.faces.more.scores(key, &gallery, &faces);
+        let mut scored: Vec<(f32, u64, usize, Rect)> = places
+            .into_iter()
+            .zip(scores)
+            .filter_map(|((photo, index, rect), score)| score.filter(|s| *s >= bar).map(|score| (score, photo, index, rect)))
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
         scored.truncate(limit);

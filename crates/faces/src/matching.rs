@@ -82,14 +82,40 @@ pub fn rank(query: &[f32], gallery: &[(&str, &[f32])]) -> Vec<Ranked> {
 /// (1 to 8) faces most like it, or of all of them when they have fewer. `None` when no face compares. Made for scoring
 /// many faces against one person: no names to group by and nothing allocated, so it can run on every core.
 pub fn person_score(query: &[f32], gallery: &[&[f32]], top: usize) -> Option<f32> {
-    const MOST: usize = 8;
-    let top = top.clamp(1, MOST);
-    // the best similarities so far, highest first
-    let mut best = [f32::NEG_INFINITY; MOST];
-    let mut seen = 0usize;
-    for face in gallery {
-        let Some(c) = cosine(query, face) else { continue };
-        seen += 1;
+    Nearest::of(query, gallery, top).score()
+}
+
+/// Most faces a person's score averages.
+const MOST: usize = 8;
+
+/// What [`person_score`] works out on the way to a score: how alike the person's closest faces are. Kept, it takes in a face
+/// the person gains, and most faces they lose, without looking at their other faces again.
+#[derive(Clone, Debug)]
+pub struct Nearest {
+    /// The best similarities, highest first.
+    best: [f32; MOST],
+    /// How many of them count.
+    top: usize,
+    /// How many faces compared.
+    seen: usize,
+}
+
+impl Nearest {
+    /// `query` against all of `gallery`, for the mean of the `top` (1 to 8) faces most like it.
+    pub fn of(query: &[f32], gallery: &[&[f32]], top: usize) -> Nearest {
+        let mut nearest = Nearest { best: [f32::NEG_INFINITY; MOST], top: top.clamp(1, MOST), seen: 0 };
+        for face in gallery {
+            nearest.see(query, face);
+        }
+        nearest
+    }
+
+    /// The person has one more face. `query` is always the face this was made for.
+    #[inline]
+    pub fn see(&mut self, query: &[f32], face: &[f32]) {
+        let Some(c) = cosine(query, face) else { return };
+        self.seen += 1;
+        let (best, top) = (&mut self.best, self.top);
         if c > best[top - 1] {
             let mut i = top - 1;
             while i > 0 && best[i - 1] < c {
@@ -99,8 +125,21 @@ pub fn person_score(query: &[f32], gallery: &[&[f32]], top: usize) -> Option<f32
             best[i] = c;
         }
     }
-    let n = seen.min(top);
-    (n > 0).then(|| best[..n].iter().sum::<f32>() / n as f32)
+
+    /// The person no longer has `face`, which was among those seen. False when it may be one of the closest, so that what
+    /// takes its place is not known: `query` has to be compared with all their faces again ([`Nearest::of`]).
+    #[must_use]
+    pub fn forget(&mut self, query: &[f32], face: &[f32]) -> bool {
+        let Some(c) = cosine(query, face) else { return true };
+        self.seen = self.seen.saturating_sub(1);
+        c < self.best[self.top - 1]
+    }
+
+    /// The mean of the closest faces, or of all of them when there are fewer. `None` when no face compared.
+    pub fn score(&self) -> Option<f32> {
+        let n = self.seen.min(self.top);
+        (n > 0).then(|| self.best[..n].iter().sum::<f32>() / n as f32)
+    }
 }
 
 /// The best person if they pass both bars: a score of at least `threshold`, and at least `margin` ahead of the

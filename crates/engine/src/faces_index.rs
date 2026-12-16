@@ -595,6 +595,8 @@ pub(crate) struct FacesState {
     pub queue_view: Option<String>,
     /// The runs that put the Unnamed faces in order, and what the last one worked out.
     pub arrange: crate::faces_arrange::Jobs,
+    /// The scores behind More on the person's page last asked for.
+    pub more: crate::faces_more::LookAlikes,
     /// When the index was last written to its cache file by the background pump.
     pub saved_at: Option<std::time::Instant>,
     /// Bumped when another library is opened: what a worker was making for the old one is dropped.
@@ -622,6 +624,7 @@ impl FacesState {
         self.queue_stamp = None;
         self.queue_view = None;
         self.arrange.reset();
+        self.more = Default::default();
         self.in_flight.clear();
         self.retry_at = None;
         self.saved_at = None;
