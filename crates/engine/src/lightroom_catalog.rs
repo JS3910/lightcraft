@@ -1363,7 +1363,7 @@ pub(crate) fn apply_prepared(s: &mut crate::Session, mut data: CatalogImport, co
             // (as-shot white balance, embedded lens corrections, the default preset), its XMP
             // sidecar; the catalog's settings and metadata apply on top
             crate::import::start_from_file(s, &mut p, file, &now);
-            // the keywords are the catalog's; Add Generation Keywords gives both the recipe and its keywords
+            // the keywords are the catalog's; `photo.addGenerationKeywords` gives both the recipe and its keywords
             p.meta.recipe = None;
             p
         } else {

@@ -250,10 +250,6 @@ pub fn run_ui_command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Re
         // the files of photos imported before generations were read are read in the background
         return crate::generation::command(app, p);
     }
-    if id == "photo.addGenerationKeywords" {
-        // the files are read in the background (the first run reads the whole library)
-        return crate::recipe::command(app, p);
-    }
     if id == "library.findSimilar" {
         // the photos are read in the background (the first search reads the whole library)
         return Some(crate::find_similar::command(app, p));

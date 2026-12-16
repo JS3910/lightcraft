@@ -482,7 +482,7 @@ fn sort_rows(app: &LightcraftApp, ui: &mut egui::Ui, enabled: bool, pick: &mut O
         ("Random", Random, "random"),
     ] {
         // only where the view is of one LoRA
-        if key == LoraStrength && cur.key != LoraStrength && !crate::recipe::sortable(app) {
+        if key == LoraStrength && cur.key != LoraStrength && !app.session.view_rules().sorts_by_lora(&app.session.catalog) {
             continue;
         }
         if sort_choice(ui, &format!("sort:key:{k}"), label, cur.key == key, enabled) {

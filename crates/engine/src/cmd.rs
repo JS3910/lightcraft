@@ -45,7 +45,7 @@ pub mod previews;
 mod print;
 mod query;
 pub mod recheck;
-pub mod recipe;
+mod recipe;
 pub mod reload;
 pub mod similar;
 mod slideshow;

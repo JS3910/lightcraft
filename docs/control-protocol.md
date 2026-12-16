@@ -197,10 +197,11 @@ stands still; fades (toasts, the slideshow) stay.
 file, on a background job (activity kind `focus`); `wait: true` returns the run's counts when done. The app calls
 `focus.pump {pace}` every frame to drive it.
 
-`photo.addGenerationKeywords {ids?, wait?}` reads what an image generator made photos with from their files (SwarmUI's
+`photo.addGenerationKeywords {ids?}` reads what an image generator made photos with from their files (SwarmUI's
 JSON, or the text Automatic1111, Forge and SD.Next write) and gives them keywords: `Model|…`, `Refiner|…` (when it is
 another model), `LORA|…`, `Embedding|…`, `Negative embedding|…`. The strengths and settings are in `photo.inspect` as
-`meta.recipe`. The app reads the files in the background (activity kind `recipe`); `wait: true` replies when it is done.
+`meta.recipe`. Import does this by itself: the command is for photos imported before it did, and replies when all are read,
+so for a whole library run it with the app closed (`lightcraft-cli run --library DIR photo.addGenerationKeywords`).
 `library.filter {lora: {name, min?, max?}}`, the `lora` rule of a smart album and `library.sort {key: "loraStrength"}`
 go by the strengths.
 
