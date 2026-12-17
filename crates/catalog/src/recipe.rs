@@ -21,18 +21,23 @@ const NEGATIVE_EMBEDDING: &str = "Negative embedding";
 
 /// The keywords that say what a photo was made with (`Model|dusk_v2`, `LORA|waves`).
 pub fn recipe_keywords(r: &Recipe) -> Vec<String> {
-    let one = |parent, name: &String| (!name.is_empty()).then(|| (parent, name.clone()));
-    let mut named: Vec<(&str, String)> = one(MODEL, &r.model).into_iter().chain(one(REFINER, &r.refiner)).collect();
-    named.extend(r.loras.iter().map(|l| (LORA, l.name.clone())));
-    named.extend(r.embeddings.iter().map(|n| (EMBEDDING, n.clone())));
-    named.extend(r.negative_embeddings.iter().map(|n| (NEGATIVE_EMBEDDING, n.clone())));
+    keyword_names(r).into_iter().flatten().collect()
+}
+
+/// The keyword of each thing the recipe has a place for, in order; `None` where it names none.
+pub(crate) fn keyword_names(r: &Recipe) -> Vec<Option<String>> {
+    let mut named: Vec<(&str, &String)> = vec![(MODEL, &r.model), (REFINER, &r.refiner)];
+    named.extend(r.loras.iter().map(|l| (LORA, &l.name)));
+    named.extend(r.embeddings.iter().map(|n| (EMBEDDING, n)));
+    named.extend(r.negative_embeddings.iter().map(|n| (NEGATIVE_EMBEDDING, n)));
     named
         .into_iter()
-        // a level separator in a name would make two keywords of it, and a name can't end in `*`
-        .map(|(parent, name)| (parent, name.replace(SEP, "-")))
-        .map(|(parent, name)| (parent, name.trim().trim_end_matches('*').trim_end().to_string()))
-        .filter(|(_, name)| !name.is_empty())
-        .map(|(parent, name)| format!("{parent}{SEP}{name}"))
+        .map(|(parent, name)| {
+            // a level separator in a name would make two keywords of it, and a name can't end in `*`
+            let name = name.replace(SEP, "-");
+            let name = name.trim().trim_end_matches('*').trim_end();
+            (!name.is_empty()).then(|| format!("{parent}{SEP}{name}"))
+        })
         .collect()
 }
 
@@ -63,6 +68,28 @@ impl RecipeTagger {
             let keyword = self.spell(&keyword);
             if !meta.keywords.iter().any(|k| crate::keywords::same(k, &keyword)) {
                 meta.keywords.push(keyword);
+            }
+        }
+    }
+
+    /// Change those of `keywords` that are the first of a `renamed` pair to the second, each once. `left` gets the ones
+    /// changed (lower-case).
+    pub(crate) fn rename(
+        &mut self,
+        keywords: &mut Vec<String>,
+        renamed: &[(Option<String>, Option<String>)],
+        left: &mut std::collections::BTreeSet<String>,
+    ) {
+        for (from, to) in renamed.iter().filter_map(|(from, to)| Some((from.as_ref()?, to.as_ref()?))) {
+            let to = self.spell(to);
+            let Some(at) = keywords.iter().position(|k| crate::keywords::same(k, from)).filter(|_| !crate::keywords::same(from, &to)) else {
+                continue;
+            };
+            left.insert(from.to_lowercase());
+            if keywords.iter().any(|k| crate::keywords::same(k, &to)) {
+                keywords.remove(at);
+            } else if let Some(k) = keywords.get_mut(at) {
+                *k = to;
             }
         }
     }
@@ -193,7 +220,7 @@ mod tests {
     use crate::{PhotoId, Sort, SortKey, Source};
 
     fn lora(name: &str, strength: f64) -> Lora {
-        Lora { name: name.into(), strength: Some(strength) }
+        Lora { name: name.into(), strength: Some(strength), ..Lora::default() }
     }
 
     /// A library with a photo for each list of LoRAs.

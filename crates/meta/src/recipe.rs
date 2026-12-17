@@ -6,7 +6,8 @@
 //! `Negative prompt:` line, then a line of `Steps: 30, Sampler: …` settings). The prompts themselves are not kept.
 //!
 //! Names are the file's own name, without its folder and its extension: generators write the same model as
-//! `art/dusk_v2`, `favourites/art/dusk_v2` or `dusk_v2.safetensors`, depending on where it was kept that day.
+//! `art/dusk_v2`, `favourites/art/dusk_v2` or `dusk_v2.safetensors`, depending on where it was kept that day. The hash
+//! written next to a name says which file it was whatever it is called, so a library can follow a renamed model.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,9 +19,18 @@ pub struct Recipe {
     /// The (base) model.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
-    /// The refiner's model, when it is another than the base.
+    /// Its hash ([`clean_hash`]), and its name in the file where `model` is a later name of it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model_hash: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub model_recorded: String,
+    /// The refiner's model, when it is another than the base; its hash and its name in the file as the base's.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub refiner: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub refiner_hash: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub refiner_recorded: String,
     /// The share of the steps the refiner did (0…1), and how much it enlarged the picture.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refiner_control: Option<f64>,
@@ -53,6 +63,28 @@ pub struct Lora {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strength: Option<f64>,
+    /// Its hash ([`clean_hash`]), and its name in the file where `name` is a later name of it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hash: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recorded: String,
+}
+
+/// How much of a hash is kept: as much as Automatic1111 writes of a LoRA's. SwarmUI writes the same one whole.
+const HASH: usize = 12;
+
+/// A hash as it is compared: lower case, without `0x`, its first digits only. Empty for what is none.
+///
+/// For a LoRA the generators agree, but for how many digits they write (8 in older files). For a model they hash
+/// different things, and the length tells which: 12 digits here are SwarmUI's (the weights), 10 are Automatic1111's
+/// (the whole file), 8 are its older versions' (a piece of the file).
+fn clean_hash(hash: &str) -> String {
+    let hash = hash.trim().to_ascii_lowercase();
+    let hash = hash.strip_prefix("0x").unwrap_or(&hash);
+    if hash.len() < 8 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return String::new();
+    }
+    hash.get(..HASH).unwrap_or(hash).to_string()
 }
 
 /// What a JPEG, PNG or WebP file says it was made with. `None` for any other file, and one without a generator's
@@ -71,8 +103,22 @@ fn from_swarm(text: &str) -> Option<Recipe> {
     let extra = root.get("sui_extra_data");
     let string = |key: &str| params.get(key).map(as_text).unwrap_or_default();
     let number = |key: &str| params.get(key).and_then(as_number);
+    // newer versions list every model file they used with its hash
+    let files: Vec<(String, String, String)> = root
+        .get("sui_models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let text = |key: &str| m.get(key).map(as_text).unwrap_or_default();
+            (text("param"), short_name(&text("name")), clean_hash(&text("hash")))
+        })
+        .collect();
+    let hash = |param: &str, name: &str| files.iter().find(|f| f.0 == param && same(&f.1, name)).map(|f| f.2.clone()).unwrap_or_default();
     let model = short_name(&string("model"));
+    let model_hash = hash("model", &model);
     let refiner = short_name(&string("refinermodel"));
+    let (refiner, refiner_hash) = other_model((&model, &model_hash), hash("refinermodel", &refiner), refiner);
     let strengths = params.get("loraweights").map(list).unwrap_or_default();
     // the text encoder's own strengths, when they were set apart from the model's
     let encoder = params.get("loratencweights").map(list).unwrap_or_default();
@@ -83,15 +129,23 @@ fn from_swarm(text: &str) -> Option<Recipe> {
         .unwrap_or_default()
         .iter()
         .enumerate()
-        .map(|(i, name)| Lora { name: short_name(name), strength: strength(at(&strengths, i), at(&encoder, i)) })
+        .map(|(i, name)| {
+            let name = short_name(name);
+            let hash = hash("loras", &name);
+            Lora { name, strength: strength(at(&strengths, i), at(&encoder, i)), hash, recorded: String::new() }
+        })
         .collect();
     let mut known: Vec<String> = params.get("used_embeddings").or_else(|| extra.and_then(|e| e.get("used_embeddings"))).map(list).unwrap_or_default();
     known.iter_mut().for_each(|n| *n = n.replace('\\', "/"));
     // the longest first: `detail-neg` is not `detail`
     known.sort_by_key(|n| std::cmp::Reverse(n.len()));
     Some(Recipe {
-        refiner: if same(&refiner, &model) { String::new() } else { refiner },
         model,
+        model_hash,
+        model_recorded: String::new(),
+        refiner,
+        refiner_hash,
+        refiner_recorded: String::new(),
         refiner_control: number("refinercontrolpercentage"),
         refiner_upscale: number("refinerupscale"),
         loras: distinct(loras),
@@ -163,15 +217,22 @@ fn from_text(text: &str) -> Option<Recipe> {
     let fields = fields(settings);
     let get = |key: &str| fields.iter().find(|f| f.0 == key).map(|f| f.1.as_str()).unwrap_or_default();
     let model = short_name(get("Model"));
-    let refiner = short_name(without_hash([get("Refiner"), get("Hires checkpoint")].into_iter().find(|r| !r.is_empty()).unwrap_or("")));
+    let model_hash = clean_hash(get("Model hash"));
+    let (refiner, hash) = split_hash([get("Refiner"), get("Hires checkpoint")].into_iter().find(|r| !r.is_empty()).unwrap_or(""));
+    let (refiner, refiner_hash) = other_model((&model, &model_hash), clean_hash(hash), short_name(refiner));
+    let hashes: Vec<(String, String)> = names_and_hashes(get("Lora hashes")).map(|(n, hash)| (short_name(n), clean_hash(hash))).collect();
     let mut loras = prompt_loras(prompt);
     if loras.is_empty() {
         // the prompt was saved without its tags; the hashes still name them
-        loras = names_before_hashes(get("Lora hashes")).map(|n| Lora { name: short_name(n), strength: None }).collect();
+        loras = hashes.iter().map(|(name, _)| Lora { name: name.clone(), ..Lora::default() }).collect();
+    }
+    for l in &mut loras {
+        l.hash = hashes.iter().find(|(name, _)| same(name, &l.name)).map(|(_, hash)| hash.clone()).unwrap_or_default();
     }
     // an embedding is a plain word of the prompt: the lists say which words are, the prompts on which side
     let (mut embeddings, mut negative_embeddings) = (Vec::new(), Vec::new());
-    for name in names_before_hashes(get("TI hashes")).chain(get("Embeddings").split(',')).map(str::trim).filter(|n| !n.is_empty()) {
+    for name in names_and_hashes(get("TI hashes")).map(|(name, _)| name).chain(get("Embeddings").split(',')).map(str::trim).filter(|n| !n.is_empty())
+    {
         let (in_prompt, in_negative) = (has_word(prompt, name), has_word(negative, name));
         if in_negative || (!in_prompt && name.to_ascii_lowercase().contains("neg")) {
             push_name(&mut negative_embeddings, name);
@@ -181,8 +242,12 @@ fn from_text(text: &str) -> Option<Recipe> {
         }
     }
     Some(Recipe {
-        refiner: if same(&refiner, &model) { String::new() } else { refiner },
         model,
+        model_hash,
+        model_recorded: String::new(),
+        refiner,
+        refiner_hash,
+        refiner_recorded: String::new(),
         refiner_control: None,
         refiner_upscale: None,
         loras: distinct(loras),
@@ -241,19 +306,25 @@ fn prompt_loras(prompt: &str) -> Vec<Lora> {
             }
         }
         let alone = model.is_none() && encoder.is_none();
-        out.push(Lora { name, strength: if alone { Some(1.0) } else { strength(model.or(encoder), encoder) } });
+        let strength = if alone { Some(1.0) } else { strength(model.or(encoder), encoder) };
+        out.push(Lora { name, strength, ..Lora::default() });
     }
     out
 }
 
-/// The names of `name: hash, name: hash`.
-fn names_before_hashes(list: &str) -> impl Iterator<Item = &str> {
-    list.split(',').filter_map(|part| part.rsplit_once(':')).map(|(name, _)| name.trim())
+/// The pairs of `name: hash, name: hash`.
+fn names_and_hashes(list: &str) -> impl Iterator<Item = (&str, &str)> {
+    list.split(',').filter_map(|part| part.rsplit_once(':')).map(|(name, hash)| (name.trim(), hash.trim()))
 }
 
-/// `dusk_v2 [0a1b2c3d]` without the hash.
-fn without_hash(name: &str) -> &str {
-    name.rsplit_once(" [").filter(|(_, hash)| hash.ends_with(']')).map_or(name, |(name, _)| name)
+/// `dusk_v2 [0a1b2c3d]` as the name and the hash.
+fn split_hash(name: &str) -> (&str, &str) {
+    name.rsplit_once(" [").and_then(|(name, hash)| Some((name, hash.strip_suffix(']')?))).unwrap_or((name, ""))
+}
+
+/// A refiner's name and hash, both empty when it is the base `model` (its name and hash) itself.
+fn other_model(model: (&str, &str), hash: String, name: String) -> (String, String) {
+    if same(&name, model.0) || (!hash.is_empty() && hash == model.1) { Default::default() } else { (name, hash) }
 }
 
 /// Whether `word` stands in `text` on its own, whatever its case.
@@ -279,6 +350,8 @@ fn short_name(path: &str) -> String {
         return String::new();
     }
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    // a prompt wrapped inside a tag: the name is on the first line
+    let name = name.lines().next().unwrap_or(name).trim_end();
     let end = EXTENSIONS
         .iter()
         .find_map(|e| name.len().checked_sub(e.len()).filter(|at| name.get(*at..).is_some_and(|tail| tail.eq_ignore_ascii_case(e))))
@@ -331,14 +404,18 @@ mod tests {
         "negativeprompt": "embedding:style\\Soft Glow-neg.safetensors fog",
         "model": "favourites/art/Dusk_v2.1", "refinermodel": "art/noon_v1", "refinercontrolpercentage": 0.2, "seed": 7, "steps": 30,
         "loras": ["light/dark", "shape/Waves 2_last", "light/dark", "light/dark", "off"], "loraweights": ["0.25", "-1.5", "0.5", "0.25", "0"]},
-        "sui_extra_data": {"used_embeddings": ["style/Soft Glow", "style/Soft Glow-neg"]}}"#;
+        "sui_extra_data": {"used_embeddings": ["style/Soft Glow", "style/Soft Glow-neg"]},
+        "sui_models": [{"name": "favourites/art/Dusk_v2.1.safetensors", "param": "model", "hash": "0xAAAAAAAAAAAAAAAA"},
+            {"name": "light/dark.safetensors", "param": "loras", "hash": "0x5e6f5e6f5e6f5e6f"}, {"name": "art/noon_v1.safetensors", "param": "refinermodel"}]}"#;
 
-    const TEXT: &str = "a lighthouse, glow <lora:light/dark:0.7> <lora:waves> <lora:off:0.0> <lora:words:0.4:0>\nNegative prompt: fog, BadFog-neg\n\
-        Steps: 25, Sampler: DPM++ 2M, CFG scale: 5.5, Seed: 99, Model hash: 0a1b, Model: dusk_v2, Refiner: noon_v1 [0a1b2c], \
-        Template: \"a, Model: wrong, \\\"b\\\"\", TI hashes: \"glow: 1a2b, BadFog-neg: 3c4d\", Lora hashes: \"dark: 5e6f\"";
+    const TEXT: &str = "a lighthouse, glow <lora:light/dark:0.7> <lora:waves> <lora:off:0.0> <lora:words\nmore:0.4:0>\nNegative prompt: fog, BadFog-neg\n\
+        Steps: 25, Sampler: DPM++ 2M, CFG scale: 5.5, Seed: 99, Model hash: 0a1b0a1b0a, Model: dusk_v2, Refiner: noon_v1 [0a1b2c3d4e], \
+        Template: \"a, Model: wrong, \\\"b\\\"\", TI hashes: \"glow: 1a2b, BadFog-neg: 3c4d\", Lora hashes: \"dark: 5e6f5e6f5e6f\"";
 
     fn lora(name: &str, strength: f64) -> Lora {
-        Lora { name: name.into(), strength: Some(strength) }
+        // one LoRA of the two files has a hash, the same in both
+        let hash = if name == "dark" { "5e6f5e6f5e6f" } else { "" };
+        Lora { name: name.into(), strength: Some(strength), hash: hash.into(), ..Lora::default() }
     }
 
     #[test]
@@ -349,7 +426,10 @@ mod tests {
         // a name with a space is read whole, and one name that starts another is not taken for it
         assert_eq!(r.embeddings, ["Soft Glow", "bloom", "grain"]);
         assert_eq!(r.negative_embeddings, ["Soft Glow-neg"]);
-        // the base model refining its own picture is no second model
+        assert_eq!((r.model_hash.as_str(), r.refiner_hash.as_str()), ("aaaaaaaaaaaa", ""));
+        // the base model refining its own picture is no second model, under another name either
+        let renamed = SWARM.replace(r#""param": "refinermodel""#, r#""param": "refinermodel", "hash": "0xaaaaaaaaaaaaaaaa""#);
+        assert_eq!(from_swarm(&renamed).unwrap().refiner, "");
         for same in ["other/dusk_V2.1.safetensors", "(Use Base)"] {
             assert_eq!(from_swarm(&SWARM.replace("art/noon_v1", same)).unwrap().refiner, "", "{same}");
         }
@@ -359,12 +439,13 @@ mod tests {
     fn an_automatic1111_text_gives_the_same_facts() {
         let r = from_text(TEXT).unwrap();
         assert_eq!((r.model.as_str(), r.refiner.as_str(), r.sampler.as_str()), ("dusk_v2", "noon_v1", "DPM++ 2M"));
+        assert_eq!((r.model_hash.as_str(), r.refiner_hash.as_str()), ("0a1b0a1b0a", "0a1b2c3d4e"));
         assert_eq!((r.steps, r.cfg, r.seed.as_str()), (Some(25), Some(5.5), "99"));
         assert_eq!(r.loras, [lora("dark", 0.7), lora("waves", 1.0), lora("words", 0.4)], "one at 0 did nothing");
         assert_eq!((r.embeddings, r.negative_embeddings), (vec!["glow".to_string()], vec!["BadFog-neg".to_string()]));
         // without tags in the prompt the hashes name the LoRAs, and no strength is made up
         let untagged = TEXT.replace('<', "[");
-        assert_eq!(from_text(&untagged).unwrap().loras, [Lora { name: "dark".into(), strength: None }]);
+        assert_eq!(from_text(&untagged).unwrap().loras, [Lora { strength: None, ..lora("dark", 0.0) }]);
     }
 
     #[test]

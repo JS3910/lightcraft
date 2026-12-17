@@ -219,7 +219,7 @@ fn a_lora_and_its_strength_narrow_the_view() {
     assert!(!widget(&h, "dropdown:filter-lora"), "a library of photographs has none to offer");
     for (id, strength) in [(101, 0.3), (102, 0.8)] {
         let mut meta = h.app.session.catalog.photo(PhotoId(id)).unwrap().meta.clone();
-        let loras = vec![lightcraft_meta::Lora { name: "waves".into(), strength: Some(strength) }];
+        let loras = vec![lightcraft_meta::Lora { name: "waves".into(), strength: Some(strength), ..Default::default() }];
         meta.recipe = Some(Box::new(lightcraft_meta::Recipe { model: "dusk".into(), loras, ..Default::default() }));
         h.app.session.commit("fixture", Op::SetMeta { id: PhotoId(id), meta: Box::new(meta) }).unwrap();
     }

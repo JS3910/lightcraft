@@ -13,6 +13,9 @@
 - Pictures made with SwarmUI, Automatic1111, Forge or SD.Next get keywords when you import them: **Model**, **Refiner** (when it
   is another model), **LORA**, **Embedding** and **Negative embedding**, each with the names inside it. They are left out of
   exported files.
+- A model or LoRA you rename keeps one keyword: pictures that record the same hash were made with the same file, and all of them
+  go by the name in the newest one. When you import a picture with a new name, the older photos follow. A picture without a hash
+  goes with those that have its name. Smart albums that ask for the old name don't follow.
 - Photos imported before this get them with one run of `lightcraft-cli run --library DIR photo.addGenerationKeywords`, with
   LightCraft closed. It changes none of the image files.
 - The Info panel shows each LoRA with its strength, and the seed, steps, CFG scale and sampler. The filter bar's **LoRA** and

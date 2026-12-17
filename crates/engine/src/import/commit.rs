@@ -445,6 +445,20 @@ fn tag_recipe(s: &Session, tagger: &mut Option<lightcraft_catalog::RecipeTagger>
     }
 }
 
+/// The last step of an import, once its batches are in: a model or LoRA goes by the name in the newest picture made
+/// with it ([`lightcraft_catalog::Catalog::recipe_ops`]), so pictures that came in can rename it on the library's others,
+/// or go by a newer name themselves. It goes through the whole library, so it is not for every batch. A commit of its own
+/// when there is something to change, for the caller to fold into the import's undo step; a failure leaves the photos
+/// under the names in their files.
+pub fn follow_renamed_models(s: &mut Session) {
+    let ops = s.catalog.recipe_ops(Vec::new());
+    if !ops.is_empty()
+        && let Err(e) = s.commit("Rename Models", Op::Batch { ops })
+    {
+        log::warn!("import: the models' names were not brought up to date: {e}");
+    }
+}
+
 /// Stack the files one run of an image generator wrote as they come in, the run's final image on top
 /// ([`lightcraft_catalog::Catalog::generation_stack_ops`]). It needs the imported photos in the catalog, so it is a
 /// second commit, folded into the import's undo step (`label`). A failure leaves the photos imported and unstacked.

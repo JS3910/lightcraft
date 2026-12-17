@@ -1,4 +1,4 @@
-use super::commit::{How, Plan, Slot, Transfer, commit_prepared, name_family, run_transfers, system_clock};
+use super::commit::{How, Plan, Slot, Transfer, commit_prepared, follow_renamed_models, name_family, run_transfers, system_clock};
 use super::files::{BrowsedFile, Seen, browsed_files_changed, expand_report_knowing, probe_all, reusable_probes, sidecars_of};
 use super::types::{FileFacts, ImportCandidate, ImportMode, ImportOptions, ImportReport, Kept, OnDeleted};
 use super::{HashMap, ListedFolders, MediaKind, Path, PathBuf, Photo, PhotoId, ProbeInfo, Session, Source};
@@ -18,13 +18,22 @@ pub fn import_with(s: &mut Session, paths: &[String], opts: &ImportOptions) -> c
     let prepared = job.prepare(paths, &std::sync::atomic::AtomicBool::new(false));
     // probes a scan left for files not imported now stay for a later import
     s.import_probes.extend(std::mem::take(&mut job.cache));
-    commit_prepared(s, &job.opts, &job.now, prepared)
+    let report = commit_prepared(s, &job.opts, &job.now, prepared)?;
+    if !report.imported.is_empty() && !opts.local {
+        let (commits, label) = (s.commits(), s.undo.last().map(|u| u.label.clone()).unwrap_or_default());
+        follow_renamed_models(s);
+        if s.commits() != commits {
+            s.merge_undo(2, &label);
+        }
+    }
+    Ok(report)
 }
 
 /// Everything the file-system half of an import needs, detached from the session so it can run
 /// on another thread (a network share or a card can take minutes). Built by [`ImportJob::new`];
 /// [`ImportJob::prepare`] may be called for several batches in turn (renamed copies keep counting,
-/// duplicates are found across batches); each batch is then [`commit_prepared`] on the session.
+/// duplicates are found across batches); each batch is then [`commit_prepared`] on the session, and
+/// [`follow_renamed_models`] ends the import.
 pub struct ImportJob {
     pub opts: ImportOptions,
     /// The mode in effect (Copy / Move become Add in a library without its own folder).

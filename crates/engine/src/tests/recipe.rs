@@ -65,6 +65,27 @@ fn an_import_tags_what_made_each_photo() {
 }
 
 #[test]
+fn an_import_renames_the_model_on_the_photos_already_there() {
+    let dir = folder("renamed");
+    let text = |name: &str| format!("a lighthouse\nSteps: 20, Sampler: Euler a, Seed: 2, Model hash: 0a1b2c3d4e, Model: {name}");
+    png(&dir.join("a.png"), 1, &text("dusk"));
+    let mut s = Session::new().with_fs();
+    s.catalog = Catalog::new();
+    let add = |s: &mut Session, name: &str| import(s, &[dir.join(name).to_string_lossy().to_string()], ImportMode::Add).unwrap();
+    add(&mut s, "a.png");
+    // written later, so its name is the newer one
+    png(&dir.join("b.png"), 2, &text("Dusk XL"));
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(dir.join("b.png")).unwrap().set_modified(later).unwrap();
+    add(&mut s, "b.png");
+    assert_eq!([keywords(&s, "a.png"), keywords(&s, "b.png")], [["Model|Dusk XL"], ["Model|Dusk XL"]]);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(keywords(&s, "a.png"), ["Model|dusk"], "one step back undoes the import and the new name");
+    assert!(s.catalog.photos().count() == 1 && !s.catalog.has_keyword("Model|Dusk XL"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn photos_imported_before_are_read_and_tagged() {
     let dir = folder("command");
     let mut s = Session::new().with_fs();

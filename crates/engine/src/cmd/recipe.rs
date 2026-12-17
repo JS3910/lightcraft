@@ -11,7 +11,7 @@ use std::io::Read as _;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use lightcraft_catalog::{Op, RecipeTagger, Source};
+use lightcraft_catalog::{Op, Source};
 use serde_json::{Value, json};
 
 use super::reload::Item;
@@ -65,8 +65,7 @@ fn read_file(path: &str) -> std::io::Result<Option<lightcraft_meta::Recipe>> {
 /// a generator's parameters, and files that couldn't be read, which change nothing.
 fn apply(s: &mut Session, items: &[Item], results: Vec<std::result::Result<ProbeInfo, String>>) -> Result<Value> {
     let (mut tagged, mut none, mut unreadable) = (0usize, 0usize, 0usize);
-    let mut tagger = RecipeTagger::new(&s.catalog);
-    let mut changes = Vec::new();
+    let mut read = Vec::new();
     for (item, info) in items.iter().zip(results) {
         let Ok(info) = info else {
             unreadable += 1;
@@ -76,17 +75,10 @@ fn apply(s: &mut Session, items: &[Item], results: Vec<std::result::Result<Probe
             none += 1;
             continue;
         };
-        let Some(ph) = s.catalog.photo(item.id) else { continue };
-        let mut meta = ph.meta.clone();
-        meta.recipe = Some(recipe);
-        tagger.tag(&mut meta);
         tagged += 1;
-        if meta != ph.meta {
-            changes.push(Op::SetMeta { id: item.id, meta: Box::new(meta) });
-        }
+        read.push((item.id, recipe));
     }
-    let mut ops = tagger.listing_ops();
-    ops.append(&mut changes);
+    let ops = s.catalog.recipe_ops(read);
     if !ops.is_empty() {
         s.apply_system(Op::Batch { ops })?;
         s.skip_auto_write = true;
@@ -106,7 +98,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Add Generation Keywords",
         [],
         None,
-        "{ids? (default: every library photo not read yet)} → {tagged, none, unreadable} — read what an image generator (SwarmUI, Automatic1111, Forge, SD.Next) made the photos with from their files: keywords `Model|…`, `Refiner|…` (when it is another model), `LORA|…`, `Embedding|…` and `Negative embedding|…`, new ones left out of export; each LoRA's strength and the seed, steps, CFG, sampler and scheduler go to the photo's `meta.recipe`, shown in the Info panel (strengths: `library.filter {lora}`, the `lora` rule, `library.sort loraStrength`). A LoRA at strength 0 is left out. Import does this by itself. No undo step (delete the keyword to take its keywords off), no sidecar write; the image files are not changed",
+        "{ids? (default: every library photo not read yet)} → {tagged, none, unreadable} — read what an image generator (SwarmUI, Automatic1111, Forge, SD.Next) made the photos with from their files: keywords `Model|…`, `Refiner|…` (when it is another model), `LORA|…`, `Embedding|…` and `Negative embedding|…`, new ones left out of export; each LoRA's strength and the seed, steps, CFG, sampler and scheduler go to the photo's `meta.recipe`, shown in the Info panel (strengths: `library.filter {lora}`, the `lora` rule, `library.sort loraStrength`). A model or LoRA is told by its hash where the files record one: it goes by the name in the newest picture made with it, and photos tagged before follow (`modelRecorded`, `recorded`: the name in the file). A LoRA at strength 0 is left out. Import does this by itself. No undo step (delete the keyword to take its keywords off), no sidecar write; the image files are not changed",
         super::always,
         run
     )]
