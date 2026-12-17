@@ -1204,8 +1204,15 @@ fn delete_key(app: &mut LightcraftApp, ctx: &egui::Context) -> bool {
     // the bin. With no bin (the web) they leave the library and their files stay, undoably.
     if let Some(ids) = trashed_selection(app) {
         let command = if app.session.trash.is_some() { "photo.deletePermanently" } else { "photo.removeFromLibrary" };
-        if let Err(e) = crate::menubar::run_item(app, command, json!({"ids": ids})) {
-            app.toast(ctx, e);
+        match crate::menubar::run_item(app, command, json!({"ids": ids})) {
+            // (with a bin it asks first and says what it did when it is answered)
+            Ok(r) => {
+                if let Some(n) = r["removed"].as_u64() {
+                    let what = crate::i18n::tr_format!("{n} photo{}", if n == 1 { "" } else { "s" }, n = n);
+                    app.toast(ctx, crate::i18n::tr_format!("Removed {what} from the library", what = what));
+                }
+            }
+            Err(e) => app.toast(ctx, e),
         }
         return true;
     }

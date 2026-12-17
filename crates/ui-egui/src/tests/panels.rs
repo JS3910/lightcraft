@@ -324,7 +324,7 @@ fn order_of(ui: &crate::UiState) -> Vec<&'static str> {
 fn a_sidebar_in_the_old_usual_order_gets_folders_above_local_once() {
     let old = json!({"leftPanel": true, "leftWidth": 300.0, "sidebar": old_usual_sidebar()});
     let first = serde_json::from_value::<crate::UiState>(old).unwrap().sanitized();
-    assert_eq!(order_of(&first), ["albums", "folders", "local", "byDate", "keywords"]);
+    assert_eq!(order_of(&first), ["albums", "folders", "local", "byDate", "keywords", "people"]);
     assert!(first.sidebar_section_collapsed("byDate") && first.sidebar.is_hidden(crate::sidebar::SidebarSection::Local));
     assert_eq!(first.left_width, 300.0, "the other settings load as they were");
     let saved = serde_json::to_value(&first).unwrap();
@@ -335,7 +335,7 @@ fn a_sidebar_in_the_old_usual_order_gets_folders_above_local_once() {
     let mut back = arranged.clone();
     for _ in 0..2 {
         back = serde_json::from_value::<crate::UiState>(serde_json::to_value(&back).unwrap()).unwrap().sanitized();
-        assert_eq!(order_of(&back), ["albums", "local", "byDate", "folders", "keywords"]);
+        assert_eq!(order_of(&back), ["albums", "local", "byDate", "folders", "keywords", "people"]);
     }
     assert_eq!(back.sidebar, arranged.sidebar);
 }
@@ -346,20 +346,20 @@ fn a_sidebar_in_the_old_usual_order_gets_folders_above_local_once() {
 fn an_arranged_or_new_sidebar_is_not_moved() {
     let custom = json!([{"id": "keywords"}, {"id": "albums"}, {"id": "local"}, {"id": "byDate"}, {"id": "folders"}]);
     let ui = serde_json::from_value::<crate::UiState>(json!({"sidebar": custom})).unwrap().sanitized();
-    assert_eq!(order_of(&ui), ["keywords", "albums", "local", "byDate", "folders"]);
+    assert_eq!(order_of(&ui), ["keywords", "albums", "local", "byDate", "folders", "people"]);
     let ui = serde_json::from_value::<crate::UiState>(json!({"leftPanel": true})).unwrap().sanitized();
-    assert_eq!(order_of(&ui), ["albums", "folders", "local", "byDate", "keywords"]);
+    assert_eq!(order_of(&ui), ["albums", "folders", "local", "byDate", "people", "keywords"]);
     let fresh = serde_json::to_value(crate::UiState::default().sanitized()).unwrap();
     assert_eq!(fresh["sidebarOrderVersion"], crate::sidebar::ORDER_VERSION);
     assert_eq!(fresh["sidebar"][1]["id"], "folders");
     // already past the version: the old order is the person's own choice
     let saved = json!({"sidebar": old_usual_sidebar(), "sidebarOrderVersion": crate::sidebar::ORDER_VERSION});
     let ui = serde_json::from_value::<crate::UiState>(saved).unwrap().sanitized();
-    assert_eq!(order_of(&ui), ["albums", "local", "byDate", "folders", "keywords"]);
+    assert_eq!(order_of(&ui), ["albums", "local", "byDate", "folders", "keywords", "people"]);
     // a newer build's generation is kept, not lowered, and moves nothing either
     let saved = json!({"sidebar": old_usual_sidebar(), "sidebarOrderVersion": crate::sidebar::ORDER_VERSION + 6});
     let ui = serde_json::from_value::<crate::UiState>(saved).unwrap().sanitized();
-    assert_eq!(order_of(&ui), ["albums", "local", "byDate", "folders", "keywords"]);
+    assert_eq!(order_of(&ui), ["albums", "local", "byDate", "folders", "keywords", "people"]);
     assert_eq!(ui.sidebar_order_version, crate::sidebar::ORDER_VERSION + 6);
 }
 
@@ -385,7 +385,7 @@ fn a_corrupt_order_version_or_list_does_not_lose_the_settings() {
 fn the_sidebar_lists_folders_above_local() {
     let h = demo([1280.0, 800.0], json!({"view": "photoGrid", "leftPanel": true}));
     let drawn = sections_drawn(&h);
-    assert_eq!(drawn, ["albums", "folders", "local", "byDate", "keywords"]);
+    assert_eq!(drawn, ["albums", "folders", "local", "byDate", "people", "keywords"]);
     assert!(widget(&h, "sidebarSection:folders").top() < widget(&h, "sidebarSection:local").top());
 }
 

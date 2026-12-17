@@ -1162,18 +1162,20 @@ fn confirmed(app: &mut LightcraftApp, ctx: &egui::Context, dlg: &mut Dialog) -> 
             }
             closed = true;
         }
-        // (nor is a refusal to delete a preset group dropped in silence: another library opened, the group changed)
-        Err(e) if matches!(dlg, Dialog::MovePhotos { .. } | Dialog::DeletePresetGroup { .. }) => {
+        // (nor is a refusal to delete a preset group dropped in silence: another library opened, the group changed;
+        // a delete that is refused says why and closes)
+        Err(e)
+            if matches!(
+                dlg,
+                Dialog::MovePhotos { .. } | Dialog::DeletePresetGroup { .. } | Dialog::ConfirmDelete { .. } | Dialog::DeleteFromDisk { .. }
+            ) =>
+        {
             app.toast(ctx, e);
             closed = true;
         }
         // a delete from disk says what went to the bin and what stayed, or why nothing was deleted
         Ok(r) if matches!(dlg, Dialog::ConfirmDelete { disk: true, .. } | Dialog::DeleteFromDisk { .. }) => {
             app.toast(ctx, crate::menus::deleted_text(&r));
-            closed = true;
-        }
-        Err(e) if matches!(dlg, Dialog::ConfirmDelete { .. } | Dialog::DeleteFromDisk { .. }) => {
-            app.toast(ctx, e);
             closed = true;
         }
         // photos whose capture time doesn't read are left as they were: say so

@@ -51,7 +51,7 @@ pub(super) fn page_now(h: &Headless) -> PersonPage {
         }
     }
     page.total = confirmed.len();
-    (page.confirmed, page.more) = (confirmed.into(), more.into());
+    (page.confirmed, page.more) = (confirmed.into(), more);
     page
 }
 

@@ -280,10 +280,13 @@ impl SidebarLayout {
 
     /// Bring an arrangement saved in order generation `saved` up to [`ORDER_VERSION`], once: a
     /// layout that is exactly generation 0's usual order (whatever is hidden or folded) gets
-    /// Folders put just above Local; one the person arranged is left as it is. Callers record
-    /// [`ORDER_VERSION`] afterwards, so a Folders dragged back below Local stays there.
+    /// Folders put just above Local; one the person arranged is left as it is. People does not
+    /// count: it came later, and sits at the end of a file that never listed it or before
+    /// Keywords where this fork put it. Callers record [`ORDER_VERSION`] afterwards, so a
+    /// Folders dragged back below Local stays there.
     pub fn adopt_order_version(&mut self, saved: u32) {
-        if saved >= 1 || !self.0.iter().map(|s| s.id).eq(ORDER_0) {
+        let people_at = self.0.iter().position(|s| s.id == SidebarSection::People);
+        if saved >= 1 || !self.0.iter().map(|s| s.id).filter(|id| *id != SidebarSection::People).eq(ORDER_0) || !matches!(people_at, Some(4 | 5)) {
             return;
         }
         let Some(from) = self.0.iter().position(|s| s.id == SidebarSection::Folders) else { return };
@@ -494,7 +497,7 @@ mod tests {
     fn an_old_default_order_moves_once() {
         let mut layout = old_default_with_flags();
         layout.adopt_order_version(0);
-        assert_eq!(order(&layout), [Albums, Folders, Local, ByDate, Keywords]);
+        assert_eq!(order(&layout), [Albums, Folders, Local, ByDate, Keywords, People]);
         assert!(layout.is_collapsed(Folders) && !layout.is_hidden(Folders));
         assert!(layout.is_hidden(Local) && !layout.is_collapsed(Local));
         assert!(layout.is_collapsed(ByDate) && !layout.is_hidden(ByDate));
@@ -502,7 +505,7 @@ mod tests {
         // the person puts Folders back below By Date; the version is now recorded, so it stays
         assert!(layout.move_before(Folders, Some(Keywords)));
         let moved_back = layout.clone();
-        assert_eq!(order(&moved_back), [Albums, Local, ByDate, Folders, Keywords]);
+        assert_eq!(order(&moved_back), [Albums, Local, ByDate, Folders, Keywords, People]);
         layout.adopt_order_version(ORDER_VERSION);
         assert_eq!(layout, moved_back);
     }
@@ -546,7 +549,7 @@ mod tests {
         }
         let mut partial = read(json!(["albums", "local", "byDate", "folders"]));
         partial.adopt_order_version(0);
-        assert_eq!(order(&partial), [Albums, Folders, Local, ByDate, Keywords]);
+        assert_eq!(order(&partial), [Albums, Folders, Local, ByDate, People, Keywords]);
     }
 
     #[test]

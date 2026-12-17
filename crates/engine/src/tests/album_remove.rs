@@ -270,7 +270,8 @@ fn removing_the_only_visible_stack_top_selects_the_revealed_member() {
     s.execute("stack.group", &json!({"ids":[a.0,b.0],"top":a.0})).unwrap();
     s.selection = Selection::single(a);
     assert_eq!(s.visible_cloned(), vec![a]);
-    s.execute("album.removePhotos", &json!({})).unwrap();
+    // (the stack's top by name: with no names, a selected collapsed stack is every photo in it)
+    s.execute("album.removePhotos", &json!({"ids": [a.0]})).unwrap();
     assert_eq!(s.visible_cloned(), vec![b]);
     assert_eq!(s.selection, Selection::single(b));
     s.execute("edit.undo", &json!({})).unwrap();

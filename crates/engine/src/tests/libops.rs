@@ -39,39 +39,11 @@ fn date_groups_follow_sort_and_grouping() {
     assert!(s.execute("library.sort", &json!({"group": "week"})).is_err());
 }
 
-/// Date headers go by the source's own date, as the grid's do: import date in Recently Added, none in Recently Deleted (#5926).
+/// Recently Deleted has no date headers (#5926). (Previous Import lists one import, so its headings go by the sort's date
+/// like every other source: upstream's Recently Added, which listed by import date, is not in this fork.)
 #[test]
-fn date_groups_follow_the_source() {
+fn recently_deleted_has_no_date_headings() {
     let mut s = Session::with_demo();
-    s.execute("library.source", &json!({"kind": "recentlyAdded"})).unwrap();
-    let vis = s.visible_cloned();
-    assert!(!vis.is_empty());
-    let by_import = |s: &mut Session| {
-        let g = s.execute("library.groups", &json!({"by": "day"})).unwrap();
-        let groups = g.as_array().unwrap().clone();
-        assert!(!groups.is_empty(), "{g}");
-        let mut total = 0;
-        for x in &groups {
-            let (start, count) = (x["start"].as_u64().unwrap() as usize, x["count"].as_u64().unwrap() as usize);
-            total += count;
-            for id in &vis[start..start + count] {
-                let p = s.catalog.photo(*id).unwrap();
-                assert_eq!(x["key"].as_str().unwrap(), &p.imported[..10], "{x}");
-            }
-        }
-        assert_eq!(total, vis.len());
-        g
-    };
-    // a photo captured on another day than it was imported, so the fixture tells the two apart
-    assert!(vis.iter().any(|id| {
-        let p = s.catalog.photo(*id).unwrap();
-        p.captured.as_deref().and_then(|c| c.get(..10)) != p.imported.get(..10)
-    }));
-    let by_capture_sort = by_import(&mut s);
-    // the sort does not change what Recently Added lists by
-    s.execute("library.sort", &json!({"key": "fileName"})).unwrap();
-    assert_eq!(by_import(&mut s), by_capture_sort);
-
     // Recently Deleted has no headings
     s.execute("library.sort", &json!({"key": "captureDate"})).unwrap();
     s.execute("library.source", &json!({"kind": "all"})).unwrap();

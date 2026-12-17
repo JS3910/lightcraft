@@ -258,10 +258,11 @@ pub(crate) fn move_on_if_left(s: &mut Session, before: Option<ViewBefore>) -> bo
 
 /// Rate, flag or label (`edit`), then `advance`. When the edit took the active photo out of the view, the rule of
 /// [`move_on_if_left`] applies (#2312); that photo is the next one, so `advance` doesn't step past it. An open drag ends
-/// first, as its own undo step, unless the call keeps the active photo (Compare and Survey).
+/// first, as its own undo step, unless the call keeps the active photo (Compare and Survey) or names the photos (`ids`,
+/// `id`): then the drag goes on, and only the photos it is not changing are written.
 pub(super) fn cull(s: &mut Session, p: &Value, edit: impl FnOnce(&mut Session) -> Result<Value>) -> Result<Value> {
     let before = watch_active(s, p);
-    if !keeps_active(p) {
+    if !keeps_active(p) && !crate::cmd::names_photos(p) {
         s.end_interaction()?;
     }
     let v = edit(s)?;

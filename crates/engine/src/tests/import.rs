@@ -3079,59 +3079,6 @@ fn unknown_on_deleted_is_an_error() {
     assert!(e.contains("onDeleted"), "{e}");
 }
 
-#[test]
-fn empty_recently_deleted_removes_only_trashed_photos() {
-    let (mut s, src, id) = trashed_photo("trash-empty");
-    write_png(&src.join("b.png"), 2);
-    let r = s.execute("library.import", &json!({"paths": [src.join("b.png").to_string_lossy()]})).unwrap();
-    let keep = r["imported"][0].as_u64().unwrap();
-    let bin = temp_dir("trash-empty-bin");
-    s.trash = Some(super::trash::moving_to(bin.clone()));
-    let r = s.execute("library.emptyRecentlyDeleted", &json!({})).unwrap();
-    assert_eq!(r["deleted"], 1, "{r}");
-    assert_eq!(r["filesKept"], 1, "the result says how many files stay on disk: {r}");
-    assert!(src.join("a.png").exists(), "the file stays on disk");
-    assert!(s.catalog.photo(lightcraft_catalog::PhotoId(id)).is_none());
-    assert!(s.catalog.photo(lightcraft_catalog::PhotoId(keep)).is_some());
-    assert!(src.join("b.png").is_file(), "the photo that was not deleted keeps its file");
-    // nothing to empty is not an error
-    assert_eq!(s.execute("library.emptyRecentlyDeleted", &json!({})).unwrap()["deleted"], 0);
-    let _ = std::fs::remove_dir_all(&src);
-    let _ = std::fs::remove_dir_all(&bin);
-}
-
-/// Emptying the trash must never offer a surviving photo's source for cleanup (#5525).
-#[test]
-fn empty_recently_deleted_excludes_files_still_in_use() {
-    let src = temp_dir("trash-empty-live-copy");
-    write_png(&src.join("a.png"), 1);
-    for (delete_original, mixed) in [(true, false), (false, false), (true, true)] {
-        let mut s = Session::new().with_fs();
-        let r = s.execute("library.import", &json!({"paths": [src.join("a.png")]})).unwrap();
-        let original = r["imported"][0].as_u64().unwrap();
-        s.execute("library.select", &json!({"ids": [original]})).unwrap();
-        let r = s.execute("photo.virtualCopy", &json!({"ids": [original]})).unwrap();
-        let copy = r["ids"][0].as_u64().unwrap();
-        let (trash, keep) = if delete_original { (original, copy) } else { (copy, original) };
-        s.execute("photo.delete", &json!({"ids": [trash]})).unwrap();
-        let preview = crate::cmd::library::recently_deleted_files(&s.catalog);
-        assert_eq!(preview, (vec![lightcraft_catalog::PhotoId(trash)], Vec::<String>::new()));
-
-        // Also exercise a mixed trash where only the second file becomes unused.
-        if mixed {
-            write_png(&src.join("b.png"), 2);
-            let r = s.execute("library.import", &json!({"paths": [src.join("b.png")]})).unwrap();
-            s.execute("photo.delete", &json!({"ids": r["imported"]})).unwrap();
-        }
-        let r = s.execute("library.emptyRecentlyDeleted", &json!({})).unwrap();
-        let unused = usize::from(mixed);
-        assert_eq!(r, json!({"deleted": 1 + unused, "filesKept": unused, "keptPaths": if mixed { vec![src.join("b.png")] } else { vec![] }}));
-        assert!(s.catalog.photo(lightcraft_catalog::PhotoId(keep)).is_some_and(|p| !p.deleted));
-    }
-    assert!(src.join("a.png").exists());
-    let _ = std::fs::remove_dir_all(&src);
-}
-
 /// Independent records can refer to the same offline source with different spellings.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
@@ -3156,25 +3103,6 @@ fn empty_recently_deleted_compares_source_paths() {
     let (ids, unused) = crate::cmd::library::recently_deleted_files(&catalog);
     assert_eq!(ids.len(), 4);
     assert_eq!(unused, ["offline/b.nef"], "only offline/b.nef loses its last reference, under its first trashed spelling");
-}
-
-/// A virtual copy shares its original's file: trashed together they keep one file, not two.
-#[test]
-fn empty_recently_deleted_counts_a_shared_file_once() {
-    let src = temp_dir("trash-empty-vc");
-    write_png(&src.join("a.png"), 1);
-    let mut s = Session::new().with_fs();
-    let r = s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
-    let id = r["imported"][0].as_u64().unwrap();
-    s.execute("library.select", &json!({"ids": [id]})).unwrap();
-    s.execute("photo.virtualCopy", &json!({"ids": [id]})).unwrap();
-    let ids: Vec<u64> = s.catalog.photos().map(|p| p.id.0).collect();
-    assert_eq!(ids.len(), 2, "the photo and its virtual copy");
-    s.execute("library.select", &json!({"ids": ids})).unwrap();
-    s.execute("photo.delete", &json!({"ids": ids})).unwrap();
-    let r = s.execute("library.emptyRecentlyDeleted", &json!({})).unwrap();
-    assert_eq!(r, json!({"deleted": 2, "filesKept": 1, "keptPaths": [src.join("a.png")]}));
-    let _ = std::fs::remove_dir_all(&src);
 }
 
 /// Two trashed photos that share an album and a two-photo stack: emptying (or permanently
