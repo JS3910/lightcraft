@@ -37,19 +37,21 @@ pub(super) fn set_regions(h: &mut Headless, id: PhotoId, regions: Vec<lightcraft
 /// between the third and the fourth), the rest 0.5.
 pub(super) fn page_now(h: &Headless) -> PersonPage {
     let mut page = PersonPage { name: "Ann Lee".into(), ready: true, ..Default::default() };
+    let (mut confirmed, mut more) = (Vec::new(), Vec::new());
     for (n, p) in h.app.session.catalog.photos().enumerate() {
         for (i, r) in p.meta.regions.iter().enumerate() {
             let score = [0.9, 0.85, 0.8, 0.8, 0.7].get(n).copied().unwrap_or(0.5);
             let face = Face { photo: p.id.0, index: i, rect: r.rect, score };
             match r.name.as_deref() {
-                Some("Ann Lee") => page.confirmed.push(face),
+                Some("Ann Lee") => confirmed.push(face),
                 None if r.rejects("Ann Lee") => {}
-                None => page.more.push(face),
+                None => more.push(face),
                 Some(_) => {}
             }
         }
     }
-    page.total = page.confirmed.len();
+    page.total = confirmed.len();
+    (page.confirmed, page.more) = (confirmed.into(), more.into());
     page
 }
 

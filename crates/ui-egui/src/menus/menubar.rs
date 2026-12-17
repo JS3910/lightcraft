@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::LightcraftApp;
 use crate::menus::MenuEntry;
-use crate::state::{Dialog, RightPanel, ViewMode};
+use crate::state::{RightPanel, ViewMode};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

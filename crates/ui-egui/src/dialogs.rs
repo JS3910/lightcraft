@@ -9,7 +9,7 @@ use crate::theme::Tokens;
 
 mod confirm;
 mod cull;
-mod export;
+pub(crate) mod export;
 mod frame;
 mod keyword_set;
 mod rename;
@@ -906,6 +906,7 @@ fn dialog_title(app: &LightcraftApp, dlg: &Dialog) -> String {
         Dialog::ManageEffects { .. } => "Manage Effect Presets",
         Dialog::DeleteEffects { names } if names.len() == 1 => "Delete Effect Preset",
         Dialog::DeleteEffects { .. } => "Delete Effect Presets",
+        Dialog::DeletePresetGroup { .. } => "Delete Preset Group",
         Dialog::RemoveFolder { disk: true, .. } => "Remove Disk from Library",
         Dialog::RemoveFolder { .. } => "Remove Folder from Library",
         Dialog::SynchronizeFolder { .. } => "Synchronize Folder",
@@ -1007,7 +1008,7 @@ fn fixed_ok_label(app: &LightcraftApp, dlg: &Dialog, informational: bool) -> &'s
         // (the button says which of the two it will do)
         Dialog::ConfirmDelete { disk: false, .. } if app.session.trash.is_some() => "Move to Recently Deleted",
         Dialog::ConfirmDelete { disk: true, .. } | Dialog::DeleteFromDisk { .. } => "Delete from Disk",
-        Dialog::ConfirmDelete { .. } | Dialog::DeleteKeyword { .. } | Dialog::DeleteEffects { .. } => "Delete",
+        Dialog::ConfirmDelete { .. } | Dialog::DeleteKeyword { .. } | Dialog::DeleteEffects { .. } | Dialog::DeletePresetGroup { .. } => "Delete",
         Dialog::SaveEffect { .. }
         | Dialog::NewAlbum { .. }
         | Dialog::NewSmartAlbum { .. }
@@ -1132,6 +1133,15 @@ fn confirmed(app: &mut LightcraftApp, ctx: &egui::Context, dlg: &mut Dialog) -> 
                 *error = Some(e);
             }
         }
+        // Rename Group asked in another library closes: no other name makes that prompt go through
+        Err(e)
+            if matches!(&dlg, Dialog::TextPrompt { command, params, .. }
+                if command == "preset.renameGroup"
+                    && params.get("library").is_some_and(|l| l.as_u64() != Some(app.session.library_generation()))) =>
+        {
+            app.toast_error(ctx, e);
+            closed = true;
+        }
         // a one-line prompt that is refused stays open with its text, so the name can be fixed
         Err(e) if matches!(dlg, Dialog::TextPrompt { .. }) => app.toast_error(ctx, e),
         // a folder made on disk says so (the new folder holds no photos yet)
@@ -1152,7 +1162,8 @@ fn confirmed(app: &mut LightcraftApp, ctx: &egui::Context, dlg: &mut Dialog) -> 
             }
             closed = true;
         }
-        Err(e) if matches!(dlg, Dialog::MovePhotos { .. }) => {
+        // (nor is a refusal to delete a preset group dropped in silence: another library opened, the group changed)
+        Err(e) if matches!(dlg, Dialog::MovePhotos { .. } | Dialog::DeletePresetGroup { .. }) => {
             app.toast(ctx, e);
             closed = true;
         }
@@ -1194,8 +1205,8 @@ const BACKDROP_SHOWN: &str = "dialog-backdrop-shown";
 /// listed (one opened by automation) has no verb to name and keeps "OK".
 fn prompt_verb(command: &str) -> &'static str {
     match command {
-        "album.rename" | "folder.rename" | "version.rename" | "preset.rename" | "mask.renameEffect" => "Rename",
-        "folder.create" | "mask.setEffectGroup" | "app.newLibrary" => "Create",
+        "album.rename" | "folder.rename" | "version.rename" | "preset.rename" | "preset.renameGroup" | "mask.renameEffect" => "Rename",
+        "folder.create" | "mask.setEffectGroup" | "app.newLibrary" | "preset.createGroup" => "Create",
         "preset.move" => "Move",
         "keyword.saveSet" | "filter.savePreset" | "curve.savePreset" | "metadata.savePreset" => "Save",
         "photo.tagFromTracklog" => "Add Locations",
@@ -2290,6 +2301,18 @@ fn delete_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dia
     }
 }
 
+/// The body of the DeletePresetGroup dialog. Presets have no undo.
+fn delete_preset_group_body(ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dialog) {
+    let Dialog::DeletePresetGroup { name, ids, .. } = dlg else { return };
+    let count = ids.len();
+    ui.label(if count == 1 {
+        crate::i18n::tr_format!("Delete the group “{name}” and its only preset?", name = name)
+    } else {
+        crate::i18n::tr_format!("Delete the group “{name}” and its {n} presets?", name = name, n = count)
+    });
+    ui.label(egui::RichText::new(crate::i18n::tr("This can't be undone. Export presets first to keep a copy.")).color(t.text_dim));
+}
+
 /// The body of the MovePhotos dialog.
 fn move_photos_body(ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dialog) {
     let Dialog::MovePhotos { name, files, dont_ask, .. } = dlg else { return };
@@ -2483,6 +2506,7 @@ fn dialog_content(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, body_m
         }
         Dialog::DeleteEffects { .. } => delete_effects_body(ui, t, dlg),
         Dialog::ConfirmDelete { .. } | Dialog::DeleteFromDisk { .. } => delete_body(app, ui, t, dlg),
+        Dialog::DeletePresetGroup { .. } => delete_preset_group_body(ui, t, dlg),
         Dialog::MovePhotos { .. } => move_photos_body(ui, t, dlg),
         d @ Dialog::SynchronizeFolder { .. } => crate::sync::body(app, ui, d),
         Dialog::LightroomCatalog { .. } => lightroom_catalog_body(app, ui, t, dlg),

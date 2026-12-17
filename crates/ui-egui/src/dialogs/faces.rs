@@ -729,6 +729,13 @@ pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
     app.caches.faces_pending = v["pendingPhotos"].as_u64().unwrap_or(0);
     app.caches.faces_arranged = v["arranged"].as_u64().unwrap_or(0);
     app.caches.faces_ordering = v["ordering"] == true;
+    let save_error = v["saveError"].as_str().map(str::to_string);
+    if save_error != app.caches.faces_save_error {
+        if let Some(msg) = &save_error {
+            app.toast(ctx, crate::i18n::tr_format!("Could not save face embeddings: {}", msg));
+        }
+        app.caches.faces_save_error = save_error;
+    }
     // the progress bar's whole: the most photos that were left at once since the scan last finished (the engine keeps
     // it, so Settings and the activity stack agree)
     app.caches.faces_peak = v["peak"].as_u64().unwrap_or(0);

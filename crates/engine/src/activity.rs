@@ -148,7 +148,7 @@ pub struct TaskInfo {
     pub id: u64,
     /// A stable id: `import`, `export`, `scan`, `previews`, `smartPreviews`, `lightroom`, `merge`, `download`,
     /// `faces`, `facesGpu`, `faceOrder`, `denoise`, `findMissing`, `applePhotos`, `cache`, `focus`, `geocode`, `move`, `sync`, `recheck`,
-    /// `reload`, `revealFiles`.
+    /// `reload`, `revealFiles`, `convertNegatives`, `measureRoll`.
     pub kind: &'static str,
     /// English; the frontend translates it.
     pub label: String,

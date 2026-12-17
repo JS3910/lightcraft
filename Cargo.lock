@@ -5942,8 +5942,6 @@ dependencies = [
  "lightcraft-testkit",
  "log",
  "miniz_oxide 0.9.1",
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
  "rayon",
  "rustix 1.1.6",
  "serde",
@@ -5978,6 +5976,7 @@ version = "0.23.0"
 dependencies = [
  "craft-http-url",
  "log",
+ "rustix 1.1.6",
  "rustls",
  "rustls-rustcrypto",
  "sha2 0.11.3",
@@ -6095,7 +6094,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
 ]
 
 [[package]]

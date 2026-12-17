@@ -742,6 +742,7 @@ fn a_small_or_covered_face_box_can_be_removed() {
         kind: lightcraft_meta::RegionKind::Face,
         name: Some(name.into()),
         description: None,
+        rejected: Vec::new(),
     };
     let mut meta = h.app.session.catalog.photo(id).unwrap().meta.clone();
     // a big box, a tiny one inside it, and a tiny one on its own

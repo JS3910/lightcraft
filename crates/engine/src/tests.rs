@@ -65,6 +65,7 @@ mod people_view;
 mod persist;
 mod person_folders;
 mod prefs;
+mod preset_groups;
 mod preset_ids;
 mod presets_scale;
 mod preview_prep;

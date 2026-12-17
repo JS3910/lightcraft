@@ -437,7 +437,7 @@ fn review_recheck_keeps_a_listed_copy_after_its_parent_moves() {
 #[test]
 fn preview_support_rechecks_skip_local_browse_history() {
     let mut x = library("browsed");
-    x.s.apply_system(Op::SetLocal { id: x.id, local: true }).unwrap();
+    x.s.apply_system(Op::SetLocal { id: x.id, local: true, imported: None }).unwrap();
     assert!(recheck::stale(&mut x.s, false).is_empty());
     assert!(recheck::stale(&mut x.s, true).is_empty());
     assert!(x.s.catalog.photo(x.id).unwrap().preview_only_stale(), "promotion can still recheck it");

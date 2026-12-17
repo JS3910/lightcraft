@@ -36,6 +36,12 @@ pub struct Item {
 }
 
 impl Item {
+    /// A file to read and nothing more (Auto-Stack by Generation, generation keywords): it joins no family of copies and
+    /// has no ticket, since what is read is applied to the photo by its id.
+    pub(crate) fn file(id: PhotoId, path: String) -> Item {
+        Item { id, path, metadata_targets: vec![id], source_targets: vec![id], family: id, library: 0, ticket: 0 }
+    }
+
     /// Find a representative of the still-matching targets, including implicit same-file copies.
     pub(crate) fn current_representative(&mut self, s: &Session) -> Option<PhotoId> {
         if self.library != s.library_generation() {

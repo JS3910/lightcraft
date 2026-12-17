@@ -375,6 +375,15 @@ pub enum Dialog {
     DeleteEffects {
         names: Vec<String>,
     },
+    /// Confirm deleting a preset group and the user presets in it.
+    DeletePresetGroup {
+        name: String,
+        /// The presets it holds as asked: the deletion is refused if they changed meanwhile, a swap too.
+        ids: Vec<String>,
+        /// The library it was asked in (`Session::library_generation`): another one opened
+        /// meanwhile can have a group of that name.
+        library: u64,
+    },
     /// Confirm deleting photos, and choose how: moved to Recently Deleted (`disk` false, as it opens), or deleted
     /// from disk (`photo.delete {disk: true}`).
     ConfirmDelete {

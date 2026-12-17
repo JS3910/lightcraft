@@ -47,7 +47,7 @@ pub fn plan(s: &mut Session, p: &Value) -> Result<Plan> {
         .filter_map(|id| s.catalog.photo(*id))
         .filter(|ph| ph.in_library() && ph.copy_of.is_none() && ph.meta.generation.is_none() && s.catalog.stack_of(ph.id).is_none())
         .filter_map(|ph| match &ph.source {
-            Source::File { path } => holds_parameters(path).then(|| Item { id: ph.id, path: path.clone(), ticket: 0 }),
+            Source::File { path } => holds_parameters(path).then(|| Item::file(ph.id, path.clone())),
             Source::Demo { .. } => None,
         })
         .collect();

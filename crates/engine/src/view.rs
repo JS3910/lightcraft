@@ -1,6 +1,6 @@
 //! Library view state: what the grid shows and what is selected.
 
-use lightcraft_catalog::{AlbumId, Catalog, Filter, PhotoId};
+use lightcraft_catalog::{AlbumId, Catalog, Filter, PhotoId, SortKey};
 use serde::{Deserialize, Serialize};
 
 /// The "My Photos" source in the left panel.
@@ -35,6 +35,14 @@ pub struct Browse {
 }
 
 impl LibrarySource {
+    /// The date the grid's headings (and `library.groups`) go by in this source when the view is sorted by `sort`; `None` = no headings.
+    pub fn group_key(&self, sort: SortKey) -> Option<SortKey> {
+        match self {
+            LibrarySource::RecentlyDeleted => None,
+            _ => Some(sort),
+        }
+    }
+
     pub fn to_filter(&self, f: &Filter, cat: &Catalog) -> Filter {
         let mut f = f.clone();
         match self {

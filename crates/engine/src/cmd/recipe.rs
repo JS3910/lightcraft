@@ -27,9 +27,7 @@ const HEAD: u64 = 256 << 10;
 /// said nothing. No file-system calls.
 fn plan(s: &mut Session, p: &Value) -> Result<Vec<Item>> {
     let item = |ph: &lightcraft_catalog::Photo| match &ph.source {
-        Source::File { path } if ph.in_library() && super::generation::holds_parameters(path) => {
-            Some(Item { id: ph.id, path: path.clone(), ticket: 0 })
-        }
+        Source::File { path } if ph.in_library() && super::generation::holds_parameters(path) => Some(Item::file(ph.id, path.clone())),
         _ => None,
     };
     if p.get("ids").is_some_and(|v| !v.is_null()) {

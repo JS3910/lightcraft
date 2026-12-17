@@ -1821,7 +1821,13 @@ mod region_drag_tests {
         );
         photo.meta.regions = regions
             .into_iter()
-            .map(|rect| lightcraft_meta::Region { rect, kind: lightcraft_meta::RegionKind::Face, name: Some("Jane".into()), description: None })
+            .map(|rect| lightcraft_meta::Region {
+                rect,
+                kind: lightcraft_meta::RegionKind::Face,
+                name: Some("Jane".into()),
+                description: None,
+                rejected: Vec::new(),
+            })
             .collect();
         let mut editing = None;
         let runner = ctx.clone();
@@ -2013,7 +2019,13 @@ mod region_drag_tests {
         );
         photo.meta.regions = boxes
             .iter()
-            .map(|(rect, _)| lightcraft_meta::Region { rect: *rect, kind: lightcraft_meta::RegionKind::Face, name: None, description: None })
+            .map(|(rect, _)| lightcraft_meta::Region {
+                rect: *rect,
+                kind: lightcraft_meta::RegionKind::Face,
+                name: None,
+                description: None,
+                rejected: Vec::new(),
+            })
             .collect();
         let mut against = None;
         let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(canvas), ..Default::default() }, |ui| {
@@ -2059,7 +2071,13 @@ mod region_drag_tests {
             );
             photo.meta.regions = boxes
                 .iter()
-                .map(|(rect, _)| lightcraft_meta::Region { rect: *rect, kind: lightcraft_meta::RegionKind::Face, name: None, description: None })
+                .map(|(rect, _)| lightcraft_meta::Region {
+                    rect: *rect,
+                    kind: lightcraft_meta::RegionKind::Face,
+                    name: None,
+                    description: None,
+                    rejected: Vec::new(),
+                })
                 .collect();
             let mut rects = Vec::new();
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(canvas), ..Default::default() }, |ui| {
@@ -2122,6 +2140,7 @@ mod region_drag_tests {
                     kind: lightcraft_meta::RegionKind::Face,
                     name: Some("Jane Doe".into()),
                     description: None,
+                    rejected: Vec::new(),
                 })
                 .collect();
             let mut rects = Vec::new();
