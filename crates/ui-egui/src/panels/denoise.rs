@@ -347,9 +347,9 @@ pub fn detail_status(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, am
                 });
             } else if amount > 0.0 {
                 egui::Frame::NONE.inner_margin(pad).show(ui, |ui| {
-                    note(ui, "Its denoised picture is not made yet, and pictures are not made on their own (Settings, AI Denoise).", t.text_dim);
+                    note(ui, "Not denoised yet. Automatic denoising is off (Settings, AI Denoise).", t.text_dim);
                     ui.add_space(gap.row);
-                    let r = ui.small_button(crate::i18n::tr("Make it now"));
+                    let r = ui.small_button(crate::i18n::tr("Denoise now"));
                     register(ui, "denoise:make", r.rect);
                     if r.clicked() {
                         let _ = app.run("denoise.queue", json!({"ids": [id.0]}));
