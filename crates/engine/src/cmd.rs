@@ -42,12 +42,14 @@ pub mod missing;
 mod negative;
 pub(crate) use negative::{choice_needs_measuring, converts_alike, remeasure_for_choice};
 mod organize;
+mod person_folders;
 mod prefs;
 mod preset_files;
 pub mod previews;
 mod print;
 mod query;
 pub mod recheck;
+mod recipe;
 pub mod reload;
 pub mod similar;
 mod slideshow;
@@ -211,7 +213,9 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(face_detect::specs());
         v.extend(face_recognize::specs());
         v.extend(face_reject::specs());
+        v.extend(person_folders::specs());
         v.extend(focus::specs());
+        v.extend(recipe::specs());
         v.extend(activity::specs());
         v
     })

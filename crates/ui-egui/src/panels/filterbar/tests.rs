@@ -40,7 +40,11 @@ pub(super) fn visible(h: &mut Headless) -> Vec<u64> {
 /// Use the real rendered option's text bounds, not a fixed screenshot coordinate or a direct
 /// command dispatch. This also works on the previous native picker, which has no option IDs.
 fn pick(h: &mut Headless, text: &str) {
-    ask(h, "ui.clickWidget", json!({"id": "dropdown:filter-kind"}));
+    pick_from(h, "dropdown:filter-kind", text);
+}
+
+fn pick_from(h: &mut Headless, dropdown: &str, text: &str) {
+    ask(h, "ui.clickWidget", json!({"id": dropdown}));
     let pos = h
         .view
         .painted_shapes()
@@ -204,4 +208,31 @@ fn filter_kind_pointer_cancel_keeps_the_grid_keyboard_owner() {
     }
     ask(&mut h, "ui.key", json!({"key": "2"}));
     assert_eq!(h.app.session.catalog.photo(PhotoId(101)).unwrap().rating, 2, "cancelling the menu gives the next rating key to the grid");
+}
+
+/// A library with generated pictures offers their LoRAs; a strength typed beside the one chosen narrows the view, and the
+/// Info panel shows what made the photo.
+#[test]
+fn a_lora_and_its_strength_narrow_the_view() {
+    let widget = |h: &Headless, id: &str| h.app.widgets.iter().any(|(w, _)| w == id);
+    let mut h = fixture(1900.0);
+    assert!(!widget(&h, "dropdown:filter-lora"), "a library of photographs has none to offer");
+    for (id, strength) in [(101, 0.3), (102, 0.8)] {
+        let mut meta = h.app.session.catalog.photo(PhotoId(id)).unwrap().meta.clone();
+        let loras = vec![lightcraft_meta::Lora { name: "waves".into(), strength: Some(strength), ..Default::default() }];
+        meta.recipe = Some(Box::new(lightcraft_meta::Recipe { model: "dusk".into(), loras, ..Default::default() }));
+        h.app.session.commit("fixture", Op::SetMeta { id: PhotoId(id), meta: Box::new(meta) }).unwrap();
+    }
+    h.step();
+    pick_from(&mut h, "dropdown:filter-lora", "waves");
+    assert_eq!(visible(&mut h).len(), 2, "the two made with it: {:?}", h.app.session.filter);
+    ask(&mut h, "ui.clickWidget", json!({"id": "field:loraStrength:min"}));
+    ask(&mut h, "ui.text", json!({"text": "0.5"}));
+    assert_eq!(visible(&mut h).len(), 2, "nothing is filtered by a number half typed");
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    assert_eq!(visible(&mut h), [102]);
+    ask(&mut h, "engine.execute", json!({"command": "library.select", "params": {"ids": [102]}}));
+    ask(&mut h, "engine.execute", json!({"command": "panel.info"}));
+    h.step();
+    assert!(widget(&h, "info:generation"));
 }

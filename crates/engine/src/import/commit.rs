@@ -269,6 +269,8 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
     let mut report = ImportReport { scanned: prepared.scanned, skipped: prepared.skipped, ..Default::default() };
     let mut default_denoiser = None;
     let mut ops = Vec::new();
+    // made when a file says what generated it (it goes through the library's keywords)
+    let mut tagger: Option<lightcraft_catalog::RecipeTagger> = None;
     // Move: placed at the destination, sources untouched until the records are committed
     // (with its backup: where it was made, or why it wasn't, so the source stays)
     let mut placed: Vec<(crate::import_move::Placed, Option<Result<PathBuf, String>>)> = Vec::new();
@@ -300,7 +302,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                     crate::cmd::convert::reload_ops(&s.catalog, id, info, &mut ops, &mut Vec::new(), targets, |target| target == id);
                 }
                 if s.catalog.photo(id).is_some_and(|p| p.local) {
-                    ops.push(Op::SetLocal { id, local: false });
+                    ops.push(Op::SetLocal { id, local: false, imported: Some(now.clone()) });
                 }
                 note_no_backup_in_place(s, opts, id, &mut report);
                 // "Import as new": a trashed photo with the same content is replaced, as for a new file
@@ -409,6 +411,7 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
                 if let Some(mp) = opts.metadata_preset.as_ref().and_then(|n| s.metadata_presets.iter().find(|m| m.name.eq_ignore_ascii_case(n))) {
                     crate::cmd::metadata::apply_to(&mut p.meta, &mp.fields);
                 }
+                tag_recipe(s, &mut tagger, &mut p);
                 for k in &opts.keywords {
                     let k = lightcraft_catalog::keywords::clean(k);
                     if !k.is_empty() && !p.meta.keywords.iter().any(|x| x.eq_ignore_ascii_case(&k)) {
@@ -446,6 +449,8 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
             }
         }
     }
+    // (browsing a folder in Local lists no keywords)
+    ops.extend(tagger.filter(|_| !opts.local).map(|mut t| t.listing_ops()).unwrap_or_default());
     // (built against the catalog as it is: one op list for all of them, ahead of the additions)
     if !purge.is_empty() {
         ops.insert(0, s.catalog.delete_photos_permanently_ops(&purge));
@@ -471,6 +476,27 @@ pub fn commit_prepared(s: &mut Session, opts: &ImportOptions, now: &str, prepare
         finish_moves(s, placed, log0, &mut report);
     }
     Ok(report)
+}
+
+/// Give a photo the keywords of what an image generator made it with. The tagger is made for the first photo that has any.
+fn tag_recipe(s: &Session, tagger: &mut Option<lightcraft_catalog::RecipeTagger>, p: &mut Photo) {
+    if p.meta.recipe.is_some() {
+        tagger.get_or_insert_with(|| lightcraft_catalog::RecipeTagger::new(&s.catalog)).tag(&mut p.meta);
+    }
+}
+
+/// The last step of an import, once its batches are in: a model or LoRA goes by the name in the newest picture made
+/// with it ([`lightcraft_catalog::Catalog::recipe_ops`]), so pictures that came in can rename it on the library's others,
+/// or go by a newer name themselves. It goes through the whole library, so it is not for every batch. A commit of its own
+/// when there is something to change, for the caller to fold into the import's undo step; a failure leaves the photos
+/// under the names in their files.
+pub fn follow_renamed_models(s: &mut Session) {
+    let ops = s.catalog.recipe_ops(Vec::new());
+    if !ops.is_empty()
+        && let Err(e) = s.commit("Rename Models", Op::Batch { ops })
+    {
+        log::warn!("import: the models' names were not brought up to date: {e}");
+    }
 }
 
 /// Stack the files one run of an image generator wrote as they come in, the run's final image on top

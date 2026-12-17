@@ -124,7 +124,7 @@ impl Session {
         let delta = Self::auto_sync_delta(&old, new);
         let after = |d: &DevelopSettings| delta.as_ref().map_or_else(|| d.clone(), |delta| lightcraft_develop::apply_partial(d, delta, 1.0));
         // the photos whose Auto is worked out: all of them
-        let others: Vec<PhotoId> = self.selection.ids.iter().copied().filter(|x| *x != id).collect();
+        let others: Vec<PhotoId> = self.selected().into_iter().filter(|x| *x != id).collect();
         // decoded in parallel, a core's worth at a time: a big selection never holds more
         // decoded thumbnails at once than that, whatever the cache keeps
         let batch = rayon::current_num_threads().clamp(1, 16);

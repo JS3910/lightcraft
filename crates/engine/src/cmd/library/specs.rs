@@ -2,8 +2,8 @@ use super::filters::{covers_other_disks, merge_rules, view_rules};
 use super::gps::parse_gps;
 use super::import::{import_batch_done, import_params, list_auto_import_folder};
 use super::selection::{
-    album_param, album_targets, album_targets_or_err, change_rating, cull, delete_scope, flip, for_targets, has_library, mark_deleted,
-    opt_album_param, rotate, row_step, select_after_deletion, select_by, set_flags, step, strs,
+    album_param, album_targets, album_targets_or_err, change_flag, change_rating, cull, flip, for_targets, has_library, mark_deleted,
+    opt_album_param, rotate, row_step, select_after_deletion, select_by, step, strs,
 };
 use super::{
     Album, AlbumId, ColorLabel, CommandSpec, CopyrightStatus, Filter, Flag, GroupBy, LibrarySource, Op, PhotoId, Result, Selection, Session, Sort,
@@ -188,13 +188,13 @@ pub fn specs() -> Vec<CommandSpec> {
             "Show Source",
             [],
             None,
-            "{kind: all|recentlyAdded|album|recentlyDeleted|picks|missing|libraryFolder, id?: albumId, path?: a path from library.folders (for libraryFolder)}",
+            "{kind: all|previousImport|album|recentlyDeleted|picks|missing|libraryFolder, id?: albumId, path?: a path from library.folders (for libraryFolder)}",
             always,
             |s, p| {
                 let kind = str_param(p, "kind").unwrap_or("all");
                 s.source = match kind {
                     "all" => LibrarySource::All,
-                    "recentlyAdded" => LibrarySource::RecentlyAdded,
+                    "previousImport" => LibrarySource::PreviousImport,
                     "recentlyDeleted" => LibrarySource::RecentlyDeleted,
                     "picks" => LibrarySource::Picks,
                     "missing" => LibrarySource::Missing,
@@ -238,7 +238,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Filter",
             [],
             None,
-            "partial Filter: {text?: search (keyword:Travel includes a keyword and all descendants, -keyword:Travel excludes them, kw: and -kw: are shorter forms, quote names with spaces), rating?, ratingOp?: atLeast|exactly|atMost, flag?: pick|reject|none|null, flags?: [pick|reject|none] (any of them; [] = no constraint), label?, labels?: [red|yellow|green|blue|purple] (any of them; [] = no constraint), unlabeled?: bool (the photos without a label, one more choice of `labels`), kind?, merged?: hdr|panorama|hdrPanorama|any, edited?, virtualCopy?: bool (true: only virtual copies, false: only originals), date?, libraryFolder?: a path from library.folders, keyword?, person?, camera?}",
+            "partial Filter: {text?: search (keyword:Travel includes a keyword and all descendants, -keyword:Travel excludes them, kw: and -kw: are shorter forms, quote names with spaces), rating?, ratingOp?: atLeast|exactly|atMost, flag?: pick|reject|none|null, flags?: [pick|reject|none] (any of them; [] = no constraint), label?, labels?: [red|yellow|green|blue|purple] (any of them; [] = no constraint), unlabeled?: bool (the photos without a label, one more choice of `labels`), kind?, merged?: hdr|panorama|hdrPanorama|any, edited?, virtualCopy?: bool (true: only virtual copies, false: only originals), date?, libraryFolder?: a path from library.folders, keyword?, person?, people?: [names] (several people: photos with any of them; [] = no constraint), peopleAll?: bool (photos with all of `people`), camera?, lora?: {name, min?, max?}|null (a LoRA an image generator used, by its whole name, at any strength or one in the range)}",
             always,
             |s, p| {
                 let mut v = serde_json::to_value(&s.filter).unwrap_or_default();
@@ -246,6 +246,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 let mut f = crate::cmd::filters::command_filter("library.filter", v)?;
                 // a blank folder is no folder: no hidden "filters active" state
                 f.library_folder = f.library_folder.filter(|d| !d.trim().is_empty());
+                f.tidy_people();
                 if f.library_folder.is_some() && s.source == LibrarySource::LibraryFolder {
                     return Err(bad("library.filter", "a folder is already shown (library.source): show another source first"));
                 }
@@ -420,7 +421,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Sort",
             ["View", "Sort"],
             None,
-            "{key?: captureDate|importDate|editDate|fileName|rating|flag|fileSize|random, ascending?: bool (flag: descending puts picks first, then unflagged, then rejected), group?: auto|none|day|month|year, seed?: u64 (the shuffle `random` gives)}",
+            "{key?: captureDate|importDate|editDate|fileName|rating|flag|fileSize|loraStrength|random, ascending?: bool (flag: descending puts picks first, then unflagged, then rejected), group?: auto|none|day|month|year, seed?: u64 (the shuffle `random` gives)} — `loraStrength` goes by the LoRA the filter or smart album asks for (by file name when it asks for none)",
             always,
             |s, p| {
                 let key: SortKey = match p.get("key") {
@@ -474,31 +475,6 @@ pub fn specs() -> Vec<CommandSpec> {
                     s.refresh_view();
                 }
                 Ok(json!({"hold": s.hold_view}))
-            }
-        ),
-        cmd!(
-            "library.wholeStacks",
-            "Flag and Delete Whole Stacks",
-            [],
-            None,
-            "{on?: bool (toggles when omitted)} → {on} — when on, a collapsed stack is flagged and deleted as one thing: `photo.reject` and `photo.unflag` (and the other flag commands when they come to reject or unflagged) on a photo of a collapsed stack reach every photo in it; a pick given to a stacked photo, collapsed or open, makes the stack's other photos that are not picks rejects (picking a second photo keeps both); `photo.delete` on a photo of a collapsed stack takes every photo of the stack that the view's source and filter pass. In an open stack reject, unflag and delete act on the photos named. A photo named in the call always gets what the call gives it, and the flag commands' replies add `ids`, the photos whose flag was written. Ratings, labels, keywords and export are not changed by this. Off (the default): every command acts on the photos named. Kept with the library's preferences; asking for the state it already has changes nothing",
-            always,
-            |s, p| {
-                let on = match p.get("on") {
-                    None | Some(Value::Null) => !s.whole_stacks,
-                    Some(Value::Bool(on)) => *on,
-                    Some(_) => return Err(bad("library.wholeStacks", "on must be true or false")),
-                };
-                if on != s.whole_stacks {
-                    let was = s.whole_stacks;
-                    s.whole_stacks = on;
-                    if let Err(e) = s.save_prefs() {
-                        // not kept: not changed either, so asking again does what was asked
-                        s.whole_stacks = was;
-                        return Err(e);
-                    }
-                }
-                Ok(json!({"on": s.whole_stacks}))
             }
         ),
         cmd!(
@@ -663,165 +639,161 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.rate",
-                "Set Rating",
-                ["Photo", "Set Rating"],
-                None,
-                "{rating: 0..5, ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| {
-                    let r = crate::cmd::index_req(p, "rating", "photo.rate")
-                        .ok()
-                        .filter(|r| *r <= 5)
-                        .ok_or_else(|| bad("photo.rate", "rating must be a whole number 0..5"))?;
-                    cull(s, p, |s| for_targets(s, p, "Set Rating", |id| Some(Op::SetRating { id, rating: r as u8 })))
-                }
+            "photo.rate",
+            "Set Rating",
+            ["Photo", "Set Rating"],
+            None,
+            "{rating: 0..5, ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| {
+                let r = crate::cmd::index_req(p, "rating", "photo.rate")
+                    .ok()
+                    .filter(|r| *r <= 5)
+                    .ok_or_else(|| bad("photo.rate", "rating must be a whole number 0..5"))?;
+                cull(s, p, |s| for_targets(s, p, "Set Rating", |id| Some(Op::SetRating { id, rating: r as u8 })))
+            }
             )
         },
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.decreaseRating",
-                "Decrease Rating",
-                [],
-                None,
-                "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| { cull(s, p, |s| change_rating(s, p, -1, "Decrease Rating")) }
+            "photo.decreaseRating",
+            "Decrease Rating",
+            [],
+            None,
+            "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| { cull(s, p, |s| change_rating(s, p, -1, "Decrease Rating")) }
             )
         },
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.increaseRating",
-                "Increase Rating",
-                [],
-                None,
-                "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| { cull(s, p, |s| change_rating(s, p, 1, "Increase Rating")) }
+            "photo.increaseRating",
+            "Increase Rating",
+            [],
+            None,
+            "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| { cull(s, p, |s| change_rating(s, p, 1, "Increase Rating")) }
             )
         },
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.flag",
-                "Set Flag",
-                ["Photo", "Set Flag"],
-                None,
-                "{flag: pick|reject|none, ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| {
-                    let f = str_param(p, "flag").and_then(Flag::parse).ok_or_else(|| bad("photo.flag", "flag must be pick|reject|none"))?;
-                    cull(s, p, |s| set_flags(s, p, "Set Flag", true, |_| f))
-                }
+            "photo.flag",
+            "Set Flag",
+            ["Photo", "Set Flag"],
+            None,
+            "{flag: pick|reject|none, ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| {
+                let f = str_param(p, "flag").and_then(Flag::parse).ok_or_else(|| bad("photo.flag", "flag must be pick|reject|none"))?;
+                cull(s, p, |s| for_targets(s, p, "Set Flag", |id| Some(Op::SetFlag { id, flag: f })))
+            }
             )
         },
         // Classic: ` cycles the flag; Cmd+Up / Cmd+Down raise / lower it (Ctrl on Windows and Linux)
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.cycleFlag",
-                "Cycle Flag",
-                ["Photo", "Set Flag"],
-                Some("`"),
-                "{ids?, advance?: bool} — each photo's own flag: unflagged -> pick -> reject -> unflagged; when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| {
-                    cull(s, p, |s| {
-                        set_flags(s, p, "Cycle Flag", false, |f| match f {
-                            Flag::None => Flag::Pick,
-                            Flag::Pick => Flag::Reject,
-                            Flag::Reject => Flag::None,
-                        })
+            "photo.cycleFlag",
+            "Cycle Flag",
+            ["Photo", "Set Flag"],
+            Some("`"),
+            "{ids?, advance?: bool} — each photo's own flag: unflagged -> pick -> reject -> unflagged; when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| {
+                cull(s, p, |s| {
+                    change_flag(s, p, "Cycle Flag", |f| match f {
+                        Flag::None => Flag::Pick,
+                        Flag::Pick => Flag::Reject,
+                        Flag::Reject => Flag::None,
                     })
-                }
+                })
+            }
             )
         },
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.increaseFlag",
-                "Increase Flag Status",
-                ["Photo", "Set Flag"],
-                Some("Cmd+Up"),
-                "{ids?, advance?: bool} — reject -> unflagged -> pick (stops at pick); when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| {
-                    cull(s, p, |s| set_flags(s, p, "Increase Flag Status", false, |f| if f == Flag::Reject { Flag::None } else { Flag::Pick }))
-                }
+            "photo.increaseFlag",
+            "Increase Flag Status",
+            ["Photo", "Set Flag"],
+            Some("Cmd+Up"),
+            "{ids?, advance?: bool} — reject -> unflagged -> pick (stops at pick); when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| { cull(s, p, |s| change_flag(s, p, "Increase Flag Status", |f| if f == Flag::Reject { Flag::None } else { Flag::Pick })) }
             )
         },
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.decreaseFlag",
-                "Decrease Flag Status",
-                ["Photo", "Set Flag"],
-                Some("Cmd+Down"),
-                "{ids?, advance?: bool} — pick -> unflagged -> reject (stops at reject); when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| {
-                    cull(s, p, |s| set_flags(s, p, "Decrease Flag Status", false, |f| if f == Flag::Pick { Flag::None } else { Flag::Reject }))
-                }
+            "photo.decreaseFlag",
+            "Decrease Flag Status",
+            ["Photo", "Set Flag"],
+            Some("Cmd+Down"),
+            "{ids?, advance?: bool} — pick -> unflagged -> reject (stops at reject); when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| { cull(s, p, |s| change_flag(s, p, "Decrease Flag Status", |f| if f == Flag::Pick { Flag::None } else { Flag::Reject })) }
             )
         },
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.pick",
-                "Flag as Pick",
-                ["Photo", "Set Flag"],
-                Some("P"),
-                "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| { cull(s, p, |s| set_flags(s, p, "Flag as Pick", true, |_| Flag::Pick)) }
+            "photo.pick",
+            "Flag as Pick",
+            ["Photo", "Set Flag"],
+            Some("P"),
+            "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| { cull(s, p, |s| for_targets(s, p, "Flag as Pick", |id| Some(Op::SetFlag { id, flag: Flag::Pick }))) }
             )
         },
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.reject",
-                "Flag as Reject",
-                ["Photo", "Set Flag"],
-                Some("X"),
-                "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| { cull(s, p, |s| set_flags(s, p, "Flag as Reject", true, |_| Flag::Reject)) }
+            "photo.reject",
+            "Flag as Reject",
+            ["Photo", "Set Flag"],
+            Some("X"),
+            "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| { cull(s, p, |s| for_targets(s, p, "Flag as Reject", |id| Some(Op::SetFlag { id, flag: Flag::Reject }))) }
             )
         },
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.unflag",
-                "Unflag",
-                ["Photo", "Set Flag"],
-                Some("U"),
-                "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| { cull(s, p, |s| set_flags(s, p, "Unflag", true, |_| Flag::None)) }
+            "photo.unflag",
+            "Unflag",
+            ["Photo", "Set Flag"],
+            Some("U"),
+            "{ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| { cull(s, p, |s| for_targets(s, p, "Unflag", |id| Some(Op::SetFlag { id, flag: Flag::None }))) }
             )
         },
         CommandSpec {
             explicit_targets: true,
             ..cmd!(
-                "photo.label",
-                "Set Color Label",
-                ["Photo", "Set Color Label"],
-                None,
-                "{label: red|yellow|green|blue|purple|none, ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
-                has_selection,
-                |s, p| {
-                    // `none` (or null) clears; a missing label or one that isn't text is an error, not a clear
-                    let l = match p.get("label") {
-                        Some(Value::Null) => None,
-                        Some(Value::String(x)) if x == "none" => None,
-                        Some(Value::String(x)) => Some(ColorLabel::parse(x).ok_or_else(|| bad("photo.label", "unknown label"))?),
-                        None => return Err(bad("photo.label", "missing `label` (red|yellow|green|blue|purple|none)")),
-                        Some(_) => return Err(bad("photo.label", "label must be red|yellow|green|blue|purple|none")),
-                    };
-                    cull(s, p, |s| for_targets(s, p, "Set Color Label", |id| Some(Op::SetLabel { id, label: l })))
-                }
+            "photo.label",
+            "Set Color Label",
+            ["Photo", "Set Color Label"],
+            None,
+            "{label: red|yellow|green|blue|purple|none, ids?, advance?: bool} — when this takes the active photo out of the view, the selection moves on unless `keepActive: true`",
+            has_selection,
+            |s, p| {
+                // `none` (or null) clears; a missing label or one that isn't text is an error, not a clear
+                let l = match p.get("label") {
+                    Some(Value::Null) => None,
+                    Some(Value::String(x)) if x == "none" => None,
+                    Some(Value::String(x)) => Some(ColorLabel::parse(x).ok_or_else(|| bad("photo.label", "unknown label"))?),
+                    None => return Err(bad("photo.label", "missing `label` (red|yellow|green|blue|purple|none)")),
+                    Some(_) => return Err(bad("photo.label", "label must be red|yellow|green|blue|purple|none")),
+                };
+                cull(s, p, |s| for_targets(s, p, "Set Color Label", |id| Some(Op::SetLabel { id, label: l })))
+            }
             )
         },
         // `photo.label` takes the colour as a parameter, so a key can't be given to "none" alone
@@ -922,13 +894,11 @@ pub fn specs() -> Vec<CommandSpec> {
                 "Delete Photo",
                 ["Photo"],
                 Some("Delete"),
-                "{ids?, disk?: bool} → {changed, ids?} — moves to Recently Deleted (the file stays where it is; one undo step). With `disk: true` it deletes from disk instead, as `photo.deletePermanently` does and with its reply. With `library.wholeStacks` on, a photo of a collapsed stack stands for the stack: every photo of it that the view's source and filter pass goes too, and `ids` lists the photos deleted",
+                "{ids?, disk?: bool} → {changed} — moves to Recently Deleted (the file stays where it is; one undo step). With `disk: true` it deletes from disk instead, as `photo.deletePermanently` does and with its reply.",
                 has_selection,
                 |s, p| {
                     let before = s.visible_cloned();
                     let targets = s.targets(p)?;
-                    // (a collapsed stack as one thing, when the library says so)
-                    let targets = delete_scope(s, targets);
                     // an open drag ends first, as its own undo step (the selection moves on)
                     s.end_interaction()?;
                     if bool_or(p, "disk", false) {
@@ -940,11 +910,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                     let n = mark_deleted(s, &targets, "Delete")?;
                     select_after_deletion(s, &before);
-                    Ok(if s.whole_stacks {
-                        json!({"changed": n, "ids": targets.iter().map(|id| id.0).collect::<Vec<_>>()})
-                    } else {
-                        json!({"changed": n})
-                    })
+                    Ok(json!({"changed": n}))
                 }
             )
         },
@@ -1173,7 +1139,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Smart Album…",
             [],
             None,
-            "{name, rules?: partial Filter (rating, ratingOp, flag, flags, label, labels, unlabeled, kind, edited, virtualCopy?: bool (true: only virtual copies, false: only originals), keyword, camera, lens, dateFrom, dateTo, date, text, album, ruleSet: {match: all|any|none, rules: [{field, op, value} | {group: ruleSet}]} — see album.ruleFields), parent?: folderId} — without `rules`, saves the current view (source + filter)",
+            "{name, rules?: partial Filter (rating, ratingOp, flag, flags, label, labels, unlabeled, kind, edited, virtualCopy?: bool (true: only virtual copies, false: only originals), keyword, person, people, peopleAll, camera, lens, dateFrom, dateTo, date, text, album, ruleSet: {match: all|any|none, rules: [{field, op, value} | {group: ruleSet}]} — see album.ruleFields), parent?: folderId} — without `rules`, saves the current view (source + filter)",
             always,
             |s, p| {
                 let name = str_param(p, "name").unwrap_or("Smart Album").trim().to_string();
@@ -1191,7 +1157,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 Ok(json!({"id": id.0, "count": s.catalog.album_count(id)}))
             }
         ),
-        cmd!(read "album.ruleFields", "Smart Album Rule Fields", [], None, "{} → [{field, label, kind (text|keywords|number|date|choice|bool|album: an album id|area: {south, west, north, east} in degrees, east < west wraps across ±180°|circle: {lat, lon, radius} in degrees and metres, 1 m–1000 km), group (field-menu submenu, null at the top level), ops: [{op, label}], choices? (ids), choiceLabels? ({id: label})}] for ruleSet rules, in menu order", always, |_, _| {
+        cmd!(read "album.ruleFields", "Smart Album Rule Fields", [], None, "{} → [{field, label, kind (text|keywords|number|date|choice|bool|album: an album id|area: {south, west, north, east} in degrees, east < west wraps across ±180°|circle: {lat, lon, radius} in degrees and metres, 1 m–1000 km|lora: {name, min?, max?}, a LoRA's name and the range of its strength), group (field-menu submenu, null at the top level), ops: [{op, label}], choices? (ids), choiceLabels? ({id: label})}] for ruleSet rules, in menu order", always, |_, _| {
             use lightcraft_catalog::rules::{FIELDS, Kind, field_group, ops_for};
             Ok(json!(FIELDS
                 .iter()
@@ -1206,6 +1172,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         Kind::Bool => "bool",
                         Kind::Area => "area",
                         Kind::Circle => "circle",
+                        Kind::Lora => "lora",
                     };
                     let mut v = json!({"field": id, "label": label, "kind": k, "group": field_group(id), "ops": ops_for(*kind).iter().map(|(o, l)| json!({"op": o, "label": l})).collect::<Vec<_>>()});
                     if let Kind::Choice(c) = kind {

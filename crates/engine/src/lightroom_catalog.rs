@@ -1528,6 +1528,8 @@ pub(crate) fn apply_prepared(s: &mut crate::Session, mut data: CatalogImport, co
             // (as-shot white balance, embedded lens corrections, the default preset), its XMP
             // sidecar; the catalog's settings and metadata apply on top
             crate::import::start_from_file(s, &mut p, file, &now);
+            // the keywords are the catalog's; `photo.addGenerationKeywords` gives both the recipe and its keywords
+            p.meta.recipe = None;
             p
         } else {
             let id = s.catalog.alloc_photo_id();
@@ -1649,7 +1651,7 @@ pub(crate) fn apply_prepared(s: &mut crate::Session, mut data: CatalogImport, co
             }
             if was_local && promoted.insert(p.id) {
                 imported += 1;
-                ops.push(Op::SetLocal { id: p.id, local: false });
+                ops.push(Op::SetLocal { id: p.id, local: false, imported: Some(now.clone()) });
             }
             ops.extend([
                 Op::SetRating { id: p.id, rating: p.rating },

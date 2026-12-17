@@ -134,6 +134,11 @@ fn more_ignores_a_person_filter_for_the_open_person_only() {
     let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "visible"})).unwrap();
     assert_eq!((r["total"].clone(), faces(&r, "confirmed")), (json!(1), vec![(b.0, 0)]), "{r}");
     assert_eq!(faces(&r, "more"), vec![(c.0, 0)], "More from photos Bob is not named in: {r}");
+    // one of several people any of whom will do: left out for More as well
+    s.execute("library.filter", &json!({"person": null, "people": ["Ann", "Bob"]})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "visible"})).unwrap();
+    assert_eq!(faces(&r, "more"), vec![(c.0, 0)], "{r}");
+    s.execute("library.filter", &json!({"people": []})).unwrap();
     // a filter bar filter (here a search nothing matches) still applies to More
     s.execute("library.filter", &json!({"person": "Bob", "text": "nothing-is-called-this"})).unwrap();
     let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "visible"})).unwrap();

@@ -599,7 +599,7 @@ pub fn checked(app: &LightcraftApp, id: &str) -> Option<bool> {
 
 /// Labels that follow the state ("Undo Exposure", "Delete 3 Photos").
 fn live_label(app: &LightcraftApp, id: &str, label: &str) -> String {
-    let n = app.session.selection.ids.len();
+    let n = if matches!(id, "photo.delete" | "photo.virtualCopy" | "dialog.rename") { app.session.selected().len() } else { 0 };
     match id {
         "edit.undo" => {
             app.session.undo.last().map(|e| crate::i18n::tr_format!("Undo {}", crate::i18n::tr(&e.label))).unwrap_or_else(|| "Undo".into())
@@ -870,10 +870,14 @@ pub(crate) fn expanded(app: &LightcraftApp, name: &str) -> Option<Vec<MenuNode>>
                 ("Rating", Rating, "rating"),
                 ("Flag", Flag, "flag"),
                 ("File Size", FileSize, "fileSize"),
+                ("LoRA Strength", LoraStrength, "loraStrength"),
                 ("Random", Random, "random"),
             ]
             .into_iter()
-            .map(|(label, key, k)| item("library.sort", json!({"key": k}), label, None, true, Some(cur.key == key)))
+            .map(|(label, key, k)| {
+                let enabled = key != LoraStrength || app.session.view_rules().sorts_by_lora(&app.session.catalog);
+                item("library.sort", json!({"key": k}), label, None, enabled, Some(cur.key == key))
+            })
             .collect();
             v.push(item("library.shuffle", json!({}), "Reshuffle", None, cur.key == Random, None));
             v.push(MenuNode::Separator);

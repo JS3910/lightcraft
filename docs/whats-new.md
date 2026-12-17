@@ -160,6 +160,51 @@
   ▸ Set Color Label does the same for the colour the photo has. With several photos selected, the active photo
   decides, as the Info panel's colour circles do. Shift+6 to Shift+9 still set the label and go on (issue #3081).
 
+### Folders for people in the sidebar
+- Sort the People section into folders, also one inside another: **+** on its header makes one, and people go in by dragging or
+  with **Move to** in their menu. Drop someone on the People header to take them out again.
+- Click a folder to see the photos with anyone in it. Ctrl-click (Cmd-click on a Mac) adds or removes the whole folder.
+- Deleting a folder keeps the people in it, and renaming or combining people keeps them in their folder.
+- The library gets a new format for this when it is opened: older versions of LightCraft can't open it afterwards. A copy of the
+  catalog as it was is kept beside it.
+
+### Generated pictures get keywords for their model, LoRAs and embeddings
+- Pictures made with SwarmUI, Automatic1111, Forge or SD.Next get keywords when you import them: **Model**, **Refiner** (when it
+  is another model), **LORA**, **Embedding** and **Negative embedding**, each with the names inside it. They are left out of
+  exported files.
+- A model or LoRA you rename keeps one keyword: pictures that record the same hash were made with the same file, and all of them
+  go by the name in the newest one. When you import a picture with a new name, the older photos follow. A picture without a hash
+  goes with those that have its name. Smart albums that ask for the old name don't follow.
+- Photos imported before this get them with one run of `lightcraft-cli run --library DIR photo.addGenerationKeywords`, with
+  LightCraft closed. It changes none of the image files.
+- The Info panel shows each LoRA with its strength, and the seed, steps, CFG scale and sampler. The filter bar's **LoRA** and
+  the LoRA rule of smart albums take a range of strengths, and a view of one LoRA can be sorted by **LoRA Strength**.
+- A LoRA at strength 0 is left out, because it changes nothing. The prompts are not stored.
+
+### Folders no longer spends rows on the folders every photo shares
+- The Folders list in the sidebar starts where your photos part, at the years for example, without the rows for the disk and
+  the folders above them. With photos on several disks, each disk keeps its row.
+- To see or use the folders above, right-click the Folders header or any folder in it and choose **Parent Folders**. The
+  choice is remembered.
+
+### A collapsed stack is all its photos
+- Whatever you do to a selected, collapsed stack now reaches every photo in it: flags, ratings, color labels, keywords and
+  other info, albums, moving and renaming files, pasted settings, presets, rotating and Delete. Select All followed by
+  Reject or Delete leaves nothing behind. Before, only the photo on top changed, and the next one took its place.
+- Pick (P) picks every photo in the stack. To choose between them, open the stack (S) and flag its photos one by one.
+- Only the photos the current filter shows count: with the filter on rejects, deleting a stack keeps a pick inside it.
+- Export, Print, the contact sheet and Edit In still take the photo on top only.
+- Dragging the sliders changes the open photo, as before, unless Auto Sync is on.
+- The option "Flag and delete whole stacks" in Settings is gone.
+
+### Filter by one person or several, from the sidebar or the filter bar
+- The left sidebar has a **People** section: everyone named on a face, with how many photos they are in. Click someone to see
+  their photos, and again to see all photos. Ctrl-click (⌘-click on a Mac) adds more people or takes them out. Right-click
+  opens their page or renames them.
+- The filter bar has a **People** menu to tick people in, next to Keyword. With several ticked, choose photos with **Any of
+  Them** or with **All of Them** together. Save the choice as a filter preset to get a group back with one click.
+- In a sidebar you arranged yourself, People comes last: drag it by its header to where you want it.
+
 ### The Delete question answers to the keyboard and remembers your choice
 - The question opens on the way to delete you confirmed last, Move to Recently Deleted or Delete from Disk, also after a
   restart. A choice you cancel is not remembered.
@@ -380,14 +425,6 @@
   stack with the final image on top, so the grid shows one photo for each generation. Photo ▸ Stack ▸ Auto-Stack by
   Generation does the same for photos already in the library. Open a stack (S) to see the stages, and use Set as Top
   of Stack (Shift+S) when an earlier stage is the better picture.
-
-### Flag and delete whole stacks
-- Settings ▸ General ▸ Culling has a new option, "Flag and delete whole stacks", off unless you turn it on. With it
-  on, a collapsed stack is culled as one thing: Reject (X) and Unflag (U) reach every photo in it, and Pick (P) keeps
-  the photo you picked and rejects the rest of its stack. Open the stack to pick another photo as well, or to reject
-  one photo alone. Delete on a collapsed stack takes every photo of it that the current filter shows, so with the
-  filter on rejects a pick inside the stack stays, and the confirmation counts the photos that go. Each of these is
-  one undo step. Ratings, labels and keywords still go to the top photo only.
 
 ## 2026-11-30
 

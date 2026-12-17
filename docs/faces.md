@@ -333,6 +333,23 @@ yet: it opens Settings ▸ Faces, where the download is) or **Turn on** (a model
 on there and then). The loupe's name box offers the same ("Set up name suggestions…" / "Turn on name suggestions"), and so
 does a person's page.
 
+**Filtering by people.** The sidebar's **People** section lists everyone named in the library by name, with how many photos they
+are in (the whole library, as Keywords counts). A click filters by that person, a second one by nobody; Ctrl/Cmd-click adds or
+removes someone. The filter bar's **People** menu ticks the same people and says whether a photo needs **Any of Them** or **All
+of Them**. One person is `person` in `library.filter`, several are `people` (with `peopleAll`), so one person is the same
+filter however they were chosen. These are the names on face boxes, never keywords: naming a face adds no keyword, and a
+keyword that is someone's name (as a Lightroom catalog has for everyone named in it) is not read as one.
+
+**Folders of people.** The People section's **+**, and **New Folder…** under **Move to** in a person's menu, make a folder; a
+person goes into one by dragging or with **Move to**, and folders go inside folders the same way. Dropping on the section's
+header takes someone back to the top level. A person is in one folder at most. A click on a folder filters by anyone in it or
+in the folders inside it, and its count is the photos with any of them, each once. The filter holds the people who were in
+the folder at the click, so it does not follow people moved in or out later, nor does a preset saved from it. Deleting a
+folder moves what is in it one level up. Folders are kept in the catalog under the person's name
+(`Catalog::person_folders`, format 16), each change is one undo step, and Rename Person and merging carry the folder along (in
+a merge the person who stays keeps theirs). Commands: `people.folders`, `people.createFolder`, `people.renameFolder`,
+`people.deleteFolder`, `people.moveFolder`, `people.moveToFolder`.
+
 **The People view's photos.** The People view works from the photos the grid shows: the source chosen in the sidebar (a
 folder includes its subfolders), every filter (the filter bar, the search and the person filter, which selects photos with
 that person named in them), the photos a held view holds, and a collapsed stack with all its photos. Photos only browsed in a
@@ -532,8 +549,8 @@ Right-click a person's card, or use **Rename Person…** on their page, to renam
 at once (`faces.renamePerson`). The name is matched the way the cards are grouped (trimmed, ignoring capitalization) and
 every matching face is stored with the exact new spelling, so a change of capitalization alone updates them all. The
 dialog says how many faces that is. If the new name is already someone else, it refuses until **Combine with the existing
-person** is ticked; that makes one person, and Undo separates them again. Cancelling changes nothing. A person filter,
-the open person page and the way back to it follow the new name. Nothing is written back to the files.
+person** is ticked; that makes one person, and Undo separates them again. Cancelling changes nothing. A person filter
+(one person or several), the open person page and the way back to it follow the new name. Nothing is written back to the files.
 
 The thumbnail-size slider in the bottom bar sizes the faces here too, with limits of their own. Every face is shown by the
 same kind of box: the detector's own box once the scan has looked at it (kept beside its embedding), so a loosely drawn box
@@ -741,7 +758,8 @@ The page follows the People view's photos too (`faces.person` with `scope: "visi
 count are those in those photos, and More looks for them in those photos. More ignores a person filter that names this same
 person (compared trimmed and ignoring capitalization), so filtering to Sasha and opening her page still shows faces that
 might be her; every other filter, and a person filter for anyone else, still applies (filtering to Bob on Ann's page finds
-Ann among Bob's photos). More's scores compare against all of the person's named faces in the library, not only the ones in
+Ann among Bob's photos). Of several people any of whom will do, all are left out if the person is one of them; of several
+who must all be there, the others still are. More's scores compare against all of the person's named faces in the library, not only the ones in
 those photos. A person with named faces in the library but none in these photos keeps their page open: the confirmed
 section says "{name} has no named faces in these photos." and More goes on searching these photos for them. The page stays
 open when the source or a filter changes. A person nobody has named has no page: "No faces by that name".

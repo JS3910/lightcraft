@@ -987,7 +987,17 @@ impl SyncCommit {
     pub fn finish(mut self, s: &mut Session) -> SyncReport {
         // a report line once, however many steps came after a library switch
         self.report.failed.dedup();
-        let ours = Arc::ptr_eq(&self.library, &s.library_identity) && !self.interleaved && self.after_last == Some(s.undo.len());
+        let same_library = Arc::ptr_eq(&self.library, &s.library_identity);
+        let mut ours = same_library && !self.interleaved && self.after_last == Some(s.undo.len());
+        if same_library && self.report.imported > 0 {
+            let commits = s.commits();
+            crate::import::follow_renamed_models(s);
+            if s.commits() != commits {
+                self.own += 1;
+                // (a full history dropped its oldest step for this one)
+                ours &= s.undo.len() >= self.own;
+            }
+        }
         let steps = if ours { self.own.min(s.undo.len()) } else { 0 };
         s.merge_undo(steps, "Synchronize Folder");
         if let Some(last) = s.undo.last_mut().filter(|_| steps == 1) {

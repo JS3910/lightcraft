@@ -27,8 +27,11 @@ pub mod lock;
 #[cfg(not(target_arch = "wasm32"))]
 mod log_writer;
 pub mod model;
+mod model_names;
 pub mod opened_folder;
+pub mod person_folders;
 pub mod query;
+pub mod recipe;
 pub mod rules;
 pub mod safe_file;
 pub mod shared;
@@ -50,7 +53,9 @@ pub use local::{DEFAULT_FORGET_DAYS, ForgetPlan, LocalRecords, folder_of};
 pub use lock::{LibraryLock, LockError, LockOwner};
 pub use model::*;
 pub use opened_folder::OpenedFolder;
+pub use person_folders::PersonFolder;
 pub use query::{DateGroup, Filter, Person, RatingOp, Sort, SortKey, mix64};
+pub use recipe::{LoraFilter, RecipeTagger};
 pub use rules::{Match, Rule, RuleSet};
 use serde::{Deserialize, Serialize};
 pub use store::{FsStore, MemStore, Store};
@@ -129,6 +134,9 @@ pub enum Op {
     SetLocal {
         id: PhotoId,
         local: bool,
+        /// The photo's import time from now on, when it joins the library: not the time it was first browsed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        imported: Option<String>,
     },
     SetVersions {
         id: PhotoId,
@@ -289,6 +297,11 @@ pub enum Op {
         folder: String,
         record: Option<FolderRecord>,
     },
+    /// Put, change or (`None`) remove a folder of people (see [`person_folders`]). Format version 16.
+    SetPersonFolder {
+        id: u64,
+        folder: Option<PersonFolder>,
+    },
     /// Several ops as one step (undo applies the inverses in reverse).
     Batch {
         ops: Vec<Op>,
@@ -317,6 +330,9 @@ pub struct Catalog {
     /// What the library keeps about its folders (folder identity → record), see [`folders`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     folder_records: BTreeMap<String, FolderRecord>,
+    /// The folders people are sorted into, by id, see [`person_folders`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    person_folders: BTreeMap<u64, PersonFolder>,
     /// Segmentation grids shared by this snapshot's masks: each distinct grid's data once, in
     /// first-appearance order, referenced by index from the masks ([`lightcraft_develop::\
     /// SegMask::grid`] is a position here). A serialization detail of snapshots
@@ -1028,6 +1044,8 @@ impl Catalog {
             | Op::SetFolderRecord { .. } => self.changes.broad = self.revision.saturating_add(1),
             // A change to synonyms also affects searches, checked below.
             Op::SetKeyword { .. } => self.changes.keyword_list = self.revision.saturating_add(1),
+            // (read where it is shown: no photo matches, counts or sorts by it)
+            Op::SetPersonFolder { .. } => {}
         }
         Ok(match op {
             Op::AddPhoto { mut photo } => {
@@ -1082,9 +1100,10 @@ impl Catalog {
                 let p = self.photo_mut(id)?;
                 Op::SetDeleted { id, deleted: std::mem::replace(&mut p.deleted, deleted) }
             }
-            Op::SetLocal { id, local } => {
+            Op::SetLocal { id, local, imported } => {
                 let p = self.photo_mut(id)?;
-                Op::SetLocal { id, local: std::mem::replace(&mut p.local, local) }
+                let imported = imported.map(|at| std::mem::replace(&mut p.imported, at));
+                Op::SetLocal { id, local: std::mem::replace(&mut p.local, local), imported }
             }
             Op::SetVersions { id, mut versions } => {
                 let p = self.photo_mut(id)?;
@@ -1370,6 +1389,7 @@ impl Catalog {
                 };
                 Op::SetFolderRecord { folder: key, record: old }
             }
+            Op::SetPersonFolder { id, folder } => Op::SetPersonFolder { id, folder: self.set_person_folder(id, folder)? },
             Op::Batch { ops } => {
                 let mut inverses = Vec::with_capacity(ops.len());
                 for op in ops {
@@ -1449,7 +1469,7 @@ impl Catalog {
     /// finds in them, and walks folders up to the top): every photo, album and stack carries the
     /// id it is filed under; the id counters lie past every id in use; a stack keeps only photos
     /// in the catalog, once each, and goes when fewer than two are left; an album whose parent is
-    /// missing, not a folder or inside itself moves to the top level; a photo keeps its newest
+    /// missing, not a folder or inside itself moves to the top level, and so does a folder of people; a photo keeps its newest
     /// [`HISTORY_LIMIT`] History steps. Returns what was changed (nothing, for a catalog this build
     /// wrote).
     pub fn repair(&mut self) -> Vec<String> {
@@ -1556,6 +1576,7 @@ impl Catalog {
             // previously validated chain. Unvisited ancestors never inherit a guessed verdict.
             valid.extend(walked);
         }
+        self.repair_person_folders(&mut changed);
         let past = |last: Option<u64>| last.map_or(1, |v| v.saturating_add(1));
         let (photo, album, stack) = (
             past(self.photos.keys().last().map(|k| k.0)),
@@ -1654,7 +1675,8 @@ fn changes_what_albums_test(op: &Op) -> bool {
         | Op::SetLabelName { .. }
         | Op::SetBrowsed { .. }
         | Op::SetKeyword { .. }
-        | Op::SetFolderRecord { .. } => false,
+        | Op::SetFolderRecord { .. }
+        | Op::SetPersonFolder { .. } => false,
     }
 }
 

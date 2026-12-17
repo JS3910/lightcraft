@@ -174,8 +174,15 @@ impl Catalog {
     /// its first member appears; a collapsed stack shows only its highest-ranked member in `ids` (the top,
     /// unless the filter hides it).
     pub fn arrange_stacks(&self, ids: &[PhotoId]) -> Vec<PhotoId> {
+        self.fold_stacks(ids).0
+    }
+
+    /// [`Self::arrange_stacks`], and for each photo that stands for a collapsed stack in it the stack's other photos
+    /// in `ids` (in stack order): the ones folded away under it.
+    pub fn fold_stacks(&self, ids: &[PhotoId]) -> (Vec<PhotoId>, HashMap<PhotoId, Vec<PhotoId>>) {
+        let mut folded = HashMap::new();
         if self.stacks.is_empty() {
-            return ids.to_vec();
+            return (ids.to_vec(), folded);
         }
         let index = self.stack_index();
         let present: HashSet<PhotoId> = ids.iter().copied().collect();
@@ -192,16 +199,21 @@ impl Catalog {
                         out.push(*id);
                         continue;
                     };
-                    let members = s.photos.iter().copied().filter(|p| present.contains(p));
+                    let mut members = s.photos.iter().copied().filter(|p| present.contains(p));
                     if s.collapsed {
-                        out.extend(members.take(1));
+                        let Some(shown) = members.next() else { continue };
+                        out.push(shown);
+                        let under: Vec<PhotoId> = members.collect();
+                        if !under.is_empty() {
+                            folded.insert(shown, under);
+                        }
                     } else {
                         out.extend(members);
                     }
                 }
             }
         }
-        out
+        (out, folded)
     }
 
     /// Auto-stack by capture time: runs of `ids` (not deleted, not already stacked, with a

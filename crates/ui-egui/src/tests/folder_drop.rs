@@ -43,6 +43,8 @@ fn app_prepared(paths: &[(PathBuf, bool)], prepare: impl FnOnce(&mut LightcraftA
         session.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
     }
     let mut app = LightcraftApp::new(session, Services { png: None, ..Default::default() });
+    // (the tests open the folder above the two themselves)
+    app.ui.show_parent_folders = true;
     prepare(&mut app);
     let mut h = Headless::new(app, [1300.0, 1600.0], 1.0);
     let r = h.request("ui.set", json!({"view": "photoGrid", "leftPanel": true, "sidebar": ["folders"]}), std::time::Duration::from_secs(10));

@@ -16,6 +16,7 @@ mod dates;
 mod folders;
 mod keywords;
 mod local;
+mod people;
 mod rows;
 mod sections;
 
@@ -30,10 +31,12 @@ pub use albums::{album_drag_feedback, auto_scroll_speed};
 pub(crate) use dates::browse_all_photos;
 use dates::date_rows;
 pub(crate) use folders::{created_text, folder_row_of, keep_selection_visible, move_photos, moved_text};
-use folders::{folder_rows, reveal_chosen};
+use folders::{folder_rows, listed_folders, reveal_chosen};
 use keywords::keyword_rows;
 pub(crate) use local::{fs_cached, fs_cached_running, same_folder};
 use local::{local_now, local_rows};
+pub use people::person_drag_feedback;
+use people::{people_at_top, people_rows};
 pub(crate) use rows::disclosure_name;
 #[cfg(test)]
 pub(crate) use rows::{INDENT_STEP, MIN_INDENT_STEP, indent_step, step_for};
@@ -83,9 +86,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             let src = app.session.source;
             // photos whose files can't be found (checked every few seconds, not every frame)
             let (missing, kde_mount) = missing_count(app, ui);
+            let mut previous = SideRow::new("previousImport", "clock", crate::i18n::tr("Previous Import")).count(Some(counts.previous_import));
+            if let (Some(day), Some(time)) = (counts.imported_at.get(..10), counts.imported_at.get(11..16)) {
+                let day = crate::i18n::date_group_label(day, false);
+                previous = previous.tip(crate::i18n::tr_format!("Imported {day}, {time}", day = day, time = time));
+            }
             let mut sources = vec![
                 SideRow::new("all", "image", crate::i18n::tr("All Photos")).count(Some(total)),
-                SideRow::new("recentlyAdded", "clock", crate::i18n::tr("Recently Added")),
+                previous,
                 SideRow::new("picks", "flag", crate::i18n::tr("Picks")).count(Some(picks)),
             ];
             if missing > 0 || src == LibrarySource::Missing {
@@ -94,7 +102,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             sources.push(SideRow::new("recentlyDeleted", "trash", crate::i18n::tr("Recently Deleted")).count(Some(deleted)));
             let chosen = match src {
                 LibrarySource::All => Some("all"),
-                LibrarySource::RecentlyAdded => Some("recentlyAdded"),
+                LibrarySource::PreviousImport => Some("previousImport"),
                 LibrarySource::Picks => Some("picks"),
                 LibrarySource::Missing => Some("missing"),
                 LibrarySource::RecentlyDeleted => Some("recentlyDeleted"),
@@ -170,10 +178,16 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                     }
                     SidebarSection::Folders => {
                         let tree = app.caches.folder_tree(&app.session.catalog);
-                        section(app, ui, s, tree.len(), |app, ui| {
+                        let rows = listed_folders(app, &tree);
+                        section(app, ui, s, rows.len(), |app, ui| {
                             reveal_chosen(app, ui, &tree);
-                            folder_rows(app, ui, &tree);
+                            folder_rows(app, ui, rows);
                         })
+                    }
+                    SidebarSection::People => {
+                        let people = app.caches.people_by_name(&app.session.catalog);
+                        let rows = people_at_top(&app.session.catalog, &people);
+                        section(app, ui, s, rows, |app, ui| people_rows(app, ui, &people))
                     }
                     SidebarSection::Keywords => {
                         let tree = app.caches.keyword_tree(&app.session.catalog);

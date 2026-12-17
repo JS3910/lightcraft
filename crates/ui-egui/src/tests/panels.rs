@@ -406,14 +406,14 @@ fn the_sidebar_draws_its_sections_as_arranged() {
     // (Local is not on every platform)
     let listed = |drawn: &[String]| drawn.iter().filter(|s| s.as_str() != "local").cloned().collect::<Vec<_>>();
     let usual = sections_drawn(&h);
-    assert_eq!(listed(&usual), ["albums", "folders", "byDate", "keywords"], "{usual:?}");
+    assert_eq!(listed(&usual), ["albums", "folders", "byDate", "people", "keywords"], "{usual:?}");
     // the demo library was imported from no folder: Folders says so in place of rows
     assert!(has(&h, "sidebarEmpty:folders") && !has(&h, "sidebarEmpty:keywords"));
     let r = h.request("ui.set", json!({"sidebar": [{"id": "keywords"}, {"id": "byDate", "hidden": true}, {"id": "albums"}]}), T);
     assert_eq!(r["ok"], true, "{r}");
     h.settle(SETTLE);
     let drawn = sections_drawn(&h);
-    assert_eq!(listed(&drawn), ["keywords", "albums", "folders"], "{drawn:?}");
+    assert_eq!(listed(&drawn), ["keywords", "albums", "folders", "people"], "{drawn:?}");
     assert!(!h.app.widgets.iter().any(|(w, _)| w.starts_with("source:date:")), "a hidden section draws no rows");
     // every header sits the same gap below the last row above it
     let mut rows: Vec<egui::Rect> =
@@ -561,7 +561,7 @@ fn a_new_album_brings_a_hidden_albums_section_back() {
 fn sidebar_commands_refuse_what_they_cannot_read() {
     let mut h = demo([1400.0, 900.0], json!({"view": "photoGrid", "leftPanel": true}));
     for (params, says) in [
-        (json!({}), "`section` is needed (albums|folders|local|byDate|keywords)"),
+        (json!({}), "`section` is needed (albums|folders|local|byDate|people|keywords)"),
         (json!({"section": 3}), "`section` is needed"),
         (json!({"section": "map"}), "unknown section `map`"),
         (json!({"section": "albums", "show": "no"}), "`show` must be true or false"),
@@ -609,7 +609,7 @@ fn dragging_a_header_moves_its_section() {
     let usual = sections_drawn(&h);
     let with_local = usual.contains(&"local".to_string());
     let listed = |ids: &[&str]| ids.iter().filter(|s| with_local || **s != "local").map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(usual, listed(&["albums", "folders", "local", "byDate", "keywords"]));
+    assert_eq!(usual, listed(&["albums", "folders", "local", "byDate", "people", "keywords"]));
     assert!(has(&h, "sidebarEmpty:keywords"), "no keywords in this library: the section says so and stays");
     // Folders, dragged to just above Albums
     let (from, to) = (header(&h, "folders").center(), header(&h, "albums").center() - egui::vec2(0.0, 12.0));
@@ -643,12 +643,12 @@ fn dragging_a_header_moves_its_section() {
     h.step();
     assert_eq!(h.app.ui.dragging_section, None);
     assert!(!has(&h, "sidebarSectionDrop"));
-    assert_eq!(sections_drawn(&h), listed(&["folders", "albums", "local", "byDate", "keywords"]));
+    assert_eq!(sections_drawn(&h), listed(&["folders", "albums", "local", "byDate", "people", "keywords"]));
     // dragged below everything: last
     let end = egui::pos2(header(&h, "keywords").center().x, widget(&h, "panel:left_panel").bottom() - 20.0);
     let from = header(&h, "albums").center();
     drag_between(&mut h, from, end, Vec::new());
-    assert_eq!(sections_drawn(&h), listed(&["folders", "local", "byDate", "keywords", "albums"]));
+    assert_eq!(sections_drawn(&h), listed(&["folders", "local", "byDate", "people", "keywords", "albums"]));
     // kept with the UI state
     let back = serde_json::from_value::<crate::UiState>(serde_json::to_value(&h.app.ui).unwrap()).unwrap().sanitized();
     assert_eq!(back.sidebar, h.app.ui.sidebar);
@@ -716,6 +716,7 @@ fn a_section_moves_up_and_down_from_its_menu() {
     // (Local is not on every platform: taken out, so the same sections are there everywhere)
     exec(&mut h, "view.sidebarSection", json!({"section": "local", "show": false}));
     exec(&mut h, "view.sidebarSection", json!({"section": "folders", "show": false}));
+    exec(&mut h, "view.sidebarSection", json!({"section": "people", "show": false}));
     assert_eq!(sections_drawn(&h), ["albums", "byDate", "keywords"]);
     right_click(&mut h, "sidebarSection:keywords");
     click(&mut h, "sidebarMenu:moveUp");
@@ -1643,7 +1644,8 @@ fn folders_app_with_services(paths: &[&str], size: [f32; 2], services: Services)
     folders_app_prepared(paths, size, services, |_| {})
 }
 
-/// [`folders_app_with_services`], with `prepare` run on the app before its first frame.
+/// [`folders_app_with_services`], with `prepare` run on the app before its first frame. Parent Folders is on: the list starts
+/// at the disks.
 fn folders_app_prepared(paths: &[&str], size: [f32; 2], services: Services, prepare: impl FnOnce(&mut LightcraftApp)) -> Headless {
     use lightcraft_catalog::{Op, Photo, Source};
     let mut session = lightcraft_engine::Session::new();
@@ -1653,6 +1655,7 @@ fn folders_app_prepared(paths: &[&str], size: [f32; 2], services: Services, prep
         session.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
     }
     let mut app = LightcraftApp::new(session, services);
+    app.ui.show_parent_folders = true;
     prepare(&mut app);
     let mut h = Headless::new(app, size, 1.0);
     let r = h.request("ui.set", json!({"view": "photoGrid", "leftPanel": true}), T);
@@ -1695,6 +1698,73 @@ fn folders_section_lists_where_photos_were_imported_from_and_fills_the_grid() {
     assert!(!has(&h, "source:libfolder:/pics"), "folded");
     click(&mut h, "sidebarSection:folders");
     assert!(has(&h, "source:libfolder:/pics"));
+}
+
+/// [`folders_app`] as it is until someone asks for Parent Folders.
+fn folders_app_without_parents(paths: &[&str]) -> Headless {
+    let services = Services { png: None, ..Default::default() };
+    folders_app_prepared(paths, [1400.0, 900.0], services, |app| app.ui.show_parent_folders = false)
+}
+
+/// The folders all photos share take no room: the list starts where the photos part, at the first level. Parent Folders, in a
+/// row's menu and the header's, lists them, and leaves them out again.
+#[test]
+fn the_folders_every_photo_shares_are_left_out_until_asked_for() {
+    let mut h = folders_app_without_parents(&["C:/Users/me/Pictures/2025/07/a.jpg", "C:/Users/me/Pictures/2026/b.jpg"]);
+    let (year, parent) = ("source:libfolder:C:/Users/me/Pictures/2026", "source:libfolder:C:/Users/me/Pictures");
+    assert!(has(&h, year) && has(&h, "source:libfolder:C:/Users/me/Pictures/2025"), "the years are listed without opening anything");
+    assert!(!has(&h, parent) && !has(&h, "source:libfolder:C:"), "nothing above them is");
+    let triangle = |h: &Headless| widget(h, "libraryFolderToggle:C:/Users/me/Pictures/2025").center().x;
+    let flush = triangle(&h);
+    right_click(&mut h, year);
+    click(&mut h, "folderParents");
+    assert!(has(&h, "source:libfolder:C:") && has(&h, parent), "the row's menu brings them back");
+    click(&mut h, "libraryFolderToggle:C:/Users/me/Pictures");
+    h.settle(SETTLE);
+    assert!(triangle(&h) > flush, "where the years are indented below them");
+    right_click(&mut h, "sidebarSection:folders");
+    click(&mut h, "folderParents");
+    assert!(!has(&h, parent) && has(&h, year), "the header's menu leaves them out again");
+}
+
+/// A folder is only left out while it says nothing about the photos: one with photos of its own, a disk among several and the
+/// folder being shown keep their rows.
+#[test]
+fn a_parent_folder_that_tells_photos_apart_keeps_its_row() {
+    let h = folders_app_without_parents(&["/pics/all/a.jpg", "/pics/all/trip/b.jpg"]);
+    assert!(has(&h, "source:libfolder:/pics/all") && !has(&h, "source:libfolder:/pics"), "its own photos are reached by its row");
+
+    let h = folders_app_without_parents(&["C:/Users/me/a/1.jpg", "C:/Users/me/b/2.jpg", "D:/photos/c/3.jpg", "D:/photos/d/4.jpg"]);
+    assert!(has(&h, "source:libfolder:C:") && has(&h, "source:libfolder:D:"), "two disks are told apart");
+    assert!(has(&h, "source:libfolder:C:/Users/me/a") && has(&h, "source:libfolder:D:/photos/d"), "with what differs right below each");
+    assert!(!has(&h, "source:libfolder:C:/Users/me") && !has(&h, "source:libfolder:D:/photos"), "and not what is shared on it");
+
+    let mut h = folders_app_without_parents(&["/pics/trip/a.jpg", "/pics/home/b.jpg"]);
+    h.app.run("library.source", json!({"kind": "libraryFolder", "path": "/pics"})).unwrap();
+    h.step();
+    h.step();
+    assert!(has(&h, "highlight:libfolder:/pics"), "the folder being shown is shown chosen");
+}
+
+/// The number beside Previous Import is the number of photos a click on it shows, and it follows the next import.
+#[test]
+fn previous_import_counts_the_photos_it_shows() {
+    let mut h = folders_app(&["/pics/a.jpg", "/pics/b.jpg", "/pics/c.jpg"]);
+    let add = |h: &mut Headless, name: &str, at: &str| {
+        let id = h.app.session.catalog.alloc_photo_id();
+        let source = lightcraft_catalog::Source::File { path: format!("/pics/{name}") };
+        let photo = lightcraft_catalog::Photo::new(id, source, name, "JPEG", 60, 40, at);
+        h.app.session.catalog.apply(lightcraft_catalog::Op::AddPhoto { photo: Box::new(photo) }).unwrap();
+    };
+    add(&mut h, "d.jpg", "2099-01-01T10:00:00");
+    add(&mut h, "e.jpg", "2099-01-01T10:00:00");
+    h.step();
+    click(&mut h, "source:previousImport");
+    assert!(has(&h, "count:previousImport"));
+    let counted = |h: &mut Headless| h.app.caches.counts(&h.app.session.catalog).previous_import;
+    assert_eq!((counted(&mut h), h.app.session.visible().len()), (2, 2));
+    add(&mut h, "f.jpg", "2099-01-01T10:05:00");
+    assert_eq!((counted(&mut h), h.app.session.visible().len()), (1, 1), "the newer import takes its place");
 }
 
 /// Each disk is a row of its own; the startup disk's row only opens and closes, another disk's

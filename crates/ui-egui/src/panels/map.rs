@@ -433,8 +433,7 @@ pub fn command(app: &mut LightcraftApp, id: &str, p: &Value) -> Option<Result<Va
             });
             let placed = app
                 .session
-                .selection
-                .ids
+                .selected()
                 .iter()
                 .any(|id| app.session.catalog.photo(*id).is_some_and(|ph| lightcraft_engine::map::from_gps(ph.meta.gps).is_some()));
             let m = &app.ui.map;
@@ -1046,7 +1045,7 @@ fn navigate(
         && pointer.is_some_and(|p| zone.contains(p))
     {
         let to = vp.to_lat_lon(local(d.at));
-        if let Err(e) = app.run("photo.setGps", json!({"ids": [d.id], "lat": to.lat, "lon": to.lon})) {
+        if let Err(e) = app.run("photo.setGps", json!({"ids": stacked(app, &[d.id]), "lat": to.lat, "lon": to.lon})) {
             app.toast(ui.ctx(), e);
         }
         refresh_points(app);
@@ -1541,6 +1540,12 @@ pub(crate) fn gps_targets(app: &LightcraftApp, locked: bool) -> Option<Vec<u64>>
     })
 }
 
+/// The photos of pins to change: a collapsed stack's pin is the stack, with all its photos.
+fn stacked(app: &LightcraftApp, ids: &[u64]) -> Vec<u64> {
+    let ids: Vec<_> = ids.iter().copied().map(lightcraft_catalog::PhotoId).collect();
+    app.session.with_stacks(&ids).iter().map(|p| p.0).collect()
+}
+
 /// The map's right-click menu. On a pin: Copy Coordinates (a single photo's), Create Album… (an
 /// album of the pin's photos, from the Create Album dialog) and Remove GPS Coordinates. On the empty
 /// map: Add GPS Coordinates to Selected Photos and Paste Coordinates to Selected Photos, at the point
@@ -1616,7 +1621,7 @@ fn pin_menu(
             map_ui.copied_gps = v["lat"].as_f64().zip(v["lon"].as_f64());
         }),
         Some("createAlbum") => app.run("dialog.newAlbum", json!({"includeSelected": true, "ids": ids})),
-        Some("removeGps") => app.run("photo.removeGps", json!({"ids": ids})),
+        Some("removeGps") => app.run("photo.removeGps", json!({"ids": stacked(app, &ids)})),
         _ => Ok(Value::Null),
     };
     if let Err(e) = r {

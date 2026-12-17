@@ -173,8 +173,8 @@ fn delete_from_disk_takes_a_collapsed_stack_and_emptying_takes_recently_deleted_
     let (mut s, dir, bin) = library("stack", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"], &[]);
     let [a, b, c] = ["a.jpg", "b.jpg", "c.jpg"].map(|n| id_of(&s, n));
     s.execute("stack.group", &json!({"ids": [a.0, b.0], "top": a.0})).unwrap();
-    s.execute("library.wholeStacks", &json!({"on": true})).unwrap();
-    let r = s.execute("photo.delete", &json!({"ids": [a.0], "disk": true})).unwrap();
+    s.execute("library.select", &json!({"ids": [a.0]})).unwrap();
+    let r = s.execute("photo.delete", &json!({"disk": true})).unwrap();
     assert_eq!((r["changed"].as_u64(), r["files"].as_u64()), (Some(2), Some(2)), "{r}");
     assert_eq!(names(&bin), ["a.jpg", "b.jpg"]);
 

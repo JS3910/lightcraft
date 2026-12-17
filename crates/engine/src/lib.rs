@@ -118,7 +118,7 @@ use lightcraft_catalog::{Catalog, CatalogError, Filter, Op, PhotoId, Sort};
 use lightcraft_develop::DevelopSettings;
 pub use media::{OriginalKeys, RenderJob, SourceLevel};
 use serde_json::Value;
-pub use view::{Browse, FilterChip, LibrarySource, Selection, SelectionState, filter_chips};
+pub use view::{Browse, FilterChip, LibrarySource, Selection, SelectionState, filter_chips, people_in_short};
 pub use {lightcraft_catalog as catalog, lightcraft_develop as develop, lightcraft_gpu as gpu, lightcraft_pipeline as pipeline};
 
 #[derive(Debug, thiserror::Error)]
@@ -431,6 +431,9 @@ pub struct Session {
     visible: Arc<[PhotoId]>,
     /// [`Self::visible`] before collapsed stacks are reduced to one photo each: what [`Self::people_view_photos`] is made from.
     visible_unstacked: Arc<[PhotoId]>,
+    /// The photos folded away in [`Self::visible`]: under each photo that stands for a collapsed stack, the stack's
+    /// other photos the view's source and filter pass ([`Session::with_stacks`]).
+    folded: Arc<std::collections::HashMap<PhotoId, Vec<PhotoId>>>,
     visible_key: Option<(u64, String)>,
     /// The minute used for a cached view whose rules depend on the session clock.
     visible_clock_minute: Option<String>,
@@ -439,10 +442,6 @@ pub struct Session {
     /// A view holds the photos it shows until it is refreshed (`library.holdView`): an edit that makes a photo stop
     /// matching a smart album's rules, Picks or the filter bar leaves it where it is. Off: the photo goes at once.
     pub hold_view: bool,
-    /// A collapsed stack is flagged and deleted as one thing (`library.wholeStacks`): Reject and Unflag reach every
-    /// photo in it, Pick on a stacked photo rejects the stack's other photos that are not picks, and Delete takes
-    /// every photo of it the view's filter passes. Off (the default): they act on the photos named, as ever.
-    pub whole_stacks: bool,
     /// The view last worked out, the catalog's revision then, and the photos in it before stacks are arranged.
     /// A small edit is followed from it: only the photos the edit touched are asked about again and put at their
     /// place in the order ([`Session::visible`]). It is also what a held view holds ([`Session::hold_view`]).
@@ -746,11 +745,11 @@ impl Session {
             selection: Selection::default(),
             visible: Vec::new().into(),
             visible_unstacked: Vec::new().into(),
+            folded: Default::default(),
             visible_key: None,
             visible_clock_minute: None,
             more_photos: None,
             hold_view: false,
-            whole_stacks: false,
             base: None,
             view_followed: 0,
             view_worked_out: 0,
@@ -913,6 +912,12 @@ impl Session {
         } else {
             params
         };
+        // a selected stack stands for its photos in the view as it is now, not as it was last drawn
+        if self.interaction.is_none()
+            && self.selection.ids.iter().chain(&self.selection.active).any(|id| self.catalog.stack_of(*id).is_some_and(|st| st.collapsed))
+        {
+            self.visible();
+        }
         self.run_command(id, (journal && spec.journal).then_some(params), before, |s| (spec.run)(s, params)).map_err(|e| match e {
             // a shared parameter check ([`Session::targets`]) names the command it ran for
             EngineError::BadParams { cmd, msg } if cmd.is_empty() => EngineError::BadParams { cmd: id.to_string(), msg },
@@ -2086,11 +2091,10 @@ impl Session {
         let Some(delta) = Self::auto_sync_delta(&old, new) else { return Vec::new() };
         let ainfo = self.source_info(id);
         let wb_changed = old.wb != new.wb;
-        self.selection
-            .ids
-            .iter()
-            .filter(|x| **x != id)
-            .filter_map(|x| self.develop_of(*x).map(|d| (*x, d)))
+        self.selected()
+            .into_iter()
+            .filter(|x| *x != id)
+            .filter_map(|x| self.develop_of(x).map(|d| (x, d)))
             .filter_map(|(x, d)| {
                 let mut synced = lightcraft_develop::apply_partial(&d, &delta, 1.0);
                 // a choice sent without a measurement leaves a measured photo's pair together
@@ -2113,11 +2117,7 @@ impl Session {
     /// on, `id` is the active photo of a selection of two or more, and the edit is not a History or
     /// snapshot restore.
     fn auto_sync_applies(&self, id: PhotoId, label: &str) -> bool {
-        self.auto_sync
-            && self.active() == Some(id)
-            && self.selection.ids.len() >= 2
-            && !label.starts_with("History:")
-            && !label.starts_with("Restore ")
+        self.auto_sync && self.active() == Some(id) && self.selected().len() >= 2 && !label.starts_with("History:") && !label.starts_with("Restore ")
     }
 
     /// Amount edits, presets and the first toggle all remember which denoiser made the picture.
@@ -2395,8 +2395,8 @@ impl Session {
     fn held_scope(&self, f: &Filter, asks: bool) -> Filter {
         if asks {
             self.view_filter(LibrarySource::All, &Filter::default())
-        } else if self.source == LibrarySource::RecentlyAdded {
-            // (how far back it reaches was worked out for `f`: not a second pass over the library)
+        } else if self.source == LibrarySource::PreviousImport {
+            // (which import it shows was worked out for `f`: not a second pass over the library)
             Filter { imported_from: f.imported_from.clone(), ..Default::default() }
         } else {
             self.view_filter(self.source, &Filter::default())
@@ -2477,9 +2477,9 @@ impl Session {
             // cost for the hold)
             let holds = self.hold_view && (asks || self.filter != Filter::default());
             let within = holds.then(|| self.held_scope(&f, asks));
-            // Views whose photos are not the query's alone are worked out whole each time: Recently Added (how far
-            // back it reaches moves with every import) and Missing Photos.
-            let whole = matches!(self.source, LibrarySource::RecentlyAdded | LibrarySource::Missing);
+            // Views whose photos are not the query's alone are worked out whole each time: Previous Import (a new
+            // import takes the place of the one shown) and Missing Photos.
+            let whole = matches!(self.source, LibrarySource::PreviousImport | LibrarySource::Missing);
             // A view that asks about "the last N days" (itself, or through a smart album it looks into) changes
             // with the clock as well as with edits: a photo nobody touched can stop matching. It is asked whole.
             let clocked = filter_depends_on_clock(&f, &self.catalog);
@@ -2511,39 +2511,19 @@ impl Session {
                 self.library_folder = None;
                 return self.visible_unnarrowed();
             }
-            if self.source == LibrarySource::RecentlyAdded {
-                // newest import first, whatever the sort direction (the grid groups by import day);
-                // a batch stays in file order (name, then id)
-                let cat = &self.catalog;
-                let mut entries: Vec<_> = visible
-                    .iter()
-                    .map(|&id| {
-                        let photo = cat.photo(id);
-                        (id, photo.map_or("", |p| p.imported.as_str()), photo.map(|p| p.file_name.as_str()))
-                    })
-                    .collect();
-                entries.sort_unstable_by(|(a, date_a, name_a), (b, date_b, name_b)| {
-                    date_b
-                        .cmp(date_a)
-                        .then_with(|| match (name_a, name_b) {
-                            (Some(x), Some(y)) => lightcraft_catalog::query::cmp_name(x, y),
-                            _ => std::cmp::Ordering::Equal,
-                        })
-                        .then(a.cmp(b))
-                });
-                for (id, (sorted, _, _)) in visible.iter_mut().zip(entries) {
-                    *id = sorted;
-                }
-            }
             if self.source == LibrarySource::Missing {
                 // only the photos the query kept (library photos, not Local browse records) are checked
                 let (cat, avail) = (&self.catalog, &self.media.availability);
                 visible.retain(|id| cmd::missing::is_missing(cat, avail, *id));
             }
             self.visible_unstacked = visible.as_slice().into();
-            if self.source != LibrarySource::RecentlyDeleted {
-                visible = self.catalog.arrange_stacks(&visible);
-            }
+            self.folded = if self.source == LibrarySource::RecentlyDeleted {
+                Default::default()
+            } else {
+                let (arranged, folded) = self.catalog.fold_stacks(&visible);
+                visible = arranged;
+                folded.into()
+            };
             self.visible = visible.into();
             self.visible_gen = VISIBLE_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.visible_key = Some(key);
@@ -2586,6 +2566,7 @@ impl Session {
             self.visible_clock_minute.clone(),
             self.visible.clone(),
             self.visible_unstacked.clone(),
+            self.folded.clone(),
             self.visible_gen,
             self.view_followed,
             self.view_worked_out,
@@ -2600,6 +2581,7 @@ impl Session {
             self.visible_clock_minute,
             self.visible,
             self.visible_unstacked,
+            self.folded,
             self.visible_gen,
             self.view_followed,
             self.view_worked_out,
@@ -2687,13 +2669,14 @@ impl Session {
 
     /// [`Session::people_view_photos`] for More on the page of `person`: a person filter naming that same person (trimmed,
     /// any capitalization) is left out, so filtering to someone still shows the faces that might be them; every other
-    /// filter, and a person filter naming anyone else, still applies. With that exception the photos are the view's with the
+    /// filter, and a person filter naming anyone else, still applies (see `Filter::without_person` for several people). With that exception the photos are the view's with the
     /// person filter left out: the same question asked by [`Self::query_view`], so a held view holds the same photos here
     /// as in the grid (the photos it holds are those it showed, which the person filter may have narrowed: a held photo
     /// that only the person filter had left out is not among them). Worked out again when the grid's photos change.
     pub fn people_view_photos_for_more(&mut self, person: &str) -> Vec<PhotoId> {
         let key = person.trim().to_lowercase();
-        if !self.filter.person.as_deref().is_some_and(|n| n.trim().to_lowercase() == key) {
+        let filter = self.filter.without_person(person);
+        if filter == self.filter {
             return self.people_view_photos();
         }
         // (brings the held photos, `self.base`, up to date)
@@ -2704,7 +2687,6 @@ impl Session {
         {
             return ids.clone();
         }
-        let filter = Filter { person: None, ..self.filter.clone() };
         lightcraft_catalog::rules::set_now(Some((self.clock)()));
         let f = self.view_filter(self.source, &filter);
         let holds = self.hold_view && (self.source_asks() || filter != Filter::default());
@@ -2750,6 +2732,7 @@ impl Session {
     }
 
     /// Targets of photo commands: the explicit `ids` (photo ids) or `id` (a photo id) param, else [`Self::selected`].
+    /// Ids name exactly those photos; only the selection stands for the whole of its collapsed stacks.
     /// An `ids` or `id` that is there but isn't photo ids is an error, never the selection or part of the list
     /// (issue #1506): a mistyped target mustn't turn a command meant for one photo into one for every selected photo.
     pub fn targets(&self, p: &Value) -> Result<Vec<PhotoId>> {
@@ -2765,8 +2748,42 @@ impl Session {
         }
     }
 
-    /// The photos commands act on when a call names none: the selection, else the active photo.
+    /// [`Self::targets`] for the commands that take a collapsed stack as the one picture it shows: export, print, the
+    /// contact sheet and other editors (they want the final picture), and grouping or leaving a stack.
+    pub fn shown_targets(&self, p: &Value) -> Result<Vec<PhotoId>> {
+        if cmd::names_photos(p) { self.targets(p) } else { Ok(self.selected_shown()) }
+    }
+
+    /// The photos commands act on when a call names none: the selection, else the active photo, each collapsed stack
+    /// with all its photos ([`Self::with_stacks`]).
     pub fn selected(&self) -> Vec<PhotoId> {
+        self.with_stacks(&self.selected_shown())
+    }
+
+    /// `ids` with, after each photo that stands for a collapsed stack in the view, the stack's other photos. Those the
+    /// view's source and filter leave out stay out: with the filter on rejects, deleting a stack keeps its pick.
+    pub fn with_stacks(&self, ids: &[PhotoId]) -> Vec<PhotoId> {
+        if !ids.iter().any(|id| self.folded.contains_key(id)) {
+            return ids.to_vec();
+        }
+        let mut seen = std::collections::HashSet::with_capacity(ids.len());
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if seen.insert(*id) {
+                out.push(*id);
+            }
+            // (the stack as it is now: the view may be from before an edit that opened or changed it)
+            if let Some(under) = self.folded.get(id)
+                && let Some(stack) = self.catalog.stack_of(*id).filter(|st| st.collapsed)
+            {
+                out.extend(under.iter().copied().filter(|m| stack.photos.contains(m) && seen.insert(*m)));
+            }
+        }
+        out
+    }
+
+    /// The selection as the view shows it, else the active photo: a collapsed stack is the photo that stands for it.
+    pub fn selected_shown(&self) -> Vec<PhotoId> {
         if self.selection.ids.is_empty() { self.selection.active.into_iter().collect() } else { self.selection.ids.clone() }
     }
 }

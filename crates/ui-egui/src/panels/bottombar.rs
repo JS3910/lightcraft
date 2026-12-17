@@ -484,8 +484,13 @@ fn sort_rows(app: &LightcraftApp, ui: &mut egui::Ui, enabled: bool, pick: &mut O
         ("Rating", Rating, "rating"),
         ("Flag", Flag, "flag"),
         ("File Size", FileSize, "fileSize"),
+        ("LoRA Strength", LoraStrength, "loraStrength"),
         ("Random", Random, "random"),
     ] {
+        // only where the view is of one LoRA
+        if key == LoraStrength && cur.key != LoraStrength && !app.session.view_rules().sorts_by_lora(&app.session.catalog) {
+            continue;
+        }
         if sort_choice(ui, &format!("sort:key:{k}"), label, cur.key == key, enabled) {
             *pick = Some(("library.sort", json!({"key": k})));
         }

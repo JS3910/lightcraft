@@ -231,7 +231,7 @@ impl Review {
         let browse = json!(s.browse);
         let filter = json!(s.filter);
         let source = json!(s.source);
-        let forward = Op::Batch { ops: targets.iter().map(|id| Op::SetLocal { id: *id, local: false }).collect() };
+        let forward = Op::Batch { ops: targets.iter().map(|id| Op::SetLocal { id: *id, local: false, imported: Some((s.clock)()) }).collect() };
         let mut expected = before.clone();
         let inverse = expected.apply(forward.clone()).unwrap();
         let chrome = self.chrome();
@@ -376,7 +376,9 @@ fn folder_header_native_same_layout_folder_switch_records_real_stale_release_con
     let mut expected = before;
     if let Some(payload) = delta.first() {
         assert_eq!(*payload, json!({"ids":[r.ids["second/d.png"].0]}));
-        expected.apply(Op::Batch { ops: vec![Op::SetLocal { id: r.ids["second/d.png"], local: false }] }).unwrap();
+        expected
+            .apply(Op::Batch { ops: vec![Op::SetLocal { id: r.ids["second/d.png"], local: false, imported: Some((r.h.app.session.clock)()) }] })
+            .unwrap();
     }
     assert_eq!(json!(r.h.app.session.catalog), json!(expected));
     assert_eq!(r.h.app.session.undo.len(), n + delta.len());

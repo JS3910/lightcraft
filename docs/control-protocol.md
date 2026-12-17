@@ -222,6 +222,17 @@ stands still; fades (toasts, the slideshow) stay.
 file, on a background job (activity kind `focus`); `wait: true` returns the run's counts when done. The app calls
 `focus.pump {pace}` every frame to drive it.
 
+`photo.addGenerationKeywords {ids?}` reads what an image generator made photos with from their files (SwarmUI's
+JSON, or the text Automatic1111, Forge and SD.Next write) and gives them keywords: `Model|…`, `Refiner|…` (when it is
+another model), `LORA|…`, `Embedding|…`, `Negative embedding|…`. The strengths and settings are in `photo.inspect` as
+`meta.recipe`. A model or LoRA is told by its hash where the files record one, whatever its file was called: it goes by the
+name in the newest picture made with it (by capture time), in `meta.recipe` and as the keyword, and the name in a photo's own
+file is `modelRecorded`, `refinerRecorded` or a LoRA's `recorded` where that is another. Import does this by itself, for the
+photos already there too: the command is for photos imported before it did, and replies when all are read,
+so for a whole library run it with the app closed (`lightcraft-cli run --library DIR photo.addGenerationKeywords`).
+`library.filter {lora: {name, min?, max?}}`, the `lora` rule of a smart album and `library.sort {key: "loraStrength"}`
+go by the strengths.
+
 With several photos selected, the Info panel's Show Metadata For is `view.infoSelectedPhotos {on?}` (no `on`, or
 `on: null`, toggles; any other value that is not true or false is refused; replies `{on}`;
 `settings.infoSelectedPhotos`): off (Target Photo) shows the active photo's values and saves edits to it alone, on (Selected Photos, the default)

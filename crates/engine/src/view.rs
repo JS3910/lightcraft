@@ -9,8 +9,10 @@ use serde::{Deserialize, Serialize};
 pub enum LibrarySource {
     #[default]
     All,
-    /// Imported in the last import session (we treat "recent" as the latest import date).
-    RecentlyAdded,
+    /// The photos the latest import brought in: one import gives them all the same import time.
+    /// (A view saved as `recentlyAdded`, which this replaced, opens here.)
+    #[serde(alias = "recentlyAdded")]
+    PreviousImport,
     Album(AlbumId),
     RecentlyDeleted,
     /// Photos with picks.
@@ -32,21 +34,14 @@ pub struct Browse {
     pub subfolders: bool,
 }
 
-/// How far back Recently Added reaches from the latest import.
-pub const RECENT_DAYS: i64 = 30;
-
 impl LibrarySource {
     pub fn to_filter(&self, f: &Filter, cat: &Catalog) -> Filter {
         let mut f = f.clone();
         match self {
             LibrarySource::All => {}
-            // everything imported in the 30 days up to the latest import (by import, newest first)
-            LibrarySource::RecentlyAdded => {
-                let latest = cat.photos().filter(|p| p.in_library()).map(|p| p.imported.clone()).max().unwrap_or_default();
-                let from = lightcraft_catalog::stacks::iso_seconds(&latest)
-                    .map(|s| lightcraft_catalog::dates::civil(s - RECENT_DAYS * 86_400))
-                    .unwrap_or_else(|| latest.get(..10).unwrap_or("").to_string());
-                f.imported_from = Some(from);
+            // (no photo has a later import time, so "from" the latest is that import alone)
+            LibrarySource::PreviousImport => {
+                f.imported_from = cat.photos().filter(|p| p.in_library()).map(|p| p.imported.as_str()).max().map(str::to_string);
             }
             LibrarySource::Album(a) => f.album = Some(*a),
             LibrarySource::RecentlyDeleted => f.deleted = true,
@@ -60,7 +55,7 @@ impl LibrarySource {
     pub fn label(&self, cat: &Catalog) -> String {
         match self {
             LibrarySource::All => "All Photos".into(),
-            LibrarySource::RecentlyAdded => "Recently Added".into(),
+            LibrarySource::PreviousImport => "Previous Import".into(),
             LibrarySource::Album(a) => cat.album(*a).map(|a| a.name.clone()).unwrap_or_else(|| "Album".into()),
             LibrarySource::RecentlyDeleted => "Recently Deleted".into(),
             LibrarySource::Picks => "Picks".into(),
@@ -220,6 +215,10 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
             add(format!("{name}: {x}"), json!({key: Null}));
         }
     }
+    let lora = f.lora.as_ref().map(|l| (format!("LoRA: {}", l.describe()), json!({"lora": Null})));
+    for (label, clear) in lora.into_iter().chain(several_people(f)) {
+        add(label, clear);
+    }
     if let Some(d) = &f.date {
         add(format!("Date: {}", date_label(d)), json!({"date": Null}));
     }
@@ -245,6 +244,19 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
         add(format!("Only {n} photos"), json!({"only": [], "onlyNone": false}));
     }
     v
+}
+
+/// The chip of a filter by several people, and what clears it.
+fn several_people(f: &Filter) -> Option<(String, serde_json::Value)> {
+    let names = people_in_short(&f.people, if f.people_all { " and " } else { " or " });
+    (!f.people.is_empty()).then(|| (format!("People: {names}"), serde_json::json!({"people": [], "peopleAll": false})))
+}
+
+/// `names` joined for a filter chip: the first few, then how many more (a folder of people can hold many).
+pub fn people_in_short(names: &[String], joiner: &str) -> String {
+    const SHOWN: usize = 4;
+    let first = names.iter().take(SHOWN).map(String::as_str).collect::<Vec<_>>().join(joiner);
+    if names.len() > SHOWN { format!("{first} +{}", names.len() - SHOWN) } else { first }
 }
 
 /// `2026-01-16` → "January 16, 2026"; `2026-01` → "January 2026"; anything else as is.

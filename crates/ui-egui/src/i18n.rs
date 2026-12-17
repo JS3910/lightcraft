@@ -699,6 +699,7 @@ pub fn rules_label(rules: &lightcraft_catalog::RuleSet, catalog: &lightcraft_cat
                                 )
                             },
                         ),
+                        Kind::Lora => lightcraft_catalog::LoraFilter::parse(value).map_or_else(|_| value.to_string(), |l| l.describe()),
                         _ if matches!(op.as_str(), "inLast" | "notInLast") => format!(
                             "{} {}",
                             value.get("n").unwrap_or(&serde_json::Value::Null),

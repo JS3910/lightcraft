@@ -109,6 +109,7 @@ mod open_lightroom;
 mod panel_keys;
 mod panel_restore;
 pub(super) mod panels;
+mod people_filter;
 mod people_follow_grid;
 mod people_scroll;
 mod people_trip;

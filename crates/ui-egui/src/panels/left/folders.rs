@@ -15,6 +15,38 @@ struct Meta<'a> {
     open: bool,
 }
 
+/// The folders the list starts with: `nodes`, or, unless Parent Folders is on, the first ones inside them that tell photos
+/// apart. A folder that is alone at its level and holds no photo itself says nothing about any of them
+/// (`C:` → `Users` → `me` → `Pictures`), so the list starts with what is inside it. The folder being shown keeps its row.
+pub(super) fn listed_folders<'a>(app: &LightcraftApp, mut nodes: &'a [FolderNode]) -> &'a [FolderNode] {
+    if app.ui.show_parent_folders {
+        return nodes;
+    }
+    let shown = app.session.library_folder.as_deref().filter(|_| app.session.source == LibrarySource::LibraryFolder);
+    while let [only] = nodes
+        && only.own == 0
+        && !only.children.is_empty()
+        && !shown.is_some_and(|f| same_folder(f, &only.path))
+    {
+        nodes = &only.children;
+    }
+    nodes
+}
+
+/// Parent Folders, checked while the list starts at the disks (`view.parentFolders`): in the menus of the Folders header and
+/// of its rows, the way to the folders [`listed_folders`] leaves out.
+pub(super) fn parent_folders_item(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    let on = app.ui.show_parent_folders;
+    if entry("folder", crate::i18n::tr("Parent Folders"))
+        .tip(crate::i18n::tr("Also list the folders above, which hold no photos themselves"))
+        .checked(on)
+        .widget("folderParents")
+        .show(ui)
+    {
+        let _ = app.run("view.parentFolders", json!({"show": !on}));
+    }
+}
+
 /// The rows of `nodes` and, for the open ones, of the folders inside them.
 fn flatten<'a>(
     app: &LightcraftApp,
@@ -55,7 +87,9 @@ fn flatten<'a>(
         rows.push(row);
         meta.insert(id, Meta { node: n, open_id, open });
         if open && !n.children.is_empty() && depth < MAX_DEPTH {
-            flatten(app, ui, &n.children, depth + 1, rows, meta, inside);
+            // (a disk among several keeps its row; the folders all its photos share go from below it)
+            let children = if n.volume { listed_folders(app, &n.children) } else { &n.children };
+            flatten(app, ui, children, depth + 1, rows, meta, inside);
         }
     }
 }
@@ -111,6 +145,8 @@ pub(super) fn folder_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, nodes: &[F
     host_menu(ui, "folders", crate::i18n::tr("Folder"), out.response.as_ref(), request, |ui, key| {
         if let Some(m) = meta.get(key) {
             row_menu(app, ui, m.node);
+            rule(ui);
+            parent_folders_item(app, ui);
         }
     });
 }
@@ -118,7 +154,8 @@ pub(super) fn folder_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, nodes: &[F
 // "Folders" (drawn in `show`): where on disk the library's photos were imported from, with photo counts (see
 // `lightcraft_catalog::folders`). A click makes that folder the source, like an album or a Local
 // folder: its photos and those of the folders inside it fill the grid. The triangle opens a
-// level. Only folders holding imported photos are listed; every folder on disk is under Local.
+// level. Only folders holding imported photos are listed, from where they part (see
+// `listed_folders`); every folder on disk is under Local.
 
 /// Whenever the shown folder changes (a click, an agent, a rename or its undo), open the rows
 /// above it so it is on screen; folding one by hand afterwards sticks until the choice changes.

@@ -205,7 +205,7 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
                 // Only the primary button drags: a right-button drag must not replace the selection
                 if resp.drag_started_by(egui::PointerButton::Primary) {
                     if app.ui.view == crate::state::ViewMode::Compare && !app.session.selection.contains(*id) {
-                        app.ui.dragging_photos = Some(vec![id.0]);
+                        app.ui.dragging_photos = Some(app.session.with_stacks(&[*id]).iter().map(|p| p.0).collect());
                     } else {
                         crate::panels::grid::begin_photo_drag(app, *id);
                     }

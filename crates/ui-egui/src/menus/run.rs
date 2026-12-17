@@ -560,6 +560,11 @@ fn ui_commands_1(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             app.ui.show_counts = p.get("show").and_then(Value::as_bool).unwrap_or(!app.ui.show_counts);
             Ok(json!({"show": app.ui.show_counts}))
         }
+        // {show?}: the folders above the library's in the Folders section; without `show` it flips
+        "view.parentFolders" => bool_param(id, p, "show").map(|show| {
+            app.ui.show_parent_folders = show.unwrap_or(!app.ui.show_parent_folders);
+            json!({"show": app.ui.show_parent_folders})
+        }),
         "view.sidebarSection" => {
             // {section, show?, collapsed?}: show or hide a section of the left sidebar, fold or
             // unfold it; with neither, a shown section is hidden and a hidden one shown

@@ -125,7 +125,7 @@ fn edit(s: &mut Session, dice: &mut Dice, ids: &mut Vec<PhotoId>, album: u64) {
         2 => {
             // (n % 4 is 3 here: its quotient decides, or no photo would ever move to Local)
             let local = (n / 4).is_multiple_of(2);
-            if s.commit("Local", Op::SetLocal { id: one, local }).is_ok() && local {
+            if s.commit("Local", Op::SetLocal { id: one, local, imported: None }).is_ok() && local {
                 dice.to_local += 1;
             }
             return;

@@ -1066,8 +1066,7 @@ fn new_location(app: &mut LightcraftApp, ctx: &egui::Context, m: &mut MapUi, cen
     let name = crate::i18n::tr_format!("Location {n}", n = n);
     let any_placed = app
         .session
-        .selection
-        .ids
+        .selected()
         .iter()
         .any(|id| app.session.catalog.photo(*id).is_some_and(|p| lightcraft_engine::map::from_gps(p.meta.gps).is_some()));
     let mut p = if any_placed {

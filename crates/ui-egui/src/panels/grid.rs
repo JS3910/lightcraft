@@ -375,7 +375,6 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let by = resolve_group(app.session.sort.group, target);
     let group_key = match app.session.source {
         lightcraft_engine::LibrarySource::RecentlyDeleted => None,
-        lightcraft_engine::LibrarySource::RecentlyAdded => Some(SortKey::ImportDate),
         _ => Some(app.session.sort.key),
     };
     let runs_key = (generation, group_key, by);
@@ -937,14 +936,15 @@ fn cell_interaction(
     badge: Option<egui::Response>,
 ) {
     if let Some(k) = app.ui.keyword_painter.clone() {
-        // painting: a click toggles the keyword on this photo
+        // painting: a click toggles the keyword on this photo (a collapsed stack: on all of it)
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         }
         if resp.clicked() {
             let has = photo.meta.keywords.iter().any(|x| x.eq_ignore_ascii_case(&k));
             let key = if has { "removeKeywords" } else { "addKeywords" };
-            let _ = app.run("photo.setMeta", json!({"ids": [id.0], key: [k]}));
+            let ids: Vec<u64> = app.session.with_stacks(&[id]).iter().map(|p| p.0).collect();
+            let _ = app.run("photo.setMeta", json!({"ids": ids, key: [k]}));
         }
         return;
     }
@@ -1192,12 +1192,12 @@ fn folder_breadcrumbs(app: &mut LightcraftApp, ui: &mut egui::Ui, path: &str) {
 }
 
 /// A drag of photo `id` began (grid cell or filmstrip cell): the photos it carries are the selection,
-/// which this photo joins, or replaces when it wasn't part of it.
+/// which this photo joins, or replaces when it wasn't part of it (a collapsed stack with all its photos).
 pub(crate) fn begin_photo_drag(app: &mut LightcraftApp, id: PhotoId) {
     if !app.session.selection.contains(id) {
         let _ = app.run("library.select", json!({"ids": [id.0]}));
     }
-    app.ui.dragging_photos = Some(app.session.selection.ids.iter().map(|p| p.0).collect());
+    app.ui.dragging_photos = Some(app.session.selected().iter().map(|p| p.0).collect());
 }
 
 /// While photos are dragged: a badge at the pointer; the drag ends when the button is up

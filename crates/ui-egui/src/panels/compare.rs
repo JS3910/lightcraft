@@ -183,7 +183,8 @@ pub fn advance(app: &mut LightcraftApp, was: Option<PhotoId>) {
     };
 }
 
-/// In the culling views, point a photo command at the active photo only (not the whole selection), and keep it active:
+/// In the culling views, point a photo command at the active photo only (not the whole selection; a collapsed stack with
+/// all its photos), and keep it active:
 /// Compare and Survey keep showing a photo they rate or tag when the view no longer has it (`keepActive`, the engine's
 /// one opt-out from moving on).
 pub fn target_active(app: &LightcraftApp, params: &mut Value) {
@@ -191,7 +192,7 @@ pub fn target_active(app: &LightcraftApp, params: &mut Value) {
         if params.get("ids").is_none()
             && let Some(a) = app.session.active()
         {
-            params["ids"] = json!([a.0]);
+            params["ids"] = json!(app.session.with_stacks(&[a]).iter().map(|p| p.0).collect::<Vec<_>>());
         }
         params["keepActive"] = json!(true);
     }

@@ -465,6 +465,9 @@ pub struct UiState {
     pub grid_info: String,
     /// Photo counts next to sources and albums in the left panel.
     pub show_counts: bool,
+    /// Whether the Folders section lists the folders above the library's too (`view.parentFolders`): off, the ones all its
+    /// photos share are left out. Saved.
+    pub show_parent_folders: bool,
     /// Face / pet boxes (read from XMP) over the photo in the loupe.
     pub face_boxes: bool,
     /// What the loupe toolbar says about who is in the photo on show (empty: nothing); set while it is drawn.
@@ -631,6 +634,9 @@ pub struct UiState {
     /// An album or folder row being dragged in the sidebar (dropped on a folder to move it there).
     #[serde(skip)]
     pub dragging_album: Option<u64>,
+    /// The row of a person or a folder of people being dragged in the sidebar (dropped on a folder to move it there).
+    #[serde(skip)]
+    pub dragging_person: Option<String>,
     /// A sidebar section being dragged by its header (dropped between sections to move it there).
     #[serde(skip)]
     pub dragging_section: Option<crate::sidebar::SidebarSection>,
@@ -1009,6 +1015,7 @@ impl Default for UiState {
             show_filenames: true,
             grid_info: "filename".into(),
             show_counts: true,
+            show_parent_folders: false,
             face_boxes: true,
             face_summary: String::new(),
             quiet_faces: Default::default(),
@@ -1060,6 +1067,7 @@ impl Default for UiState {
             reveal_keyword: None,
             reveal_folder: None,
             dragging_album: None,
+            dragging_person: None,
             dragging_section: None,
             curve_channel: "parametric".into(),
             mixer_mode: "red".into(),
@@ -1166,9 +1174,13 @@ impl UiState {
         }
     }
 
-    /// Whether photos, an album, a sidebar section or a keyword are being dragged.
+    /// Whether photos, an album, a person, a sidebar section or a keyword are being dragged.
     pub fn drag_active(&self) -> bool {
-        self.dragging_photos.is_some() || self.dragging_album.is_some() || self.dragging_section.is_some() || self.dragging_keyword.is_some()
+        self.dragging_photos.is_some()
+            || self.dragging_album.is_some()
+            || self.dragging_person.is_some()
+            || self.dragging_section.is_some()
+            || self.dragging_keyword.is_some()
     }
 
     /// Which colour grading wheels (shadows, midtones, highlights) are hidden for viewing `photo`.

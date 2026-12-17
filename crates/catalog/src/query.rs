@@ -63,16 +63,26 @@ pub struct Filter {
     pub keyword: Option<String>,
     /// A person: photos with a named face region of this name (case-insensitive), as read from XMP.
     pub person: Option<String>,
+    /// Several people (the filter bar's People menu, compared as `person` is): photos with any of them, or with all of
+    /// them when `people_all`; empty = no constraint. One name alone is kept in `person` ([`Filter::tidy_people`]).
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "null_as_empty")]
+    pub people: Vec<String>,
+    /// A photo needs every one of `people`, not just one of them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub people_all: bool,
     pub camera: Option<String>,
     /// Lens (case-insensitive substring).
     pub lens: Option<String>,
+    /// A LoRA an image generator used, and the strengths to show ([`crate::recipe`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lora: Option<crate::LoraFilter>,
     /// Capture date range, inclusive: `dateFrom` is compared as a lower bound (`2026-04-01`),
     /// `dateTo` as a prefix upper bound (`2026-04` includes all of April).
     pub date_from: Option<String>,
     pub date_to: Option<String>,
     /// Import date prefix.
     pub imported: Option<String>,
-    /// Imported at or after this time (ISO; Recently Added).
+    /// Imported at or after this time (ISO; Previous Import).
     pub imported_from: Option<String>,
     /// Photo Merge results: `hdr`, `panorama`, `hdrPanorama` or `any` (see [`merged_kind`]).
     pub merged: Option<String>,
@@ -101,6 +111,8 @@ pub enum SortKey {
     /// Picks first in descending order, rejects first in ascending order.
     Flag,
     FileSize,
+    /// The strength of the LoRA the view is filtered by ([`Filter::sorts_by_lora`]); by file name when it is by none.
+    LoraStrength,
     /// A shuffle fixed by [`Sort::seed`]: the same seed always gives the same order, and photos
     /// added or edited later never reshuffle the others. Pick a new seed to reshuffle.
     Random,
@@ -120,6 +132,11 @@ pub struct Sort {
 impl Sort {
     /// Which of two photos comes first in this order (never `Equal` for two photos: the id decides last).
     pub fn order(&self, a: &Photo, b: &Photo) -> std::cmp::Ordering {
+        self.order_by(a, b, None)
+    }
+
+    /// [`Sort::order`], with the LoRA [`SortKey::LoraStrength`] goes by.
+    fn order_by(&self, a: &Photo, b: &Photo, lora: Option<&crate::recipe::SortedLora>) -> std::cmp::Ordering {
         let o = match self.key {
             SortKey::CaptureDate => a.captured.cmp(&b.captured).then_with(|| a.imported.cmp(&b.imported)),
             SortKey::ImportDate => a.imported.cmp(&b.imported),
@@ -128,6 +145,10 @@ impl Sort {
             SortKey::Rating => a.rating.cmp(&b.rating),
             SortKey::Flag => flag_rank(a.flag).cmp(&flag_rank(b.flag)),
             SortKey::FileSize => a.file_size.cmp(&b.file_size),
+            SortKey::LoraStrength => lora.map_or(Equal, |l| match (l.strength(a), l.strength(b)) {
+                (Some(x), Some(y)) => x.total_cmp(&y),
+                (x, y) => x.is_some().cmp(&y.is_some()),
+            }),
             SortKey::Random => shuffle_rank(self.seed, a.id).cmp(&shuffle_rank(self.seed, b.id)),
         }
         // Ties (one import batch, a burst within a second, equal ratings) sort by file name, the
@@ -320,6 +341,11 @@ fn has_person(p: &Photo, name: &str) -> bool {
     p.people().iter().any(|n| n.to_lowercase() == name)
 }
 
+/// The same person: names compare trimmed and ignoring capitalization.
+fn same_person(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
 impl Filter {
     /// The labels that `label` and `labels` (with [`Filter::unlabeled`]) let through together (they
     /// AND), in `labels`' order; `None` when neither is set, empty when they exclude each other or
@@ -337,6 +363,60 @@ impl Filter {
     /// is on and `label` (one colour) doesn't exclude them. The No label button is lit by this.
     pub fn unlabeled_shown(&self) -> bool {
         self.unlabeled && self.label.is_none()
+    }
+
+    /// The people the filter names: `people`, or the one in `person`. The People menu ticks these and the sidebar
+    /// highlights them.
+    pub fn people_shown(&self) -> Vec<&str> {
+        if self.people.is_empty() { self.person.as_deref().into_iter().collect() } else { self.people.iter().map(String::as_str).collect() }
+    }
+
+    /// Whether the filter names `name`.
+    pub fn names_person(&self, name: &str) -> bool {
+        self.people_shown().into_iter().any(|n| same_person(n, name))
+    }
+
+    /// `people` trimmed, each person once; a single one becomes `person` (when that is free), so one person is filtered
+    /// by in one way however they were chosen. "All of them" says nothing without several people.
+    pub fn tidy_people(&mut self) {
+        let mut kept: Vec<String> = Vec::new();
+        for name in self.people.drain(..) {
+            let name = name.trim();
+            if !name.is_empty() && !kept.iter().any(|k| same_person(k, name)) {
+                kept.push(name.to_string());
+            }
+        }
+        if kept.len() == 1 && self.person.as_deref().is_none_or(|p| same_person(p, &kept[0])) {
+            self.person = kept.pop();
+        }
+        self.people = kept;
+        self.people_all &= self.people.len() > 1;
+    }
+
+    /// The filter after the person `from` was renamed (or merged into) `to`.
+    pub fn rename_person(&mut self, from: &str, to: &str) {
+        for name in self.person.iter_mut().chain(&mut self.people) {
+            if same_person(name, from) {
+                *name = to.to_string();
+            }
+        }
+        self.tidy_people();
+    }
+
+    /// The filter for finding more photos of `name`: what asks for them by name is left out, and everyone else who is
+    /// required stays. Of several people any of whom will do, all are left out (a photo with `name` passes anyway).
+    pub fn without_person(&self, name: &str) -> Filter {
+        let mut f = self.clone();
+        f.person = f.person.filter(|n| !same_person(n, name));
+        if f.people.iter().any(|n| same_person(n, name)) {
+            if f.people_all {
+                f.people.retain(|n| !same_person(n, name));
+            } else {
+                f.people.clear();
+            }
+        }
+        f.tidy_people();
+        f
     }
 
     /// Human-readable summary of the active rules (smart album tooltips, `album.list`).
@@ -410,6 +490,12 @@ impl Filter {
             if let Some(x) = val {
                 v.push(format!("{name} {x}"));
             }
+        }
+        if let Some(l) = &self.lora {
+            v.push(format!("LoRA {}", l.describe()));
+        }
+        if !self.people.is_empty() {
+            v.push(format!("people {}", self.people.join(if self.people_all { " and " } else { " or " })));
         }
         match (&self.date_from, &self.date_to) {
             (Some(a), Some(b)) => v.push(format!("captured {a} – {b}")),
@@ -586,6 +672,11 @@ impl Filter {
         {
             return false;
         }
+        if let Some(l) = &self.lora
+            && !l.matches(p, false)
+        {
+            return false;
+        }
         if let Some(d) = &self.date
             && !p.captured.as_deref().is_some_and(|c| c.starts_with(d.as_str()))
         {
@@ -615,6 +706,13 @@ impl Filter {
             && !has_person(p, n)
         {
             return false;
+        }
+        if !self.people.is_empty() {
+            let there: Vec<String> = p.people().into_iter().map(str::to_lowercase).collect();
+            let has = |name: &String| !there.is_empty() && there.contains(&name.trim().to_lowercase());
+            if !(if self.people_all { self.people.iter().all(has) } else { self.people.iter().any(has) }) {
+                return false;
+            }
         }
         if let Some(c) = &self.camera
             && !p.meta.camera.eq_ignore_ascii_case(c)
@@ -708,8 +806,13 @@ impl Catalog {
             .map(|p| p.as_ref())
             .filter(|p| filter.matches_in(p, self, &prepared) || (keep.contains(&p.id) && within.matches_in(p, self, &within_prepared)))
             .collect();
-        v.sort_by(|a, b| sort.order(a, b));
+        let lora = self.sorted_lora(filter, sort);
+        v.sort_by(|a, b| sort.order_by(a, b, lora.as_ref()));
         v.into_iter().map(|p| p.id).collect()
+    }
+
+    fn sorted_lora(&self, filter: &Filter, sort: &Sort) -> Option<crate::recipe::SortedLora> {
+        (sort.key == SortKey::LoraStrength).then(|| crate::recipe::SortedLora::of(filter, self)).flatten()
     }
 
     /// The list `was` (a [`Catalog::query`] of `filter` in `sort` order, or a [`Catalog::query_keeping`]), after ops
@@ -721,12 +824,13 @@ impl Catalog {
         let listed: std::collections::HashSet<PhotoId> = was.iter().copied().filter(|id| touched.binary_search(id).is_ok()).collect();
         let mut ids: Vec<PhotoId> = was.iter().copied().filter(|id| !listed.contains(id)).collect();
         let (prepared, within_prepared) = (filter.prepare_one(self), within.map(|w| w.prepare_one(self)));
+        let lora = self.sorted_lora(filter, sort);
         for id in touched {
             let Some(p) = self.photo(*id) else { continue };
             let kept = within.zip(within_prepared.as_ref()).is_some_and(|(w, wp)| listed.contains(id) && w.matches_in(p, self, wp));
             if filter.matches_in(p, self, &prepared) || kept {
                 // (the list is in order without the touched photos, and stays so as each is put back)
-                let at = ids.partition_point(|other| self.photo(*other).is_some_and(|o| sort.order(o, p).is_lt()));
+                let at = ids.partition_point(|other| self.photo(*other).is_some_and(|o| sort.order_by(o, p, lora.as_ref()).is_lt()));
                 ids.insert(at, *id);
             }
         }
@@ -780,11 +884,11 @@ impl Catalog {
         self.people_in(&Filter::default())
     }
 
-    /// [`Self::people`] among the photos `filter` lets through (its `person` is ignored): the filter-based
+    /// [`Self::people`] among the photos `filter` lets through (its `person` and `people` are ignored): the filter-based
     /// variant [`Self::people`] is built on. The People view does not use it: its cards come from
     /// [`Self::people_among`] over the view's photos (`Session::people_view_photos`).
     pub fn people_in(&self, filter: &Filter) -> Vec<Person> {
-        let filter = Filter { person: None, ..filter.clone() };
+        let filter = Filter { person: None, people: Vec::new(), people_all: false, ..filter.clone() };
         let prepared = filter.prepare(self);
         Self::people_of(self.photos().filter(|p| filter.matches_in(p, self, &prepared)))
     }
