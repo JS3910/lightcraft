@@ -741,6 +741,7 @@ pub struct Caches {
     /// The most photos the face scan has had left at once since it last finished (the progress bar's whole).
     pub faces_peak: u64,
     person_names: Option<(u64, caches::NamedPeople)>,
+    person_folder_counts: Option<caches::PersonFolderCounts>,
     /// The grid's date runs, layout and indexes (by the visible list's generation).
     pub grid: panels::grid::GridCache,
     /// What the grid did on its frames (benchmarks and tests check unchanged frames stay cheap).

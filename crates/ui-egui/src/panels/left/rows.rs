@@ -658,6 +658,10 @@ pub(super) struct SectionDrag {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct AlbumDrag(pub u64);
 
+/// What dragging a row of the People section carries: the row's key.
+#[derive(Clone, Debug)]
+pub(super) struct PersonDrag(pub String);
+
 /// How a sidebar list is shown.
 pub(super) struct SideSpec<'a> {
     /// Keeps the list's id apart from the others.
@@ -680,6 +684,8 @@ pub(super) struct SideSpec<'a> {
     pub section_drag: Option<(SidebarSection, bool)>,
     /// Dragging a row drags the album or folder whose id ends its key.
     pub album_drag: bool,
+    /// Dragging a row drags the person or folder of people it stands for.
+    pub person_drag: bool,
 }
 
 impl<'a> SideSpec<'a> {
@@ -695,6 +701,7 @@ impl<'a> SideSpec<'a> {
             focus_on_press: true,
             section_drag: None,
             album_drag: false,
+            person_drag: false,
         }
     }
 
@@ -717,6 +724,12 @@ impl<'a> SideSpec<'a> {
     /// The row drags `section`: the drag is the framework's, so Escape and a lost press end it.
     pub(super) fn section_drag(mut self, section: SidebarSection, pinned: bool) -> Self {
         self.section_drag = Some((section, pinned));
+        self
+    }
+
+    /// The rows drag people and the folders they are in.
+    pub(super) fn person_drag(mut self) -> Self {
+        self.person_drag = true;
         self
     }
 
@@ -963,7 +976,7 @@ pub(super) fn library_rows<R>(ui: &mut egui::Ui, salt: &str, size: egui::Vec2, m
 }
 
 fn show_side_list(ui: &mut egui::Ui, spec: &SideSpec<'_>, source: &SideRows) -> SideOut {
-    let SideSpec { salt, name, selected, several, show_counts, tree, focus_on_press, section_drag, album_drag, .. } = *spec;
+    let SideSpec { salt, name, selected, several, show_counts, tree, focus_on_press, section_drag, album_drag, person_drag, .. } = *spec;
     let has_notes = source.rows.iter().any(|row| row.note.is_some());
     let has_marks = source.rows.iter().any(|row| row.mark.is_some());
     let ctx = ui.ctx().clone();
@@ -1013,6 +1026,9 @@ fn show_side_list(ui: &mut egui::Ui, spec: &SideSpec<'_>, source: &SideRows) -> 
     }
     if album_drag {
         list = list.drag_payload(|drag: &ListDrag<String>| drag.grabbed.rsplit(':').next().and_then(|id| id.parse::<u64>().ok()).map(AlbumDrag));
+    }
+    if person_drag {
+        list = list.drag_payload(|drag: &ListDrag<String>| Some(PersonDrag(drag.grabbed.clone())));
     }
     let out = list.show_items(ui, source, &mut |key, icx| {
         let item = &source.rows[source.index[key]];

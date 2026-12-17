@@ -247,8 +247,15 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
 
 /// The chip of a filter by several people, and what clears it.
 fn several_people(f: &Filter) -> Option<(String, serde_json::Value)> {
-    let names = f.people.join(if f.people_all { " and " } else { " or " });
+    let names = people_in_short(&f.people, if f.people_all { " and " } else { " or " });
     (!f.people.is_empty()).then(|| (format!("People: {names}"), serde_json::json!({"people": [], "peopleAll": false})))
+}
+
+/// `names` joined for a filter chip: the first few, then how many more (a folder of people can hold many).
+pub fn people_in_short(names: &[String], joiner: &str) -> String {
+    const SHOWN: usize = 4;
+    let first = names.iter().take(SHOWN).map(String::as_str).collect::<Vec<_>>().join(joiner);
+    if names.len() > SHOWN { format!("{first} +{}", names.len() - SHOWN) } else { first }
 }
 
 /// `2026-01-16` → "January 16, 2026"; `2026-01` → "January 2026"; anything else as is.

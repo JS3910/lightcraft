@@ -91,6 +91,93 @@ fn the_people_menu_stays_open_to_tick_several_and_asks_for_any_or_all_of_them() 
     assert!(!h.app.widgets.iter().any(|(w, _)| w == "filter:people-none"), "Anyone closes the menu");
 }
 
+fn make_folder(h: &mut Headless, name: &str, parent: Option<u64>, names: &[&str]) -> u64 {
+    let id = h.app.session.execute("people.createFolder", &json!({"name": name, "parent": parent, "names": names})).unwrap()["id"].as_u64().unwrap();
+    h.step();
+    h.settle(T);
+    id
+}
+
+fn has(h: &Headless, id: &str) -> bool {
+    h.app.widgets.iter().any(|(w, _)| w == id)
+}
+
+/// Family holds Ann and, in Cousins, Bob.
+#[test]
+fn a_folder_of_people_filters_by_anyone_in_it_and_folds() {
+    let mut h = app();
+    let family = make_folder(&mut h, "Family", None, &["Ann"]);
+    let cousins = make_folder(&mut h, "Cousins", Some(family), &["Bob"]);
+    let counts = h.app.caches.person_folder_counts(&h.app.session.catalog);
+    assert_eq!((counts[&family], counts[&cousins]), (3, 2), "a photo with both counts once");
+    click(&mut h, &format!("source:personFolder:{family}"));
+    assert_eq!(shown(&mut h), [1, 2, 3]);
+    assert!(has(&h, &format!("highlight:personFolder:{family}")) && !has(&h, &format!("highlight:personFolder:{cousins}")));
+    ask(&mut h, "ui.clickWidget", json!({"id": "source:person:Cid", "ctrl": true, "cmd": true}));
+    assert_eq!(shown(&mut h), [1, 2, 3, 4]);
+    ask(&mut h, "ui.clickWidget", json!({"id": format!("source:personFolder:{family}"), "ctrl": true, "cmd": true}));
+    assert_eq!(shown(&mut h), [4], "the folder's people leave the filter together");
+    click(&mut h, &format!("source:personFolder:{cousins}"));
+    assert_eq!(shown(&mut h), [2, 3]);
+    click(&mut h, &format!("source:personFolder:{cousins}"));
+    assert_eq!(shown(&mut h).len(), 5, "a second click shows everyone again");
+    click(&mut h, &format!("personFolderToggle:{family}"));
+    assert!(!has(&h, "source:person:Ann") && !has(&h, "source:person:Bob") && has(&h, "source:person:Cid"));
+}
+
+#[test]
+fn a_folder_is_made_renamed_and_deleted_from_the_sidebar() {
+    let mut h = app();
+    click(&mut h, "icon:personFolderNew");
+    let Some(crate::state::Dialog::PersonFolder { name, .. }) = &mut h.app.ui.dialog else { panic!("{:?}", h.app.ui.dialog) };
+    *name = "Family".into();
+    click(&mut h, "button:dialogOk");
+    let id = *h.app.session.catalog.person_folders().keys().next().expect("made");
+    let row = format!("source:personFolder:{id}");
+    assert!(has(&h, &row), "an empty folder is listed");
+    ask(&mut h, "ui.clickWidget", json!({"id": "source:person:Ann", "button": "right"}));
+    click(&mut h, "personRow:move");
+    click(&mut h, &format!("personRow:move:{id}"));
+    assert_eq!(h.app.session.catalog.person_folders()[&id].people, ["Ann"]);
+    ask(&mut h, "ui.clickWidget", json!({"id": row, "button": "right"}));
+    click(&mut h, "personFolder:delete");
+    assert!(h.app.session.catalog.person_folders().is_empty() && has(&h, "source:person:Ann"));
+}
+
+fn drag(h: &mut Headless, from: &str, to: &str) {
+    let at = |h: &Headless, id: &str| h.app.widgets.iter().find(|(w, _)| w == id).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("no {id}"));
+    let (from, to) = (at(h, from), at(h, to));
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    h.app.synthetic.push(egui::Event::PointerMoved(from));
+    h.app.synthetic.push(button(from, true));
+    for i in 1..=12 {
+        h.app.synthetic.push(egui::Event::PointerMoved(from + (to - from) * (i as f32 / 8.0).min(1.0)));
+    }
+    h.app.synthetic.push(button(to, false));
+    h.settle(T);
+    h.step();
+    h.step();
+}
+
+#[test]
+fn a_person_or_folder_dragged_onto_a_folder_goes_in_and_onto_the_header_comes_out() {
+    let mut h = app();
+    let family = make_folder(&mut h, "Family", None, &[]);
+    let work = make_folder(&mut h, "Work", None, &[]);
+    let row = |id: u64| format!("source:personFolder:{id}");
+    drag(&mut h, "source:person:Ann", &row(family));
+    assert_eq!(h.app.session.catalog.person_folders()[&family].people, ["Ann"]);
+    assert!(h.app.ui.dragging_person.is_none() && shown(&mut h).len() == 5, "a drag is no click");
+    drag(&mut h, &row(work), &row(family));
+    assert_eq!(h.app.session.catalog.person_folders()[&work].parent, Some(family));
+    drag(&mut h, &row(family), &row(work));
+    assert_eq!(h.app.session.catalog.person_folders()[&family].parent, None, "not into something inside it");
+    drag(&mut h, "source:person:Ann", "sidebarSection:people");
+    drag(&mut h, &row(work), "sidebarSection:people");
+    let folders = h.app.session.catalog.person_folders();
+    assert!(folders.values().all(|f| f.parent.is_none() && f.people.is_empty()), "{folders:?}");
+}
+
 /// However wide the window, the last control of the filter bar is on the bar: what does not fit goes to a second row.
 #[test]
 fn the_filter_bar_never_runs_off_its_end() {

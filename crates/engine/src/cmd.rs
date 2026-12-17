@@ -39,6 +39,7 @@ mod merge;
 pub mod metadata;
 pub mod missing;
 mod organize;
+mod person_folders;
 mod prefs;
 mod preset_files;
 pub mod previews;
@@ -201,6 +202,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(face_detect::specs());
         v.extend(face_recognize::specs());
         v.extend(face_reject::specs());
+        v.extend(person_folders::specs());
         v.extend(focus::specs());
         v.extend(recipe::specs());
         v.extend(activity::specs());

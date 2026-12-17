@@ -214,6 +214,7 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, format!("{to} is already another person; pass merge: true to combine them")));
     }
     let photos = ops.len();
+    ops.extend(super::person_folders::rename_ops(&s.catalog, &from, &to, other));
     s.commit(if other { "Merge People" } else { "Rename Person" }, Op::Batch { ops })?;
     s.skip_auto_write = true;
     s.filter.rename_person(&from, &to);

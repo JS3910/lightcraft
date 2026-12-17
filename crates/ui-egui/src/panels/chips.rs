@@ -89,7 +89,7 @@ pub(crate) fn display_label(chip: &FilterChip, filter: &lightcraft_catalog::Filt
     }
     if chip.clear.get("people").is_some() {
         let or_and = if filter.people_all { tr("and") } else { tr("or") };
-        return format!("{}: {}", tr("People"), filter.people.join(&format!(" {or_and} ")));
+        return format!("{}: {}", tr("People"), lightcraft_engine::people_in_short(&filter.people, &format!(" {or_and} ")));
     }
     if chip.clear.get("dateFrom").is_some() || chip.clear.get("dateTo").is_some() {
         return match (&filter.date_from, &filter.date_to) {

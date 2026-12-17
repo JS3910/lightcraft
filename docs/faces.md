@@ -340,6 +340,16 @@ of Them**. One person is `person` in `library.filter`, several are `people` (wit
 filter however they were chosen. These are the names on face boxes, never keywords: naming a face adds no keyword, and a
 keyword that is someone's name (as a Lightroom catalog has for everyone named in it) is not read as one.
 
+**Folders of people.** The People section's **+**, and **New Folder…** under **Move to** in a person's menu, make a folder; a
+person goes into one by dragging or with **Move to**, and folders go inside folders the same way. Dropping on the section's
+header takes someone back to the top level. A person is in one folder at most. A click on a folder filters by anyone in it or
+in the folders inside it, and its count is the photos with any of them, each once. The filter holds the people who were in
+the folder at the click, so it does not follow people moved in or out later, nor does a preset saved from it. Deleting a
+folder moves what is in it one level up. Folders are kept in the catalog under the person's name
+(`Catalog::person_folders`, format 16), each change is one undo step, and Rename Person and merging carry the folder along (in
+a merge the person who stays keeps theirs). Commands: `people.folders`, `people.createFolder`, `people.renameFolder`,
+`people.deleteFolder`, `people.moveFolder`, `people.moveToFolder`.
+
 **The People view's photos.** The People view works from the photos the grid shows: the source chosen in the sidebar (a
 folder includes its subfolders), every filter (the filter bar, the search and the person filter, which selects photos with
 that person named in them), the photos a held view holds, and a collapsed stack with all its photos. Photos only browsed in a

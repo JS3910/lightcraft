@@ -9,6 +9,14 @@
 
 ## Unreleased
 
+### Folders for people in the sidebar
+- Sort the People section into folders, also one inside another: **+** on its header makes one, and people go in by dragging or
+  with **Move to** in their menu. Drop someone on the People header to take them out again.
+- Click a folder to see the photos with anyone in it. Ctrl-click (Cmd-click on a Mac) adds or removes the whole folder.
+- Deleting a folder keeps the people in it, and renaming or combining people keeps them in their folder.
+- The library gets a new format for this when it is opened: older versions of LightCraft can't open it afterwards. A copy of the
+  catalog as it was is kept beside it.
+
 ### Generated pictures get keywords for their model, LoRAs and embeddings
 - Pictures made with SwarmUI, Automatic1111, Forge or SD.Next get keywords when you import them: **Model**, **Refiner** (when it
   is another model), **LORA**, **Embedding** and **Negative embedding**, each with the names inside it. They are left out of
