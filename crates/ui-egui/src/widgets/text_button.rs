@@ -22,14 +22,14 @@ struct Palette {
     button: Color32,
     hover: Color32,
     pressed: Color32,
-    border: Color32,
     text: Color32,
     focus: Color32,
+    border: Color32,
 }
 
 impl From<&Tokens> for Palette {
     fn from(t: &Tokens) -> Self {
-        Self { button: t.button, hover: t.hover, pressed: t.pressed, border: t.button_border, text: t.text, focus: t.accent }
+        Self { button: t.button, hover: t.hover, pressed: t.pressed, text: t.text, focus: t.focus, border: t.button_border }
     }
 }
 
@@ -43,6 +43,16 @@ struct DenseStyle {
     metrics: Metrics,
 }
 
+/// How the dense button is painted. `Outlined` is for a strip filled with the canvas colour,
+/// where the plain fill would vanish. `Quiet` has no fill until hovered (the Ghost rule in
+/// `button.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Face {
+    Filled,
+    Outlined,
+    Quiet,
+}
+
 #[derive(Component)]
 struct DenseTextButton {
     #[common]
@@ -51,6 +61,8 @@ struct DenseTextButton {
     palette: Palette,
     #[style_key]
     active: bool,
+    #[style_key]
+    face: Face,
     galley: Arc<Galley>,
     opacity: f32,
     /// One of a dialog's choices ([`super::choice_button`]): Space chooses it, the arrows are its caller's, and Return is
@@ -59,10 +71,10 @@ struct DenseTextButton {
 }
 
 impl DenseTextButton {
-    fn new(ui: &Ui, label: &str, active: bool) -> Self {
+    fn new(ui: &Ui, label: &str, active: bool, face: Face) -> Self {
         let t = Tokens::get(ui.ctx());
         let galley = ui.painter().layout_no_wrap(label.to_owned(), t.semibold(11.5), t.text);
-        Self { common: Common::new(), palette: Palette::from(&t), active, galley, opacity: ui.opacity(), choice: false }
+        Self { common: Common::new(), palette: Palette::from(&t), active, face, galley, opacity: ui.opacity(), choice: false }
             .label(label.to_owned())
             .selected(active)
     }
@@ -86,11 +98,16 @@ impl Component for DenseTextButton {
         // fades its painter; do not fade its colours twice or change the selected surface.
         let fill = if key.active {
             Stateful::new(color(p.pressed))
+        } else if key.face == Face::Quiet {
+            let idle = color(Color32::TRANSPARENT);
+            Stateful::new(idle).off(States::new(idle, color(p.hover), color(p.pressed), idle))
         } else {
             Stateful::new(color(p.button)).off(States::new(color(p.button), color(p.hover), color(p.hover), color(p.button)))
         };
+        let surface = SurfaceLook::new(fill).radius(CornerRadius::same(4));
+        let surface = if key.face == Face::Outlined { surface.border(Stateful::new(color(p.border)), 1.0) } else { surface };
         DenseStyle {
-            surface: SurfaceLook::new(fill).radius(CornerRadius::same(4)).border(Stateful::new(color(p.border)), 1.0),
+            surface,
             // Inside the control so narrow/mobile clipping never hides the keyboard focus ring.
             focus: FocusLook::new(Stroke::new(2.0, p.focus), -2.0),
             metrics: Metrics::new(),
@@ -156,9 +173,9 @@ impl Outcome for TextButtonOutput {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, id: &str, label: &str, active: bool, choice: bool) -> TextButtonOutput {
+pub(super) fn show(ui: &mut Ui, id: &str, label: &str, active: bool, face: Face, choice: bool) -> TextButtonOutput {
     let label = if id.starts_with("labelSet-") { label } else { crate::i18n::tr(label) };
-    let mut button = DenseTextButton::new(ui, label, active);
+    let mut button = DenseTextButton::new(ui, label, active, face);
     button.choice = choice;
     // Use the existing egui layout allocation, not SDK flow allocation, to retain horizontal_wrapped
     // rows and RTL placement. It reserves the room and senses nothing: only the SDK leaf owns clicks.

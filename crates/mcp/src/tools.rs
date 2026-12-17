@@ -88,6 +88,18 @@ fn ids_schema(what: &str) -> Value {
 /// The hand-written helper tools. UI tools are included only when a desktop app is attached.
 pub fn helper_tools(has_ui: bool) -> Vec<Value> {
     let photo_id = json!({"type": "integer", "description": "Photo id (default: the active photo). Makes that photo active first."});
+    // in the export schema's second object: one `json!` with every key passes the macro recursion limit
+    let rights_schema = json!({
+        "type": "object",
+        "description": "Rights metadata written into the exported files instead of the photos' own values; the library is not changed. A field left out keeps the photo's value, an empty text leaves it out of the file.",
+        "properties": {
+            "creator": {"type": "string"},
+            "copyright": {"type": "string"},
+            "copyrightStatus": {"type": "string", "enum": ["unknown", "copyrighted", "publicDomain"]},
+            "usageTerms": {"type": "string"},
+            "copyrightUrl": {"type": "string"}
+        }
+    });
     let mut v = vec![
         tool(
             "command_list",
@@ -155,7 +167,7 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
             "Query photos",
             "List photos (id, file name, size, rating, flag, edited…). Without filter/sort: the current library view.",
             json!({
-                "filter": {"type": "object", "description": "Catalog Filter JSON (e.g. {\"minRating\": 3})", "additionalProperties": true},
+                "filter": {"type": "object", "description": "Catalog Filter JSON (e.g. {\"rating\": 3, \"text\": \"-keyword:Travel\"} excludes Travel and its subkeywords). Unknown filter fields are errors.", "additionalProperties": true},
                 "sort": {"type": "object", "additionalProperties": true},
                 "offset": {"type": "integer"},
                 "limit": {"type": "integer", "description": "Default 200"}
@@ -272,6 +284,7 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
                     "tiffCompression": {"type": "string", "enum": ["none", "lzw", "zip"], "description": "zip (default); lzw is usually larger and slower than zip, and at 16 bit often larger than none: use it only when other software needs LZW"},
                     "pngCompression": {"type": "string", "enum": ["none", "fast", "default", "best"], "description": "fast (default); best makes smaller files with identical pixels and takes longer; none writes uncompressed"},
                     "dngCompression": {"type": "string", "enum": ["lossless", "deflate", "uncompressed", "lossy"]},
+                    "rights": rights_schema,
                 }),
             ),
             &[],
@@ -302,6 +315,13 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
                 "On-screen widgets by automation id with rects [x, y, w, h] in screen points.",
                 json!({"filter": {"type": "string"}}),
                 &[],
+            ),
+            tool(
+                "reveal_widget",
+                "Reveal widget",
+                "Scroll a Keyword List row into view by automation id (`keywordRow:<keyword>`, or its `keywordRowToggle:`, `keywordCheck:` or `keywordShow:` control), opening the levels above it. Only the rows near the view are built and listed, so reveal a far row before clicking it.",
+                json!({"widget": {"type": "string"}}),
+                &["widget"],
             ),
             tool(
                 "click",
@@ -1019,6 +1039,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
                         "startNumber",
                         "metadata",
                         "removeLocation",
+                        "rights",
                         "watermark",
                         "colorSpace",
                         "bitDepth",
@@ -1043,6 +1064,10 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
         "ui_inspect" => ToolResult::from(b.call("ui.inspect", json!({}))),
         "set_ui" => ToolResult::from(b.call("ui.set", args.get("state").cloned().unwrap_or(json!({})))),
         "list_widgets" => ToolResult::from(b.call("ui.widgets", obj(args, &["filter"]))),
+        "reveal_widget" => match s("widget") {
+            Some(w) => ToolResult::from(b.call("ui.revealWidget", json!({"id": w}))),
+            None => ToolResult::error("give `widget`"),
+        },
         "click" => {
             let mut p = obj(args, &["x", "y", "count", "button"]);
             match s("widget") {

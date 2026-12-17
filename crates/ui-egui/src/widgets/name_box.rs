@@ -195,7 +195,7 @@ pub fn show(ctx: &egui::Context, at: Pos2, state: &mut NameBoxState, spec: &Name
                     .select_on_focus(true)
                     .show(ui);
                 real = !ui.is_sizing_pass();
-                ended = (r.ending, r.left_by_tab);
+                ended = (r.ending, r.tab_forward);
                 let changed = state.text != was;
                 track(ui.ctx(), state, spec, &field, before, changed);
                 let listed = rules::offered_for(state.query(), spec.candidates, spec.people, spec.rejected);

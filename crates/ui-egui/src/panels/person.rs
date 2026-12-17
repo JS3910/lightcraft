@@ -39,11 +39,13 @@ pub struct PersonPage {
     pub total: usize,
     /// Faces by this name in the whole library, in the People view's photos or not.
     pub in_library: usize,
-    pub confirmed: Vec<Face>,
+    pub confirmed: Arc<[Face]>,
     pub more: Vec<Face>,
     /// Recognition is on, so an empty "More" means "none yet" and not "not looking".
     pub ready: bool,
     pub pending: usize,
+    pub updating: bool,
+    pub matching: (usize, usize),
 }
 
 /// The faces rejected as this person during one visit to their page. The catalog holds each rejection for good, so the
@@ -259,15 +261,20 @@ fn face_of(v: &Value) -> Option<Face> {
 
 /// The engine's answer as a page (anything that does not make sense is left out).
 pub fn parse(v: &Value) -> PersonPage {
-    let faces = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(face_of).collect()).unwrap_or_default();
+    let faces = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(face_of).collect::<Vec<_>>()).unwrap_or_default();
     PersonPage {
         name: v["name"].as_str().unwrap_or("").to_string(),
         total: v["total"].as_u64().map_or(0, |n| usize::try_from(n).unwrap_or(0)),
         in_library: v["inLibrary"].as_u64().map_or(0, |n| usize::try_from(n).unwrap_or(0)),
-        confirmed: faces("confirmed"),
+        confirmed: faces("confirmed").into(),
         more: faces("more"),
         ready: v["ready"] == true,
         pending: v["pendingPhotos"].as_u64().map_or(0, |n| usize::try_from(n).unwrap_or(0)),
+        updating: v["complete"] == false,
+        matching: (
+            v["matching"]["done"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0),
+            v["matching"]["total"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0),
+        ),
     }
 }
 
@@ -326,19 +333,35 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64, new_visit: bool) -> A
     if new_visit && std::mem::take(&mut app.caches.more_seen).kept {
         app.caches.person_page = None;
     }
-    let (rev, indexed) = (app.session.catalog.revision, app.caches.faces_indexed);
+    let (rev, indexed) = (app.session.catalog.revision, app.session.face_index_generation());
     if let Some((n, r, i, at, page)) = &app.caches.person_page
         && n == name
         && *r == rev
-        && (*i == indexed || now - *at < 1.0)
+        && !page.updating
+        && ((*i == indexed && page.pending == 0) || now - *at < 1.0)
     {
         return page.clone();
     }
-    let v = app.session.execute("faces.person", &request(name)).unwrap_or(Value::Null);
+    let previous = app.caches.person_page.as_ref().filter(|(n, r, i, _, page)| n == name && *r == rev && (page.updating || *i == indexed));
+    let retained = previous.map(|(_, _, i, _, page)| (*i, page.clone()));
+    let mut query = request(name);
+    query["budgetMs"] = json!(4);
+    query["moreOnly"] = json!(retained.is_some());
+    let v = app.session.execute("faces.person", &query).unwrap_or(Value::Null);
     let mut page = parse(&v);
+    let confirmed_indexed = if let Some((i, previous)) = retained {
+        page.name = previous.name.clone();
+        page.total = previous.total;
+        page.in_library = previous.in_library;
+        page.confirmed = previous.confirmed.clone();
+        i
+    } else {
+        indexed
+    };
     if let Some((n, _, _, _, old)) = &app.caches.person_page
         && n == name
         && !old.more.is_empty()
+        && (!old.updating || app.caches.more_seen.kept)
         && let Some(shown) = app.caches.more_seen.shown
     {
         // (the faces rejected during the visit are tiles too, and keep their places among the others)
@@ -348,7 +371,7 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64, new_visit: bool) -> A
         app.caches.more_seen.kept = true;
     }
     let page = Arc::new(page);
-    app.caches.person_page = Some((name.to_string(), rev, indexed, now, page.clone()));
+    app.caches.person_page = Some((name.to_string(), rev, confirmed_indexed, now, page.clone()));
     page
 }
 
@@ -485,12 +508,16 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     let new_visit = app.ui.person_rows.visit(name, pass);
     let page = page_for(app, name, now, new_visit);
     app.ui.person_rows.see(&page.confirmed);
+    if page.updating {
+        ui.ctx().request_repaint();
+    }
     let shown_name = if page.name.is_empty() { name.to_string() } else { page.name.clone() };
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.add_space(PAD - 4.0);
         let back = Button::new(crate::i18n::tr("People"))
             .id_salt("person:back")
+            .variant(craft::theme::Variant::GHOST)
             .icon(IconSpec::glyph(&super::detail::host::IconGlyph(crate::icons::Icon::ChevronLeft)))
             .show(ui);
         // Measurement must not publish automation targets or dispatch page actions.
@@ -501,7 +528,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
             }
         }
         ui.label(RichText::new(&shown_name).font(t.semibold(15.0)).color(t.text));
-        let rename = Button::new(crate::i18n::tr("Rename Person…")).id_salt("person:rename").show(ui);
+        let rename = Button::new(crate::i18n::tr("Rename Person…")).id_salt("person:rename").variant(craft::theme::Variant::GHOST).show(ui);
         // Measurement must not publish automation targets or dispatch page actions.
         let real_pass = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
         if real_pass {
@@ -514,8 +541,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         ui.label(RichText::new(count).color(t.text_dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(PAD - 4.0);
-            let photos =
-                Button::new(crate::i18n::tr("Show photos")).id_salt("person:photos").tooltip(crate::i18n::tr("Their photos in the grid")).show(ui);
+            let photos = Button::new(crate::i18n::tr("Show photos"))
+                .id_salt("person:photos")
+                .variant(craft::theme::Variant::GHOST)
+                .tooltip(crate::i18n::tr("Their photos in the grid"))
+                .show(ui);
             let clicked = photos.clicked();
             let response = photos.response;
             let real_pass = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
@@ -552,6 +582,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         Some(crate::i18n::tr_format!("Face recognition is off. Turn it on to find more photos of {name}.", name = shown_name))
     } else if !recognising {
         Some(crate::i18n::tr_format!("Face recognition needs a model, in Settings, to find more photos of {name}.", name = shown_name))
+    } else if page.updating {
+        Some(format!("{}  {} / {}", crate::i18n::tr("Finding faces"), page.matching.0, page.matching.1))
     } else if more.is_empty() && page.pending > 0 {
         Some(crate::i18n::tr_format!("Looking through your photos… {n} left", n = page.pending))
     } else if more.is_empty() {
@@ -625,7 +657,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         }
         // the "More" section
         let heading = pos2(area.left() + PAD, area.top() + more_top + 14.0);
-        ui.painter().text(heading, Align2::LEFT_CENTER, crate::i18n::tr("More"), t.semibold(15.0), t.text);
+        let title = ui.painter().text(heading, Align2::LEFT_CENTER, crate::i18n::tr("More"), t.semibold(15.0), t.text);
         let sub = match &note {
             Some(n) => n.clone(),
             None => crate::i18n::tr_format!(
@@ -635,9 +667,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         };
         ui.painter().text(pos2(area.left() + PAD, area.top() + more_top + 36.0), Align2::LEFT_CENTER, sub, t.font(12.0), t.text_dim);
         if !recognising {
-            let r = Rect::from_min_size(pos2(area.left() + PAD + 330.0, area.top() + more_top + 8.0), vec2(120.0, 24.0));
+            // beside the heading, above the line of text (which can be long)
+            let r = Rect::from_min_size(pos2(title.right() + 14.0, heading.y - 12.0), vec2(120.0, 24.0));
             let label = if step == super::faces::Setup::TurnOn { "Turn on" } else { "Open Settings" };
-            let b = Button::new(crate::i18n::tr(label)).id_salt("faces:setup").show_at(ui, r);
+            let b = Button::new(crate::i18n::tr(label)).id_salt("faces:setup").variant(craft::theme::Variant::GHOST).show_at(ui, r);
             if super::detail::host::live(ui) {
                 register_response("faces:setup", r, &b.response);
                 if b.clicked() {

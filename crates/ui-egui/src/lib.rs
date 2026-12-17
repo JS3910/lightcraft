@@ -109,12 +109,14 @@ pub use clock::{monotonic_ms, now_ms};
 #[cfg(target_os = "linux")]
 pub use services::OpenModelFolderFn;
 pub use services::{
-    CheckEditorFn, HostAction, OpenAllWithFn, OpenUrlFn, OpenWithFn, PickFiles, PickFolder, PngEncode, RevealFn, SaveFile, ScreenProfileFn, Services,
-    SharedWrite, SystemReduceMotionFn, SystemThemeFn, WriteFn,
+    CheckEditorFn, HostAction, OpenAllWithFn, OpenUrlFn, OpenWithFn, PickFiles, PickFolder, PngEncode, RevealFn, RevealManyFn, Revealed, SaveFile,
+    ScreenProfileFn, Services, SharedWrite, SystemReduceMotionFn, SystemThemeFn, WriteFn,
 };
 use state::{GestureFrame, InjectedPress};
 
 const TOAST_SECONDS: f64 = 1.4;
+/// A toast for an error the user has to read and act on.
+const ERROR_TOAST_SECONDS: f64 = 6.0;
 /// The `path` of a display profile read from the screen rather than chosen as a file.
 pub const SCREEN_PROFILE: &str = "screen";
 
@@ -179,8 +181,9 @@ pub struct LightcraftApp {
     pub text_focus: bool,
     /// The host is [`headless::Headless`] (it answers viewport screenshot commands itself).
     pub headless_host: bool,
-    /// Warnings to show one at a time (damaged settings files…, issue #103).
-    pub notices: Vec<String>,
+    /// Warnings to show one at a time, each under its own heading (damaged settings files, an
+    /// upgraded library…, issues #103 and #5658).
+    pub notices: Vec<panels::notices::Notice>,
     pub(crate) updates_rt: updates_ui::Runtime,
     /// Quitting was stopped to ask first: changes couldn't be saved, or tasks are running.
     pub quit_prompt: Option<QuitPrompt>,
@@ -286,15 +289,25 @@ pub struct LightcraftApp {
     font_language: i18n::Locale,
     /// Browser font loaded separately from WASM so the module stays below its host's size limit.
     chinese_font: Option<std::sync::Arc<egui::FontData>>,
+    /// Where the desktop host's on-demand fallback looks for faces the embedded ones lack: the
+    /// installed system fonts, or a fixed list in tests so they never depend on the machine.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) os_font_candidates: std::sync::Arc<dyn craft::ui::fonts::FontCandidates>,
     fonts_ready: bool,
     last_time: f64,
     /// Rect of the photo canvas and the displayed image (screen points) from the last frame.
     pub canvas_rect: Option<egui::Rect>,
     pub image_rect: Option<egui::Rect>,
+    /// Where the loupe shows the edited photo: the After pane of a side-by-side or stacked
+    /// Before/After, otherwise the canvas.
+    pub after_pane: Option<egui::Rect>,
     /// Scroll offsets (points) of the photo grid (vertical) and the filmstrip (horizontal) as
     /// drawn last (`ui.inspect` → `scroll`).
     pub grid_scroll: Option<f32>,
     pub film_scroll: Option<f32>,
+    /// The photo whose filmstrip thumbnail is under the pointer (set by the filmstrip each frame it
+    /// is drawn, taken by the Map view, which highlights its pin).
+    pub film_hover: Option<u64>,
     /// What the Map view drew last frame (pins, the drop under the pointer), for `map.state`.
     pub map_drawn: panels::map::MapDrawn,
     /// The Map view's pins: the current list's positions, projected once per change of the list.
@@ -313,6 +326,9 @@ pub struct LightcraftApp {
     next_widget_hits: Vec<(String, widgets::WidgetHit)>,
     /// In-progress on-canvas gesture (brush stroke points, gradient drag…).
     pub gesture: Option<panels::detail::Gesture>,
+    /// The photo and engine interaction a running crop gesture began (see
+    /// `panels::detail::crop::drop_foreign_crop_gesture`).
+    pub(crate) crop_owner: Option<panels::detail::CropOwner>,
     /// Space is held over a tool on the photo: the view's hand has the pointer ([`space_hand`]).
     pub space_hand: Option<space_hand::SpaceHand>,
     /// The brush stroke being painted, as drawn on the photo until it's committed (issue #517).
@@ -660,6 +676,10 @@ pub struct Caches {
     keyword_groups: Option<(u64, u64, std::sync::Arc<Vec<panels::keywording::Group>>)>,
     /// The Keyword List's tick boxes, by library revision and selection.
     keyword_ticks: Option<(u64, u64, std::sync::Arc<panels::keyword_list::Ticks>)>,
+    /// The Keyword List's keywords in order, by the keyword tree they come from.
+    keyword_flat: Option<(std::sync::Arc<Vec<lightcraft_catalog::KeywordNode>>, std::sync::Arc<panels::keyword_list::Flat>)>,
+    /// The Keyword List's rows, by its keywords in order, the filter and the open levels.
+    keyword_rows: Option<(std::sync::Arc<panels::keyword_list::Flat>, u64, std::sync::Arc<Vec<panels::keyword_list::Shown>>)>,
     folder_tree: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::FolderNode>>)>,
     people: Option<(u64, u64, std::sync::Arc<caches::Cards>)>,
     suggestions: Option<(u64, std::sync::Arc<Vec<String>>)>,

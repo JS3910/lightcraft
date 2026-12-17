@@ -126,7 +126,7 @@ fn face_person_cost_of_more() {
         let time = |s: &mut Session, what: &str| {
             let started = Instant::now();
             let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "visible", "more": 1000})).unwrap();
-            println!("    {what:<22}{:>9.2?} ({} comparisons)", started.elapsed(), s.faces.more.compared);
+            println!("    {what:<22}{:>9.2?}", started.elapsed());
             json!([{"photo": r["more"][0]["photo"], "index": r["more"][0]["index"]}])
         };
         let first = time(&mut s, "first:");

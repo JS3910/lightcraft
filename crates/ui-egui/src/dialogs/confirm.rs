@@ -53,8 +53,13 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
             }
             r
         }
-        Dialog::NewAlbum { name, folder, parent, include_selected } => {
-            created_in(app, "album.create", json!({"name": name, "folder": folder, "addSelected": !folder && *include_selected, "parent": parent}))
+        Dialog::NewAlbum { name, folder, parent, include_selected, ids } => {
+            // (the photos a map pin's Create Album… gave, else the selection when included)
+            let mut params = json!({"name": name, "folder": folder, "addSelected": !folder && *include_selected, "parent": parent});
+            if let Some(ids) = ids.as_ref().filter(|_| !folder) {
+                params["ids"] = json!(ids);
+            }
+            created_in(app, "album.create", params)
         }
         Dialog::RenameAlbum { id, name } => app.run("album.rename", json!({"id": id, "name": name})),
         Dialog::TextPrompt { value, command, params, key, .. } => {
@@ -229,8 +234,14 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
         Dialog::Print => app.run("app.print", json!({})),
         Dialog::CopySettings { groups } => app.run("develop.copy", json!({"groups": groups})),
         Dialog::PasteSettings { groups } => app.run("develop.paste", json!({"groups": groups})),
-        Dialog::Export { opts, full_size, resize, limit_kb, dir, .. } => {
+        Dialog::Export { opts, full_size, resize, limit_kb, dir, photos, .. } => {
             let mut p = export_dialog_params(opts, *full_size, resize, *limit_kb);
+            if let Some((library, photos)) = photos {
+                if *library != app.session.library_generation() {
+                    return Err(crate::i18n::tr("Another library was opened before the photos could be exported").to_string());
+                }
+                p["ids"] = json!(photos.iter().map(|id| id.0).collect::<Vec<_>>());
+            }
             p["dir"] = json!(dir);
             p["background"] = json!(true);
             app.run("app.export", p)

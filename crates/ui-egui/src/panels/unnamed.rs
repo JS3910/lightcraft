@@ -611,7 +611,10 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
         // (a stack is its faces: they are all selected with it)
         let all_faces = || list.all_keys();
         let all = all_faces().next().is_some() && face_tile::selection(app, &Gallery::Unnamed).len() == all_faces().count();
-        let b = Button::new(crate::i18n::tr(if all { "Select none" } else { "Select all" })).id_salt("unnamed:selectAll").show_at(ui, r);
+        let b = Button::new(crate::i18n::tr(if all { "Select none" } else { "Select all" }))
+            .id_salt("unnamed:selectAll")
+            .variant(craft::theme::Variant::GHOST)
+            .show_at(ui, r);
         if real {
             crate::widgets::register_response("unnamed:selectAll", b.response.rect, &b.response);
         }

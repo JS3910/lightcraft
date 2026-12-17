@@ -312,7 +312,7 @@ Turning recognition on starts a scan of the whole library, once, in the backgrou
   kept it nearly idle. On the CPU each photo runs the models itself, on its own thread.
 - **Memory** limits the number of photos at once as much as the processor does: a photo in progress holds up to about
   180 MB (measured with developed pictures; peak memory grew by that much per extra worker). They may hold half of the
-  memory budget (a quarter of the RAM, at most 1.5 GiB), or an eighth of the machine's memory where that is more: the budget
+  memory budget (a quarter of the RAM, at most 1.5 GiB; a container's or cgroup's memory limit counts as the RAM when smaller), or an eighth of the machine's memory where that is more: the budget
   alone is four photos on any machine, however many cores and however much memory it has. A budget you set
   (`LIGHTCRAFT_MEMORY_MB`) is not exceeded. `LIGHTCRAFT_FACE_THREADS` replaces these limits with a number of your own. As
   many photos again wait behind the running ones, so a worker that finishes has its next photo at once.
@@ -616,27 +616,19 @@ Reading the tables:
   same list work each time, which is why the three figures match). A view of several hundred thousand unnamed faces is where it
   would be felt, and where the next step would be keeping the fingerprints between calls.
 - **More** on a person's page is out of scope here: it is the person's unnamed look-alikes against every face of theirs,
-  on the calling thread, and costs 4 to 28 ms at these sizes (for a person with thousands of faces, see "What More costs").
+  on the calling thread, and cost 4 to 28 ms at these sizes when last measured (for a person with thousands of faces, see "What More costs").
 - A first arrangement of 30,000 faces against 6,000 named takes 1.7 s with 8 threads and 3.8 s with 4: the longest the Unnamed
   section shows its status; narrowing the source or the filters (the People view follows the grid) keeps it small.
 
 
-**What More costs.** Opening a person's page scores every unnamed face against every face of theirs. For each unnamed face the
-similarities of the person's closest faces are then kept, for the person last asked about (`crates/engine/src/faces_more.rs`),
-so a naming or a new face from the scan costs the comparisons with that one face, and a rejection, a rating or an edit costs
-none. A name taken off again is one comparison for each unnamed face too, and the few it was among the closest of are scored
-against all of the person's faces. The scores are exactly those of scoring from scratch; the tests compare after every step of
-random changes. All of it, the first time included, is still on the calling thread.
-
-Measured in a release build with synthetic embeddings on 32 threads (`cargo test --release -p lightcraft-engine --lib
-face_person_cost_of_more -- --ignored --nocapture`, one run), the whole of `faces.person`; before, every ask cost what the first does:
-
-| Person's faces | Unnamed faces | First | Unchanged | After a naming | After a rejection | After undoing both |
-|---|---|---|---|---|---|---|
-| 500 | 20,000 | 41 ms | 19 ms | 19 ms | 20 ms | 19 ms |
-| 4,000 | 90,000 | 1.53 s | 75 ms | 88 ms | 78 ms | 81 ms |
-
-What is left after the first is going through the library for the faces and making the answer.
+**What More costs.** Opening a person's page scores every unnamed face against every face of theirs
+(`crates/engine/src/person_suggestions.rs`). The page asks in slices of a few milliseconds, each compared on every core, and
+shows the best matches found so far with the count of faces checked. Each unnamed face keeps its closest few faces of theirs,
+for the person last asked about, so a face they gain costs one comparison for each unnamed face, and one they lose only the
+comparisons for the faces whose closest ones it was. Faces that a scan finds while a pass is running wait for the next one.
+The scores are those of scoring from scratch; the tests compare after random changes. `faces.person` without `budgetMs` waits
+for all of it. The times have not been measured since this replaced the earlier score cache
+(`cargo test --release -p lightcraft-engine --lib face_person_cost_of_more -- --ignored --nocapture`).
 
 **What the stacks cost.** The stacking is part of the run above, after the scoring, and only on that thread; the window's
 thread does nothing more than list the stacks the last run found (the calling-thread columns are what they are without stacks, give or take 10 ms: see below).
@@ -876,7 +868,7 @@ reuses the pictures of its step instead of rendering every face again.
 
 All of this is reachable from the control channel, the CLI and MCP: `faces.models.list`, `faces.models.inspect {path}`,
 `faces.models.install {path, acknowledged: true, activate?}`, `faces.models.download {id, acknowledged: true}` (then `faces.models.downloads`, which also installs what has arrived, and `faces.models.downloadCancel {id}`), `faces.models.remove {id}`, `faces.models.select {id}`,
-`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}`, `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "visible"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "visible"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?}` (a person's faces and the unnamed faces that look like them; `scope: "visible"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "visible"` only those in the People view's photos, first the stacks without a suggestion of at least 20 faces (always in the list), then the most confident suggestions, then the smaller stacks without a suggestion (one entry each: `stack: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}`, its faces the most typical first, each as one short array (its box and the box to show it by), shown by the first; `total` still counts faces, `stacks` the stacks and `stackBar` the bar two faces had to reach to stack, null until a run has finished; a stack of faces that share a suggestion is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet; with suggested names; `wait: false` answers at once with the best order there is and `ordering: true`), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
+`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}`, `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "visible"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "visible"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?, budgetMs?, moreOnly?}` (a person's faces and the unnamed faces that look like them; with a matching budget of 1–20 ms in `budgetMs`, suggestions arrive as faces are compared: poll until `complete`, `matching` counts the progress, and `moreOnly` leaves out the confirmed list the caller already holds; `scope: "visible"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "visible"` only those in the People view's photos, first the stacks without a suggestion of at least 20 faces (always in the list), then the most confident suggestions, then the smaller stacks without a suggestion (one entry each: `stack: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}`, its faces the most typical first, each as one short array (its box and the box to show it by), shown by the first; `total` still counts faces, `stacks` the stacks and `stackBar` the bar two faces had to reach to stack, null until a run has finished; a stack of faces that share a suggestion is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet; with suggested names; `wait: false` answers at once with the best order there is and `ordering: true`), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
 
 ## Find Blemishes
 
