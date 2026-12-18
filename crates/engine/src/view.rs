@@ -227,6 +227,9 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
     for (label, clear) in lora.into_iter().chain(several_people(f)) {
         add(label, clear);
     }
+    if f.unnamed_faces {
+        add("Unnamed faces".into(), json!({"unnamedFaces": false}));
+    }
     if let Some(d) = &f.date {
         add(format!("Date: {}", date_label(d)), json!({"date": Null}));
     }

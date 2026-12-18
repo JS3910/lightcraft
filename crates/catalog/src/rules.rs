@@ -97,6 +97,7 @@ pub const FIELDS: &[(&str, &str, Kind)] = &[
     ("keywordCount", "Keyword Count", Kind::Number),
     ("person", "People", Kind::Keywords),
     ("personCount", "People Count", Kind::Number),
+    ("unnamedFaces", "Unnamed Faces", Kind::Number),
     ("lora", "LoRA", Kind::Lora),
     // Description
     ("title", "Title", Kind::Text),
@@ -150,7 +151,7 @@ pub const FIELD_GROUPS: &[(&str, &[&str])] = &[
     ("Source", &["album", "virtualCopy", "copyName", "stacked"]),
     ("File", &["fileName", "extension", "filePath", "kind", "format", "duration", "sameContent"]),
     ("Date", &["captureDate", "importDate", "editDate"]),
-    ("Keywords & People", &["keywords", "keywordCount", "person", "personCount", "lora"]),
+    ("Keywords & People", &["keywords", "keywordCount", "person", "personCount", "unnamedFaces", "lora"]),
     ("Description", &["title", "caption", "altText", "creator", "copyright", "copyrightStatus"]),
     ("Camera Info", &["camera", "lens", "focalLength", "aperture", "shutterSpeed", "iso", "flash", "exposureBias", "cameraSerial"]),
     ("Location", &["location", "city", "state", "country", "hasGps", "gpsArea", "gpsRadius"]),
@@ -1322,6 +1323,7 @@ impl Rule {
                 crate::LoraFilter::parse(value).is_ok_and(|l| l.matches(p, within) == matches!(op, "is" | "contains"))
             }
             "personCount" => num_op(op, Some(p.people().len() as f64), value),
+            "unnamedFaces" => num_op(op, Some(p.unnamed_faces() as f64), value),
             "text" => match cat.rule_text_of(p) {
                 Some(have) => text_op_lowered(op, have, &want),
                 None => text_op_lowered(op, &rule_text(p), &want),
@@ -1400,8 +1402,8 @@ impl Rule {
                     Some(_) => COST_SMALL,
                 }),
                 "text" | "filePath" | "location" => COST_TEXT,
-                "keywords" | "person" | "personCount" | "lora" | "stacked" | "copyName" | "fileName" | "extension" | "format" | "title"
-                | "caption" | "altText" | "city" | "state" | "country" | "camera" | "lens" | "creator" | "copyright" | "captureDate"
+                "keywords" | "person" | "personCount" | "unnamedFaces" | "lora" | "stacked" | "copyName" | "fileName" | "extension" | "format"
+                | "title" | "caption" | "altText" | "city" | "state" | "country" | "camera" | "lens" | "creator" | "copyright" | "captureDate"
                 | "importDate" | "editDate" | "shutterSpeed" | "aspect" | "flash" | "cameraSerial" | "exposureBias" => COST_SMALL,
                 _ => COST_SCALAR,
             },

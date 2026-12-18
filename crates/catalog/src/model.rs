@@ -706,6 +706,12 @@ impl Photo {
         }
         out
     }
+    /// How many of the photo's face regions have no name (none, or a blank one): the faces left
+    /// to name. Pets are not faces.
+    pub fn unnamed_faces(&self) -> usize {
+        let faces = self.meta.regions.iter().filter(|r| r.kind == lightcraft_meta::RegionKind::Face);
+        faces.filter(|r| r.name.as_deref().is_none_or(|n| n.trim().is_empty())).count()
+    }
     /// In the library: not deleted and not only browsed (Local).
     pub fn in_library(&self) -> bool {
         !self.deleted && !self.local

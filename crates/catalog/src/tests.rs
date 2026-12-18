@@ -594,6 +594,45 @@ fn people_from_named_face_regions() {
     assert_eq!(names(Filter { rating: 5, ..Default::default() }), vec![], "nobody in the filtered photos");
 }
 
+/// The photos with a face nobody is named on: the `unnamed_faces` filter and the `faces:unnamed`
+/// token find them, a blank name is no name, a pet is no face, and the filter narrows together
+/// with a named person.
+#[test]
+fn photos_with_an_unnamed_face_are_found() {
+    use lightcraft_meta::{Rect, Region, RegionKind};
+    let region = |name: Option<&str>, kind: RegionKind| Region {
+        rect: Rect { x0: 0.4, y0: 0.4, x1: 0.6, y1: 0.6 },
+        kind,
+        name: name.map(str::to_string),
+        ..Default::default()
+    };
+    let mut c = Catalog::new();
+    let mut add = |name: &str, regions: Vec<Region>| {
+        let id = c.alloc_photo_id();
+        let mut p = Photo::new(id, Source::Demo { scene: 1 }, name, "JPEG", 6000, 4000, "2026-09-30T10:00:00");
+        p.meta.regions = regions;
+        c.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        id
+    };
+    add("named.jpg", vec![region(Some("Jane Doe"), RegionKind::Face)]);
+    let mixed = add("mixed.jpg", vec![region(Some("Jane Doe"), RegionKind::Face), region(None, RegionKind::Face)]);
+    let blank = add("blank.jpg", vec![region(Some(" "), RegionKind::Face)]);
+    add("pet.jpg", vec![region(None, RegionKind::Pet)]);
+    add("nobody.jpg", vec![]);
+    let q = |f: Filter| {
+        let mut got = c.query(&f, &Sort::default());
+        got.sort();
+        got
+    };
+    assert_eq!(q(Filter { unnamed_faces: true, ..Default::default() }), vec![mixed, blank]);
+    assert_eq!(q(Filter { text: "faces:unnamed".into(), ..Default::default() }), vec![mixed, blank]);
+    assert!(q(Filter { text: "faces:named".into(), ..Default::default() }).is_empty(), "the token knows one value");
+    let with_jane = Filter { unnamed_faces: true, person: Some("jane doe".into()), ..Default::default() };
+    assert_eq!(q(with_jane), vec![mixed], "someone named, next to someone who is not");
+    // off, it is not written: saved views and smart albums read as they did
+    assert_eq!(serde_json::to_value(Filter::default()).unwrap().get("unnamedFaces"), None);
+}
+
 /// However the people were chosen, one person is one `person`; several are each there once.
 #[test]
 fn the_people_of_a_filter_are_tidied_and_follow_a_rename() {

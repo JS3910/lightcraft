@@ -809,6 +809,7 @@ mod tests {
         h.app.session.filter.unlabeled = true;
         h.app.session.filter.people = vec!["Ann".into(), "Bob".into()];
         h.app.session.filter.people_all = true;
+        h.app.session.filter.unnamed_faces = true;
         h.app.session.filter.flags = vec![lightcraft_catalog::Flag::Reject];
         h.app.session.filter.rule_set = Some(lightcraft_catalog::RuleSet {
             mode: lightcraft_catalog::rules::Match::All,

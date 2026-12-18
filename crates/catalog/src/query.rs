@@ -70,6 +70,10 @@ pub struct Filter {
     /// A photo needs every one of `people`, not just one of them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub people_all: bool,
+    /// Only the photos with a face nobody is named on (a face region without a name): the ones with someone left
+    /// to name. It narrows together with `person` and `people`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed_faces: bool,
     pub camera: Option<String>,
     /// Lens (case-insensitive substring).
     pub lens: Option<String>,
@@ -285,6 +289,8 @@ fn token_matches(p: &Photo, t: &str, hay: &Hay) -> bool {
                 !val.trim().is_empty() && hay.keyword(val, quoted.starts_with('"')) != field.starts_with('-')
             }
             "person" | "who" => has_person(p, val),
+            // `faces:unnamed`: a face nobody is named on (any other value matches nothing)
+            "faces" => val == "unnamed" && p.unnamed_faces() > 0,
             "type" | "kind" => format!("{:?}", p.kind).eq_ignore_ascii_case(val),
             "edited" => (val == "true" || val == "yes") == p.is_edited(),
             "date" => p.captured.as_deref().is_some_and(|c| c.get(..val.len()).is_some_and(|h| h.eq_ignore_ascii_case(val))),
@@ -496,6 +502,9 @@ impl Filter {
         }
         if !self.people.is_empty() {
             v.push(format!("people {}", self.people.join(if self.people_all { " and " } else { " or " })));
+        }
+        if self.unnamed_faces {
+            v.push("unnamed faces".into());
         }
         match (&self.date_from, &self.date_to) {
             (Some(a), Some(b)) => v.push(format!("captured {a} – {b}")),
@@ -713,6 +722,9 @@ impl Filter {
             if !(if self.people_all { self.people.iter().all(has) } else { self.people.iter().any(has) }) {
                 return false;
             }
+        }
+        if self.unnamed_faces && p.unnamed_faces() == 0 {
+            return false;
         }
         if let Some(c) = &self.camera
             && !p.meta.camera.eq_ignore_ascii_case(c)

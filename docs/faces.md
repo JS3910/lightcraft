@@ -340,6 +340,12 @@ of Them**. One person is `person` in `library.filter`, several are `people` (wit
 filter however they were chosen. These are the names on face boxes, never keywords: naming a face adds no keyword, and a
 keyword that is someone's name (as a Lightroom catalog has for everyone named in it) is not read as one.
 
+**Photos with someone left to name.** **Unnamed Faces** in the same menu keeps the photos with at least one face box that has
+no name, alone or together with the people ticked ("Ann, with someone not named yet"). It is `unnamedFaces` in
+`library.filter`, `faces:unnamed` in the search box, and the **Unnamed Faces** rule of a smart album counts them ("is greater
+than 0", "is 2"). A face box drawn on a pet is not a face here, and a photo no face was found in has none: the filter does not
+find photos that were never scanned.
+
 **Folders of people.** The People section's **+**, and **New Folder…** under **Move to** in a person's menu, make a folder; a
 person goes into one by dragging or with **Move to**, and folders go inside folders the same way. Dropping on the section's
 header takes someone back to the top level. A person is in one folder at most. A click on a folder filters by anyone in it or

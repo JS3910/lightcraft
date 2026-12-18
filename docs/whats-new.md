@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Find the photos with someone left to name
+- The filter bar's People menu has **Unnamed Faces**: the grid keeps the photos with at least one face box that has no
+  name. It works alone and together with the people ticked in the same menu, shows as a chip, and **Anyone** clears it.
+- `faces:unnamed` in Search Photos finds the same photos, and smart albums have an **Unnamed Faces** rule that counts
+  them ("is greater than 0", "is 0").
+- A box on a pet is not counted, and a photo no face was found in has none to name.
+
 ### Switching between Photo Grid and Square Grid keeps your place
 - The two grids lay the same photos out differently, and switching used to keep the scroll position, which is other
   photos in the other grid. Now the active photo, if it was on screen, stays at the height it was. With it scrolled

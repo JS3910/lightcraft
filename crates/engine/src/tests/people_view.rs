@@ -295,3 +295,22 @@ fn a_held_view_keeps_the_photos_the_grid_holds_and_a_refreshed_one_drops_them() 
         assert_eq!(r["hidden"], if hold { 3 } else { 5 }, "hold {hold}: {r}");
     }
 }
+
+/// `library.filter` with `unnamedFaces` shows the photos with a face nobody is named on, alone and narrowed by
+/// a person; its chip names it, and clearing the chip leaves no filter behind.
+#[test]
+fn the_unnamed_faces_filter_shows_the_photos_with_someone_left_to_name() {
+    let (mut s, ids) = library();
+    let r = s.execute("library.filter", &json!({"unnamedFaces": true})).unwrap();
+    assert_eq!(r["count"], 1, "{r}");
+    assert_eq!(s.visible().to_vec(), vec![ids[1]], "the photo of Ann and someone unnamed");
+    let chips = crate::filter_chips(&s.filter, &s.catalog);
+    assert_eq!(chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Unnamed faces"]);
+    // it narrows together with a person: Bob is in no photo with an unnamed face, Ann is
+    assert_eq!(s.execute("library.filter", &json!({"person": "Bob"})).unwrap()["count"], 0);
+    assert_eq!(s.execute("library.filter", &json!({"person": "Ann"})).unwrap()["count"], 1);
+    s.execute("library.filter", &json!({"person": null})).unwrap();
+    s.execute("library.filter", &chips[0].clear).unwrap();
+    assert_eq!(s.filter, Default::default());
+    assert_eq!(s.visible().len(), ids.len());
+}

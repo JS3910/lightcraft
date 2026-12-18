@@ -23,17 +23,18 @@ fn click(h: &mut Headless, id: &str) {
     ask(h, "ui.clickWidget", json!({"id": id}));
 }
 
-/// Photo 1 has Ann, 2 Ann and Bob, 3 Bob, 4 Cid and 5 nobody.
+/// Photo 1 has Ann, 2 Ann and Bob, 3 Bob, 4 Cid and 5 nobody named. Photos 2 and 5 also have a face without a name.
 fn app() -> Headless {
     let mut s = Session::new();
-    for (id, names) in [(1, vec!["Ann"]), (2, vec!["Ann", "Bob"]), (3, vec!["Bob"]), (4, vec!["Cid"]), (5, vec![])] {
+    let photos = [(1, vec!["Ann"]), (2, vec!["Ann", "Bob", ""]), (3, vec!["Bob"]), (4, vec!["Cid"]), (5, vec![""])];
+    for (id, names) in photos {
         let mut p = Photo::new(PhotoId(id), Source::Demo { scene: 0 }, &format!("p{id}.jpg"), "JPEG", 64, 64, "2026-11-19T00:00:00");
         for (i, name) in names.into_iter().enumerate() {
-            let x0 = 0.1 + 0.4 * i as f64;
+            let x0 = 0.1 + 0.3 * i as f64;
             p.meta.regions.push(lightcraft_meta::Region {
                 rect: lightcraft_meta::Rect { x0, y0: 0.2, x1: x0 + 0.2, y1: 0.5 },
                 kind: lightcraft_meta::RegionKind::Face,
-                name: Some(name.into()),
+                name: (!name.is_empty()).then(|| name.into()),
                 ..Default::default()
             });
         }
@@ -89,6 +90,21 @@ fn the_people_menu_stays_open_to_tick_several_and_asks_for_any_or_all_of_them() 
     click(&mut h, "filter:people-none");
     assert_eq!(shown(&mut h).len(), 5);
     assert!(!h.app.widgets.iter().any(|(w, _)| w == "filter:people-none"), "Anyone closes the menu");
+}
+
+#[test]
+fn unnamed_faces_in_the_people_menu_keeps_the_photos_with_someone_left_to_name() {
+    let mut h = app();
+    click(&mut h, "dropdown:filter-people");
+    click(&mut h, "filter:people-unnamed");
+    assert_eq!(shown(&mut h), [2, 5]);
+    click(&mut h, "filter:person-Ann");
+    assert_eq!(shown(&mut h), [2], "together with a person: Ann next to someone not named yet");
+    click(&mut h, "filter:people-unnamed");
+    assert_eq!(shown(&mut h), [1, 2], "unticked, Ann's photos");
+    click(&mut h, "filter:people-unnamed");
+    click(&mut h, "filter:people-none");
+    assert_eq!(shown(&mut h).len(), 5, "Anyone clears it with the people");
 }
 
 fn make_folder(h: &mut Headless, name: &str, parent: Option<u64>, names: &[&str]) -> u64 {

@@ -125,7 +125,8 @@ fn keyword_count_rules() {
 }
 
 /// People: the names on face regions. "People contains ana" finds Ana Lima; pets and unnamed
-/// faces are not people; People Count counts each person once.
+/// faces are not people; People Count counts each person once; Unnamed Faces counts the faces
+/// without a name (a blank one is none), not the pets.
 #[test]
 fn people_rules() {
     use lightcraft_meta::{Rect, Region, RegionKind};
@@ -142,13 +143,18 @@ fn people_rules() {
         rs(json!({"rules": [{"field": field, "op": op, "value": value}]})).matches(p, &cat)
     };
     assert!(m(&p, "person", "isEmpty", json!(null)) && m(&p, "personCount", "is", json!(0)));
+    assert!(m(&p, "unnamedFaces", "is", json!(0)) && !m(&p, "unnamedFaces", "gt", json!(0)), "no faces, none unnamed");
     p.meta.regions = vec![
         region(Some("Ana Lima"), RegionKind::Face),
         region(Some(" ana lima "), RegionKind::Face),
         region(Some("Rex"), RegionKind::Pet),
+        region(None, RegionKind::Pet),
         region(None, RegionKind::Face),
+        region(Some("  "), RegionKind::Face),
         region(Some("Bo"), RegionKind::Face),
     ];
+    assert!(m(&p, "unnamedFaces", "gt", json!(0)) && m(&p, "unnamedFaces", "is", json!(2)), "the face without a name and the blank one");
+    assert_eq!(field_group("unnamedFaces"), Some("Keywords & People"));
     assert!(m(&p, "person", "contains", json!("ana")));
     assert!(m(&p, "person", "is", json!("ANA LIMA")));
     assert!(!m(&p, "person", "is", json!("rex")), "a pet isn't a person");
