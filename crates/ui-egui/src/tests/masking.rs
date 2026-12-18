@@ -2038,10 +2038,10 @@ fn grid_info_cycles_caption() {
     exec(&mut h, "view.squareGrid", json!({}));
     exec(&mut h, "view.gridInfo", json!({"info": "exposure"}));
     h.settle(SETTLE);
-    // Photo Grid has no captions: picking one shows it in Square Grid
+    // Photo Grid writes the caption over the photo: picking one there stays there
     exec(&mut h, "view.photoGrid", json!({}));
     exec(&mut h, "view.gridInfo", json!({"info": "date"}));
-    assert_eq!(h.app.ui.view, crate::state::ViewMode::SquareGrid);
+    assert_eq!(h.app.ui.view, crate::state::ViewMode::PhotoGrid);
 }
 
 #[test]

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### File names in Photo Grid, and no empty band over a photo
+- Photo Grid now shows what Square Grid shows above each photo: the file name, exposure or capture date
+  (View ▸ Grid Info) and the format are a line over a photo while it is hovered or selected, on top of its stars and
+  flag. No photo changes size or place. A photo too small for the line and its marks keeps the marks.
+- Picking a View ▸ Grid Info option in Photo Grid now stays in Photo Grid instead of switching to Square Grid.
+- Settings ▸ Interface ▸ Grid ▸ Show file names and formats turns the caption on and off in both grids.
+- A hovered or selected photo with no rating, flag, colour label or edit no longer gets a dark band along its lower
+  edge, in either grid: the band shows only under marks or a caption.
+
 ### Library files are never read or locked through a link
 - Opening or checking a library no longer reads or locks a file through a symbolic link at a catalog file's name
   (issues #2552, #2122). Links at `catalog.snap`, `catalog.log` and the settings files such as `prefs.json` are no

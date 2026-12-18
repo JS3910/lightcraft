@@ -500,11 +500,9 @@ fn ui_commands_1(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
                 },
             };
             app.ui.grid_info = next;
+            // (both grids write the caption: Square Grid above each photo, Photo Grid over the
+            // photo under the pointer and the selected ones)
             app.ui.show_filenames = true;
-            // the caption is drawn on Square Grid cells only: from Photo Grid, show it there
-            if app.ui.view == ViewMode::PhotoGrid {
-                app.ui.view = ViewMode::SquareGrid;
-            }
             Ok(json!({"info": app.ui.grid_info}))
         }
         "tool.keywordPainter" => {

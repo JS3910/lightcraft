@@ -128,7 +128,8 @@ pub(super) fn interface_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Toke
         );
     });
     hint(ui, t, "Stars on hover: flags and colour labels always show; the stars and the edited mark appear while a photo is hovered or selected.");
-    check(ui, "settings.showFilenames", &mut app.ui.show_filenames, "Square Grid: show file names and formats");
+    check(ui, "settings.showFilenames", &mut app.ui.show_filenames, "Show file names and formats");
+    hint(ui, t, "Square Grid writes them above each photo; Photo Grid writes them over a photo while it is hovered or selected.");
     heading(ui, t, "Keywords");
     row(ui, t, crate::i18n::tr("Keywords of the selection"), |ui| {
         use crate::state::KeywordChips as K;

@@ -1,6 +1,7 @@
 //! Grid badges under Settings ▸ Interface ▸ Grid: Auto keeps a mostly rated library clean (the
 //! stars and the edited mark show on hover and selection), while the decision marks (flag, colour
-//! label) stay visible; Always shows everything, Never nothing.
+//! label) stay visible; Always shows everything, Never nothing. And what goes with the marks on a
+//! hovered or selected photo: the band under them, and Photo Grid's caption line.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -162,4 +163,74 @@ fn an_unrated_photos_flag_does_not_move_on_hover() {
     let before = rect(&h, format!("badge:flag:{}", UNRATED_PICK.0));
     hover(&mut h, UNRATED_PICK);
     assert_eq!(rect(&h, format!("badge:flag:{}", UNRATED_PICK.0)), before);
+}
+
+/// The translucent dark bands painted across the photo's tile.
+fn bands(h: &Headless, id: PhotoId) -> Vec<egui::Rect> {
+    let cell = rect(h, format!("thumb:{}", id.0));
+    let band = |fill: egui::Color32| fill.a() > 0 && fill.a() < 255 && fill == egui::Color32::from_black_alpha(fill.a());
+    // (as wide as the photo, which in Square Grid is narrower than its cell)
+    let across = |r: egui::Rect| cell.expand(1.0).contains_rect(r) && r.width() > cell.width() / 2.0 && r.height() < cell.height() / 2.0;
+    h.view
+        .painted_shapes()
+        .iter()
+        .filter_map(|s| match s {
+            egui::epaint::Shape::Rect(r) if band(r.fill) && across(r.rect) => Some(r.rect),
+            _ => None,
+        })
+        .collect()
+}
+
+fn caption(h: &Headless, id: PhotoId) -> Option<egui::Rect> {
+    h.app.widgets.iter().find(|(w, _)| *w == format!("caption:{}", id.0)).map(|(_, r)| *r)
+}
+
+/// A band darkens the photo only under something drawn on it: a photo with no marks, and no
+/// caption to write, stays clear under the pointer and when it is selected.
+#[test]
+fn a_photo_with_nothing_to_show_gets_no_band() {
+    let mut h = grid(GridBadges::Auto);
+    h.app.ui.show_filenames = false;
+    for view in [ViewMode::PhotoGrid, ViewMode::SquareGrid] {
+        h.app.ui.view = view;
+        h.settle(SETTLE);
+        // (the plain photo is the selected one)
+        hover(&mut h, PLAIN);
+        assert_eq!(bands(&h, PLAIN), Vec::<egui::Rect>::new(), "{view:?}");
+        hover(&mut h, RATED);
+        assert_eq!(bands(&h, RATED).len(), 1, "{view:?}: the stars keep their band");
+    }
+}
+
+/// Photo Grid has no surround to write the caption in, as Square Grid does: it is a line over the
+/// photo while the photo is hovered or selected, and the cell keeps its place and shape.
+#[test]
+fn photo_grid_writes_the_caption_over_a_hovered_or_selected_photo() {
+    let mut h = grid(GridBadges::Auto);
+    let cell = rect(&h, format!("thumb:{}", RATED.0));
+    assert_eq!(caption(&h, RATED), None, "neither hovered nor selected");
+    assert!(caption(&h, PLAIN).is_some(), "the selected photo");
+    hover(&mut h, RATED);
+    let line = caption(&h, RATED).expect("the hovered photo");
+    assert_eq!(rect(&h, format!("thumb:{}", RATED.0)), cell, "the cell does not move or grow");
+    assert!(cell.expand(0.5).contains_rect(line), "{line:?} is over the photo {cell:?}");
+    let stars = rect(&h, format!("badge:stars:{}", RATED.0));
+    assert!(line.bottom() <= stars.top() + 0.5, "on top of the marks: {line:?}, {stars:?}");
+    assert!(h.painted_text().iter().any(|t| t == "IMG_001"), "{:?}", h.painted_text());
+    // Grid Info picks what the line says, here as in Square Grid
+    let r = h.request("engine.execute", json!({"command": "view.gridInfo", "params": {"info": "exposure"}}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    hover(&mut h, RATED);
+    assert!(caption(&h, RATED).is_some() && !h.painted_text().iter().any(|t| t == "IMG_001"), "{:?}", h.painted_text());
+    // Square Grid writes it in the surround, not a second time over the photo
+    h.app.ui.view = ViewMode::SquareGrid;
+    h.settle(SETTLE);
+    hover(&mut h, RATED);
+    assert_eq!(caption(&h, RATED), None);
+    // and the setting turns it off
+    h.app.ui.view = ViewMode::PhotoGrid;
+    h.app.ui.show_filenames = false;
+    h.settle(SETTLE);
+    hover(&mut h, RATED);
+    assert_eq!(caption(&h, RATED), None);
 }

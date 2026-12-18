@@ -1,7 +1,8 @@
 //! The overlay a thumbnail wears, drawn the same way in the justified grid, the square grid and the
 //! filmstrip: the stack badge (top left), the virtual-copy tag (top right), the failure mark, the
 //! preview-only pill and the marks row along the photo's lower edge (rating, flag, edited, colour
-//! label).
+//! label). Where the cell has no surround to write the photo's caption in (the justified grid), the
+//! caption is a line of the overlay too, on top of the marks row.
 //!
 //! Everything is laid out against the picture itself, not its cell, and painted clipped to it: on
 //! a narrow tile (a portrait photo at the smallest thumbnail size) the marks degrade instead of
@@ -50,6 +51,8 @@ pub(crate) struct Metrics {
     bar: f32,
     pad: f32,
     gap: f32,
+    /// The caption line's height.
+    caption: f32,
     /// How far the corner badges sit from the photo's corner, and how high they are.
     inset: f32,
     badge: f32,
@@ -85,6 +88,7 @@ impl Surface {
                 bar: 24.0,
                 pad: 4.0,
                 gap: 6.0,
+                caption: 18.0,
                 inset: 5.0,
                 badge: 20.0,
                 stack_extra: 30.0,
@@ -110,6 +114,7 @@ impl Surface {
                 bar: 15.0,
                 pad: 3.0,
                 gap: 4.0,
+                caption: 14.0,
                 inset: 3.0,
                 badge: 15.0,
                 stack_extra: 22.0,
@@ -297,7 +302,9 @@ pub(crate) struct PillPlace {
 pub(crate) fn preview_pill_place(photo: Rect, text_w: f32, stack: Option<Rect>, hard: &[Rect], soft: &[Rect], m: &Metrics) -> PillPlace {
     let h = m.pill_icon;
     let x = photo.left() + m.inset;
-    let above = (photo.bottom() - m.bar - 4.0 - h).max(photo.top() + m.inset);
+    // above the marks row's place, and above a caption line on top of it
+    let floor = soft.iter().map(|r| r.top()).fold(photo.bottom() - m.bar, f32::min);
+    let above = (floor - 4.0 - h).max(photo.top() + m.inset);
     let mut tries = vec![(pos2(x, above), true), (pos2(x, above), false)];
     if let Some(s) = stack {
         let below = s.bottom() + 3.0;
@@ -321,11 +328,26 @@ pub(crate) fn preview_pill_place(photo: Rect, text_w: f32, stack: Option<Rect>, 
         .unwrap_or(PillPlace { rect: Rect::from_min_size(pos2(x, above), vec2(h, h)), full: false })
 }
 
-/// The strip the marks row covers: `None` when it draws nothing (no marks that fit, and no band
-/// under the pointer or on a chosen photo), so that nothing else keeps clear of it.
-pub(crate) fn marks_extent(rect: Rect, marks: Marks, hot: bool, only_label: bool, label_first: bool, m: &Metrics) -> Option<Rect> {
+/// The strip the marks row covers: `None` when no mark fits, so that nothing else keeps clear of
+/// it and no band darkens a photo, under the pointer or chosen, that has nothing to show on it.
+pub(crate) fn marks_extent(rect: Rect, marks: Marks, label_first: bool, m: &Metrics) -> Option<Rect> {
     let layout = bar_layout(rect.width(), marks, m, label_first);
-    (!layout.is_empty() || (!only_label && hot)).then(|| marks_bar(rect, m))
+    (!layout.is_empty()).then(|| marks_bar(rect, m))
+}
+
+/// The caption line's strip: on top of the marks row `bar` when there is one, else along the
+/// photo's lower edge. `None` when the overlay's lines would then cover more than a third of the
+/// photo: a small photo keeps its marks and gives up its caption.
+pub(crate) fn caption_strip(rect: Rect, bar: Option<Rect>, m: &Metrics) -> Option<Rect> {
+    let bottom = bar.map_or(rect.bottom(), |b| b.top());
+    let top = bottom - m.caption;
+    ((rect.bottom() - top) * 3.0 <= rect.height()).then(|| Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), bottom)))
+}
+
+/// Whether the caption line `width` wide has room for the format, `format_w` wide, at its right
+/// end: the format may take a third of the line, the rest is the caption's text.
+pub(crate) fn caption_has_format(width: f32, format_w: f32, m: &Metrics) -> bool {
+    format_w > 0.0 && (format_w + m.gap) * 3.0 <= width - 2.0 * m.pad
 }
 
 /// How the stack badge is drawn.
@@ -411,6 +433,19 @@ pub(crate) fn paint_placeholder(p: &Painter, rect: Rect, t: &Tokens) {
 
 // ------------------------------------------------------------------------ the overlay
 
+/// A photo's caption, where it is a line of the overlay.
+pub(crate) struct Caption {
+    /// What Grid Info picks: the file's name, the exposure or the capture date.
+    pub text: String,
+    /// The file's format ("CR3"), at the line's right end.
+    pub format: String,
+}
+
+/// The band under the marks row, and the darker one under a caption line: its text needs 4.5:1 on
+/// a white photo too, the marks 3:1.
+const BAND: u8 = 120;
+const TEXT_BAND: u8 = 165;
+
 /// One thumbnail to put the overlay on.
 pub(crate) struct Thumb<'a> {
     pub surface: Surface,
@@ -424,8 +459,11 @@ pub(crate) struct Thumb<'a> {
     /// Whether the stars and the edited mark are in it (the grid's Stars on hover shows only the
     /// flag and the colour label until the photo is hovered or chosen).
     pub extras: bool,
-    /// The pointer is over the cell, or it is chosen: the row's band shows even without marks.
+    /// The pointer is over the cell, or it is chosen: a band darkens the photo under its marks.
     pub hot: bool,
+    /// The caption to draw over the photo: `None` where the cell writes it in its surround (the
+    /// square grid), where there is none (the filmstrip), and while it is not shown.
+    pub caption: Option<Caption>,
     /// Why the thumbnail could not be drawn, when it could not.
     pub failure: Option<String>,
     /// Whether the surface tints the cell around the photo with its colour label (the square grid
@@ -448,14 +486,19 @@ pub(crate) fn overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, th: &Thumb) ->
     if let Some(error) = &th.failure {
         failure_mark(app, ui, th, &t, error);
     }
-    let bar = if th.marks {
-        marks_row(ui.ctx(), &p, &t, &m, th, false)
+    let only_label = if th.marks {
+        Some(false)
     } else if !th.surround && photo.label.is_some() {
         // the setting is about ratings and flags: where no tinted surround says the label, its dot stays
-        marks_row(ui.ctx(), &p, &t, &m, th, true)
+        Some(true)
     } else {
         None
     };
+    // the caption line goes on top of the marks row, so where that row is comes first
+    let extent = only_label.and_then(|only| marks_extent(rect, shown_marks(th, only), !th.surround, &m));
+    let caption = th.caption.as_ref().and_then(|c| caption_strip(rect, extent, &m).map(|at| (c, at)));
+    let bar = only_label.and_then(|only| marks_row(ui.ctx(), &p, &t, &m, th, only, caption.is_some()));
+    let caption = caption.map(|(c, at)| caption_line(ui.ctx(), &p, &t, &m, th, c, at));
     let stack = th.stack.and_then(|(sid, pos)| stack_badge(app, ui, th, &t, sid, pos));
     let stack_rect = stack.as_ref().map(|(r, _)| *r);
     let mut hard: Vec<Rect> = stack_rect.into_iter().collect();
@@ -472,7 +515,8 @@ pub(crate) fn overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, th: &Thumb) ->
         hard.extend(offline_mark(ui, th, &t, smart, copy, stack_rect));
     }
     if let Some(why) = &photo.preview_only {
-        preview_pill(ui, th, &t, why, stack_rect, &hard, bar.as_slice());
+        let soft: Vec<Rect> = bar.into_iter().chain(caption).collect();
+        preview_pill(ui, th, &t, why, stack_rect, &hard, &soft);
     }
     stack.map(|(_, r)| r)
 }
@@ -553,8 +597,39 @@ fn offline_mark(ui: &mut egui::Ui, th: &Thumb, t: &Tokens, smart: bool, copy: Op
     Some(br)
 }
 
-/// Draws the marks row; returns the strip it covers, if it drew anything.
-fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thumb, only_label: bool) -> Option<Rect> {
+/// The marks the row is asked to draw: the label alone, or all of them, the stars and the edited
+/// mark only as extras.
+fn shown_marks(th: &Thumb, only_label: bool) -> Marks {
+    if only_label {
+        Marks { label: true, ..Marks::default() }
+    } else if th.extras {
+        Marks::of(th.photo)
+    } else {
+        Marks { rating: 0, edited: false, ..Marks::of(th.photo) }
+    }
+}
+
+/// Draws the caption line in its strip `at`: the text from the left, cut short with … before the
+/// format at the right, which a narrow photo leaves out. Returns the strip.
+fn caption_line(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thumb, caption: &Caption, at: Rect) -> Rect {
+    p.rect_filled(at, 0.0, Color32::from_black_alpha(TEXT_BAND));
+    let y = at.center().y;
+    let mut room = at.width() - 2.0 * m.pad;
+    let format = p.layout_no_wrap(caption.format.clone(), t.semibold(m.micro), Color32::WHITE);
+    if caption_has_format(at.width(), format.size().x, m) {
+        room -= format.size().x + m.gap;
+        p.galley(pos2(at.right() - m.pad - format.size().x, y - format.size().y / 2.0), format, Color32::WHITE);
+    }
+    let text = crate::widgets::one_line(p, &caption.text, t.font(m.font), Color32::WHITE, room);
+    p.galley(pos2(at.left() + m.pad, y - text.size().y / 2.0), text, Color32::WHITE);
+    // painted only: geometry, not a widget (the cell is named with the file's name)
+    crate::widgets::register_geometry(ctx, format!("caption:{}", th.photo.id.0), at);
+    at
+}
+
+/// Draws the marks row; returns the strip it covers, if it drew anything. `captioned`: a caption
+/// line sits on top of it, and its darker band continues under the marks.
+fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thumb, only_label: bool, captioned: bool) -> Option<Rect> {
     let (photo, rect) = (th.photo, th.rect);
     // (each mark drawn is registered as `badge:{name}:{id}`, in the filmstrip `film:badge:…`)
     let mark = |name: &str, at: Rect| {
@@ -562,17 +637,13 @@ fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thu
         // painted only, nothing here takes a click: geometry, not a widget
         crate::widgets::register_geometry(ctx, format!("{prefix}:{name}:{}", photo.id.0), at);
     };
-    let marks = if only_label {
-        Marks { label: true, ..Marks::default() }
-    } else if th.extras {
-        Marks::of(photo)
-    } else {
-        Marks { rating: 0, edited: false, ..Marks::of(photo) }
-    };
+    let marks = shown_marks(th, only_label);
     let layout = bar_layout(rect.width(), marks, m, !th.surround);
-    let bar = marks_extent(rect, marks, th.hot, only_label, !th.surround, m)?;
-    if !only_label && (th.hot || m.band) {
-        p.rect_filled(bar, 0.0, Color32::from_black_alpha(120));
+    let bar = marks_extent(rect, marks, !th.surround, m)?;
+    if captioned {
+        p.rect_filled(bar, 0.0, Color32::from_black_alpha(TEXT_BAND));
+    } else if !only_label && (th.hot || m.band) {
+        p.rect_filled(bar, 0.0, Color32::from_black_alpha(BAND));
     }
     let y = bar.center().y;
     let mut x = bar.left() + m.pad;
@@ -948,14 +1019,61 @@ mod tests {
         for (surface, w, h) in [(Surface::Grid, 70.0, 39.0), (Surface::Film, 100.0, 30.0)] {
             let m = surface.metrics();
             let photo = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
-            let bar = marks_extent(photo, Marks::default(), false, false, false, &m);
+            let bar = marks_extent(photo, Marks::default(), false, &m);
             assert_eq!(bar, None, "{surface:?}: nothing drawn, nothing to avoid");
             let obstacles: Vec<Rect> = bar.into_iter().collect();
             let place = preview_pill_place(photo, 30.0, None, &[], &obstacles, &m);
             assert!(photo.contains_rect(place.rect) && place.full, "{surface:?}: {place:?}");
-            // under the pointer the band is there, and the row covers its strip
-            assert_eq!(marks_extent(photo, Marks::default(), true, false, false, &m), Some(marks_bar(photo, &m)));
+            // with a mark to draw, the row covers its strip
+            let flagged = Marks { flag: true, ..Marks::default() };
+            assert_eq!(marks_extent(photo, flagged, false, &m), Some(marks_bar(photo, &m)));
         }
+    }
+
+    /// The caption line lies along the photo's lower edge, or on top of the marks row when the
+    /// photo has one, and a photo too small for both lines keeps its marks.
+    #[test]
+    fn the_caption_goes_on_top_of_the_marks_and_a_small_photo_gives_it_up() {
+        let m = Surface::Grid.metrics();
+        let photo = |h: f32| Rect::from_min_size(pos2(10.0, 20.0), vec2(240.0, h));
+        let flagged = Marks { flag: true, ..Marks::default() };
+        let tall = photo(160.0);
+        let alone = caption_strip(tall, None, &m).expect("a tall photo has room");
+        assert!((alone.bottom() - tall.bottom()).abs() < 0.01 && alone.top() > tall.top(), "{alone:?}");
+        assert_eq!((alone.left(), alone.right()), (tall.left(), tall.right()));
+        let bar = marks_extent(tall, flagged, false, &m).expect("the flag is drawn");
+        let above = caption_strip(tall, Some(bar), &m).expect("and room for both");
+        assert!((above.bottom() - bar.top()).abs() < 0.01 && tall.contains_rect(above), "{above:?} over {bar:?}");
+        assert!((above.height() - alone.height()).abs() < 0.01);
+        // at the smallest thumbnail size the caption fits a photo without marks, not one with them
+        let small = photo(90.0);
+        assert!(caption_strip(small, None, &m).is_some());
+        let bar = marks_extent(small, flagged, false, &m);
+        assert!(bar.is_some() && caption_strip(small, bar, &m).is_none());
+    }
+
+    /// The format ("CR3") ends the caption line where the photo is wide enough to leave the text
+    /// most of it; a narrow portrait keeps the text alone.
+    #[test]
+    fn a_narrow_photo_s_caption_leaves_the_format_out() {
+        let m = Surface::Grid.metrics();
+        assert!(caption_has_format(240.0, 22.0, &m));
+        assert!(!caption_has_format(60.0, 22.0, &m));
+        assert!(!caption_has_format(240.0, 0.0, &m), "no format to write");
+    }
+
+    /// A rated photo under the pointer has a caption on top of its marks: the pill moves above
+    /// the two instead of covering the caption's text.
+    #[test]
+    fn the_preview_pill_goes_above_a_caption_line() {
+        let m = Surface::Grid.metrics();
+        let photo = Rect::from_min_size(pos2(0.0, 0.0), vec2(240.0, 160.0));
+        let bar = marks_bar(photo, &m);
+        let before = preview_pill_place(photo, 40.0, None, &[], &[bar], &m);
+        let caption = caption_strip(photo, Some(bar), &m).expect("room for the caption");
+        let place = preview_pill_place(photo, 40.0, None, &[], &[bar, caption], &m);
+        assert!(place.rect.bottom() <= caption.top() && photo.contains_rect(place.rect) && place.full, "{place:?} over {caption:?}");
+        assert!(place.rect.top() < before.rect.top(), "it moved up: {place:?} from {before:?}");
     }
 
     /// "12/120" on a 60 pt photo, "3/12" on a 42 pt filmstrip photo: the badge sheds its icon, then

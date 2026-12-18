@@ -833,6 +833,10 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, view: 
         crate::state::GridBadges::Always => (true, true),
         crate::state::GridBadges::Never => (false, false),
     };
+    // The justified grid has no surround to write the caption in: it is a line over the photo, and
+    // like the stars it shows while the photo is hovered or selected.
+    let caption = (!square && engaged && app.ui.show_filenames)
+        .then(|| crate::thumb::Caption { text: caption_text(app, &photo), format: photo.format.clone() });
     let overlay = crate::thumb::Thumb {
         surface: crate::thumb::Surface::Grid,
         photo: &photo,
@@ -841,6 +845,7 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, view: 
         marks: show_marks,
         extras: show_extras,
         hot: engaged,
+        caption,
         failure,
         surround: square,
     };
@@ -894,27 +899,35 @@ fn paint_cell_thumbnail(
     (photo_rect, failure)
 }
 
+/// What a photo's caption says, as View ▸ Grid Info picks: the file's name without its extension,
+/// the exposure or the capture date.
+fn caption_text(app: &LightcraftApp, photo: &lightcraft_catalog::Photo) -> String {
+    let m = &photo.meta;
+    match app.ui.grid_info.as_str() {
+        "exposure" => {
+            let parts: Vec<String> = [
+                // whole seconds read "8 s"; fractions as written ("1/250")
+                (!m.shutter.is_empty())
+                    .then(|| if m.shutter.contains('/') || m.shutter.ends_with('s') { m.shutter.clone() } else { format!("{} s", m.shutter) }),
+                m.aperture.map(|a| format!("f/{a:.1}").replace(".0", "")),
+                m.iso.map(|i| format!("ISO {i}")),
+                m.focal_mm.map(|f| format!("{f:.0} mm")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            if parts.is_empty() { "—".to_string() } else { parts.join(" · ") }
+        }
+        "date" => photo.captured.as_deref().map(crate::i18n::display_time).unwrap_or_else(|| crate::i18n::tr("No date").into()),
+        _ => photo.file_name.rsplit_once('.').map(|(n, _)| n.to_string()).unwrap_or(photo.file_name.clone()),
+    }
+}
+
+/// The square grid writes the caption and the format in the cell's surround, above the photo (the
+/// justified grid has none: there they are a line of the photo's overlay, see [`cell`]).
 fn paint_cell_caption(app: &LightcraftApp, p: &egui::Painter, t: &Tokens, photo: &lightcraft_catalog::Photo, r: Rect, square: bool) {
     if square && app.ui.show_filenames {
-        let m = &photo.meta;
-        let name = match app.ui.grid_info.as_str() {
-            "exposure" => {
-                let parts: Vec<String> = [
-                    // whole seconds read "8 s"; fractions as written ("1/250")
-                    (!m.shutter.is_empty())
-                        .then(|| if m.shutter.contains('/') || m.shutter.ends_with('s') { m.shutter.clone() } else { format!("{} s", m.shutter) }),
-                    m.aperture.map(|a| format!("f/{a:.1}").replace(".0", "")),
-                    m.iso.map(|i| format!("ISO {i}")),
-                    m.focal_mm.map(|f| format!("{f:.0} mm")),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
-                if parts.is_empty() { "—".to_string() } else { parts.join(" · ") }
-            }
-            "date" => photo.captured.as_deref().map(crate::i18n::display_time).unwrap_or_else(|| crate::i18n::tr("No date").into()),
-            _ => photo.file_name.rsplit_once('.').map(|(n, _)| n.to_string()).unwrap_or(photo.file_name.clone()),
-        };
+        let name = caption_text(app, photo);
         p.text(pos2(r.left() + 8.0, r.top() + 12.0), Align2::LEFT_CENTER, name, t.font(10.5), t.text_dim);
         let fmt = photo.format.clone();
         let g = p.layout_no_wrap(fmt, t.semibold(9.0), t.text_label);
