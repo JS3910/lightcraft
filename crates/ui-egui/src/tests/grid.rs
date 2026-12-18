@@ -132,6 +132,49 @@ fn grid_headers_selection_scrolling_stacks_and_shape_changes() {
     assert_cheap_frames(&mut h);
 }
 
+/// The first photo of the first row drawn whole in the grid's scrolling area, and its cell.
+fn first_on_screen(h: &Headless) -> (PhotoId, egui::Rect) {
+    let area = widget(h, "grid:scroll").expect("grid drawn");
+    let cell = |(w, r): &(String, egui::Rect)| Some((PhotoId(w.strip_prefix("thumb:")?.parse().ok()?), *r));
+    let whole = h.app.widgets.iter().filter_map(cell).filter(|(_, r)| area.contains_rect(*r));
+    whole.min_by(|a, b| (a.1.top(), a.1.left()).partial_cmp(&(b.1.top(), b.1.left())).expect("finite")).expect("photos on screen")
+}
+
+/// Photo Grid and Square Grid are two layouts of the same photos, and the same scroll offset is
+/// other photos in the other one: switching keeps the place instead. The active photo stays where
+/// it was on the screen; with it scrolled out of sight, the photo that began the screen still does.
+#[test]
+fn switching_between_the_grids_keeps_the_place() {
+    let mut h = grid(ViewMode::PhotoGrid);
+    let active = h.app.session.visible()[1500];
+    select(&mut h, active);
+    for view in [ViewMode::SquareGrid, ViewMode::PhotoGrid] {
+        let was = widget(&h, &format!("thumb:{}", active.0)).expect("the active photo is drawn");
+        h.app.ui.view = view;
+        h.settle(SETTLE);
+        assert!(on_screen(&h, active), "{view:?}: the active photo is still on screen");
+        let now = widget(&h, &format!("thumb:{}", active.0)).unwrap();
+        assert!((now.center().y - was.center().y).abs() < now.height() / 2.0, "{view:?}: about where it was: {now:?}, {was:?}");
+    }
+    // scrolled three screens on, the active photo is out of sight
+    for _ in 0..3 {
+        let r = h.request("ui.key", json!({"key": "PageDown"}), T);
+        assert_eq!(r["ok"], true, "{r}");
+        h.step();
+        h.step();
+    }
+    h.settle(SETTLE);
+    assert!(!on_screen(&h, active));
+    for view in [ViewMode::SquareGrid, ViewMode::PhotoGrid] {
+        let (photo, was) = first_on_screen(&h);
+        h.app.ui.view = view;
+        h.settle(SETTLE);
+        let now = widget(&h, &format!("thumb:{}", photo.0)).unwrap_or_else(|| panic!("{view:?}: the photo that began the screen is gone"));
+        assert!((now.top() - was.top()).abs() < 1.0, "{view:?}: it is in the row that begins the screen, as it was: {now:?}, {was:?}");
+        assert_eq!(h.app.session.selection.active, Some(active), "{view:?}: nothing was selected");
+    }
+}
+
 /// Selected photos whose thumbnails have not loaded (or can't) are still marked selected in the
 /// justified grid (issue #298), in a light theme too (a white ring vanished on the light grid):
 /// the ring of the active photo is heavier than the others' and both are the theme's colours, not

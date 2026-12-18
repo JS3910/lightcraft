@@ -90,6 +90,8 @@ pub struct GridCache {
     runs: Option<(RunsKey, Arc<Vec<DateRun>>)>,
     /// Layout by (runs key, width, thumbnail size, square).
     layout: Option<((RunsKey, u32, u32, bool), Arc<GridLayout>)>,
+    /// The part of the layout on screen when the grid was last drawn: its top and its height.
+    viewport: Option<(f32, f32)>,
     /// Stack index by generation.
     stacks: Option<(u64, Arc<StackIndex>)>,
     /// How many of the photos are browsed (Local) ones, by generation.
@@ -380,6 +382,8 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // the layout only changes with the photos (and their shapes), the grouping, the width and
     // the thumbnail size
     let lay_key = (runs_key, avail_w.to_bits(), target.to_bits(), square);
+    // Photo Grid and Square Grid are two layouts of the same photos: the layout the other one had
+    let other_grid = app.caches.grid.layout.as_ref().filter(|(k, _)| k.0.0 == generation && k.3 != square).map(|(_, l)| l.clone());
     let lay = match &app.caches.grid.layout {
         Some((k, l)) if *k == lay_key => l.clone(),
         _ => {
@@ -413,7 +417,16 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let scroll_rect = ui.available_rect_before_wrap();
     crate::widgets::register(ui, "grid:scroll", scroll_rect);
     let wheel = wheel_step(ui, egui::Id::unique("grid-wheel"), scroll_rect, scroll_rect.height(), false);
-    egui::ScrollArea::vertical().id_salt("grid-scroll").auto_shrink([false, false]).scroll_source(WHEEL_OFF).show_viewport(ui, |ui, viewport| {
+    let mut area = egui::ScrollArea::vertical().id_salt("grid-scroll").auto_shrink([false, false]).scroll_source(WHEEL_OFF);
+    // switching between the two grids keeps the place: the same scroll offset is other photos in the other layout
+    if let Some(was) = other_grid
+        && let Some((top, height)) = app.caches.grid.viewport
+        && let Some(y) = keep_place(&was, &lay, top, height, active.and_then(|a| ids.iter().position(|x| *x == a)))
+    {
+        area = area.vertical_scroll_offset(y.clamp(0.0, (total_h - height).max(0.0)));
+    }
+    area.show_viewport(ui, |ui, viewport| {
+        app.caches.grid.viewport = Some((viewport.top(), viewport.height()));
         let limit = (total_h - viewport.height()).max(0.0);
         let target = pages.iter().fold(viewport.top(), |y, step| (y + step * viewport.height()).clamp(0.0, limit));
         let delta = wheel + vec2(0.0, viewport.top() - target);
@@ -468,6 +481,27 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     app.caches.grid_stats.cells_visited += visited;
     app.renderer.evict_thumbs(&visible_ids, 600);
     let _ = (Color32::BLACK, StrokeKind::Inside, Stroke::NONE);
+}
+
+/// Where a grid re-laid from `old` to `new` (the same photos in the same order, as Photo Grid and
+/// Square Grid are) scrolls to so that it keeps its place; `top` and `height` are the part of
+/// `old` that was on screen. The `active` photo, if it was on screen, stays as far below the top
+/// of the screen as it was, and whole on screen (its cell is not as high in both grids, and it is
+/// often the last one on screen). Otherwise the first photo of the first row that began on screen
+/// stays where it was, so the photos the eye was on are still at the top.
+pub fn keep_place(old: &GridLayout, new: &GridLayout, top: f32, height: f32, active: Option<usize>) -> Option<f32> {
+    let bottom = top + height;
+    let on_screen = |i: &usize| old.cells.get(*i).is_some_and(|c| c.bottom() > top && c.top() < bottom);
+    if let Some(i) = active.filter(on_screen) {
+        let (was, now) = (old.cells.get(i)?, new.cells.get(i)?);
+        let y = now.center().y - (was.center().y - top);
+        // (a cell higher than the screen keeps its centre where it was)
+        let (least, most) = (now.bottom() - height, now.top());
+        return Some(if least <= most { y.clamp(least, most) } else { y });
+    }
+    let rows = rows_between(&old.rows, top, bottom);
+    let i = rows.iter().find(|r| r.top >= top).or(rows.first())?.start;
+    Some(new.cells.get(i)?.top() - (old.cells.get(i)?.top() - top))
 }
 
 /// Should a scrolling photo strip (`key`: the grid, the filmstrip) bring the active photo into

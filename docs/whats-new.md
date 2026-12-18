@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Switching between Photo Grid and Square Grid keeps your place
+- The two grids lay the same photos out differently, and switching used to keep the scroll position, which is other
+  photos in the other grid. Now the active photo, if it was on screen, stays at the height it was. With it scrolled
+  out of sight, the photo that began the first whole row on screen stays in the row that begins the screen.
+
 ### The grids say who is in a photo
 - In Photo Grid and Square Grid, the band along the lower edge of a hovered or selected photo now says who is in it,
   as the toolbar under the Detail view does: the names of the named faces, then how many have none ("Johan, Sasha,

@@ -821,6 +821,7 @@ Latin stays upright. Advanced Japanese composition remains open. Regression cove
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-18 | patch | LRC-LIB-VIEWS: switching between Photo Grid and Square Grid keeps the place (the active photo if it was on screen, else the photo that began the screen) instead of the scroll offset; status unchanged (🟡) |
 | 2026-12-18 | minor | LRC-LIB-PEOPLE: in Photo Grid and Square Grid the marks row of a hovered or selected photo says who is in it (the names, then how many faces have none; the number of faces on a narrow photo), and the cell's accessible name ends with it; status unchanged |
 | 2026-12-18 | minor | LRC-LIB-VIEWS: Photo Grid writes the Grid Info caption and the format over a hovered or selected photo, as Square Grid writes them above each one (`view.gridInfo` no longer switches to Square Grid); the band along a photo's lower edge shows only under marks or a caption; status unchanged (🟡) |
 | 2026-12-16 | minor | LRC-LIB-LIBFOLDERS: Folders leaves out the folders all photos share and starts where the photos part; Parent Folders in its menus (`view.parentFolders`) lists them; status unchanged (✅) |
