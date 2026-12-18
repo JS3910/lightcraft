@@ -649,6 +649,10 @@ Reading the tables:
 shows the best matches found so far with the count of faces checked. Each unnamed face keeps its closest few faces of theirs,
 for the person last asked about, so a face they gain costs one comparison for each unnamed face, and one they lose only the
 comparisons for the faces whose closest ones it was. Faces that a scan finds while a pass is running wait for the next one.
+While a pass runs, the faces listed before it began that it has not scored again yet are answered in `rescoring`, with the
+score they had, so the page keeps their tiles: a face in neither list has gone (named, rejected or its box removed), and only
+then does the face after it move into its place. Without them every confirmation would look, part-way through, as if most
+faces had gone, and the page would put them all in a new order (`crates/ui-egui/src/tests/person_more_order.rs`).
 The scores are those of scoring from scratch; the tests compare after random changes. `faces.person` without `budgetMs` waits
 for all of it. The times have not been measured since this replaced the earlier score cache
 (`cargo test --release -p lightcraft-engine --lib face_person_cost_of_more -- --ignored --nocapture`).

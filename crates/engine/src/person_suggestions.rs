@@ -81,6 +81,9 @@ pub(crate) struct Suggestions {
     published: Vec<(Key, f32)>,
     published_next: usize,
     deferred: bool,
+    /// The scores published before the last change to the gallery, of the faces that are still candidates (the same faces)
+    /// and have not been scored again yet: see [`Suggestions::rescoring`].
+    stale: HashMap<Key, f32>,
 }
 
 impl Suggestions {
@@ -97,6 +100,7 @@ impl Suggestions {
             published: Vec::new(),
             published_next: 0,
             deferred: false,
+            stale: HashMap::new(),
         }
     }
 
@@ -140,6 +144,11 @@ impl Suggestions {
         }
         self.gallery = retained;
         let added = !examples.is_empty() && !freeze_additions;
+        // What was listed stays listable as being rescored until each face has its new score (a caller that keeps tiles in
+        // place must not read a face missing from a partial ranking as gone)
+        for (key, score) in &self.published {
+            self.stale.insert(*key, *score);
+        }
         if !removed.is_empty() || added {
             // Published scores may predate a partially processed gallery extension.
             self.published.clear();
@@ -152,6 +161,8 @@ impl Suggestions {
         added.sort_by_key(|face| face.key);
         self.gallery.extend(added);
         let mut previous: HashMap<_, _> = std::mem::take(&mut self.candidates).into_iter().map(|c| (c.face.key, c)).collect();
+        // (the faces that are still candidates and the same faces: a stale score of anything else says nothing of it)
+        let mut unchanged = HashSet::new();
         self.candidates = candidates
             .into_iter()
             .filter_map(|face| {
@@ -159,8 +170,11 @@ impl Suggestions {
                     self.deferred = true;
                     return None;
                 }
-                let old =
-                    previous.remove(&face.key).filter(|old| same_face(&old.face, &face)).and_then(|mut old| old.best.remove(&removed).then_some(old));
+                let old = previous.remove(&face.key).filter(|old| same_face(&old.face, &face));
+                if old.is_some() {
+                    unchanged.insert(face.key);
+                }
+                let old = old.and_then(|mut old| old.best.remove(&removed).then_some(old));
                 Some(match old {
                     Some(old) => Candidate { face, compared: retained_prefix.get(old.compared).copied().unwrap_or(0), ..old },
                     None => Candidate { face, best: BestTwo::default(), compared: 0 },
@@ -176,6 +190,7 @@ impl Suggestions {
                 .and_then(|i| self.candidates.get(i))
                 .is_some_and(|c| c.compared > 0)
         });
+        self.stale.retain(|key, _| unchanged.contains(key));
         self.next = self.candidates.iter().position(|candidate| candidate.compared < self.gallery.len()).unwrap_or(self.candidates.len());
         self.stamp = Some(stamp);
         self.published_next = 0;
@@ -238,9 +253,14 @@ impl Suggestions {
         }
         let mut scores: HashMap<_, _> = self.published.drain(..).collect();
         for candidate in self.candidates.get(self.published_next..self.next).unwrap_or_default() {
+            // (scored again: its old score is no longer what it is listed by, whether it is listed or not)
+            self.stale.remove(&candidate.face.key);
             if let Some(score) = candidate.best.mean() {
                 scores.insert(candidate.face.key, score);
             }
+        }
+        if self.complete() {
+            self.stale.clear();
         }
         self.published = scores.into_iter().collect();
         let order = |a: &(Key, f32), b: &(Key, f32)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
@@ -273,6 +293,24 @@ impl Suggestions {
             .filter_map(|(key, score)| {
                 let index = self.candidates.binary_search_by_key(key, |candidate| candidate.face.key).ok()?;
                 Some((&self.candidates.get(index)?.face, *score))
+            })
+            .collect()
+    }
+
+    /// The faces listed before the last change to the gallery that are still candidates and not scored again yet, with the
+    /// score they had then, best first (at most `limit`, those at or over `threshold`): [`Suggestions::results`] leaves them out
+    /// until their new score is known, but they have not gone. Empty once the pass is complete.
+    pub fn rescoring(&self, threshold: f32, limit: usize) -> Vec<(&Face, f32)> {
+        let listed: HashSet<Key> = self.published.iter().map(|(key, _)| *key).collect();
+        let mut stale: Vec<(Key, f32)> =
+            self.stale.iter().filter(|(key, score)| **score >= threshold && !listed.contains(*key)).map(|(key, score)| (*key, *score)).collect();
+        stale.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        stale
+            .into_iter()
+            .take(limit)
+            .filter_map(|(key, score)| {
+                let index = self.candidates.binary_search_by_key(&key, |candidate| candidate.face.key).ok()?;
+                Some((&self.candidates.get(index)?.face, score))
             })
             .collect()
     }
@@ -441,6 +479,74 @@ mod tests {
         job.refresh(vec![face(1, a)], vec![face(3, Arc::from([0.0, 1.0]))], (4, 2));
         assert!(job.results(-1.0, 100).is_empty());
         assert_eq!(job.candidates[0].compared, 0);
+    }
+
+    /// While the pass after a change runs, every face listed before it that is still a candidate is either ranked again or
+    /// listed as being rescored, with the score it had: a caller that keeps tiles in place must never see such a face go (the
+    /// More faces of a person's page were all put in a new order on every confirmation when it read a partial ranking as the
+    /// whole list).
+    #[test]
+    fn faces_listed_before_a_change_stay_listed_until_they_are_scored_again() {
+        let a: Arc<[f32]> = Arc::from([1.0, 0.0]);
+        let looks: Vec<Arc<[f32]>> = (0..6)
+            .map(|i| {
+                let t = i as f32 * 0.15;
+                Arc::from([t.cos(), t.sin()])
+            })
+            .collect();
+        let candidates = |without: &[u64]| -> Vec<Face> {
+            looks.iter().enumerate().map(|(i, e)| face(10 + i as u64, e.clone())).filter(|f| !without.contains(&f.key.0)).collect()
+        };
+        let keys = |faces: Vec<(&Face, f32)>| -> std::collections::BTreeSet<u64> { faces.into_iter().map(|(f, _)| f.key.0).collect() };
+        // every face is listed once, in one list or the other
+        let listed = |job: &Suggestions| -> std::collections::BTreeSet<u64> {
+            let (ranked, rescoring) = (keys(job.results(-1.0, 100)), keys(job.rescoring(-1.0, 100)));
+            assert!(ranked.is_disjoint(&rescoring), "{ranked:?} {rescoring:?}");
+            ranked.union(&rescoring).copied().collect()
+        };
+        let mut job = Suggestions::new("person".into(), "model".into());
+        job.refresh(vec![face(1, a.clone())], candidates(&[]), (1, 1));
+        job.step(None);
+        let before: HashMap<u64, f32> = job.results(-1.0, 100).into_iter().map(|(f, s)| (f.key.0, s)).collect();
+        assert_eq!(before.len(), 6);
+        assert!(job.rescoring(-1.0, 100).is_empty(), "nothing is being rescored once a pass is complete");
+
+        // face 12 is confirmed: it joins the gallery and leaves the candidates. The others stay listed, with their old scores,
+        // through every slice of the pass, and the pass ends with them ranked again
+        job.refresh(vec![face(1, a.clone()), face(12, looks[2].clone())], candidates(&[12]), (2, 1));
+        job.step(Some(Duration::ZERO));
+        assert!(!job.complete(), "the test needs the pass to be part-way");
+        let want: std::collections::BTreeSet<u64> = before.keys().copied().filter(|k| *k != 12).collect();
+        assert_eq!(listed(&job), want);
+        for (f, score) in job.rescoring(-1.0, 100) {
+            assert_eq!(Some(&score), before.get(&f.key.0), "listed by the score it had");
+        }
+        let mut slices = 0;
+        while !job.complete() && slices < 1000 {
+            job.compare_next();
+            job.step(Some(Duration::ZERO));
+            assert_eq!(listed(&job), want, "after {slices} slices");
+            slices += 1;
+        }
+        assert!(job.complete());
+        assert!(job.rescoring(-1.0, 100).is_empty());
+        assert_eq!(keys(job.results(-1.0, 100)), want);
+
+        // an undo takes the example out again: the faces listed stay listed (face 12, not listed before, is listed once scored)
+        job.refresh(vec![face(1, a.clone())], candidates(&[]), (3, 1));
+        job.step(Some(Duration::ZERO));
+        assert!(!job.complete());
+        assert!(listed(&job).is_superset(&want));
+
+        // a face whose embedding changed is another face: what was said of the old one is not said of it
+        job.step(None);
+        let mut changed = candidates(&[11, 12]);
+        changed.push(face(11, Arc::from([0.0, 1.0])));
+        changed.sort_by_key(|f| f.key);
+        job.refresh(vec![face(1, a), face(12, looks[2].clone())], changed, (4, 1));
+        job.step(Some(Duration::ZERO));
+        assert!(!job.complete());
+        assert!(!listed(&job).contains(&11), "not listed until it is scored");
     }
 
     #[test]

@@ -260,14 +260,24 @@ fn face_of(v: &Value) -> Option<Face> {
 }
 
 /// The engine's answer as a page (anything that does not make sense is left out).
+///
+/// While the engine is still matching (after a confirmation, an undo or a scan), `more` holds only the faces it has scored again,
+/// and `rescoring` the faces it listed before that it has not come to yet, with the score they had: both are More faces. Read
+/// as the whole list, the partial ranking alone would say that every face not scored yet had gone, and the page would drop
+/// the tiles on screen ([`keep_more`]) and put the others in a new order on every confirmation.
 pub fn parse(v: &Value) -> PersonPage {
     let faces = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(face_of).collect::<Vec<_>>()).unwrap_or_default();
+    let mut more = faces("more");
+    let listed: std::collections::HashSet<face_tile::FaceKey> = more.iter().map(|f| (f.photo, f.index)).collect();
+    more.extend(faces("rescoring").into_iter().filter(|f| !listed.contains(&(f.photo, f.index))));
+    // (best first, as the engine lists them; a stable sort, so ties keep its order)
+    more.sort_by(|a, b| b.score.total_cmp(&a.score));
     PersonPage {
         name: v["name"].as_str().unwrap_or("").to_string(),
         total: v["total"].as_u64().map_or(0, |n| usize::try_from(n).unwrap_or(0)),
         in_library: v["inLibrary"].as_u64().map_or(0, |n| usize::try_from(n).unwrap_or(0)),
         confirmed: faces("confirmed").into(),
-        more: faces("more"),
+        more,
         ready: v["ready"] == true,
         pending: v["pendingPhotos"].as_u64().map_or(0, |n| usize::try_from(n).unwrap_or(0)),
         updating: v["complete"] == false,

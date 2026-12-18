@@ -366,6 +366,9 @@ struct Similar {
     pending: usize,
     complete: bool,
     matching: (usize, usize),
+    /// While `complete` is false: the faces listed before the last change to the person's faces that are still unnamed look-alikes
+    /// and not scored again yet, with the score they had (same shape as `items`, never in it). They have not gone.
+    rescoring: Vec<serde_json::Value>,
 }
 
 fn rect_json(r: &lightcraft_geom::Rect) -> Value {
@@ -418,7 +421,7 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
     if p["moreOnly"] == true {
         let similar = imp::similar(s, &key, limit, budget, more_in.as_deref());
         return Ok(
-            json!({"more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending, "complete": similar.complete, "matching": {"done": similar.matching.0, "total": similar.matching.1}}),
+            json!({"more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending, "complete": similar.complete, "matching": {"done": similar.matching.0, "total": similar.matching.1}, "rescoring": similar.rescoring}),
         );
     }
     let scope: Option<std::collections::HashSet<lightcraft_catalog::PhotoId>> = visible.then(|| s.people_view_photos().into_iter().collect());
@@ -450,10 +453,10 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
     let similar = if in_library > 0 {
         imp::similar(s, &key, limit, budget, more_in.as_deref())
     } else {
-        Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0) }
+        Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0), rescoring: Vec::new() }
     };
     Ok(
-        json!({"name": shown, "total": total, "inLibrary": in_library, "confirmed": confirmed, "more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending, "complete": similar.complete, "matching": {"done": similar.matching.0, "total": similar.matching.1}}),
+        json!({"name": shown, "total": total, "inLibrary": in_library, "confirmed": confirmed, "more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending, "complete": similar.complete, "matching": {"done": similar.matching.0, "total": similar.matching.1}, "rescoring": similar.rescoring}),
     )
 }
 
@@ -1017,7 +1020,7 @@ mod imp {
     ///
     /// With `scope`, only faces in those photos are candidates; the person's gallery is always all their faces in the library.
     pub fn similar(s: &mut Session, key: &str, limit: usize, budget: Option<Duration>, scope: Option<&[PhotoId]>) -> Similar {
-        let none = Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0) };
+        let none = Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0), rescoring: Vec::new() };
         let Some(dir) = s.face_models_dir.clone() else { return none };
         if !enabled_cached(s, &dir) {
             return none;
@@ -1079,16 +1082,16 @@ mod imp {
                 }
             }
         }
+        // (tests can hold a budgeted pass part-way, as a large library leaves it between frames)
+        #[cfg(any(test, feature = "test-hooks"))]
+        let budget = if s.faces.hold_more { budget.map(|_| Duration::ZERO) } else { budget };
         let Some(job) = &mut s.faces.suggestions else { return none };
         job.step(budget);
         let bar = embedder.manifest().thresholds.match_cosine.unwrap_or(DEFAULT_THRESHOLD) * 0.8;
-        let items = job.results(bar, limit)
-            .into_iter()
-            .map(|(face, score)| {
-                json!({"photo": face.key.0, "index": face.key.1, "rect": super::rect_json(&face.rect), "view": super::rect_json(&face.view), "score": score})
-            })
-            .collect();
-        Similar { items, ready: true, pending, complete: job.current_complete(), matching: job.progress() }
+        let item = |(face, score): (&crate::person_suggestions::Face, f32)| json!({"photo": face.key.0, "index": face.key.1, "rect": super::rect_json(&face.rect), "view": super::rect_json(&face.view), "score": score});
+        let items = job.results(bar, limit).into_iter().map(item).collect();
+        let rescoring = job.rescoring(bar, limit).into_iter().map(item).collect();
+        Similar { items, ready: true, pending, complete: job.current_complete(), matching: job.progress(), rescoring }
     }
 
     /// `faces` (a person's confirmed faces, in the order the catalog lists them) with up to `count` faces that look as different
@@ -1697,7 +1700,7 @@ mod imp {
     }
 
     pub fn similar(_: &mut Session, _: &str, _: usize, _: Option<std::time::Duration>, _: Option<&[lightcraft_catalog::PhotoId]>) -> super::Similar {
-        super::Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0) }
+        super::Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0), rescoring: Vec::new() }
     }
 
     pub fn varied_first(
@@ -1803,7 +1806,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Faces of a Person",
             [],
             None,
-            "{name, more?: 120, scope?: \"visible\", varied?: 0, budgetMs?: 1..20, moreOnly?: false} → {name, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}} — the faces named `name` across the library (`inLibrary` is how many there are in all, in scope or not), and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on); confirm one with `faces.setName`. With `scope: \"visible\"` the confirmed faces and `total` are those in the photos the People view shows, and More looks in those photos too, except that a person filter naming this same person (trimmed, any capitalization) is ignored for More, so filtering to them still shows faces that might be them; a person filter naming anyone else still applies. More always scores against all of the person's named faces in the library, so a person with no named faces in the scope (`total` 0) still gets their possible faces from it. Without a scope the whole library. With budgetMs, poll until complete; fully scored suggestions appear during matching, with checked-face progress; new scan arrivals wait for the active pass to finish; moreOnly omits name, total, inLibrary and confirmed. Without budgetMs, waits for all matches. With `varied: N` (at most 5000) the first N faces of `confirmed` (fewer when fewer have an embedding) are the ones that look as different from each other as possible: the most typical face first (closest to the average of the person's embedded faces), then each next face the one least like those already picked; faces without a usable embedding are never picked; all the other faces follow in the order they have without `varied`. Every face is listed once, and `confirmed` is still capped at 5000",
+            "{name, more?: 120, scope?: \"visible\", varied?: 0, budgetMs?: 1..20, moreOnly?: false} → {name, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}, rescoring: [{photo, index, rect, view, score}]} — the faces named `name` across the library (`inLibrary` is how many there are in all, in scope or not), and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on); confirm one with `faces.setName`. With `scope: \"visible\"` the confirmed faces and `total` are those in the photos the People view shows, and More looks in those photos too, except that a person filter naming this same person (trimmed, any capitalization) is ignored for More, so filtering to them still shows faces that might be them; a person filter naming anyone else still applies. More always scores against all of the person's named faces in the library, so a person with no named faces in the scope (`total` 0) still gets their possible faces from it. Without a scope the whole library. With budgetMs, poll until complete; fully scored suggestions appear during matching, with checked-face progress; new scan arrivals wait for the active pass to finish; a pass that has not finished leaves out of `more` the faces it has not scored again yet and lists those that were listed before it began in `rescoring` (same shape, with the score they had), so a face that is in neither has gone; moreOnly omits name, total, inLibrary and confirmed. Without budgetMs, waits for all matches. With `varied: N` (at most 5000) the first N faces of `confirmed` (fewer when fewer have an embedding) are the ones that look as different from each other as possible: the most typical face first (closest to the average of the person's embedded faces), then each next face the one least like those already picked; faces without a usable embedding are never picked; all the other faces follow in the order they have without `varied`. Every face is listed once, and `confirmed` is still capped at 5000",
             super::always,
             person
         ),

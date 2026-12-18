@@ -115,6 +115,7 @@ mod people_follow_grid;
 mod people_scroll;
 mod people_trip;
 mod people_view_scope;
+mod person_more_order;
 mod person_rows;
 mod person_tiles;
 mod point_pick_keys;

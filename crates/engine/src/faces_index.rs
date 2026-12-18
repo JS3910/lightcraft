@@ -580,6 +580,13 @@ impl crate::Session {
     pub fn test_face_embedding(&mut self, photo: lightcraft_catalog::PhotoId, rect: &Rect, embedding: Vec<f32>) {
         self.faces.index.insert_with_view(photo.0, rect, embedding, rect);
     }
+
+    /// While `hold` is true, `faces.person` with `budgetMs` compares no faces: its More stays part-way, as between the frames
+    /// of a large library.
+    #[doc(hidden)]
+    pub fn test_hold_more_matching(&mut self, hold: bool) {
+        self.faces.hold_more = hold;
+    }
 }
 
 #[cfg(test)]
@@ -1020,6 +1027,9 @@ pub(crate) struct FacesState {
     pub peak: u64,
     /// Last error from saving `index` (surfaced to CLI/UI until a later save succeeds or the library changes).
     pub last_save_error: Option<String>,
+    /// Tests only: a `faces.person` with a matching budget does no matching, so its pass stays part-way.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub hold_more: bool,
 }
 
 impl FacesState {
