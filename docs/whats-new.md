@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Unnamed faces say what the background work does
+- The activity row that scores the unnamed faces against your named people and finds look-alikes is now called
+  **Comparing unnamed faces** (it was "Putting unnamed faces in order"). While it runs, the Unnamed faces section says
+  **Comparing the faces to suggest names and find look-alikes…**; when it is cancelled it says it stopped before it
+  finished, and the button that runs it again is **Compare again**.
+
 ### Find the photos with someone left to name
 - The filter bar's People menu has **Unnamed Faces**: the grid keeps the photos with at least one face box that has no
   name. It works alone and together with the people ticked in the same menu, shows as a chip, and **Anyone** clears it.

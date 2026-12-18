@@ -295,7 +295,7 @@ fn a_stopped_order_with_no_list_on_screen_says_so_and_put_in_order_again_brings_
     let stopped = list(&h);
     assert!(stopped.stopped && !stopped.ordering && !stopped.complete && stopped.faces.is_empty(), "{stopped:?}");
     assert_eq!(widgets(&mut h, "unnamed:status"), 1);
-    assert_eq!(widgets(&mut h, "unnamed:restart"), 1, "Put in order again is offered");
+    assert_eq!(widgets(&mut h, "unnamed:restart"), 1, "Compare again is offered");
     assert_eq!(widgets(&mut h, "unnamed-face:"), 0);
     // nothing starts the run again by itself
     let rows = h.app.session.execute("activity.list", &json!({})).unwrap();
@@ -331,7 +331,7 @@ fn a_stopped_order_with_tiles_on_screen_keeps_them_says_so_and_put_in_order_agai
     }
     assert_eq!(shown(&h), before, "the tiles stay where they were");
     assert_eq!(widgets(&mut h, "unnamed:status"), 0, "tiles are on screen: no status");
-    assert_eq!(widgets(&mut h, "unnamed:restart"), 1, "Put in order again is offered beside the tiles");
+    assert_eq!(widgets(&mut h, "unnamed:restart"), 1, "Compare again is offered beside the tiles");
     assert_eq!(h.request("ui.clickWidget", json!({"id": "unnamed:restart"}), T)["ok"], true);
     assert!(
         frames_until(&mut h, 400, |h| h.app.caches.unnamed.as_ref().is_some_and(|(_, _, _, l)| l.complete && !l.ordering)).is_some(),

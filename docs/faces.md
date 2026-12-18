@@ -506,7 +506,7 @@ stack again for the name they are suggested next, or for none (which has no cros
   which bounds what one more face costs to compare. Naming, rejecting and removing boxes take any number of faces in one command.
 - *Faces nothing can be said of.* A face without an embedding, one of another length than its neighbours (another model) or one
   with a non-finite number is never stacked.
-- *Where it runs.* In the same background run that scores the faces (the **Putting unnamed faces in order** row, cancellable,
+- *Where it runs.* In the same background run that scores the faces (the **Comparing unnamed faces** row, cancellable,
   checked between chunks of 256 faces), after the scoring. Until the run is done every face is a tile of its own; a caller that
   waits gets the stacks. What a run found is kept for the next: a stack whose faces are all still there stays as it is, a new
   face joins the stack it fits or is compared with the faces that have no stack, faces already compared with each other are not
@@ -521,22 +521,22 @@ stack again for the name they are suggested next, or for none (which has no cros
 `wait: false`), so a click never waits for the scoring. The answer is the best order there is now: every face that is still
 unnamed keeps the order and the suggestion already worked out for it (a face whose box or rejections changed shows no old
 suggestion), faces not scored yet go with the faces that have no suggestion, and a face you just named is gone at once, so its
-tile leaves and the tiles after it move up one place. The answer says `ordering: true` until the thread (the **Putting unnamed
-faces in order** row in the activity stack, which can be cancelled) is done; `faces.pump` takes the result in and
+tile leaves and the tiles after it move up one place. The answer says `ordering: true` until the thread (the **Comparing unnamed
+faces** row in the activity stack, which can be cancelled) is done; `faces.pump` takes the result in and
 counts it (`arranged`), and the window asks again when that count moves, and not on every frame. The window calls `faces.pump`
 on every frame that is drawn, but the pump itself looks only every 50 ms while the scan has work or an order is being worked
 out and about every second otherwise; asking for an order that is not complete wakes it at once and asks for a frame every
 50 ms until the order is in, so a result is taken in within a few frames, with the mouse still. The
 new list is merged like any other, so the tiles in view keep their places. When the People view is opened, or the source or a
 filter changes, there is no list on screen to keep places in and the list is sorted afresh; while that order is not complete
-the section shows **Putting the faces in order…** instead of tiles, since tiles shown now would jump when the order came in.
+the section shows **Comparing the faces to suggest names and find look-alikes…** instead of tiles, since tiles shown now would jump when the order came in.
 Every other caller (the command line, MCP, the control channel, tests) gets the complete order by default: `faces.unnamed`
 without `wait: false` waits for the thread, and gets an error, not a half order, when the run it waits for is cancelled
 from the activity stack, ends without a result or cannot be started. `wait` must be `true` or `false`; anything else is refused.
 
 A run that is cancelled, dies or cannot be started is not the final order. The answer then says `complete: false`,
-`ordering: false` and `stopped: true`: with no list on screen the section says **Putting the faces in order was stopped.** with
-a **Put in order again** button, and with tiles on screen the subtitle says the order is not final and the same button is
+`ordering: false` and `stopped: true`: with no list on screen the section says **Comparing the faces stopped before it finished.** with
+a **Compare again** button, and with tiles on screen the subtitle says the order is not final and the same button is
 there. Nothing starts the run again by itself for the same faces and names (so a thread that cannot be started is not
 tried on every ask, and what the last run kept is not lost by the failure); the button asks with `restart: true`. When the
 catalog revision moves while a list is on screen the list is asked for again, and so is it when a result is taken in, except
@@ -577,7 +577,7 @@ faces, so it never runs on the window's thread, and a change pays only for what 
   result taken in, and at most every ten seconds while the scan learns faces, a result taken in then included): listing the unnamed faces, looking up what was
   already worked out for each, sorting, and building the answer. That is linear in the faces (a fingerprint of each one's box,
   rejections and the start of its embedding, and of the named faces once), never faces times named faces. Nothing is scored there.
-- *On a thread of its own* (the **Putting unnamed faces in order** row in the activity stack: one run at a time, checking its
+- *On a thread of its own* (the **Comparing unnamed faces** row in the activity stack: one run at a time, checking its
   cancel flag between chunks of 256 faces, leaving one of rayon's threads to the window): the scoring and the look-alike
   chain. `faces.pump` takes its result in. A run whose inputs changed while it ran is finished (what it kept is where the next
   run starts), shown only as the best order there is and never as the complete one for the new inputs, and followed by a run

@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn a_derived_task_does_not_make_quitting_ask_but_still_cancels() {
         let a = Activity::default();
-        let order = a.start("faceOrder", "Putting unnamed faces in order", Cancel::Flag(Arc::new(AtomicBool::new(false))));
+        let order = a.start("faceOrder", "Comparing unnamed faces", Cancel::Flag(Arc::new(AtomicBool::new(false))));
         assert!(a.running_cancellable().is_empty(), "the order is worked out again when asked for: nothing is lost");
         let _export = a.start("export", "E", Cancel::Yes);
         assert_eq!(a.running_cancellable().len(), 1);

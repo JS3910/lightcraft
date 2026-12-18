@@ -1212,16 +1212,16 @@ mod imp {
                     s.faces.arrange.take_in(true);
                     // the run this call started ended without a result: its row was cancelled, or its thread died
                     if started && !s.faces.arrange.is_current(sig) {
-                        return Err(bad("faces.unnamed", "putting the faces in order was cancelled or stopped before it finished"));
+                        return Err(bad("faces.unnamed", "comparing the faces was cancelled or stopped before it finished"));
                     }
                     continue;
                 }
                 let Some(input) = input.take() else {
-                    return Err(bad("faces.unnamed", "putting the faces in order did not finish"));
+                    return Err(bad("faces.unnamed", "comparing the faces did not finish"));
                 };
                 s.faces.arrange.forget_stop(sig);
                 if !s.faces.arrange.start(&s.activity, input, true) {
-                    return Err(bad("faces.unnamed", "could not start the thread that puts the faces in order"));
+                    return Err(bad("faces.unnamed", "could not start the thread that compares the faces"));
                 }
                 started = true;
             }

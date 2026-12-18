@@ -629,7 +629,7 @@ impl Jobs {
             return false;
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        let task = activity.start("faceOrder", "Putting unnamed faces in order", crate::activity::Cancel::Flag(cancel.clone()));
+        let task = activity.start("faceOrder", "Comparing unnamed faces", crate::activity::Cancel::Flag(cancel.clone()));
         let (tx, rx) = std::sync::mpsc::channel();
         // what the last run kept goes with the thread through a slot, so that a thread that cannot be started gives it back
         let slot = Arc::new(std::sync::Mutex::new(self.state.take()));

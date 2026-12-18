@@ -530,9 +530,9 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
 /// else why there are no faces, else how the list is ordered and how to use it.
 pub(crate) fn subtitle(list: &Unnamed, pending: u64) -> String {
     if waiting(list) && list.stopped {
-        crate::i18n::tr("Putting the faces in order was stopped.").to_string()
+        crate::i18n::tr("Comparing the faces stopped before it finished.").to_string()
     } else if waiting(list) {
-        crate::i18n::tr("Putting the faces in order…").to_string()
+        crate::i18n::tr("Comparing the faces to suggest names and find look-alikes…").to_string()
     } else if !list.ready && list.faces.is_empty() {
         crate::i18n::tr("Turn on face recognition in Settings to find the faces in your photos.").to_string()
     } else if list.faces.is_empty() && pending > 0 {
@@ -540,7 +540,7 @@ pub(crate) fn subtitle(list: &Unnamed, pending: u64) -> String {
     } else if list.faces.is_empty() {
         crate::i18n::tr("No unnamed faces. Faces found in your photos appear here until you name them.").to_string()
     } else if list.stopped {
-        format!("{} {}", crate::i18n::tr("Putting the faces in order was stopped, so this order is not final."), order_sentence(list))
+        format!("{} {}", crate::i18n::tr("Comparing the faces stopped before it finished, so this order is not final."), order_sentence(list))
     } else {
         order_sentence(list).to_string()
     }
@@ -591,7 +591,7 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
             // (left of the Stacks first switch and Select all)
             Rect::from_min_size(pos2(right - 430.0, at.y + 12.0), vec2(150.0, 22.0))
         };
-        let b = ui.put(r, egui::Button::new(crate::i18n::tr("Put in order again")));
+        let b = ui.put(r, egui::Button::new(crate::i18n::tr("Compare again")));
         register(ui, "unnamed:restart", b.rect);
         if b.clicked() {
             app.caches.unnamed_restart = true;
@@ -886,7 +886,7 @@ mod tests {
     fn with_no_list_on_screen_an_order_that_is_not_final_is_a_status_and_never_tiles() {
         let now = place(None, None, ordering(&[3, 1, 2]));
         assert!(waiting(&now) && now.faces.is_empty() && now.total == 3, "{now:?}");
-        assert_eq!(subtitle(&now, 0), "Putting the faces in order…");
+        assert_eq!(subtitle(&now, 0), "Comparing the faces to suggest names and find look-alikes…");
         // still waiting for the next answer: a status list is not a list on screen
         let now = place(Some(&now), Some(Shown { above: 0, on_screen: 0 }), ordering(&[3, 1, 2]));
         assert!(waiting(&now), "{now:?}");
@@ -902,7 +902,7 @@ mod tests {
         let stopped = Unnamed { stopped: true, ordering: false, ..ordering(&[3, 1, 2]) };
         let now = place(None, None, stopped);
         assert!(waiting(&now) && now.faces.is_empty(), "{now:?}");
-        assert_eq!(subtitle(&now, 0), "Putting the faces in order was stopped.");
+        assert_eq!(subtitle(&now, 0), "Comparing the faces stopped before it finished.");
     }
 
     #[test]
