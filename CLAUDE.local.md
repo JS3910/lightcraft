@@ -24,7 +24,7 @@ These are the user's rules for all work on this fork, on every machine. Pass the
 
 - **`main` stays put.** The user builds and runs LightCraft from `main` in the main checkout. Never switch that checkout to another branch.
 - **Worktrees.** Ongoing work happens only in git worktrees under `C:\Code\lightcraft-work\wt`, on branches from `main`.
-- **Finished work into `main`.** When a piece of work is finished and checked, bring it into `main` in the main checkout. First check that the checkout is clean and that nothing is building or running from it, then tell the user to rebuild.
+- **Finished work into `main`.** When a piece of work is finished and checked, bring it into `main` in the main checkout. First check that the checkout is clean and that nothing is building or running from it, then tell the user it is in `main`. They build when they want to use LightCraft; don't build it for them.
 - **Then push it.** Push `main` to the fork: `git -C <checkout> push origin main`. Push only commits that are verified as finished; check `git log origin/main..main` first, because another session may have committed meanwhile. Never force-push.
 - **Upstream is read-only.** Never write to upstream `storytold/lightcraft`: no issues, comments, PRs or pushes.
 - **Git steps one at a time.** Before moving a branch, check which branch each checkout has. Do clean-up (deleting a branch, removing a worktree) only as its own step, after the merge it depends on has succeeded.
@@ -32,12 +32,21 @@ These are the user's rules for all work on this fork, on every machine. Pass the
 
 ### Building and testing
 
+- **Build only to verify.** Compile and test only to check a change. Never build the app for the user to run, and don't ask them to rebuild after each merge: finished work piles up in `main`, and the user builds once when they want to use LightCraft.
+- **One heavy job at a time, machine-wide.** Every `cargo` command except `cargo fmt`, and every measurement (model scripts, timing runs, the app run for a test), runs under the machine's lock, from every session alike, so jobs take turns instead of sharing the CPU and memory. Wrap the job:
+  ```powershell
+  & C:\Code\lightcraft-work\heavy.ps1 -What '<worktree>: <what runs>' { $env:LIGHTCRAFT_GPU = '0'; cargo test -p lightcraft-ui-egui --lib }
+  ```
+  - A job that finds the lock taken prints who holds it and waits; that can take long, so start a long job in the background and wait for its notice.
+  - One wrapped job per step: don't hold the lock across thinking, editing or a wait for the user, and don't run anything heavy beside it.
+  - The script sets below-normal priority itself and lets go of the lock when the job ends, even if it is stopped or killed.
+  - **Why:** five sessions once built and tested at the same time; the machine was unusable, a test run took an hour instead of six minutes, and timing tests failed that pass on a quiet machine.
 - **Test only what changed.** Use `cargo xtask ci --quick`, also before merging work into `main`. Run the full `cargo xtask ci` only when the user asks, or before a pull request to upstream, which needs the user's permission each time.
 - **GPU off for tests.** Set `$env:LIGHTCRAFT_GPU = '0'` for every `cargo test` and `cargo xtask ci`, so the GPU tests skip.
   - **Why:** `lightcraft_gpu`'s out-of-memory test fills the card. On Windows, Direct3D 12 spills the overflow into system RAM, and the test took nearly all of a 128 GB machine (fork issue #22).
   - **Running GPU tests:** only when the user asks for it, and never that test.
-- **Reuse build caches.** Work done one piece after another shares one warm build folder under `C:\Code\lightcraft-work\targets`, through the same `CARGO_TARGET_DIR`. Separate folders are only for work running at the same time. Never delete a build folder while anything uses it.
-- **The computer stays usable.** Run long builds, tests and measurements at below-normal priority: put `(Get-Process -Id $PID).PriorityClass = 'BelowNormal'` on its own line, then run the normal command.
+- **One warm build folder.** Since jobs take turns, every session builds into the same folder, `C:\Code\lightcraft-work\targets\stacks-31` (`CARGO_TARGET_DIR`), instead of making one of its own, which costs a full build and many GB. Never delete a build folder while anything uses it.
+  - Cargo judges a workspace crate fresh by file times, so a worktree can link what another worktree just built there. If a check reports code your worktree does not contain, set a new modified time on the worktree's `.rs` and `Cargo.toml` files and run it again.
 - **Control ports.** Each agent that runs the app uses its own control port in 18000–19999.
 - **Optional fonts.** If `CRAFT_FONTS_DIR` isn't set, the build warns that Chinese and Japanese text will show as boxes. Clone `storytold/craft-fonts` next to the checkout and set `CRAFT_FONTS_DIR` as a user environment variable.
 

@@ -6,6 +6,7 @@ This branch is not LightCraft code. It holds the agent instructions for this for
 |---|---|---|
 | `CLAUDE.local.md` | `CLAUDE.local.md` at the root | `.git/info/exclude` |
 | `docs/agents/*.md` | `docs/agents/` | `.git/info/exclude` |
+| `tools/heavy.ps1` | `C:\Code\lightcraft-work\heavy.ps1`, outside the checkout | (not in the checkout) |
 
 ## Setting up a machine
 
@@ -20,6 +21,7 @@ git -C C:\Code\lightcraft worktree add C:\Code\lightcraft-work\wt\agent-local ag
 Copy-Item C:\Code\lightcraft-work\wt\agent-local\CLAUDE.local.md C:\Code\lightcraft\
 New-Item -ItemType Directory -Force C:\Code\lightcraft\docs\agents
 Copy-Item C:\Code\lightcraft-work\wt\agent-local\docs\agents\*.md C:\Code\lightcraft\docs\agents\
+Copy-Item C:\Code\lightcraft-work\wt\agent-local\tools\heavy.ps1 C:\Code\lightcraft-work\
 Add-Content C:\Code\lightcraft\.git\info\exclude "CLAUDE.local.md"
 Add-Content C:\Code\lightcraft\.git\info\exclude "docs/agents/"
 git -C C:\Code\lightcraft worktree remove C:\Code\lightcraft-work\wt\agent-local
