@@ -161,20 +161,88 @@ fn a_folder_is_made_renamed_and_deleted_from_the_sidebar() {
 }
 
 fn drag(h: &mut Headless, from: &str, to: &str) {
+    let to = hold(h, from, to);
+    release(h, to);
+}
+
+/// Presses on `from` and moves to `to` with the button held: where it is.
+fn hold(h: &mut Headless, from: &str, to: &str) -> egui::Pos2 {
     let at = |h: &Headless, id: &str| h.app.widgets.iter().find(|(w, _)| w == id).map(|(_, r)| r.center()).unwrap_or_else(|| panic!("no {id}"));
     let (from, to) = (at(h, from), at(h, to));
-    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
     h.app.synthetic.push(egui::Event::PointerMoved(from));
     h.app.synthetic.push(button(from, true));
     for i in 1..=12 {
         h.app.synthetic.push(egui::Event::PointerMoved(from + (to - from) * (i as f32 / 8.0).min(1.0)));
     }
-    h.app.synthetic.push(button(to, false));
+    h.settle(T);
+    h.step();
+    h.step();
+    to
+}
+
+fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+}
+
+fn release(h: &mut Headless, at: egui::Pos2) {
+    h.app.synthetic.push(button(at, false));
     h.settle(T);
     h.step();
     h.step();
 }
 
+/// The pointer says a person may be dropped on a folder, not that it may not.
+#[test]
+fn a_person_held_over_a_folder_may_be_dropped_there() {
+    let mut h = app();
+    let family = make_folder(&mut h, "Family", None, &[]);
+    let at = hold(&mut h, "source:person:Ann", &format!("source:personFolder:{family}"));
+    // (the framework settles the pointer after the app's pass: what it settled on, not what the app asked for)
+    let refused = craft::behavior::Cursor::System(craft::behavior::CursorIcon::NotAllowed);
+    assert_ne!(craft::ui::runtime::cursor::current(&h.view.ctx), Some(refused));
+    release(&mut h, at);
+    assert_eq!(h.app.session.catalog.person_folders()[&family].people, ["Ann"]);
+}
+
+/// Shift-click takes everyone from the row clicked before to this one; with Ctrl/Cmd too, they join those chosen.
+#[test]
+fn shift_click_chooses_the_people_in_between() {
+    let mut h = app();
+    click(&mut h, "source:person:Ann");
+    ask(&mut h, "ui.clickWidget", json!({"id": "source:person:Cid", "shift": true}));
+    assert_eq!(highlighted(&h), ["Ann", "Bob", "Cid"]);
+    ask(&mut h, "ui.clickWidget", json!({"id": "source:person:Bob", "shift": true}));
+    assert_eq!(highlighted(&h), ["Ann", "Bob"], "from the same start");
+    click(&mut h, "source:person:Cid");
+    ask(&mut h, "ui.clickWidget", json!({"id": "source:person:Bob", "shift": true, "ctrl": true, "cmd": true}));
+    assert_eq!(highlighted(&h), ["Bob", "Cid"]);
+}
+
+/// Dragging one of several people chosen takes them all.
+#[test]
+fn a_person_dragged_with_others_chosen_takes_them_along() {
+    let mut h = app();
+    let family = make_folder(&mut h, "Family", None, &[]);
+    click(&mut h, "source:person:Ann");
+    ask(&mut h, "ui.clickWidget", json!({"id": "source:person:Cid", "ctrl": true, "cmd": true}));
+    drag(&mut h, "source:person:Cid", &format!("source:personFolder:{family}"));
+    let mut inside = h.app.session.catalog.person_folders()[&family].people.clone();
+    inside.sort();
+    assert_eq!(inside, ["Ann", "Cid"]);
+}
+
+/// A folder chosen lights up the folder, not the people in it, so one of them dragged out goes alone.
+#[test]
+fn someone_dragged_out_of_a_chosen_folder_goes_alone() {
+    let mut h = app();
+    let family = make_folder(&mut h, "Family", None, &["Ann", "Bob"]);
+    let work = make_folder(&mut h, "Work", None, &[]);
+    click(&mut h, &format!("source:personFolder:{family}"));
+    assert!(highlighted(&h).is_empty(), "{:?}", highlighted(&h));
+    drag(&mut h, "source:person:Ann", &format!("source:personFolder:{work}"));
+    let folders = h.app.session.catalog.person_folders();
+    assert_eq!((folders[&family].people.clone(), folders[&work].people.clone()), (vec!["Bob".to_string()], vec!["Ann".to_string()]));
+}
 #[test]
 fn a_person_or_folder_dragged_onto_a_folder_goes_in_and_onto_the_header_comes_out() {
     let mut h = app();

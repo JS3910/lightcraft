@@ -1,15 +1,18 @@
 use std::collections::HashMap;
 
+use craft::behavior::DropOperation;
+use craft::ui::runtime::drag::{DropMark, DropTarget, DropZone, zone_target};
+
 use lightcraft_catalog::Catalog;
 use lightcraft_catalog::person_folders::person_key;
 
-use super::albums::{pointer_over_row, refuse_photos, top_level_mark};
+use super::albums::{pointer_over, pointer_over_row, refuse_photos, top_level_mark};
 use super::dates::browse_all_photos;
 use super::rows::{
     MAX_DEPTH, MenuAt, PersonDrag, Said, SideEvent, SideRow, SideSpec, entry, host_menu, rule, set_tree_open, set_tree_open_with, side_list, submenu,
     tree_inside, tree_open,
 };
-use super::{LightcraftApp, Rect, Tokens, json, vec2};
+use super::{LightcraftApp, Rect, json, vec2};
 use crate::panels::filterbar::{filter_people, toggle_person};
 use crate::state::Dialog;
 
@@ -83,8 +86,11 @@ pub(super) fn people_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, people: &[
     let tree = PeopleTree::of(&app.session.catalog, people);
     let counts = app.caches.person_folder_counts(&app.session.catalog);
     let mut listed = Rows::default();
-    flatten(app, ui, &tree, &counts, None, 0, None, &mut listed);
+    flatten(app, ui, &tree, &counts, None, 0, None, false, &mut listed);
     let Rows { rows, stands, chosen } = listed;
+    let order: Vec<String> = rows.iter().map(|row| row.key.clone()).collect();
+    let lit: Vec<String> = chosen.iter().filter_map(|key| key.strip_prefix("person:")).map(str::to_string).collect();
+    ui.data_mut(|d| d.insert_temp(lit_id(), lit));
     let spec = SideSpec::new("people", crate::i18n::tr("People"), app.ui.show_counts).several(&chosen).person_drag();
     let out = side_list(ui, spec, rows);
     let mut request = None;
@@ -94,7 +100,17 @@ pub(super) fn people_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, people: &[
                 // (nobody to filter by: the row folds, as a folder of albums does)
                 Some(Stands::Folder { people, open_id: Some(open_id), open, .. }) if people.is_empty() => set_tree_open(ui, *open_id, !open),
                 Some(Stands::Folder { people, .. }) if people.is_empty() => {}
-                Some(row) => choose(app, ui.input(|i| i.modifiers.command), row),
+                Some(row) => {
+                    let (add, range) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
+                    let anchor = ui.data(|d| d.get_temp::<String>(anchor_id())).filter(|a| a != key && stands.contains_key(a));
+                    match anchor.filter(|_| range) {
+                        Some(anchor) => choose_range(app, add, &order, &stands, &anchor, key),
+                        None => {
+                            choose(app, add, row);
+                            ui.data_mut(|d| d.insert_temp(anchor_id(), key.clone()));
+                        }
+                    }
+                }
                 None => {}
             },
             SideEvent::Menu { key, at } => request = Some((key.clone(), MenuAt::Point(*at))),
@@ -135,6 +151,7 @@ fn flatten(
     parent: Option<u64>,
     depth: usize,
     above: Option<Said>,
+    in_chosen: bool,
     out: &mut Rows,
 ) {
     if depth > MAX_DEPTH {
@@ -152,17 +169,19 @@ fn flatten(
             row = row.group(open, format!("personFolderToggle:{id}"));
         }
         out.rows.push(row);
-        if is_shown(app, &people) {
+        // (a folder chosen lights up, not the people inside it: they are not chosen one by one)
+        let chosen = !in_chosen && is_shown(app, &people);
+        if chosen {
             out.chosen.push(key.clone());
         }
         out.stands.insert(key, Stands::Folder { id: *id, name: name.clone(), people, open_id: has_rows.then_some(open_key), open });
         if open && has_rows {
-            flatten(app, ui, tree, counts, Some(*id), depth + 1, inside, out);
+            flatten(app, ui, tree, counts, Some(*id), depth + 1, inside, in_chosen || chosen, out);
         }
     }
     for (name, count) in tree.people.get(&parent).into_iter().flatten() {
         let key = format!("person:{name}");
-        if app.session.filter.names_person(name) {
+        if !in_chosen && app.session.filter.names_person(name) {
             out.chosen.push(key.clone());
         }
         out.rows.push(SideRow::new(key.clone(), "scan", name.clone()).count(Some(*count)).depth(depth));
@@ -198,6 +217,45 @@ fn choose(app: &mut LightcraftApp, add: bool, row: &Stands) {
         let only = is_shown(app, people);
         browse_all_photos(app, !only);
         filter_people(app, if only { Vec::new() } else { people.to_vec() }, false);
+    }
+}
+
+/// The people whose own rows are lit up in the section, as the last pass listed them.
+fn lit_id() -> egui::Id {
+    egui::Id::unique("people-lit-rows")
+}
+
+fn lit_people(ui: &egui::Ui) -> Vec<String> {
+    ui.data(|d| d.get_temp::<Vec<String>>(lit_id())).unwrap_or_default()
+}
+
+/// Where a Shift-click's range starts: the row clicked last without Shift.
+fn anchor_id() -> egui::Id {
+    egui::Id::unique("people-range-anchor")
+}
+
+/// A Shift-click: the people of the rows from the anchor to `key`, as the list shows them (with Ctrl/Cmd, added to those
+/// filtered by). A folder in the range brings everyone in it.
+fn choose_range(app: &mut LightcraftApp, add: bool, order: &[String], stands: &HashMap<String, Stands>, anchor: &str, key: &str) {
+    let (Some(a), Some(b)) = (order.iter().position(|k| k == anchor), order.iter().position(|k| k == key)) else { return };
+    let mut people: Vec<String> = Vec::new();
+    for k in &order[a.min(b)..=a.max(b)] {
+        match stands.get(k) {
+            Some(Stands::Person(name)) => people.push(name.clone()),
+            Some(Stands::Folder { people: inside, .. }) => people.extend(inside.iter().cloned()),
+            None => {}
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    people.retain(|n| seen.insert(person_key(n)));
+    browse_all_photos(app, true);
+    if add {
+        let mut names: Vec<String> = app.session.filter.people_shown().into_iter().map(str::to_string).collect();
+        names.extend(people.into_iter().filter(|n| !app.session.filter.names_person(n)));
+        let all = app.session.filter.people_all;
+        filter_people(app, names, all);
+    } else {
+        filter_people(app, people, false);
     }
 }
 
@@ -242,9 +300,10 @@ fn person_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     }
     rule(ui);
     move_menu(app, ui, crate::i18n::tr("Move to"), "personRow:move", &one);
-    // someone chosen together with others: all of them at once
-    let chosen: Vec<String> = app.session.filter.people_shown().into_iter().map(str::to_string).collect();
-    if chosen.len() > 1 && app.session.filter.names_person(name) {
+    // someone whose row is lit up with others': all of them at once
+    let chosen = lit_people(ui);
+    let key = person_key(name);
+    if chosen.len() > 1 && chosen.iter().any(|n| person_key(n) == key) {
         let label = crate::i18n::tr_format!("Move {n} People to", n = chosen.len());
         move_menu(app, ui, &label, "personRow:moveAll", &chosen);
     }
@@ -341,17 +400,53 @@ pub(super) fn new_person_folder(app: &mut LightcraftApp, _ctx: &egui::Context) {
 
 // ------------------------------------------------------------------------------ dragging
 
-/// What the dragged row stands for: a person by name, or a folder.
+/// What the dragged row stands for: people by name, or a folder.
 enum Dragged {
-    Person(String),
+    People(Vec<String>),
     Folder(u64),
 }
 
-fn dragged(app: &LightcraftApp) -> Option<Dragged> {
+/// A person whose row is lit up together with other people's rows takes them all along, as the context menu's
+/// "Move N People to" does. People lit up only because their folder was chosen are not taken.
+fn dragged(app: &LightcraftApp, ui: &egui::Ui) -> Option<Dragged> {
     let key = app.ui.dragging_person.as_deref()?;
     match key.strip_prefix("personFolder:") {
         Some(id) => id.parse().ok().map(Dragged::Folder),
-        None => key.strip_prefix("person:").map(|name| Dragged::Person(name.to_string())),
+        None => key.strip_prefix("person:").map(|name| {
+            let lit = lit_people(ui);
+            let named = person_key(name);
+            if lit.len() > 1 && lit.iter().any(|n| person_key(n) == named) { Dragged::People(lit) } else { Dragged::People(vec![name.to_string()]) }
+        }),
+    }
+}
+
+/// The framework's drop target for a person or folder over `rect`: with it the drag shows it may drop there (the pointer
+/// isn't "no drop"). The row does the drop itself.
+struct Onto(Rect);
+
+impl DropTarget<PersonDrag> for Onto {
+    type Drop = ();
+
+    fn accept(&self, _: &PersonDrag, _: egui::Pos2, _: DropOperation) -> Option<()> {
+        Some(())
+    }
+
+    fn mark(&self, _: &()) -> DropMark {
+        DropMark::Into(self.0)
+    }
+}
+
+fn takes_drop(ui: &egui::Ui, owner: &str, rect: Rect) {
+    let rect = rect.intersect(ui.clip_rect());
+    let _ = zone_target(ui, egui::Id::unique(("person-drop", owner)), DropZone::new(ui.layer_id(), rect), &Onto(rect));
+}
+
+/// What a release says beside the pointer when several people are dragged.
+fn several_hint(ui: &egui::Ui, dragged: &Dragged, to: &str) {
+    if let Dragged::People(names) = dragged
+        && names.len() > 1
+    {
+        crate::panels::grid::drag_hint(ui.ctx(), crate::i18n::tr_format!("Move {n} people to “{}”", to, n = names.len()));
     }
 }
 
@@ -359,7 +454,7 @@ fn dragged(app: &LightcraftApp) -> Option<Dragged> {
 fn can_drop(app: &LightcraftApp, dragged: &Dragged, target: Option<u64>) -> bool {
     let cat = &app.session.catalog;
     match dragged {
-        Dragged::Person(name) => home_of(app, name) != target,
+        Dragged::People(names) => names.iter().any(|name| home_of(app, name) != target),
         Dragged::Folder(id) => {
             cat.person_folders().get(id).is_some_and(|f| f.parent != target) && !target.is_some_and(|t| cat.person_folder_within(t, *id))
         }
@@ -368,7 +463,7 @@ fn can_drop(app: &LightcraftApp, dragged: &Dragged, target: Option<u64>) -> bool
 
 fn drop_on(app: &mut LightcraftApp, ui: &egui::Ui, dragged: &Dragged, target: Option<u64>) {
     match dragged {
-        Dragged::Person(name) => run(app, ui, "people.moveToFolder", json!({"names": [name], "folder": target})),
+        Dragged::People(names) => run(app, ui, "people.moveToFolder", json!({"names": names, "folder": target})),
         Dragged::Folder(id) => run(app, ui, "people.moveFolder", json!({"id": id, "parent": target})),
     }
     app.ui.dragging_person = None;
@@ -376,12 +471,14 @@ fn drop_on(app: &mut LightcraftApp, ui: &egui::Ui, dragged: &Dragged, target: Op
 
 /// The row of the folder `id` while a person or folder is dragged: outlined under the pointer, and a release moves it in.
 fn folder_drop(app: &mut LightcraftApp, ui: &egui::Ui, rect: Rect, id: u64) {
-    let Some(dragged) = dragged(app) else { return };
+    let Some(dragged) = dragged(app, ui) else { return };
     if !pointer_over_row(ui, rect) || !can_drop(app, &dragged, Some(id)) {
         return;
     }
-    let t = Tokens::get(ui.ctx());
-    ui.painter().rect_stroke(rect.shrink2(vec2(8.0, 1.0)), 4.0, egui::Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
+    // (the framework paints the outline: the mark of the target that takes the drop)
+    takes_drop(ui, &folder_key(id), rect.shrink2(vec2(8.0, 1.0)));
+    let name = app.session.catalog.person_folders().get(&id).map(|f| f.name.clone()).unwrap_or_default();
+    several_hint(ui, &dragged, &name);
     if ui.input(|i| i.pointer.primary_released()) {
         drop_on(app, ui, &dragged, Some(id));
     }
@@ -389,7 +486,11 @@ fn folder_drop(app: &mut LightcraftApp, ui: &egui::Ui, rect: Rect, id: u64) {
 
 /// While someone in a folder, or a folder inside one, is dragged: the People header takes them to the top level.
 pub(super) fn people_top_level_drop(app: &mut LightcraftApp, ui: &mut egui::Ui, header: Rect) {
-    let Some(dragged) = dragged(app).filter(|d| can_drop(app, d, None)) else { return };
+    let Some(dragged) = dragged(app, ui).filter(|d| can_drop(app, d, None)) else { return };
+    if pointer_over(ui, header) {
+        takes_drop(ui, "top", header.shrink2(vec2(8.0, 3.0)));
+        several_hint(ui, &dragged, crate::i18n::tr("Top Level"));
+    }
     if top_level_mark(ui, "personDrop:top", header) {
         drop_on(app, ui, &dragged, None);
     }

@@ -335,7 +335,7 @@ does a person's page.
 
 **Filtering by people.** The sidebar's **People** section lists everyone named in the library by name, with how many photos they
 are in (the whole library, as Keywords counts). A click filters by that person, a second one by nobody; Ctrl/Cmd-click adds or
-removes someone. The filter bar's **People** menu ticks the same people and says whether a photo needs **Any of Them** or **All
+removes someone, and Shift-click takes everyone from the row clicked before to this one (with Ctrl/Cmd too, adding them). The filter bar's **People** menu ticks the same people and says whether a photo needs **Any of Them** or **All
 of Them**. One person is `person` in `library.filter`, several are `people` (with `peopleAll`), so one person is the same
 filter however they were chosen. These are the names on face boxes, never keywords: naming a face adds no keyword, and a
 keyword that is someone's name (as a Lightroom catalog has for everyone named in it) is not read as one.
@@ -347,7 +347,7 @@ than 0", "is 2"). A face box drawn on a pet is not a face here, and a photo no f
 find photos that were never scanned.
 
 **Folders of people.** The People section's **+**, and **New Folder…** under **Move to** in a person's menu, make a folder; a
-person goes into one by dragging or with **Move to**, and folders go inside folders the same way. Dropping on the section's
+person goes into one by dragging (someone chosen with others takes them all along) or with **Move to**, and folders go inside folders the same way. Dropping on the section's
 header takes someone back to the top level. A person is in one folder at most. A click on a folder filters by anyone in it or
 in the folders inside it, and its count is the photos with any of them, each once. The filter holds the people who were in
 the folder at the click, so it does not follow people moved in or out later, nor does a preset saved from it. Deleting a
