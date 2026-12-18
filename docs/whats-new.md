@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### The grids say who is in a photo
+- In Photo Grid and Square Grid, the band along the lower edge of a hovered or selected photo now says who is in it,
+  as the toolbar under the Detail view does: the names of the named faces, then how many have none ("Johan, Sasha,
+  1 unnamed"). On a narrow photo the names are cut short, then replaced by the number of faces. A photo without face
+  boxes shows nothing, and Settings ▸ Interface ▸ Grid ▸ Ratings & flags ▸ Never hides it with the other marks.
+- A screen reader hears the same names after the photo's file name, rating, flag and label.
+
 ### File names in Photo Grid, and no empty band over a photo
 - Photo Grid now shows what Square Grid shows above each photo: the file name, exposure or capture date
   (View ▸ Grid Info) and the format are a line over a photo while it is hovered or selected, on top of its stars and

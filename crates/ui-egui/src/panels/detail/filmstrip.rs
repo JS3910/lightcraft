@@ -173,6 +173,7 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
                         extras: app.ui.settings.film_badges,
                         hot: false,
                         caption: None,
+                        people: None,
                         failure,
                         surround: true,
                     };

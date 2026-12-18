@@ -1,8 +1,9 @@
 //! The overlay a thumbnail wears, drawn the same way in the justified grid, the square grid and the
 //! filmstrip: the stack badge (top left), the virtual-copy tag (top right), the failure mark, the
 //! preview-only pill and the marks row along the photo's lower edge (rating, flag, edited, colour
-//! label). Where the cell has no surround to write the photo's caption in (the justified grid), the
-//! caption is a line of the overlay too, on top of the marks row.
+//! label, and in the grid who is in the photo). Where the cell has no surround to write the
+//! photo's caption in (the justified grid), the caption is a line of the overlay too, on top of the
+//! marks row.
 //!
 //! Everything is laid out against the picture itself, not its cell, and painted clipped to it: on
 //! a narrow tile (a portrait photo at the smallest thumbnail size) the marks degrade instead of
@@ -53,6 +54,9 @@ pub(crate) struct Metrics {
     gap: f32,
     /// The caption line's height.
     caption: f32,
+    /// The people mark's icon, and the least room its names are cut short to.
+    people_icon: f32,
+    people_names: f32,
     /// How far the corner badges sit from the photo's corner, and how high they are.
     inset: f32,
     badge: f32,
@@ -89,6 +93,8 @@ impl Surface {
                 pad: 4.0,
                 gap: 6.0,
                 caption: 18.0,
+                people_icon: 14.0,
+                people_names: 48.0,
                 inset: 5.0,
                 badge: 20.0,
                 stack_extra: 30.0,
@@ -115,6 +121,8 @@ impl Surface {
                 pad: 3.0,
                 gap: 4.0,
                 caption: 14.0,
+                people_icon: 10.0,
+                people_names: 36.0,
                 inset: 3.0,
                 badge: 15.0,
                 stack_extra: 22.0,
@@ -193,15 +201,25 @@ impl BarLayout {
         *self == BarLayout::default()
     }
 
-    /// The width the row takes, its padding included; 0 for an empty row.
-    pub(crate) fn width(&self, m: &Metrics) -> f32 {
+    /// The width of the group at the row's left end: the stars and the flag.
+    fn left(&self, m: &Metrics) -> f32 {
         let stars = match self.stars {
             Stars::None => 0.0,
             Stars::Row(n) => f32::from(n) * m.star_pitch,
             Stars::Compact(_) => m.star + 1.0 + m.digit,
         };
-        let left = stars + if self.flag { m.flag } else { 0.0 };
-        let right = if self.edited { m.edited } else { 0.0 } + if self.label { m.label } else { 0.0 };
+        stars + if self.flag { m.flag } else { 0.0 }
+    }
+
+    /// The width of the group at the row's right end: the edited mark and the label.
+    fn right(&self, m: &Metrics) -> f32 {
+        let edited = if self.edited { m.edited } else { 0.0 };
+        edited + if self.label { m.label } else { 0.0 }
+    }
+
+    /// The width the row takes, its padding included; 0 for an empty row.
+    pub(crate) fn width(&self, m: &Metrics) -> f32 {
+        let (left, right) = (self.left(m), self.right(m));
         if left + right == 0.0 {
             return 0.0;
         }
@@ -253,6 +271,36 @@ pub(crate) fn bar_layout(width: f32, marks: Marks, m: &Metrics, label_first: boo
         }
     }
     out
+}
+
+/// What the people mark writes after its face icon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PeopleMark {
+    /// Who is in the photo, in this many points (cut short with … when the text is wider).
+    Names(f32),
+    /// The number of faces.
+    Count,
+}
+
+/// The people mark in the room the row's marks leave between their two groups, on a photo `width`
+/// wide: the mark and how far from the photo's left edge it starts. Who is in the photo is
+/// `names_w` wide and is written whole when it fits, cut short while that leaves it
+/// [`Metrics::people_names`]; less, and the number of faces (`count_w` wide) says more than the
+/// start of a name. `None` when not even that fits.
+pub(crate) fn people_layout(width: f32, row: &BarLayout, names_w: f32, count_w: f32, m: &Metrics) -> Option<(PeopleMark, f32)> {
+    let (left, right) = (row.left(m), row.right(m));
+    let start = m.pad + left + if left > 0.0 { m.gap } else { 0.0 };
+    let end = width - m.pad - right - if right > 0.0 { m.gap } else { 0.0 };
+    let room = end - start - m.people_icon - 2.0;
+    if names_w <= room {
+        Some((PeopleMark::Names(names_w), start))
+    } else if room >= m.people_names {
+        Some((PeopleMark::Names(room), start))
+    } else if count_w <= room {
+        Some((PeopleMark::Count, start))
+    } else {
+        None
+    }
 }
 
 // ------------------------------------------------------------------------ the corner badges
@@ -441,8 +489,16 @@ pub(crate) struct Caption {
     pub format: String,
 }
 
-/// The band under the marks row, and the darker one under a caption line: its text needs 4.5:1 on
-/// a white photo too, the marks 3:1.
+/// Who is in a photo, for the people mark in its marks row.
+pub(crate) struct People {
+    /// The names of the named faces and how many have none ("Johan, Sasha, 1 unnamed").
+    pub names: String,
+    /// The number of face boxes.
+    pub count: usize,
+}
+
+/// The band under the marks row, and the darker one under text (a caption line, the people
+/// mark's names): text needs 4.5:1 on a white photo too, the marks 3:1.
 const BAND: u8 = 120;
 const TEXT_BAND: u8 = 165;
 
@@ -464,6 +520,9 @@ pub(crate) struct Thumb<'a> {
     /// The caption to draw over the photo: `None` where the cell writes it in its surround (the
     /// square grid), where there is none (the filmstrip), and while it is not shown.
     pub caption: Option<Caption>,
+    /// Who is in the photo, where the marks row says it: `None` for a photo without face boxes,
+    /// and while it is not shown.
+    pub people: Option<People>,
     /// Why the thumbnail could not be drawn, when it could not.
     pub failure: Option<String>,
     /// Whether the surface tints the cell around the photo with its colour label (the square grid
@@ -495,9 +554,13 @@ pub(crate) fn overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, th: &Thumb) ->
         None
     };
     // the caption line goes on top of the marks row, so where that row is comes first
-    let extent = only_label.and_then(|only| marks_extent(rect, shown_marks(th, only), !th.surround, &m));
-    let caption = th.caption.as_ref().and_then(|c| caption_strip(rect, extent, &m).map(|at| (c, at)));
-    let bar = only_label.and_then(|only| marks_row(ui.ctx(), &p, &t, &m, th, only, caption.is_some()));
+    let mut row = only_label.and_then(|only| plan_row(&p, &t, &m, th, only));
+    let bar = row.as_ref().map(|r| r.bar);
+    let caption = th.caption.as_ref().and_then(|c| caption_strip(rect, bar, &m).map(|at| (c, at)));
+    if let Some(row) = &mut row {
+        row.dark |= caption.is_some();
+        marks_row(ui.ctx(), &p, &t, &m, th, row);
+    }
     let caption = caption.map(|(c, at)| caption_line(ui.ctx(), &p, &t, &m, th, c, at));
     let stack = th.stack.and_then(|(sid, pos)| stack_badge(app, ui, th, &t, sid, pos));
     let stack_rect = stack.as_ref().map(|(r, _)| *r);
@@ -627,25 +690,63 @@ fn caption_line(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &
     at
 }
 
-/// Draws the marks row; returns the strip it covers, if it drew anything. `captioned`: a caption
-/// line sits on top of it, and its darker band continues under the marks.
-fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thumb, only_label: bool, captioned: bool) -> Option<Rect> {
-    let (photo, rect) = (th.photo, th.rect);
+/// What the marks row draws on a thumbnail, and where.
+struct Row {
+    layout: BarLayout,
+    /// The people mark: its text as written (the names, cut short if need be, or the number of
+    /// faces) and how far from the photo's left edge the mark starts.
+    people: Option<(std::sync::Arc<egui::Galley>, f32)>,
+    only_label: bool,
+    /// The strip the row covers.
+    bar: Rect,
+    /// Text is written on the row or on top of it (the people mark's, a caption line's): its band
+    /// is the darker one.
+    dark: bool,
+}
+
+/// What the marks row draws; `None` when that is nothing (no mark that fits, nobody to name).
+fn plan_row(p: &Painter, t: &Tokens, m: &Metrics, th: &Thumb, only_label: bool) -> Option<Row> {
+    let (rect, marks) = (th.rect, shown_marks(th, only_label));
+    let layout = bar_layout(rect.width(), marks, m, !th.surround);
+    let people = th.people.as_ref().filter(|_| !only_label).and_then(|who| {
+        let names = p.layout_no_wrap(who.names.clone(), t.font(m.font), Color32::WHITE);
+        let count = p.layout_no_wrap(who.count.to_string(), t.semibold(m.font), Color32::WHITE);
+        let (mark, x) = people_layout(rect.width(), &layout, names.size().x, count.size().x, m)?;
+        let text = match mark {
+            PeopleMark::Names(w) if w < names.size().x => crate::widgets::one_line(p, &who.names, t.font(m.font), Color32::WHITE, w),
+            PeopleMark::Names(_) => names,
+            PeopleMark::Count => count,
+        };
+        Some((text, x))
+    });
+    let bar = marks_extent(rect, marks, !th.surround, m).or_else(|| people.is_some().then(|| marks_bar(rect, m)))?;
+    let dark = people.is_some();
+    Some(Row { layout, people, only_label, bar, dark })
+}
+
+/// Draws the marks row.
+fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thumb, row: &Row) {
+    let photo = th.photo;
+    let Row { layout, bar, .. } = *row;
     // (each mark drawn is registered as `badge:{name}:{id}`, in the filmstrip `film:badge:…`)
     let mark = |name: &str, at: Rect| {
         let prefix = if th.surface == Surface::Grid { "badge" } else { "film:badge" };
         // painted only, nothing here takes a click: geometry, not a widget
         crate::widgets::register_geometry(ctx, format!("{prefix}:{name}:{}", photo.id.0), at);
     };
-    let marks = shown_marks(th, only_label);
-    let layout = bar_layout(rect.width(), marks, m, !th.surround);
-    let bar = marks_extent(rect, marks, !th.surround, m)?;
-    if captioned {
+    if row.dark {
         p.rect_filled(bar, 0.0, Color32::from_black_alpha(TEXT_BAND));
-    } else if !only_label && (th.hot || m.band) {
+    } else if !row.only_label && (th.hot || m.band) {
         p.rect_filled(bar, 0.0, Color32::from_black_alpha(BAND));
     }
     let y = bar.center().y;
+    if let Some((text, start)) = &row.people {
+        let icon = Rect::from_min_size(pos2(bar.left() + start, y - m.people_icon / 2.0), vec2(m.people_icon, m.people_icon));
+        paint(p, icon, Icon::FaceBox, Color32::WHITE);
+        let at = pos2(icon.right() + 2.0, y - text.size().y / 2.0);
+        mark("people", Rect::from_min_max(icon.min, pos2(at.x + text.size().x, icon.bottom())));
+        p.galley(at, text.clone(), Color32::WHITE);
+    }
     let mut x = bar.left() + m.pad;
     match layout.stars {
         Stars::None => {}
@@ -683,7 +784,6 @@ fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thu
         paint(p, at, Icon::Sliders, t.text_label);
         mark("edited", at);
     }
-    Some(bar)
 }
 
 /// The stack badge at the photo's top left: the number of photos on a collapsed stack's top,
@@ -1060,6 +1160,39 @@ mod tests {
         assert!(caption_has_format(240.0, 22.0, &m));
         assert!(!caption_has_format(60.0, 22.0, &m));
         assert!(!caption_has_format(240.0, 0.0, &m), "no format to write");
+    }
+
+    /// The people mark takes the room the marks leave between their two groups: as the photo
+    /// narrows its names are cut short, then it is the number of faces, then it goes, and it
+    /// never runs into the marks at the right.
+    #[test]
+    fn the_people_mark_gives_up_its_names_then_itself_as_the_photo_narrows() {
+        let m = Surface::Grid.metrics();
+        let (names_w, count_w) = (120.0, 7.0);
+        let row = BarLayout { stars: Stars::Row(3), flag: true, edited: true, label: true };
+        let mut seen = Vec::new();
+        for w in 0..400 {
+            let width = w as f32;
+            let place = people_layout(width, &row, names_w, count_w, &m);
+            if let Some((mark, x)) = place {
+                let text = match mark {
+                    PeopleMark::Names(n) => n,
+                    PeopleMark::Count => count_w,
+                };
+                assert!(x >= m.pad + row.left(&m), "{width}: {place:?} starts on the marks at the left");
+                assert!(x + m.people_icon + 2.0 + text <= width - m.pad - row.right(&m), "{width}: {place:?} runs into the marks at the right");
+            }
+            let kind = match place {
+                None => "none",
+                Some((PeopleMark::Count, _)) => "count",
+                Some((PeopleMark::Names(n), _)) if n < names_w => "cut names",
+                Some((PeopleMark::Names(_), _)) => "names",
+            };
+            if seen.last() != Some(&kind) {
+                seen.push(kind);
+            }
+        }
+        assert_eq!(seen, ["none", "count", "cut names", "names"], "as the photo widens");
     }
 
     /// A rated photo under the pointer has a caption on top of its marks: the pill moves above

@@ -805,7 +805,12 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, view: 
     let Some(photo) = app.session.catalog.photo(id).cloned() else { return };
     let state = app.session.selection.state_of(id);
     let selected = state != lightcraft_engine::SelectionState::NotSelected;
-    let spoken = cell_description(app, &photo);
+    let people = cell_people(&photo);
+    let mut spoken = cell_description(app, &photo);
+    if let Some(who) = &people {
+        spoken.push_str(", ");
+        spoken.push_str(&who.names);
+    }
     // sizing and SDK measuring passes only paint: they sense, publish and act on nothing
     let resp = host::live(ui).then(|| host::target(ui, ("cell", id.0), r, host::Target::new(spoken).drag().selected(selected)));
     if let Some(resp) = &resp {
@@ -846,6 +851,9 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, view: 
         extras: show_extras,
         hot: engaged,
         caption,
+        // who is in the photo is text, which needs the band under it: only on a hovered or selected
+        // photo, also where the stars always show
+        people: people.filter(|_| engaged && show_marks),
         failure,
         surround: square,
     };
@@ -853,6 +861,14 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, view: 
     if let Some(resp) = &resp {
         cell_interaction(app, ui, resp, id, &photo, badge);
     }
+}
+
+/// Who is in the photo, as the loupe's toolbar says it ("Johan, Sasha, 1 unnamed"), and the number
+/// of its face boxes; `None` for a photo without any.
+fn cell_people(photo: &lightcraft_catalog::Photo) -> Option<crate::thumb::People> {
+    let names = super::face_summary::text(&super::face_summary::who(&photo.meta.regions))?;
+    let count = photo.meta.regions.iter().filter(|r| r.kind == lightcraft_meta::RegionKind::Face).count();
+    Some(crate::thumb::People { names, count })
 }
 
 pub(crate) fn cell_description(app: &LightcraftApp, photo: &lightcraft_catalog::Photo) -> String {

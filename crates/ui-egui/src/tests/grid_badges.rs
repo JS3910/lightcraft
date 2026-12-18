@@ -23,10 +23,11 @@ const REJECTED: PhotoId = PhotoId(3);
 const EDITED: PhotoId = PhotoId(4);
 const PLAIN: PhotoId = PhotoId(5);
 const UNRATED_PICK: PhotoId = PhotoId(6);
+const FACES: PhotoId = PhotoId(7);
 
 fn library() -> Session {
     let mut s = Session::new();
-    for i in 1..=6u64 {
+    for i in 1..=7u64 {
         let name = format!("IMG_{i:03}.jpg");
         let mut p = Photo::new(
             PhotoId(i),
@@ -50,6 +51,16 @@ fn library() -> Session {
             }
             EDITED => Arc::make_mut(&mut p.develop).light.exposure = 1.0,
             UNRATED_PICK => p.flag = Flag::Pick,
+            FACES => {
+                for (x0, name) in [(0.1, Some("Ada")), (0.6, None)] {
+                    p.meta.regions.push(lightcraft_meta::Region {
+                        rect: lightcraft_meta::Rect { x0, y0: 0.2, x1: x0 + 0.2, y1: 0.5 },
+                        kind: lightcraft_meta::RegionKind::Face,
+                        name: name.map(str::to_string),
+                        ..Default::default()
+                    });
+                }
+            }
             _ => {}
         }
         s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
@@ -200,6 +211,28 @@ fn a_photo_with_nothing_to_show_gets_no_band() {
         hover(&mut h, RATED);
         assert_eq!(bands(&h, RATED).len(), 1, "{view:?}: the stars keep their band");
     }
+}
+
+/// The band of a hovered photo says who is in it, in both grids: the names, then how many faces
+/// have none. A photo nobody is hovering or has selected says nothing.
+#[test]
+fn the_marks_row_says_who_is_in_a_hovered_photo() {
+    let mut h = grid(GridBadges::Auto);
+    let people = format!("badge:people:{}", FACES.0);
+    for view in [ViewMode::PhotoGrid, ViewMode::SquareGrid] {
+        h.app.ui.view = view;
+        h.settle(SETTLE);
+        move_to(&mut h, egui::pos2(1.0, 1.0));
+        assert!(!h.app.widgets.iter().any(|(w, _)| *w == people), "{view:?}: neither hovered nor selected");
+        hover(&mut h, FACES);
+        let (cell, at) = (rect(&h, format!("thumb:{}", FACES.0)), rect(&h, people.clone()));
+        assert!(cell.contains_rect(at), "{view:?}: {at:?} is on the photo {cell:?}");
+        assert!(h.painted_text().iter().any(|t| t == "Ada, 1 unnamed"), "{view:?}: {:?}", h.painted_text());
+        assert!(bands(&h, FACES).iter().any(|band| band.contains_rect(at)), "{view:?}: the text has a band under it");
+    }
+    // a photo without faces has no such mark
+    hover(&mut h, RATED);
+    assert!(!h.app.widgets.iter().any(|(w, _)| w.starts_with("badge:people:")));
 }
 
 /// Photo Grid has no surround to write the caption in, as Square Grid does: it is a line over the
