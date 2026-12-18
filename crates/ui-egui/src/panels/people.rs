@@ -175,6 +175,33 @@ pub(crate) fn back_strip(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     });
 }
 
+/// How wide the Sort menu in the header is.
+const SORT_W: f32 = 150.0;
+
+/// The Sort menu in the header: the Named People cards by the most photos or by name (`people.sort`).
+fn sort_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, rect: Rect) -> f32 {
+    use crate::state::PeopleSort;
+    use craft::ui::contract::{Bind, Entry};
+    use craft::ui::pickers::Select;
+    let current = app.ui.people_sort;
+    let entries = [
+        Entry::new(PeopleSort::Photos, crate::i18n::tr("Most photos first").to_string()),
+        Entry::new(PeopleSort::Name, crate::i18n::tr("By name").to_string()),
+    ];
+    let t = Tokens::get(ui.ctx());
+    // (the menu's name is its visible label)
+    let label = crate::i18n::tr("Sort");
+    let painted = ui.painter().text(pos2(rect.left() - 8.0, rect.center().y), Align2::RIGHT_CENTER, label, t.font(13.0), t.text_dim);
+    let shown = Select::new(label, Bind::given(current), &entries).id_salt("people:sort").show_at(ui, rect);
+    if super::detail::host::live(ui) {
+        crate::widgets::register_response("people:sort", shown.response.rect, &shown.response);
+        if let Some(by) = shown.events.committed().filter(|by| **by != current) {
+            let _ = app.run("people.sort", json!({"by": by.as_str()}));
+        }
+    }
+    painted.left()
+}
+
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     come_back(app);
     follow_view(app);
@@ -184,7 +211,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     let now = ui.input(|i| i.time);
     let thumb = app.ui.thumb_size;
-    let cards = app.caches.people(&mut app.session);
+    let cards = app.caches.people(&mut app.session, app.ui.people_sort);
     let people = &cards.people;
     let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
     let title =
@@ -193,7 +220,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // (nothing here may reach the count at the right: the source name gives way first, then the chip's label)
     let count = people.len().to_string();
     let count_w = ui.painter().layout_no_wrap(count.clone(), t.font(13.0), Color32::WHITE).size().x;
-    let limit = head.right() - PAD - count_w - 12.0;
+    // the Sort menu, left of the count (`people.sort`)
+    let sort_rect = Rect::from_min_size(pos2(head.right() - PAD - count_w - 12.0 - SORT_W, head.center().y - 12.0), vec2(SORT_W, 24.0));
+    let limit = sort_menu(app, ui, sort_rect) - 12.0;
     let last = app.ui.last_person.clone().filter(|n| people.iter().any(|p| p.name.to_lowercase() == n.to_lowercase()));
     // (the back chip keeps room for its arrow at least)
     let chip_room = if last.is_some() { 44.0 + 14.0 } else { 0.0 };

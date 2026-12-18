@@ -183,6 +183,35 @@ impl Default for VectorscopeSettings {
     }
 }
 
+/// How the Named People cards are sorted (`people.sort`, the Sort menu in the People view's header).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PeopleSort {
+    /// The most photos first, then by name.
+    #[default]
+    Photos,
+    /// A to Z, ignoring capitals.
+    Name,
+}
+
+impl PeopleSort {
+    /// The `sort` of `faces.people` and `people.sort`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PeopleSort::Photos => "photos",
+            PeopleSort::Name => "name",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "photos" => Some(PeopleSort::Photos),
+            "name" => Some(PeopleSort::Name),
+            _ => None,
+        }
+    }
+}
+
 /// Which values the waveform plots ([`WaveformSettings::channels`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -538,6 +567,8 @@ pub struct UiState {
     pub unnamed_open: std::collections::HashSet<(u64, usize)>,
     /// The Unnamed faces' Stacks first switch (`people.stacksFirst`): every stack before any single face. Saved.
     pub unnamed_stacks_first: bool,
+    /// How the Named People cards are sorted (`people.sort`). Saved.
+    pub people_sort: PeopleSort,
     /// The gallery the selection is in (`face_tile::Gallery`): a selection lives in one at a time.
     #[serde(skip)]
     pub face_gallery: Option<crate::panels::face_tile::Gallery>,
@@ -1038,6 +1069,7 @@ impl Default for UiState {
             unnamed_anchor: None,
             unnamed_open: Default::default(),
             unnamed_stacks_first: false,
+            people_sort: PeopleSort::Photos,
             face_gallery: None,
             unnamed_scroll: None,
             hidden_locations: Vec::new(),

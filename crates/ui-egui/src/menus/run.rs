@@ -560,6 +560,22 @@ fn ui_commands_1(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             }
             json!({"stacksFirst": on})
         }),
+        // {by?: "photos" | "name"}: how the Named People cards are sorted; without `by` it flips between the two
+        "people.sort" => {
+            let by = match p.get("by") {
+                None | Some(Value::Null) => Ok(match app.ui.people_sort {
+                    crate::state::PeopleSort::Photos => crate::state::PeopleSort::Name,
+                    crate::state::PeopleSort::Name => crate::state::PeopleSort::Photos,
+                }),
+                Some(v) => {
+                    v.as_str().and_then(crate::state::PeopleSort::parse).ok_or_else(|| format!("{id}: `by` must be \"photos\" or \"name\", not {v}"))
+                }
+            };
+            by.map(|by| {
+                app.ui.people_sort = by;
+                json!({"by": by.as_str()})
+            })
+        }
         "view.photoCounts" => {
             app.ui.show_counts = p.get("show").and_then(Value::as_bool).unwrap_or(!app.ui.show_counts);
             Ok(json!({"show": app.ui.show_counts}))

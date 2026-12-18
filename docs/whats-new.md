@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Sort people by name
+- The People view's header has a **Sort** menu: the Named People cards **Most photos first**, as before, or **By name**,
+  A to Z. The choice is kept. `people.sort` changes it through the control channel, and `faces.people` takes
+  `sort: "name"`.
+
 ### Unnamed faces say what the background work does
 - The activity row that scores the unnamed faces against your named people and finds look-alikes is now called
   **Comparing unnamed faces** (it was "Putting unnamed faces in order"). While it runs, the Unnamed faces section says

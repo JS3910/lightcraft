@@ -390,10 +390,20 @@ fn people_cards(s: &mut Session, visible: bool) -> (Vec<lightcraft_catalog::Pers
     (cards, hidden)
 }
 
-/// `faces.people {scope?}`: the Named People cards as data.
+/// `faces.people {scope?, sort?: "photos"}`: the Named People cards as data. `sort: "photos"` puts the people in the most
+/// photos first (then by name); `sort: "name"` puts them A to Z, ignoring capitals, as the sidebar's People lists them.
 fn people(s: &mut Session, p: &Value) -> Result<Value> {
+    let by_name = match p.get("sort") {
+        None | Some(Value::Null) => false,
+        Some(v) if v == "photos" => false,
+        Some(v) if v == "name" => true,
+        Some(_) => return Err(bad("faces.people", "`sort` must be \"photos\" or \"name\"")),
+    };
     let visible = wants_visible(p);
-    let (cards, hidden) = people_cards(s, visible);
+    let (mut cards, hidden) = people_cards(s, visible);
+    if by_name {
+        cards.sort_by_cached_key(|c| (c.name.to_lowercase(), c.name.clone()));
+    }
     let people: Vec<Value> =
         cards.iter().map(|c| json!({"name": c.name, "photos": c.count, "photo": c.photo.0, "face": rect_json(&c.face)})).collect();
     Ok(json!({"people": people, "hidden": hidden}))
@@ -1797,7 +1807,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Named People",
             [],
             None,
-            "{scope?: \"visible\"} → {people: [{name, photos, photo, face: {x0, y0, x1, y1}}], hidden} — the Named People cards, most photos first then by name: `photos` is how many photos they are in, `photo` and `face` their largest face. With `scope: \"visible\"` only the photos the People view shows count (the source chosen in the sidebar with its subfolders, every filter, the person filter, a held view, collapsed stacks with all their photos, library photos only) and `hidden` is how many faces, named or unnamed, are in library photos they leave out; without a scope the whole library (`hidden` 0)",
+            "{scope?: \"visible\", sort?: \"photos\"} → {people: [{name, photos, photo, face: {x0, y0, x1, y1}}], hidden} — the Named People cards, most photos first then by name (`sort: \"name\"`: A to Z, ignoring capitals): `photos` is how many photos they are in, `photo` and `face` their largest face. With `scope: \"visible\"` only the photos the People view shows count (the source chosen in the sidebar with its subfolders, every filter, the person filter, a held view, collapsed stacks with all their photos, library photos only) and `hidden` is how many faces, named or unnamed, are in library photos they leave out; without a scope the whole library (`hidden` 0)",
             super::always,
             people
         ),

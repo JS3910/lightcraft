@@ -112,6 +112,8 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     ("view.returnToPeople", "Back to People", None, ""),
     // the switch at the top right of the Unnamed faces
     ("people.stacksFirst", "Stacks First", None, ""),
+    // the Sort menu in the People view's header
+    ("people.sort", "Sort People", None, ""),
     ("view.faceBoxes", "Face Boxes", None, "View>Loupe Overlay"),
     ("view.focusPoint", "Focus Point", Some("Alt+F"), "View>Loupe Overlay"),
     ("view.zoomToFocus", "Zoom to Focus Point", None, "View>Loupe Overlay"),

@@ -106,6 +106,21 @@ fn a_person_filter_is_a_photo_filter_and_shows_everyone_named_in_those_photos() 
 }
 
 #[test]
+fn sorted_by_name_the_cards_go_a_to_z_whatever_the_capitals_and_the_counts() {
+    let (mut s, _) = library();
+    for path in ["/pics/e.jpg", "/pics/f.jpg", "/pics/g.jpg"] {
+        add(&mut s, path, 1, &[("adam", 0.2)]);
+    }
+    let by_count = s.execute("faces.people", &json!({"scope": "visible"})).unwrap();
+    assert_eq!(summary(&by_count)[0].0, "adam", "most photos first unless asked otherwise: {by_count}");
+    let by_name = s.execute("faces.people", &json!({"scope": "visible", "sort": "name"})).unwrap();
+    let names: Vec<String> = summary(&by_name).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["adam", "Ann", "Bob", "Cat"], "{by_name}");
+    assert_eq!(by_name["hidden"], by_count["hidden"], "the sort changes the order only");
+    assert!(s.execute("faces.people", &json!({"sort": "age"})).is_err(), "an unknown sort is refused, not ignored");
+}
+
+#[test]
 fn faces_in_the_hidden_photos_of_a_collapsed_stack_count() {
     let (mut s, ids) = library();
     s.selection = crate::Selection::single(ids[2]);

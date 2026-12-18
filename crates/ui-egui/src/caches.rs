@@ -277,15 +277,15 @@ impl Caches {
         }
     }
     /// The Named People cards: `faces.people` for the People view's photos (`Session::people_view_photos`), with photo
-    /// counts. Worked out again when the catalog or the photos the grid shows change.
-    pub fn people(&mut self, session: &mut lightcraft_engine::Session) -> std::sync::Arc<Cards> {
+    /// counts, in the order `sort` asks for. Worked out again when the catalog, the photos the grid shows or the sort change.
+    pub fn people(&mut self, session: &mut lightcraft_engine::Session, sort: crate::state::PeopleSort) -> std::sync::Arc<Cards> {
         let key = session.visible_shared().0;
         let revision = session.catalog.revision;
         match &self.people {
-            Some((r, g, t)) if *r == revision && *g == key => t.clone(),
+            Some((r, g, s, t)) if *r == revision && *g == key && *s == sort => t.clone(),
             _ => {
-                let t = std::sync::Arc::new(cards(session));
-                self.people = Some((revision, key, t.clone()));
+                let t = std::sync::Arc::new(cards(session, sort));
+                self.people = Some((revision, key, sort, t.clone()));
                 t
             }
         }
@@ -630,9 +630,9 @@ pub struct Cards {
     pub hidden: usize,
 }
 
-/// What `faces.people {scope: "visible"}` lists, as cards.
-fn cards(session: &mut lightcraft_engine::Session) -> Cards {
-    let Ok(r) = session.execute("faces.people", &serde_json::json!({"scope": "visible"})) else { return Cards::default() };
+/// What `faces.people {scope: "visible", sort}` lists, as cards.
+fn cards(session: &mut lightcraft_engine::Session, sort: crate::state::PeopleSort) -> Cards {
+    let Ok(r) = session.execute("faces.people", &serde_json::json!({"scope": "visible", "sort": sort.as_str()})) else { return Cards::default() };
     let rect = |v: &serde_json::Value| {
         let n = |k: &str| v.get(k).and_then(serde_json::Value::as_f64);
         Some(lightcraft_meta::Rect { x0: n("x0")?, y0: n("y0")?, x1: n("x1")?, y1: n("y1")? })

@@ -366,6 +366,10 @@ library, as `faces.evaluate` does):
 - The Named People cards come from `faces.people`: each card counts the photos among those that the person is in and shows
   their largest face among them, most photos first, then by name. It also reports `hidden`, how many faces (named or
   unnamed) are in library photos the source and filters leave out. The header names the source as the grid does.
+  The **Sort** menu in the header (left of the count) shows the cards **Most photos first** or **By name** (A to Z,
+  ignoring capitals, as the sidebar's People lists them). The choice is saved with the window's settings. Commands:
+  `people.sort {by?: "photos" | "name"}` (without `by` it switches between the two), and `faces.people` takes the same
+  `sort`.
 - The Unnamed faces come from `faces.unnamed`: the unnamed faces in those photos, with `total` counted there, and the stacks of them (*Stacks of the same person*).
 - A person's page comes from `faces.person`: their confirmed faces in those photos, and More from those photos too.
 - The background scan does those photos first (see *The background scan*).
