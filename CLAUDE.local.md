@@ -27,6 +27,8 @@ These are the user's rules for all work on this fork, on every machine. Pass the
 - **Finished work into `main`.** When a piece of work is finished and checked, bring it into `main` in the main checkout. First check that the checkout is clean and that nothing is building or running from it, then tell the user it is in `main`. They build when they want to use LightCraft; don't build it for them.
 - **Then push it.** Push `main` to the fork: `git -C <checkout> push origin main`. Push only commits that are verified as finished; check `git log origin/main..main` first, because another session may have committed meanwhile. Never force-push.
 - **Upstream is read-only.** Never write to upstream `storytold/lightcraft`: no issues, comments, PRs or pushes.
+- **Clean up when done.** Once the work is in `main` and pushed, as steps of their own: remove its worktree, then its branch; delete any build folder it made for itself; delete its logs and temporary files; then follow the `prune-lightcraft-build-cache` skill (in `~/.claude/skills`), which also clears old build caches. Rust build folders reach hundreds of GB, and the C: drive is small.
+  - Keep logs and temporary files where they are easy to find and delete: in the session's scratchpad, or in `C:\Code\lightcraft-work\logs\<worktree>\`, never loose in `C:\Code\lightcraft-work`.
 - **Git steps one at a time.** Before moving a branch, check which branch each checkout has. Do clean-up (deleting a branch, removing a worktree) only as its own step, after the merge it depends on has succeeded.
 - **Commit messages.** No issue numbers (`#N`). End each commit with the attribution trailer the session gives.
 
