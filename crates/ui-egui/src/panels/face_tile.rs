@@ -552,7 +552,8 @@ fn paint_picture(app: &mut LightcraftApp, ui: &egui::Ui, tile: &FaceTile, pic: R
     if let Some(job) = app.session.face_job(lightcraft_catalog::PhotoId(tile.key.0), tile.view, (pic.width() * ppp).ceil() as usize)
         && let Some(tex) = app.renderer.variant(job)
     {
-        p.image(tex.id(), pic, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        // (a face beside another one is narrower than a square: it keeps its shape, with the canvas at its sides)
+        p.image(tex.id(), super::layout_overlay::fit(pic, tex.size), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
 }
 

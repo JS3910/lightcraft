@@ -241,7 +241,12 @@ fn face_tiles_never_crash() {
     ] {
         for edge in [0, 1, 64, usize::MAX] {
             let img = tile(&mut s, id, face, edge).unwrap_or_else(|e| panic!("{face:?} at {edge}: {e}"));
-            assert_eq!(img.width, img.height, "{face:?} at {edge}");
+            // (a box larger than the photo shows the whole photo, in its own shape; every other one a square)
+            if face.x0 == -5.0 {
+                assert!(img.width > 0 && img.height > 0, "{face:?} at {edge}");
+            } else {
+                assert_eq!(img.width, img.height, "{face:?} at {edge}");
+            }
         }
     }
 

@@ -307,8 +307,10 @@ impl crate::Session {
     }
 
     /// A square close-up of `face` (normalized, in the photo's upright frame) for a People card: the
-    /// photo's own look with its crop replaced by a square around the face (room for hair and chin),
-    /// at least `edge` pixels across (rounded up to [`FACE_EDGE_STEP`], ≤ 512, so a tile size
+    /// photo's own look with its crop replaced by the face box made square, with a sliver of room
+    /// around it and never reaching into another face box of the photo
+    /// ([`crate::face_tiles::tile_rect`]: beside a neighbour too close for a square it is narrower,
+    /// and the picture keeps that shape), at least `edge` pixels across its longer side (rounded up to [`FACE_EDGE_STEP`], ≤ 512, so a tile size
     /// between two steps reuses the cached one). An unedited raw's tile is cut from the camera's
     /// embedded preview when that holds the square at [`crate::face_tiles::SOFT_LIMIT`] of the
     /// size asked or more ([`crate::face_tiles`]); else, and for every other photo, the source
@@ -320,16 +322,29 @@ impl crate::Session {
         // `face` is on the upright (EXIF-oriented) photo; the crop below is in the frame after the
         // user's Rotate Left/Right, so carry the box (and the photo's size) over to it.
         let orient = p.develop.orientation;
+        let raw_face = face;
         let face = orient.map_norm_rect(face);
         let (w, h) = (f64::from(p.width.max(1)), f64::from(p.height.max(1)));
         let (w, h) = if orient.swaps_axes() { (h, w) } else { (w, h) };
-        let side = ((face.x1 - face.x0) * w).max((face.y1 - face.y0) * h) * 1.7;
-        // finite, within the photo, and never wider than its short side (so the clamps below are valid)
-        let side = if side.is_finite() { side.clamp(1.0, w.min(h)) } else { w.min(h) };
-        let (cx, cy) = ((face.x0 + face.x1) / 2.0 * w, (face.y0 + face.y1) / 2.0 * h);
-        let (cx, cy) = (if cx.is_finite() { cx } else { w / 2.0 }, if cy.is_finite() { cy } else { h / 2.0 });
-        let (x0, y0) = (cx.clamp(side / 2.0, w - side / 2.0) - side / 2.0, cy.clamp(side / 2.0, h - side / 2.0) - side / 2.0);
-        let rect = lightcraft_geom::Rect { x0: x0 / w, y0: y0 / h, x1: (x0 + side) / w, y1: (y0 + side) / h };
+        let px = |r: lightcraft_geom::Rect| lightcraft_geom::Rect { x0: r.x0 * w, y0: r.y0 * h, x1: r.x1 * w, y1: r.y1 * h };
+        // the photo's other face boxes, which the tile keeps out of (the face's own box, or the region it is shown for,
+        // is not one of them)
+        let iou = |a: &lightcraft_geom::Rect, b: &lightcraft_geom::Rect| {
+            let i = (a.x1.min(b.x1) - a.x0.max(b.x0)).max(0.0) * (a.y1.min(b.y1) - a.y0.max(b.y0)).max(0.0);
+            let u = (a.x1 - a.x0) * (a.y1 - a.y0) + (b.x1 - b.x0) * (b.y1 - b.y0) - i;
+            if u > 0.0 { i / u } else { 0.0 }
+        };
+        let others: Vec<lightcraft_geom::Rect> = p
+            .meta
+            .regions
+            .iter()
+            .filter(|r| r.kind == lightcraft_meta::RegionKind::Face)
+            .filter(|r| iou(&r.rect, &raw_face) < 0.5 && iou(&self.face_view(id, r.rect), &raw_face) < 0.5)
+            .map(|r| px(orient.map_norm_rect(r.rect)))
+            .collect();
+        let part = crate::face_tiles::tile_rect(px(face), &others, w, h);
+        let rect = lightcraft_geom::Rect { x0: part.x0 / w, y0: part.y0 / h, x1: part.x1 / w, y1: part.y1 / h };
+        let side = (part.x1 - part.x0).max(part.y1 - part.y0).max(1.0);
         let mut settings = (*p.develop).clone();
         settings.crop = lightcraft_develop::Crop { geometry: lightcraft_geom::CropGeometry { rect, angle: 0.0 }, ..Default::default() };
         let edge = face_edge(edge);

@@ -2850,7 +2850,8 @@ fn ai_masks_without_the_model_explain_themselves() {
 }
 
 /// A People card's close-up is a square (in pixels) inside the photo, around the face, whatever the
-/// face rectangle says: corners, oversized and degenerate rectangles never leave the frame or panic.
+/// face rectangle says: corners and degenerate rectangles never leave the frame or panic, and a box
+/// larger than the photo shows the photo.
 #[test]
 fn face_job_crops_a_square_inside_the_photo() {
     use lightcraft_geom::Rect;
@@ -2874,13 +2875,39 @@ fn face_job_crops_a_square_inside_the_photo() {
         assert!((0.0..=1.0).contains(&r.x0) && (0.0..=1.0).contains(&r.y0) && r.x1 <= 1.0 + 1e-9 && r.y1 <= 1.0 + 1e-9, "{face:?} → {r:?}");
         assert!(r.x1 > r.x0 && r.y1 > r.y0, "{face:?} → {r:?}");
         let (pw, ph) = ((r.x1 - r.x0) * w, (r.y1 - r.y0) * h);
-        assert!((pw - ph).abs() < 1e-6 * w.max(h), "square in pixels: {face:?} → {pw} × {ph}");
+        if face.x0 >= 0.0 {
+            assert!((pw - ph).abs() < 1e-6 * w.max(h), "square in pixels: {face:?} → {pw} × {ph}");
+        }
         assert_eq!(job.settings.crop.geometry.angle, 0.0);
     }
+    // the box over the whole photo shows all of it
+    let r = s.face_job(id, faces[3], 256).unwrap().settings.crop.geometry.rect;
+    assert!(r.x0 <= 1e-9 && r.y0 <= 1e-9 && r.x1 >= 1.0 - 1e-9 && r.y1 >= 1.0 - 1e-9, "{r:?}");
     // a face around (0.45, 0.375) is centred in its crop (room to spare on every side)
     let r = s.face_job(id, faces[0], 256).unwrap().settings.crop.geometry.rect;
     assert!((((r.x0 + r.x1) / 2.0) - 0.45).abs() < 1e-9 && (((r.y0 + r.y1) / 2.0) - 0.375).abs() < 1e-9, "{r:?}");
     assert!(s.face_job(lightcraft_catalog::PhotoId(u64::MAX), faces[0], 256).is_none());
+}
+
+/// A face tile shows the face box with little more than it, and two faces side by side are a tile each: neither tile
+/// reaches into the other face's box, though that leaves each narrower than a square.
+#[test]
+fn face_job_keeps_close_to_the_face_and_out_of_the_face_beside_it() {
+    use lightcraft_catalog::{Op, Photo, PhotoId, Source};
+    let mut s = Session::new();
+    let mut p = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "p.jpg", "JPEG", 1000, 1000, "2026-12-19T00:00:00");
+    // two faces 250 × 400 px, 50 px apart
+    p.meta.regions.push(face_recognize::region(0.1, None));
+    p.meta.regions.push(face_recognize::region(0.4, None));
+    let boxes: Vec<lightcraft_geom::Rect> = p.meta.regions.iter().map(|r| r.rect).collect();
+    s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    for (i, face) in boxes.iter().enumerate() {
+        let r = s.face_job(PhotoId(1), *face, 256).unwrap().settings.crop.geometry.rect;
+        assert!(r.x0 <= face.x0 && r.y0 <= face.y0 && r.x1 >= face.x1 && r.y1 >= face.y1, "the tile holds its face: {face:?} → {r:?}");
+        assert!((r.y1 - r.y0) < (face.y1 - face.y0) * 1.2, "close to the face, not a wide view: {face:?} → {r:?}");
+        let other = boxes[1 - i];
+        assert!(r.x1 <= other.x0 + 1e-9 || r.x0 >= other.x1 - 1e-9, "not into the other face: {r:?} against {other:?}");
+    }
 }
 
 /// Regions are on the upright photo; after Rotate Right the close-up still frames the face: the box

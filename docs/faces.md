@@ -867,8 +867,13 @@ suggestions it would make and how many were right.
 
 ## Face pictures in the People view
 
-Each face on a person card, in Unnamed faces and on a person's page is a square around the face, about 1.7 times the
-face box, cut out of the photo with the photo's own look (`Session::face_job`). Where the pixels come from:
+Each face on a person card, in Unnamed faces and on a person's page is the face box itself made square, cut out of the
+photo with the photo's own look (`Session::face_job`), so that you can tell a face from something the detector took for
+one. The box gets a sliver of room on each side (4 % of its longer side, `MARGIN`) and is widened across its shorter side
+to a square, centred on the face as far as the frame allows (`face_tiles::tile_rect`). **It never reaches into another face
+box of the photo** (unless the two boxes overlap each other): where a face is too close to the next one for a square, the
+picture stays narrower and is shown with the background at its sides, so a tile always shows one face. Where the pixels
+come from:
 
 - **An unedited raw** (it still looks the way it was imported, the case in which its grid thumbnail is the camera's
   embedded JPEG too) is cut from its **largest embedded preview** (`crates/engine/src/face_tiles.rs`). The preview is
