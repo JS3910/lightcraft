@@ -49,7 +49,7 @@ These are the user's rules for all work on this fork, on every machine. Pass the
 - **GPU off for tests.** Set `$env:LIGHTCRAFT_GPU = '0'` for every `cargo test` and `cargo xtask ci`, so the GPU tests skip.
   - **Why:** `lightcraft_gpu`'s out-of-memory test fills the card. On Windows, Direct3D 12 spills the overflow into system RAM, and the test took nearly all of a 128 GB machine (fork issue #22).
   - **Running GPU tests:** only when the user asks for it, and never that test.
-- **One warm build folder.** Since jobs take turns, every session builds into the same folder, `C:\Code\lightcraft-work\targets\stacks-31` (`CARGO_TARGET_DIR`), instead of making one of its own, which costs a full build and many GB. Never delete a build folder while anything uses it.
+- **One warm build folder.** Since jobs take turns, every session builds into the same folder, `C:\Code\lightcraft-work\targets\shared` (`CARGO_TARGET_DIR`), instead of making one of its own, which costs a full build and many GB. Never delete a build folder while anything uses it.
   - Cargo judges a workspace crate fresh by file times, so a worktree can link what another worktree just built there. If a check reports code your worktree does not contain, set a new modified time on the worktree's `.rs` and `Cargo.toml` files and run it again.
 - **Control ports.** Each agent that runs the app uses its own control port in 18000–19999.
 - **Optional fonts.** If `CRAFT_FONTS_DIR` isn't set, the build warns that Chinese and Japanese text will show as boxes. Clone `storytold/craft-fonts` next to the checkout and set `CRAFT_FONTS_DIR` as a user environment variable.
