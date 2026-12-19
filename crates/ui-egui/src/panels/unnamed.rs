@@ -307,6 +307,129 @@ pub fn keep_places_held(old: &Unnamed, new: Unnamed, shown: Shown, held: &dyn Fn
 /// [`keep_places_held`], remembering in `left` the entries that leave their places in view, and putting an entry that comes back
 /// (an undo) in the place it left when the entry that came after it then is kept in view: the screen looks as it did before.
 pub fn keep_places_with(old: &Unnamed, new: Unnamed, shown: Shown, held: &dyn Fn(&UnnamedFace) -> bool, left: &mut Vec<Left>) -> Unnamed {
+    keep_places_gone(old, new, shown, held, left).0
+}
+
+/// Where the entries in view lay in the grid, as last drawn: how many cells a row has, and the cell each entry in view starts
+/// at (`at[n]` is the entry `above + n` of [`Shown`]; an open stack is several cells, its first is its own).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Grid {
+    pub cols: usize,
+    pub at: Vec<usize>,
+}
+
+impl Grid {
+    /// The grid of a list whose entries are one cell each, `cols` a row.
+    pub fn plain(shown: Shown, cols: usize) -> Grid {
+        Grid { cols, at: (shown.above..shown.above + shown.on_screen).collect() }
+    }
+
+    /// The grid of the cells `cells` of which `shown` lies on the screen.
+    pub fn of_cells(cells: &[Cell], shown: Shown, cols: usize) -> Grid {
+        let first: std::collections::HashMap<usize, usize> =
+            cells.iter().enumerate().filter_map(|(c, cell)| if let Cell::Entry(i) = cell { Some((*i, c)) } else { None }).collect();
+        Grid { cols, at: (shown.above..shown.above + shown.on_screen).filter_map(|i| first.get(&i).copied()).collect() }
+    }
+}
+
+/// How the list lies in rows: where the entries in view were (none: not drawn yet, so no row is known) and how many cells an
+/// entry takes (an open stack one for each of its faces).
+#[derive(Clone, Copy)]
+pub struct Rows<'a> {
+    pub grid: Option<&'a Grid>,
+    pub cells_of: &'a dyn Fn(&UnnamedFace) -> usize,
+}
+
+/// The new order a click is waiting for, to sort the screen again by it ([`settle`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Resort {
+    /// One entry left: the row it was in stays as it is now (the entry after it in the place under the pointer), at the cell it
+    /// starts at; every other place is filled from the new order.
+    Row { cell: usize, faces: Vec<Spot> },
+    /// Several entries left at once (all above, a selection): the whole list is sorted again.
+    All,
+}
+
+/// The list to show once the entries in view have kept their places (`placed`, [`keep_places_gone`]), when `gone` are the places
+/// in view that entries left in this change, by the rule *the row that was clicked stays, the rest is sorted again*:
+/// - nothing left (a refresh nobody clicked for, an undo): the screen holds as it is, unless a click still waits for its order;
+/// - one entry left: its row stays as `placed` has it, with the entry after it in its place; the rows above hold as many cells as
+///   before, so the row stays where it is on the screen, and every other place is filled from the new order;
+/// - several left at once: the whole list is sorted again.
+///
+/// The sorting waits for the final order (`order.complete`, or `order.stopped`: no better order is coming), so the screen is sorted
+/// once per click, not again with every part of the order that comes in; until then the screen holds (`waiting` remembers it).
+pub fn settle(placed: Unnamed, order: &Unnamed, gone: &[usize], shown: Shown, rows: Rows, waiting: &mut Option<Resort>) -> Unnamed {
+    let Rows { grid, cells_of } = rows;
+    let spots = |f: &UnnamedFace| -> Vec<Spot> { f.members().iter().map(|m| spot(m.photo, &m.rect)).collect() };
+    match gone {
+        [] => {}
+        [at] => {
+            // the entries in view that started in the row of the one that left; that many entries from its place now are the row
+            let row_of = |n: usize| grid.and_then(|g| g.at.get(n).map(|c| c / g.cols.max(1)));
+            let n = at.saturating_sub(shown.above);
+            if let (Some(g), Some(row)) = (grid, row_of(n)) {
+                let first = (0..shown.on_screen).find(|m| row_of(*m) == Some(row)).unwrap_or(n);
+                let count = (first..shown.on_screen).take_while(|m| row_of(*m) == Some(row)).count();
+                let from = shown.above + first;
+                let faces = placed
+                    .faces
+                    .get(from..(from + count).min(placed.faces.len()))
+                    .unwrap_or_default()
+                    .iter()
+                    .flat_map(|f| spots(f).into_iter().take(1))
+                    .collect();
+                *waiting = Some(Resort::Row { cell: row * g.cols.max(1), faces });
+            } else {
+                *waiting = Some(Resort::All);
+            }
+        }
+        _ => *waiting = Some(Resort::All),
+    }
+    if !(order.complete || order.stopped) {
+        return placed;
+    }
+    match waiting.take() {
+        None => placed,
+        Some(Resort::All) => Unnamed { faces: order.faces.clone(), ..placed },
+        Some(Resort::Row { cell, faces }) => {
+            // the row, each entry as the new order has it (one that left meanwhile is left out)
+            let by: std::collections::HashMap<Spot, usize> =
+                order.faces.iter().enumerate().flat_map(|(i, f)| spots(f).into_iter().map(move |s| (s, i))).collect();
+            let mut row: Vec<usize> = Vec::new();
+            for s in &faces {
+                if let Some(i) = by.get(s).copied().filter(|i| !row.contains(i)) {
+                    row.push(i);
+                }
+            }
+            // as many cells above it as before, filled from the new order (an entry that would not fit goes below)
+            let (mut above, mut below, mut filled) = (Vec::new(), Vec::new(), 0usize);
+            for (_, f) in order.faces.iter().enumerate().filter(|(i, _)| !row.contains(i)) {
+                let c = cells_of(f).max(1);
+                if filled + c <= cell {
+                    filled += c;
+                    above.push(f.clone());
+                } else {
+                    below.push(f.clone());
+                }
+            }
+            let mut out = above;
+            out.extend(row.iter().filter_map(|i| order.faces.get(*i).cloned()));
+            out.extend(below);
+            Unnamed { faces: out, ..placed }
+        }
+    }
+}
+
+/// [`keep_places_with`], and the places in view (numbers in `old`) that entries left: what [`settle`] sorts again by.
+pub fn keep_places_gone(
+    old: &Unnamed,
+    new: Unnamed,
+    shown: Shown,
+    held: &dyn Fn(&UnnamedFace) -> bool,
+    left: &mut Vec<Left>,
+) -> (Unnamed, Vec<usize>) {
+    let mut gone = Vec::new();
     // A face is told apart by its photo and its own box, not by its region index: removing a box (or undoing that) renumbers
     // the later regions of the photo, and a tile must stay with its face, not with a slot. Not by the box it is shown by
     // either: that changes when the scan embeds the face, which is just when the list is asked for again. (Two faces of
@@ -349,6 +472,7 @@ pub fn keep_places_with(old: &Unnamed, new: Unnamed, shown: Shown, held: &dyn Fn
                 faces: was.members().iter().map(|m| spot(m.photo, &m.rect)).collect(),
                 next: old.faces.get(start + n + 1).and_then(first_spot),
             });
+            gone.push(start + n);
             continue;
         }
         if let Some(was) = was.filter(|w| w.is_stack() && held(w)) {
@@ -420,7 +544,7 @@ pub fn keep_places_with(old: &Unnamed, new: Unnamed, shown: Shown, held: &dyn Fn
     let mut faces = rest;
     faces.extend(kept);
     faces.extend(below);
-    Unnamed { faces, ..new }
+    (Unnamed { faces, ..new }, gone)
 }
 
 /// The list to show when the engine answered `asked` while `old` was the list on screen (none: no list yet; a [`waiting`]
@@ -447,6 +571,29 @@ fn place_held(old: Option<&Unnamed>, shown: Option<Shown>, mut asked: Unnamed, h
             asked
         }
         None => asked,
+    }
+}
+
+/// [`place_held`], and then, when entries in view left, the screen sorted again by the rule of [`settle`].
+fn place_settled(
+    old: Option<&Unnamed>,
+    shown: Option<Shown>,
+    asked: Unnamed,
+    held: &dyn Fn(&UnnamedFace) -> bool,
+    left: &mut Vec<Left>,
+    rows: Rows,
+    resort: &mut Option<Resort>,
+) -> Unnamed {
+    match (old.filter(|old| !waiting(old) && !old.faces.is_empty()), shown) {
+        (Some(old), Some(shown)) => {
+            let order = asked.clone();
+            let (placed, gone) = keep_places_gone(old, asked, shown, held, left);
+            settle(placed, &order, &gone, shown, rows, resort)
+        }
+        _ => {
+            *resort = None;
+            place_held(old, shown, asked, held, left)
+        }
     }
 }
 
@@ -507,7 +654,12 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
     let rejected = app.ui.rejected_unnamed.clone();
     let held = |f: &UnnamedFace| f.keys().iter().all(|k| rejected.contains(*k));
     let mut left = std::mem::take(&mut app.caches.unnamed_left);
-    let mut list = place_held(old, app.caches.unnamed_shown, asked, &held, &mut left);
+    let mut resort = app.caches.unnamed_resort.take();
+    let open = &app.ui.unnamed_open;
+    let cells_of = |f: &UnnamedFace| if is_open(f, open) { f.stack.len() } else { 1 };
+    let rows = Rows { grid: app.caches.unnamed_grid.as_ref(), cells_of: &cells_of };
+    let mut list = place_settled(old, app.caches.unnamed_shown, asked, &held, &mut left, rows, &mut resort);
+    app.caches.unnamed_resort = resort;
     if let Some(old) = old {
         keep_open_order(old, &mut list, &app.ui.unnamed_open);
     }
@@ -925,6 +1077,73 @@ mod tests {
         // the final order arrives while 2 4 5 are in view
         let done = place(Some(&now), Some(Shown { above: 1, on_screen: 3 }), list(&[6, 5, 4, 2, 1]));
         assert_eq!(order(&done), [6, 2, 4, 5, 1], "the faces in view kept their places: {done:?}");
+    }
+
+    /// `new` put on the screen over `old` (rows of `cols`, `shown` in view) by the row rule, with what a click waits for in `resort`.
+    fn settled(old: &Unnamed, new: Unnamed, shown: Shown, cols: usize, resort: &mut Option<Resort>) -> Unnamed {
+        let order = new.clone();
+        let (placed, gone) = keep_places_gone(old, new, shown, &|_| false, &mut Vec::new());
+        settle(placed, &order, &gone, shown, Rows { grid: Some(&Grid::plain(shown, cols)), cells_of: &|_| 1 }, resort)
+    }
+
+    #[test]
+    fn one_face_leaving_keeps_its_row_with_the_next_face_in_its_place_and_sorts_every_other_row() {
+        // rows of three: 1 2 3 | 4 5 6 | 7 8 9, all in view; 5 is named, and the engine now orders the rest backwards
+        let old = list(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let shown = Shown { above: 0, on_screen: 9 };
+        let mut resort = None;
+        let now = settled(&old, list(&[9, 8, 7, 6, 4, 3, 2, 1]), shown, 3, &mut resort);
+        // the row holds 4, then 6 in the place of 5, then the face after them in the shown order (7); the row above takes the first
+        // three of the new order, the rest follow it
+        assert_eq!(order(&now)[3..6], [4, 6, 7], "the row clicked stays, the next face in its place: {:?}", order(&now));
+        assert_eq!(order(&now), [9, 8, 3, 4, 6, 7, 2, 1], "every other place in the new order");
+        assert_eq!(resort, None, "the final order came: nothing waits");
+    }
+
+    #[test]
+    fn the_sorting_waits_for_the_final_order_and_the_screen_holds_until_then() {
+        let old = list(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let shown = Shown { above: 0, on_screen: 9 };
+        let mut resort = None;
+        let now = settled(&old, ordering(&[9, 8, 7, 6, 4, 3, 2, 1]), shown, 3, &mut resort);
+        assert_eq!(order(&now), [1, 2, 3, 4, 6, 7, 8, 9], "while the order is worked out, the face left and nothing else moved");
+        assert!(resort.is_some());
+        // more of the order: still nothing moves
+        let now = settled(&now, ordering(&[9, 7, 8, 6, 4, 3, 2, 1]), shown, 3, &mut resort);
+        assert_eq!(order(&now), [1, 2, 3, 4, 6, 7, 8, 9]);
+        // the final order: the row clicked stays, the rest follows it
+        let now = settled(&now, list(&[9, 8, 7, 6, 4, 3, 2, 1]), shown, 3, &mut resort);
+        assert_eq!(order(&now), [9, 8, 3, 4, 6, 7, 2, 1]);
+        // a refresh nobody clicked for afterwards moves nothing
+        let again = settled(&now, list(&[1, 2, 3, 4, 6, 7, 8, 9]), shown, 3, &mut resort);
+        assert_eq!(order(&again), order(&now));
+    }
+
+    #[test]
+    fn several_faces_leaving_at_once_sort_the_whole_list_again() {
+        let old = list(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let shown = Shown { above: 0, on_screen: 9 };
+        let mut resort = None;
+        // all above 5: 1 to 5 are named
+        let now = settled(&old, list(&[9, 7, 8, 6]), shown, 3, &mut resort);
+        assert_eq!(order(&now), [9, 7, 8, 6]);
+    }
+
+    #[test]
+    fn the_rows_above_the_one_clicked_hold_as_many_cells_as_before_so_it_stays_put() {
+        // rows of three, an open stack of two faces (`cells_of`) first in the new order: the row above the one clicked is
+        // filled with entries that make three cells, and one that would not fit goes below
+        let old = list(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let shown = Shown { above: 0, on_screen: 9 };
+        let order_now = list(&[20, 9, 8, 7, 6, 4, 3, 2, 1]);
+        let (placed, gone) = keep_places_gone(&old, order_now.clone(), shown, &|_| false, &mut Vec::new());
+        let cells_of = |f: &UnnamedFace| if f.photo == 9 { 2 } else { 1 };
+        let mut resort = None;
+        let now = settle(placed, &order_now, &gone, shown, Rows { grid: Some(&Grid::plain(shown, 3)), cells_of: &cells_of }, &mut resort);
+        let o = order(&now);
+        // 20 (one cell) and 9 (two cells) fill the row above; the row clicked follows
+        assert_eq!(o[..2], [20, 9], "{o:?}");
+        assert_eq!(o[2..5], [4, 6, 7], "{o:?}");
     }
 
     #[test]

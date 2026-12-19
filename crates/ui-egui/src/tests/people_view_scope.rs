@@ -411,20 +411,45 @@ fn a_face_shown_by_another_box_once_the_scan_embeds_it_keeps_its_tile() {
     assert_eq!(tiles(&mut h), before, "the tiles on screen kept their places");
 }
 
+/// Each face of `list` by its photo and its own box, as the catalog has them now (a removed box renumbers the later regions).
+fn faces_by_box(h: &Headless, list: &[(u64, usize)]) -> Vec<(u64, [f64; 4])> {
+    list.iter().copied().zip(boxes(h, list)).map(|((p, _), b)| (p, b)).collect()
+}
+
+/// After the face at place `at` of the list shown (`before`, by [`faces_by_box`]) left, in rows of `cols`: the row it was in
+/// shows the faces it showed but that one, the face after them in the list shown in its last place, and every other place
+/// follows the engine's order (the rows above holding as many faces as before).
+fn row_kept_and_rest_sorted(h: &mut Headless, before: &[(u64, [f64; 4])], at: usize, cols: usize) {
+    let start = at / cols * cols;
+    let mut row: Vec<(u64, [f64; 4])> = before[start..(start + cols + 1).min(before.len())].to_vec();
+    row.remove(at - start);
+    row.truncate(cols);
+    let now = faces_by_box(h, &shown_list(h));
+    assert_eq!(now[start..start + row.len()], row[..], "the row clicked shows the faces it showed, the next one in the place that was freed");
+    let order: Vec<(u64, usize)> = engine_order(h).iter().map(|(p, i)| (*p, *i as usize)).collect();
+    let mut expect: Vec<(u64, [f64; 4])> = faces_by_box(h, &order).into_iter().filter(|f| !row.contains(f)).collect();
+    for (n, f) in row.iter().enumerate() {
+        expect.insert(start + n, *f);
+    }
+    assert_eq!(now, expect, "every other place is in the engine's order");
+}
+
 #[test]
-fn naming_a_face_on_screen_moves_the_tiles_after_it_up_one_place() {
+fn naming_a_face_on_screen_keeps_its_row_with_the_next_face_in_its_place_and_sorts_the_rest() {
     let (mut h, [_, p1, _]) = scrolled();
+    // the engine's order is now the opposite of the list shown, so sorting again shows
     reverse_shown_order(&mut h);
-    let before = tiles(&mut h);
-    let at = before.len() / 2;
-    let (photo, index) = before[at];
+    let cols = per_row(&mut h, "unnamed-face:");
+    let shown = h.app.caches.unnamed_shown.unwrap();
+    let list = shown_list(&h);
+    let before = faces_by_box(&h, &list);
+    let at = shown.above + shown.on_screen / 2;
+    let (photo, index) = list[at];
     assert_eq!(photo, p1.0);
     run(&mut h, "faces.setName", json!({"id": photo, "index": index, "name": "Cy"}));
-    let after = tiles(&mut h);
-    assert!(!after.contains(&(photo, index)), "the named face is gone");
-    // (indexes of the later regions are unchanged: only the name was set)
-    assert_eq!(&after[..at], &before[..at], "nothing before it moved");
-    assert_eq!(&after[at..after.len() - 1], &before[at + 1..after.len()], "each later tile is one place up");
+    assert!(!tiles(&mut h).contains(&(photo, index)), "the named face is gone");
+    row_kept_and_rest_sorted(&mut h, &before, at, cols);
+    assert_ne!(faces_by_box(&h, &shown_list(&h))[..at], before[..at], "the rows above were sorted again");
 }
 
 #[test]
@@ -496,18 +521,17 @@ fn removing_a_box_above_the_screen_and_undoing_it_leave_the_tiles_on_screen_show
 }
 
 #[test]
-fn removing_a_box_on_screen_makes_its_tile_leave_and_the_tiles_after_it_move_up() {
+fn removing_a_box_on_screen_keeps_its_row_with_the_next_face_in_its_place_and_sorts_the_rest() {
     let (mut h, [_, p1, _]) = scrolled();
     reverse_shown_order(&mut h);
-    let before = tiles(&mut h);
-    let seen = boxes(&h, &before);
-    let at = before.len() / 2;
-    assert_eq!(before[at].0, p1.0);
-    run(&mut h, "faces.removeBoxes", json!({"faces": [{"photo": before[at].0, "index": before[at].1}]}));
-    let after = tiles(&mut h);
-    let now = boxes(&h, &after);
-    assert_eq!(now[..at], seen[..at], "nothing before it moved");
-    assert_eq!(now[at..seen.len() - 1], seen[at + 1..], "each later tile is one place up");
+    let cols = per_row(&mut h, "unnamed-face:");
+    let shown = h.app.caches.unnamed_shown.unwrap();
+    let list = shown_list(&h);
+    let before = faces_by_box(&h, &list);
+    let at = shown.above + shown.on_screen / 2;
+    assert_eq!(list[at].0, p1.0);
+    run(&mut h, "faces.removeBoxes", json!({"faces": [{"photo": list[at].0, "index": list[at].1}]}));
+    row_kept_and_rest_sorted(&mut h, &before, at, cols);
 }
 
 #[test]
@@ -635,29 +659,39 @@ fn per_row(h: &mut Headless, prefix: &str) -> usize {
 }
 
 #[test]
-fn the_face_after_the_ones_that_leave_comes_up_from_below_the_window_in_the_order_shown() {
+fn the_face_after_the_one_that_leaves_comes_up_from_below_the_window_in_the_order_shown() {
     let (mut h, _) = scrolled();
     // the engine's order is now the opposite of the list shown: what comes up must be the next face shown, not the engine's
     reverse_shown_order(&mut h);
+    let cols = per_row(&mut h, "unnamed-face:");
     let list = shown_list(&h);
     let shown = h.app.caches.unnamed_shown.unwrap();
     let end = shown.above + shown.on_screen;
     assert!(list.len() > end + 2, "faces below the window: {shown:?} of {}", list.len());
+    // the last face of the last row in view: its row's last place takes the face after it, which was below the window
+    let at = end - 1;
+    assert_eq!(at % cols, cols - 1, "a whole row: {shown:?}, {cols} a row");
+    let before = faces_by_box(&h, &list);
+    run(&mut h, "faces.setName", json!({"id": list[at].0, "index": list[at].1, "name": "Cy"}));
+    row_kept_and_rest_sorted(&mut h, &before, at, cols);
+    assert_eq!(faces_by_box(&h, &shown_list(&h))[at], before[at + 1]);
+}
+
+#[test]
+fn naming_several_faces_at_once_sorts_the_whole_list_again() {
+    let (mut h, _) = scrolled();
+    reverse_shown_order(&mut h);
+    let list = shown_list(&h);
+    let shown = h.app.caches.unnamed_shown.unwrap();
     let mid = shown.above + shown.on_screen / 2;
-    let seen = boxes(&h, &list);
     let gone = [list[mid], list[mid + 1]];
     run(
         &mut h,
         "faces.nameFaces",
         json!({"faces": [{"photo": gone[0].0, "index": gone[0].1}, {"photo": gone[1].0, "index": gone[1].1}], "name": "Cy"}),
     );
-    let now = shown_list(&h);
-    let now_boxes = boxes(&h, &now);
-    // (the places above the window are filled from the engine's order, as before)
-    assert_eq!(now_boxes[shown.above..mid], seen[shown.above..mid], "nothing in view before them moved");
-    // every place in view from the first that was freed shows the face that followed in the list shown, the two that were
-    // below the window too
-    assert_eq!(now_boxes[mid..end], seen[mid + 2..end + 2], "the faces after them, each two places up");
+    let engine: Vec<(u64, usize)> = engine_order(&mut h).iter().map(|(p, i)| (*p, *i as usize)).collect();
+    assert_eq!(shown_list(&h), engine, "no one face moves into one place: the list is in the engine's order");
 }
 
 #[test]
@@ -726,21 +760,24 @@ fn a_new_row_of_person_cards_leaves_the_next_face_where_the_named_one_was() {
 }
 
 #[test]
-fn undoing_a_face_that_left_puts_the_screen_back_as_it_was() {
+fn undoing_a_face_that_left_puts_its_row_back_as_it_was() {
     let (mut h, _) = scrolled();
     // the engine sorts the face elsewhere: undo must still put it back where it was
     reverse_shown_order(&mut h);
+    let cols = per_row(&mut h, "unnamed-face:");
     let before = tiles(&mut h);
-    let seen = boxes(&h, &before);
-    let rects: Vec<_> = before.iter().map(|f| drawn_at(&mut h, *f)).collect();
-    let gone = before[before.len() / 2];
+    let at = before.len() / 2;
+    let row = at / cols * cols..(at / cols + 1) * cols;
+    let seen = faces_by_box(&h, &before[row.clone()]);
+    let rects: Vec<_> = before[row.clone()].iter().map(|f| drawn_at(&mut h, *f)).collect();
+    let gone = before[at];
     run(&mut h, "faces.removeBoxes", json!({"faces": [{"photo": gone.0, "index": gone.1}]}));
     let left = tiles(&mut h);
-    assert_ne!(boxes(&h, &left), seen, "the face left");
+    assert_ne!(faces_by_box(&h, &left[row.clone()]), seen, "the face left");
     run(&mut h, "edit.undo", json!({}));
     let back = tiles(&mut h);
-    assert_eq!(boxes(&h, &back), seen, "the same faces in the same places");
-    for (f, was) in back.iter().zip(&rects) {
+    assert_eq!(faces_by_box(&h, &back[row.clone()]), seen, "the row shows the same faces in the same places");
+    for (f, was) in back[row].iter().zip(&rects) {
         let now_at = drawn_at(&mut h, *f);
         assert!(was.is_some_and(|was| same_place(now_at, was)), "drawn where it was: {f:?} at {now_at:?}, not {was:?}");
     }

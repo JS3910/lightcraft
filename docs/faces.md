@@ -408,19 +408,21 @@ selected face its own suggestion and leaves selected faces without one alone. A 
 names that face only and leaves the selection as it is. Each is one undo step. Selecting names nothing; there is no
 naming bar above the faces.
 
-**Tiles on screen keep their places.** The list is asked for again after every naming and, while the scan learns more faces,
-every ten seconds at most, and the suggestions change as faces are named; so the tiles you are looking at never move because
-of that. When a new list arrives, the faces whose tiles are at least partly in view keep their places and their order, the
-same number of faces as before stays above them, and every other place, above and below, is filled from the new order, leaving
-out the faces kept in view. A face that leaves (named, or its box removed) just disappears and the tiles after it each move up
-one place, without re-sorting, so confirming from the bottom of the screen upward never moves a tile you are about to click.
-**The next face moves into the place under the pointer.** Whatever way a face leaves (its suggestion ticked, a name typed, its box
-removed, a stack named, a face leaving an open stack, a selection named or deleted), the face right after it in the list shown
-takes its place on the screen, even when that face was below the window; only what comes after the places in view is sorted again.
+**The row you clicked in stays; the rest is sorted again.** The list is asked for again after every naming and, while the scan
+learns more faces, every ten seconds at most, and the suggestions change as faces are named. A new list that comes without a
+click (the scan found faces, an undo) moves nothing on the screen: the faces whose tiles are at least partly in view keep their
+places and their order, the same number of faces as before stays above them, and every other place, above and below, is filled
+from the new order. **The next face moves into the place under the pointer.** When one face leaves (its suggestion ticked, a name
+typed, its box removed, a stack named), the face right after it in the list shown takes its place at once, the faces after it in
+that row each move one place along, and the row's last place takes the face after them, even when that face was below the
+window. Once the engine has the new order (after the matching that the naming starts, not with every part of it), every other row
+on the screen is sorted again by it, above and below; the rows above hold as many tiles as before, so the row you clicked in stays
+where it is and the face you are looking at next is still under the pointer. When several faces leave at once (**↑** all above, a
+selection named or deleted), the whole list is sorted again: no one face is expected to move into one place.
 The view holds still meanwhile: near the end of the list a row that empties leaves room below the last tile instead of pulling the
 view down (the room goes as you scroll up), and a new row of person cards above the faces (a name nobody had) scrolls the view by
-its height. Only the last face of the list leaves an empty place. **Undo** puts the screen back as it was before: the face returns
-to the place it left, the faces after it move one place on, and the view holds the same way. A
+its height. Only the last face of the list leaves an empty place. **Undo** puts the face back in the place it left, before the
+face that took that place, when that face is still in view; the faces after it move one place on, and the view holds the same way. A
 face whose suggested name was rejected stays a **?** in place. A face the scan finds takes its sorted place out of sight, never
 inside the faces in view. Scrolling does not re-sort; what scrolls into view has already been put in its place. The subtitle
 under **Unnamed faces** names only the order the list really is in: the likeliest names first when any face has a suggestion,
@@ -760,10 +762,10 @@ the People view are shown, in any view, a strip above them has a button back, **
 faces; `view.returnToPeople`). It, and Escape from a photo, lead to the same place: the page as it was left, scrolled and opened up
 as it was, with the person filter there was before. The People button shows everyone, and puts that filter back too. Choosing
 another source, or taking the person filter off, ends the way back.
-**More keeps its places too.** Every confirmation changes what the person looks like to the engine, and so the score of every More
-face; the tiles on the screen stay where they are all the same, and the face after the one confirmed moves into its place, by the
-rule of the Unnamed faces (*Tiles on screen keep their places*), undo included. What is out of sight is sorted again. Opening the
-page afresh shows the most alike first. **↑** and the A key confirm the faces shown before the tile and the tile itself, not a face
+**More follows the same rule.** Every confirmation changes what the person looks like to the engine, and so the score of every More
+face; the face after the one confirmed moves into its place at once and the rest of that row stays, and once the engine has
+matched again, every other row is sorted by the new scores, by the rule of the Unnamed faces (*The row you clicked in stays*),
+undo included; **↑** sorts the whole list again. Opening the page afresh shows the most alike first. **↑** and the A key confirm the faces shown before the tile and the tile itself, not a face
 further down that has become more alike since. "More" only holds faces the scan has
 already embedded, so it fills in as the scan goes; it shows faces scoring above four fifths of the model's suggestion bar,
 since you look at each one before anything is named.

@@ -1,5 +1,5 @@
-//! Suggestions accepted one after another with the mouse: the next face is always under the pointer and no tile before it moves,
-//! in an open stack of the Unnamed faces and in the More faces of a person's page. The engine is the real one, so every accept
+//! Suggestions accepted one after another with the mouse: the next face is always under the pointer, in an open stack of the
+//! Unnamed faces (where no tile before it moves) and in the More faces of a person's page (where its row stays). The engine is the real one, so every accept
 //! changes what the person looks like to it, how alike every other face is, and how typical each face of a stack.
 
 use std::time::{Duration, Instant};
@@ -117,6 +117,23 @@ fn moved_up(before: &[Tile], gone: usize, now: &[Tile], what: &str) {
     }
 }
 
+/// `now` shows, in the row of tile `gone` of `before`, the faces that row showed but that one, each drawn where a tile of that
+/// row was: the faces after it one place on, the face after the row (when it was drawn) in its last place. The rest of the
+/// screen may be sorted again.
+fn row_kept(before: &[Tile], gone: usize, now: &[Tile], what: &str) {
+    let y = before[gone].1[1];
+    let row: Vec<usize> = (0..before.len()).filter(|i| (before[*i].1[1] - y).abs() < 1.0).collect();
+    let mut want: Vec<FaceKey> = row.iter().map(|i| before[*i].0).filter(|f| *f != before[gone].0).collect();
+    if let Some(next) = row.last().and_then(|last| before.get(last + 1)) {
+        want.push(next.0);
+    }
+    for (place, face) in row.iter().zip(&want) {
+        let was = before[*place].1;
+        let there = now.iter().find(|t| (t.1[0] - was[0]).abs() < 1.0 && (t.1[1] - was[1]).abs() < 1.0).map(|t| t.0);
+        assert_eq!(there, Some(*face), "{what}: the place of tile {place} in the row (the one accepted was {gone})");
+    }
+}
+
 #[test]
 fn accepting_faces_of_an_open_stack_never_shuffles_the_others() {
     let (mut h, ids, _, dir) = recognising("accept-open-stack");
@@ -161,18 +178,19 @@ fn accept_more(h: &mut Headless, at: usize) -> (Vec<Tile>, Vec<Tile>) {
 }
 
 #[test]
-fn accepting_more_faces_of_a_person_moves_the_next_one_in_and_nothing_else_and_undo_puts_it_back() {
+fn accepting_more_faces_of_a_person_moves_the_next_one_in_and_keeps_its_row_and_undo_puts_it_back() {
     let (mut h, dir) = page("accept-more", 2, 400.0);
     for at in [14, 14, 20, 3] {
         let (before, now) = accept_more(&mut h, at);
         assert!(before.len() > 30, "{} faces in view", before.len());
-        moved_up(&before, at, &now, "More");
+        row_kept(&before, at, &now, "More");
     }
     let (before, _) = accept_more(&mut h, 12);
     run(&mut h, "edit.undo", json!({}));
-    let faces = |t: &[Tile]| t.iter().map(|t| t.0).collect::<Vec<_>>();
     let back = tiles(&mut h, &["more-face:"]);
-    assert_eq!(faces(&back)[..before.len()], faces(&before)[..], "as it was");
+    let y = before[12].1[1];
+    let row = |t: &[Tile]| t.iter().filter(|x| (x.1[1] - y).abs() < 1.0).map(|x| x.0).collect::<Vec<_>>();
+    assert_eq!(row(&back), row(&before), "the row as it was");
     // a new visit is in the engine's order again: the most alike first
     run(&mut h, "view.people", json!({}));
     run(&mut h, "view.person", json!({"name": "Ann Lee"}));
@@ -191,6 +209,6 @@ fn a_new_row_of_confirmed_faces_leaves_the_next_more_face_under_the_pointer() {
     let (mut h, dir) = page("accept-more-row-b", row, 0.0);
     assert_eq!(tiles(&mut h, &["person-face:"]).len(), row);
     let (before, now) = accept_more(&mut h, 4);
-    moved_up(&before, 4, &now, "More under a new row");
+    row_kept(&before, 4, &now, "More under a new row");
     let _ = std::fs::remove_dir_all(&dir);
 }

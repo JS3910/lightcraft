@@ -340,7 +340,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let rows_on = visible(grid_top, tile_rows, tile_row);
         let above = (rows_on.start * tile_cols).min(cells.len());
         let end = (rows_on.end * tile_cols).min(cells.len());
-        app.caches.unnamed_shown = Some(super::unnamed::shown_cells(&cells, above, end));
+        let shown_now = super::unnamed::shown_cells(&cells, above, end);
+        app.caches.unnamed_shown = Some(shown_now);
+        app.caches.unnamed_grid = Some(super::unnamed::Grid::of_cells(&cells, shown_now, tile_cols));
         for row in rows_on {
             for col in 0..tile_cols {
                 let i = row * tile_cols + col;
@@ -400,6 +402,8 @@ pub(crate) fn follow_view(app: &mut LightcraftApp) {
             app.caches.unnamed = None;
             app.caches.unnamed_shown = None;
             app.caches.unnamed_left.clear();
+            app.caches.unnamed_grid = None;
+            app.caches.unnamed_resort = None;
             app.caches.person_page = None;
         } else if seen != generation {
             // (a new catalog revision asks the lists again by itself: only photos that changed without one need this)
@@ -450,6 +454,8 @@ pub(crate) fn sort_unnamed_afresh(app: &mut LightcraftApp) {
     app.caches.unnamed = None;
     app.caches.unnamed_shown = None;
     app.caches.unnamed_left.clear();
+    app.caches.unnamed_grid = None;
+    app.caches.unnamed_resort = None;
 }
 
 /// An edit took photos out of the People view: their faces leave the selection, the faces rejected in place and an open name

@@ -755,6 +755,10 @@ pub struct Caches {
     /// The faces that left the places they had in view, and the face after each: what an undo puts back in its place
     /// ([`panels::unnamed::keep_places`]). Forgotten when the list is sorted afresh.
     pub unnamed_left: Vec<panels::unnamed::Left>,
+    /// Where the unnamed faces in view lay in the grid, as last drawn: which row a face that leaves was in.
+    pub unnamed_grid: Option<panels::unnamed::Grid>,
+    /// The order a click on the unnamed faces waits for, to sort the screen again by it ([`panels::unnamed::settle`]).
+    pub unnamed_resort: Option<panels::unnamed::Resort>,
     /// How the People view lay out last frame: what keeps the faces still on the screen when a row of person cards comes or
     /// goes above them (`panels::people`).
     pub people_layout: Option<panels::people::Layout>,

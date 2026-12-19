@@ -296,6 +296,8 @@ pub struct MoreSeen {
     shown: Option<super::unnamed::Shown>,
     /// The faces that left their places, for an undo.
     left: Vec<super::unnamed::Left>,
+    /// The order a click waits for, to sort the screen again by it ([`super::unnamed::settle`]).
+    resort: Option<super::unnamed::Resort>,
     layout: Option<PageLayout>,
     /// The cached page is in the order of this visit, not the engine's: the next visit asks again.
     kept: bool,
@@ -320,19 +322,24 @@ fn more_top(visible: usize, cols: usize, row_h: f32, none_here: bool) -> f32 {
 }
 
 /// The More faces `new` as they are put on the screen over `old`, by the rule of the Unnamed faces
-/// ([`super::unnamed::keep_places`]): each confirmation changes how alike every face is, and the engine's order with it, but the
-/// tiles in view stay where they are and the face after the one that left takes its place.
-fn keep_more(old: &[Face], new: &[Face], shown: super::unnamed::Shown, left: &mut Vec<super::unnamed::Left>) -> Vec<Face> {
-    use super::unnamed::{Unnamed, UnnamedFace, keep_places_with};
+/// ([`super::unnamed::settle`]): each confirmation changes how alike every face is, and the engine's order with it; the face after
+/// the one that left takes its place and the rest of its row stays, and once the engine's order is final (`complete`) every other
+/// place is sorted again by it.
+fn keep_more(old: &[Face], new: &[Face], complete: bool, shown: super::unnamed::Shown, cols: Option<usize>, seen: &mut MoreSeen) -> Vec<Face> {
+    use super::unnamed::{Grid, Rows, Unnamed, UnnamedFace, keep_places_gone, settle};
     let list = |faces: &[Face]| Unnamed {
         faces: faces
             .iter()
             .map(|f| UnnamedFace { photo: f.photo, index: f.index, rect: f.rect, view: f.rect, suggestion: None, stack: Vec::new() })
             .collect(),
+        complete,
         ..Default::default()
     };
     let by: std::collections::HashMap<face_tile::FaceKey, &Face> = new.iter().map(|f| ((f.photo, f.index), f)).collect();
-    let placed = keep_places_with(&list(old), list(new), shown, &|_| false, left);
+    let order = list(new);
+    let (placed, gone) = keep_places_gone(&list(old), order.clone(), shown, &|_| false, &mut seen.left);
+    let grid = cols.map(|cols| Grid::plain(shown, cols));
+    let placed = settle(placed, &order, &gone, shown, Rows { grid: grid.as_ref(), cells_of: &|_| 1 }, &mut seen.resort);
     placed.faces.iter().filter_map(|f| by.get(&(f.photo, f.index)).map(|f| (*f).clone())).collect()
 }
 
@@ -377,7 +384,8 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64, new_visit: bool) -> A
         // (the faces rejected during the visit are tiles too, and keep their places among the others)
         let rejected = &app.ui.rejected_faces;
         let (was, now) = (rejected.put_back(&old.more), rejected.put_back(&page.more));
-        page.more = keep_more(&was, &now, shown, &mut app.caches.more_seen.left);
+        let cols = app.caches.more_seen.layout.map(|l| l.cols);
+        page.more = keep_more(&was, &now, !page.updating, shown, cols, &mut app.caches.more_seen);
         app.caches.more_seen.kept = true;
     }
     let page = Arc::new(page);
