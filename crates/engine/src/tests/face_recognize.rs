@@ -552,14 +552,18 @@ fn faces_person_lists_a_persons_faces_and_looks_for_more_only_while_recognition_
     assert_eq!(partial["complete"], true);
     assert_eq!(partial["matching"]["done"], partial["matching"]["total"]);
     assert!(partial.get("confirmed").is_none());
-    // confirming it moves it from one list to the other (and is one undo step)
+    // confirming it moves it from one list to the other (and is one undo step); she is now on two faces of one photo:
+    // both are listed, and the counts are of photos, as on her card
     s.execute("faces.setName", &json!({"id": b.0, "index": 0, "name": "Ann"})).unwrap();
     let r = s.execute("faces.person", &json!({"name": "Ann"})).unwrap();
-    assert_eq!((r["total"].clone(), r["more"].as_array().unwrap().len()), (json!(3), 0));
+    assert_eq!((r["confirmed"].as_array().unwrap().len(), r["more"].as_array().unwrap().len()), (3, 0));
+    let card = s.execute("faces.people", &json!({})).unwrap()["people"].as_array().unwrap().iter().find(|p| p["name"] == "Ann").cloned().unwrap();
+    assert_eq!((r["total"].clone(), r["inLibrary"].clone()), (card["photos"].clone(), card["photos"].clone()), "{r} {card}");
+    assert!(r["total"].as_u64().unwrap() < 3, "the photo with two of her faces counts once: {r}");
     // switched off, the faces are still listed but nothing is searched for
     s.execute("faces.enable", &json!({"enabled": false})).unwrap();
     let r = s.execute("faces.person", &json!({"name": "Ann"})).unwrap();
-    assert_eq!((r["total"].clone(), r["ready"].clone(), r["more"].as_array().unwrap().len()), (json!(3), json!(false), 0));
+    assert_eq!((r["confirmed"].as_array().unwrap().len(), r["ready"].clone(), r["more"].as_array().unwrap().len()), (3, json!(false), 0));
     // nobody by that name, and bad input, are plain answers and errors
     let r = s.execute("faces.person", &json!({"name": "Nobody"})).unwrap();
     assert_eq!((r["total"].clone(), r["confirmed"].as_array().unwrap().len(), r["ready"].clone()), (json!(0), 0, json!(false)));
@@ -897,7 +901,8 @@ fn rename_person_covers_more_than_the_person_query_and_rejects_bad_input() {
     set_regions(&mut s, b, vec![region(0.2, Some("Ann"))]);
     s.commit("delete", Op::SetDeleted { id: b, deleted: true }).unwrap();
     let listed = s.execute("faces.person", &json!({"name": "Ann"})).unwrap();
-    assert_eq!((listed["total"].clone(), listed["confirmed"].as_array().unwrap().len()), (json!(5001), 5000));
+    // (`total` counts photos: the 5001 faces are in one, and the deleted photo is not counted)
+    assert_eq!((listed["total"].clone(), listed["confirmed"].as_array().unwrap().len()), (json!(1), 5000));
     let r = s.execute("faces.renamePerson", &json!({"from": "ann", "to": "Ada"})).unwrap();
     assert_eq!((r["faces"].clone(), r["photos"].clone()), (json!(5001), json!(1)), "the deleted photo is left alone");
     assert!(s.catalog.photo(a).unwrap().meta.regions.iter().all(|r| r.name.as_deref() == Some("Ada")));

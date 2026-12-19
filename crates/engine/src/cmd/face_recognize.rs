@@ -413,7 +413,8 @@ fn people(s: &mut Session, p: &Value) -> Result<Value> {
 const MAX_CONFIRMED: usize = 5000;
 
 /// `faces.person {name, more?, scope?, varied?}`: the faces named `name` (case-insensitively) across the library, and, when
-/// recognition is running, the unnamed faces that look most like them, to be confirmed one by one. With
+/// recognition is running, the unnamed faces that look most like them, to be confirmed one by one. `total` and `inLibrary`
+/// count photos, as the person's card does, not faces. With
 /// `scope: "visible"` the confirmed faces (and `total`) are those in the People view's photos, and More looks in those
 /// photos too, except that a person filter naming this same person is ignored for More. More's scores always compare
 /// against all of the person's named faces in the library, in scope or not.
@@ -437,23 +438,28 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
     let scope: Option<std::collections::HashSet<lightcraft_catalog::PhotoId>> = visible.then(|| s.people_view_photos().into_iter().collect());
     let varied = p.get("varied").and_then(Value::as_u64).map_or(0, |n| usize::try_from(n).unwrap_or(MAX_CONFIRMED)).min(MAX_CONFIRMED);
     let (mut shown, mut total, mut confirmed, mut in_library) = (name.to_string(), 0usize, Vec::new(), 0usize);
+    // (the counts are of photos, as on the person's card: a photo with two faces of this name counts once)
     for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
         let in_scope = scope.as_ref().is_none_or(|v| v.contains(&ph.id));
+        let mut named_here = false;
         for (index, r) in ph.meta.regions.iter().enumerate() {
             let Some(n) = r.name.as_deref().filter(|n| r.kind == lightcraft_meta::RegionKind::Face && n.trim().to_lowercase() == key) else {
                 continue;
             };
-            in_library += 1;
+            named_here = true;
             if !in_scope {
                 continue;
             }
-            if total == 0 {
+            if confirmed.is_empty() {
                 shown = n.trim().to_string();
             }
-            total += 1;
             if confirmed.len() < MAX_CONFIRMED {
                 confirmed.push((ph.id, index, r.rect));
             }
+        }
+        if named_here {
+            in_library += 1;
+            total += usize::from(in_scope);
         }
     }
     let confirmed: Vec<Value> = imp::varied_first(s, confirmed, varied)
@@ -1816,7 +1822,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Faces of a Person",
             [],
             None,
-            "{name, more?: 120, scope?: \"visible\", varied?: 0, budgetMs?: 1..20, moreOnly?: false} → {name, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}, rescoring: [{photo, index, rect, view, score}]} — the faces named `name` across the library (`inLibrary` is how many there are in all, in scope or not), and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on); confirm one with `faces.setName`. With `scope: \"visible\"` the confirmed faces and `total` are those in the photos the People view shows, and More looks in those photos too, except that a person filter naming this same person (trimmed, any capitalization) is ignored for More, so filtering to them still shows faces that might be them; a person filter naming anyone else still applies. More always scores against all of the person's named faces in the library, so a person with no named faces in the scope (`total` 0) still gets their possible faces from it. Without a scope the whole library. With budgetMs, poll until complete; fully scored suggestions appear during matching, with checked-face progress; new scan arrivals wait for the active pass to finish; a pass that has not finished leaves out of `more` the faces it has not scored again yet and lists those that were listed before it began in `rescoring` (same shape, with the score they had), so a face that is in neither has gone; moreOnly omits name, total, inLibrary and confirmed. Without budgetMs, waits for all matches. With `varied: N` (at most 5000) the first N faces of `confirmed` (fewer when fewer have an embedding) are the ones that look as different from each other as possible: the most typical face first (closest to the average of the person's embedded faces), then each next face the one least like those already picked; faces without a usable embedding are never picked; all the other faces follow in the order they have without `varied`. Every face is listed once, and `confirmed` is still capped at 5000",
+            "{name, more?: 120, scope?: \"visible\", varied?: 0, budgetMs?: 1..20, moreOnly?: false} → {name, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}, rescoring: [{photo, index, rect, view, score}]} — the faces named `name` across the library (`total` and `inLibrary` count photos, as `faces.people` does, not faces: a photo with two faces of this name counts once; `inLibrary` is how many photos they are named in, in scope or not, and `confirmed` still lists every face), and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on); confirm one with `faces.setName`. With `scope: \"visible\"` the confirmed faces and `total` are those in the photos the People view shows, and More looks in those photos too, except that a person filter naming this same person (trimmed, any capitalization) is ignored for More, so filtering to them still shows faces that might be them; a person filter naming anyone else still applies. More always scores against all of the person's named faces in the library, so a person with no named faces in the scope (`total` 0) still gets their possible faces from it. Without a scope the whole library. With budgetMs, poll until complete; fully scored suggestions appear during matching, with checked-face progress; new scan arrivals wait for the active pass to finish; a pass that has not finished leaves out of `more` the faces it has not scored again yet and lists those that were listed before it began in `rescoring` (same shape, with the score they had), so a face that is in neither has gone; moreOnly omits name, total, inLibrary and confirmed. Without budgetMs, waits for all matches. With `varied: N` (at most 5000) the first N faces of `confirmed` (fewer when fewer have an embedding) are the ones that look as different from each other as possible: the most typical face first (closest to the average of the person's embedded faces), then each next face the one least like those already picked; faces without a usable embedding are never picked; all the other faces follow in the order they have without `varied`. Every face is listed once, and `confirmed` is still capped at 5000",
             super::always,
             person
         ),

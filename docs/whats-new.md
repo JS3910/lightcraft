@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### A person is counted in photos everywhere
+- A person's page now says how many **photos** they are in, the same number as their card in People; it used to count
+  their faces, so a photo with two boxes of the same name made the two numbers differ by one. Both faces are still shown.
+  The Rename Person and Combine dialogs count photos too, and `faces.person`'s `total` and `inLibrary` are photos.
+
 ### Sort people by name
 - The People view's header has a **Sort** menu: the Named People cards **Most photos first**, as before, or **By name**,
   A to Z. The choice is kept. `people.sort` changes it through the control channel, and `faces.people` takes

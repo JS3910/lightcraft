@@ -534,8 +534,8 @@ fn badge_count(count: usize) -> String {
     count.to_string()
 }
 
-/// "6110 photos", for what assistive tools announce.
-fn photo_count_text(count: usize) -> String {
+/// "6110 photos": a person's count, for what assistive tools announce on their card and on their page's header.
+pub(super) fn photo_count_text(count: usize) -> String {
     crate::i18n::tr_format!("{n} photo{}", if count == 1 { "" } else { "s" }, n = count)
 }
 

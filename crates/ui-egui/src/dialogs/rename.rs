@@ -144,7 +144,8 @@ pub(crate) fn rename_preview(
 }
 
 pub(super) struct PersonRenamePlan {
-    pub(super) faces: usize,
+    /// The photos a rename changes: those with a face of this person not already spelled the new way.
+    pub(super) photos: usize,
     pub(super) needs_merge: bool,
     /// Why Rename stays disabled. `None` when the typed name can be applied.
     pub(super) block: Option<&'static str>,
@@ -154,67 +155,72 @@ pub(super) struct PersonRenamePlan {
 pub(super) fn person_rename_plan(cat: &lightcraft_catalog::Catalog, from: &str, to: &str) -> PersonRenamePlan {
     let to_trim = to.trim();
     if to_trim.is_empty() {
-        return PersonRenamePlan { faces: 0, needs_merge: false, block: Some("Type a name") };
+        return PersonRenamePlan { photos: 0, needs_merge: false, block: Some("Type a name") };
     }
     if to_trim.chars().count() > 200 || to_trim.chars().any(char::is_control) {
-        return PersonRenamePlan { faces: 0, needs_merge: false, block: Some("A name is at most 200 characters, without control characters") };
+        return PersonRenamePlan { photos: 0, needs_merge: false, block: Some("A name is at most 200 characters, without control characters") };
     }
     let from_key = from.trim().to_lowercase();
     let to_key = to_trim.to_lowercase();
     let mut matched = 0usize;
-    let mut faces = 0usize;
+    let mut photos = 0usize;
     let mut needs_merge = false;
     if !from_key.is_empty() {
         for photo in cat.photos().filter(|p| p.in_library()) {
+            let mut changes_here = false;
             for region in photo.meta.regions.iter().filter(|r| r.kind == lightcraft_meta::RegionKind::Face) {
                 let Some(name) = region.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) else { continue };
                 let key = name.to_lowercase();
                 if key == from_key {
                     matched += 1;
-                    if region.name.as_deref() != Some(to_trim) {
-                        faces += 1;
-                    }
+                    changes_here |= region.name.as_deref() != Some(to_trim);
                 } else if key == to_key {
                     needs_merge = true;
                 }
             }
+            photos += usize::from(changes_here);
         }
     }
     let block = if matched == 0 {
         Some("No person by that name")
-    } else if faces == 0 {
+    } else if photos == 0 {
         Some("That is already their name")
     } else {
         None
     };
     // a case-only change is the same person, not a merge
-    PersonRenamePlan { faces, needs_merge: needs_merge && from_key != to_key, block }
+    PersonRenamePlan { photos, needs_merge: needs_merge && from_key != to_key, block }
 }
 
-/// How many faces in the library are named `name` (trimmed, any capitalization).
-pub(crate) fn person_faces(cat: &lightcraft_catalog::Catalog, name: &str) -> usize {
+/// How many photos in the library have a face named `name` (trimmed, any capitalization): a person's count, as on their
+/// card. A photo with two faces of that name counts once.
+pub(crate) fn person_photos(cat: &lightcraft_catalog::Catalog, name: &str) -> usize {
     let key = name.trim().to_lowercase();
     if key.is_empty() {
         return 0;
     }
     cat.photos()
         .filter(|p| p.in_library())
-        .flat_map(|p| p.meta.regions.iter())
-        .filter(|r| r.kind == lightcraft_meta::RegionKind::Face && r.name.as_deref().is_some_and(|n| n.trim().to_lowercase() == key))
+        .filter(|p| {
+            p.meta
+                .regions
+                .iter()
+                .any(|r| r.kind == lightcraft_meta::RegionKind::Face && r.name.as_deref().is_some_and(|n| n.trim().to_lowercase() == key))
+        })
         .count()
 }
 
-/// The body of the Combine People dialog: both names and how many faces each has.
+/// The body of the Combine People dialog: both names and how many photos each is in.
 pub(super) fn combine_people_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, dlg: &Dialog) {
     let Dialog::CombinePeople { from, to } = dlg else { return };
-    let faces = |name: &str| {
-        let n = person_faces(&app.session.catalog, name);
-        crate::i18n::tr_format!("{n} face{}", if n == 1 { "" } else { "s" }, n = n)
+    let photos = |name: &str| {
+        let n = person_photos(&app.session.catalog, name);
+        crate::i18n::tr_format!("{n} photo{}", if n == 1 { "" } else { "s" }, n = n)
     };
     ui.label(egui::RichText::new(crate::i18n::tr_format!("“{to}” is already a person.", to = to)).color(t.text));
     ui.add_space(4.0);
     for name in [from, to] {
-        ui.label(egui::RichText::new(format!("{name}: {}", faces(name))).color(t.text_label));
+        ui.label(egui::RichText::new(format!("{name}: {}", photos(name))).color(t.text_label));
     }
     ui.add_space(4.0);
     ui.label(
@@ -383,9 +389,9 @@ pub(super) fn rename_person_body(app: &mut LightcraftApp, ui: &mut egui::Ui, t: 
     } else {
         ui.label(
             egui::RichText::new(crate::i18n::tr_format!(
-                "Renames {n} face{} across the library. The files are not changed.",
-                if plan.faces == 1 { "" } else { "s" },
-                n = plan.faces
+                "Renames them in {n} photo{} across the library. The files are not changed.",
+                if plan.photos == 1 { "" } else { "s" },
+                n = plan.photos
             ))
             .color(t.text_dim),
         );

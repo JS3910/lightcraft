@@ -28,7 +28,7 @@ use frame::{
     only_shows, return_confirms,
 };
 #[cfg(test)]
-pub(crate) use rename::person_faces;
+pub(crate) use rename::person_photos;
 use rename::{combine_people_body, person_rename_plan, rename_body, rename_keyword_body, rename_person_body};
 pub(crate) use sam_model::show_model_folder;
 use sam_model::{sam_by_hand, sam_model_body};

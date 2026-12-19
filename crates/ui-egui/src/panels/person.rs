@@ -555,8 +555,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         if real_pass && rename.clicked() {
             super::people::open_rename(app, &shown_name);
         }
-        let count = if page.total == 1 { crate::i18n::tr("1 face").to_string() } else { crate::i18n::tr_format!("{n} faces", n = page.total) };
-        ui.label(RichText::new(count).color(t.text_dim));
+        // photos, as on their card: a photo with two faces of theirs counts once
+        ui.label(RichText::new(super::people::photo_count_text(page.total)).color(t.text_dim));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(PAD - 4.0);
             let photos = Button::new(crate::i18n::tr("Show photos"))

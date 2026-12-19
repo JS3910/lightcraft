@@ -116,8 +116,9 @@ fn another_persons_name_asks_first_and_combine_merges_in_one_undo_step() {
     assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("jane doe")], "nothing changes before Combine");
     assert_eq!(h.app.session.undo.len(), undo);
     assert_eq!(
-        (crate::dialogs::person_faces(&h.app.session.catalog, "Jane Doe"), crate::dialogs::person_faces(&h.app.session.catalog, "john roe")),
-        (3, 1)
+        (crate::dialogs::person_photos(&h.app.session.catalog, "Jane Doe"), crate::dialogs::person_photos(&h.app.session.catalog, "john roe")),
+        (2, 1),
+        "the dialog counts photos, as the cards do: her two faces in one photo count once"
     );
     ok(&mut h, "ui.clickWidget", json!({"id": "button:dialogOk"}));
     assert!(h.app.ui.dialog.is_none());

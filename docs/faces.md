@@ -553,14 +553,14 @@ Quitting does not ask about the order's row in the activity stack: its result is
 Click the name under a person's card to rename them in place: the shared name box opens there with the name selected
 and offers the people already named (no face to rank them by, so no suggestions). A name nobody has renames every face
 of that person at once, as one undo step; a change of capitalization alone counts. The name of another person asks
-first: a confirmation that states both names and how many faces each has, with **Combine** and **Cancel**. Combine makes
+first: a confirmation that states both names and how many photos each is in, with **Combine** and **Cancel**. Combine makes
 one person in one undo step (Undo separates them again); Cancel and Esc leave everything as it was. A click on the
 picture still opens the person's page.
 
 Right-click a person's card, or use **Rename Person…** on their page, to rename every face of that person in the library
 at once (`faces.renamePerson`). The name is matched the way the cards are grouped (trimmed, ignoring capitalization) and
 every matching face is stored with the exact new spelling, so a change of capitalization alone updates them all. The
-dialog says how many faces that is. If the new name is already someone else, it refuses until **Combine with the existing
+dialog says in how many photos that is. If the new name is already someone else, it refuses until **Combine with the existing
 person** is ticked; that makes one person, and Undo separates them again. Cancelling changes nothing. A person filter
 (one person or several), the open person page and the way back to it follow the new name. Nothing is written back to the files.
 
@@ -740,7 +740,8 @@ suggestions the stacks without one are further down than the list is cut); `stac
 
 ### A person's page
 
-In **People**, a click on a person opens their page: **only cropped faces**, never whole photos. First the faces named
+In **People**, a click on a person opens their page: **only cropped faces**, never whole photos. The header counts the photos
+they are named in, as their card does (a photo with two faces of theirs counts once, and both faces are shown). First the faces named
 with their name, then **More**: the unnamed faces that look like them, most alike first, up to 1000. Both use the same tile as the
 Unnamed faces: a picture with a name strip under it that is always shown (their name on a confirmed face, their name and a
 question mark on a More face). A click on the strip opens the name box: on a More face, type another person's name and press
