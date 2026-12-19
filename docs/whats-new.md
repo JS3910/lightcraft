@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Faces you say are not someone stay that way
+- The × on a face in a person's More used to hide it only until LightCraft was quit (issue #3249). It now says the face
+  is not that person, and the face is never suggested for them again, in More, in Unnamed faces or in the loupe.
+  Another person can still be suggested for it.
+- In Unnamed faces, **Not …** in the bar above the faces does the same for every selected face and the name suggested
+  for it; in the loupe, the name box of an unnamed face offers **Not …** for its suggestion. Each is one undo step.
+- In a person's More, faces that look more like one you rejected than like them come after the others.
+- **Bring Back Rejected Faces (N)** on a person's page offers all of those faces to them again. Naming a face that name
+  after all, renaming the person and combining two people keep it right.
+- The names stay in the library's catalog and are never written to the photos' files.
 ### Automatic sources for spots near a photo's edge
 - A Clone, Heal or Remove spot placed near the edge of a photo, or a stroke brushed into an edge, could pick a source
   that reached past the photo and left stripes. The automatic source now stays inside the photo where it can
