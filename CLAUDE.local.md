@@ -32,6 +32,12 @@ These are the user's rules for all work on this fork, on every machine. Pass the
 - **Git steps one at a time.** Before moving a branch, check which branch each checkout has. Do clean-up (deleting a branch, removing a worktree) only as its own step, after the merge it depends on has succeeded.
 - **Commit messages.** No issue numbers (`#N`). End each commit with the attribution trailer the session gives.
 
+### Tickets
+
+- **Every change has a fork ticket.** Before starting a piece of work, find or create its issue on `JS3910/lightcraft` (`docs/agents/issue-tracker.md`). A bug or an idea noticed on the way gets a ticket of its own. When the work is in `main` and pushed, close the ticket with a comment naming its commits. Merging upstream and making the merge build need no ticket.
+- **Every ticket says where it stands upstream**, with one label: `upstream: proposed` (an upstream issue or PR exists: name it in the body in plain words, never as a link), `upstream: candidate` (not proposed yet) or `upstream: superseded` (upstream's own version replaced it). Change the label when that changes, for example when a PR is opened upstream.
+- **Why:** the tickets are the overview of what the fork has and what is still to offer upstream. On 2026-12-19, 26 changes had reached `main` without one and had to be back-filled.
+
 ### Building and testing
 
 - **Build only to verify.** Compile and test only to check a change. Never build the app for the user to run, and don't ask them to rebuild after each merge: finished work piles up in `main`, and the user builds once when they want to use LightCraft.

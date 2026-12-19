@@ -13,6 +13,7 @@ Issues and specs for this work live as GitHub issues on the fork **`JS3910/light
 - **Comment on an issue**: `gh issue comment <number> -R JS3910/lightcraft --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> -R JS3910/lightcraft --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> -R JS3910/lightcraft --comment "..."`
+- **Upstream status**: every ticket carries one of `upstream: proposed`, `upstream: candidate` or `upstream: superseded` (see `CLAUDE.local.md`, Tickets). The overview of what is still to offer upstream: `gh issue list -R JS3910/lightcraft --state all --label "upstream: candidate"`.
 
 Issue numbers in upstream commit messages, docs and the parity checklist (`#1873`, `#3249`…) are **upstream** numbers. In anything written to the fork (issue bodies, comments, PR descriptions, commit messages pushed there), **never write a linkable reference to an upstream issue or PR**: no `storytold/lightcraft#1873`, no bare `#1873` meant as upstream, no URL to it. GitHub turns each of those into a "mentioned this" entry on the upstream issue, which is a public trace upstream. Write "upstream issue 1873" in plain words instead. A bare `#N` in a fork issue means fork issue N.
 
