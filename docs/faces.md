@@ -784,8 +784,8 @@ open when the source or a filter changes. A person nobody has named has no page:
 #### Confirmed faces in three rows
 
 A person with thousands of confirmed faces would fill the screen with them and push More far down, so the Confirmed section
-shows at most **three rows** of tiles (how many fit in a row depends on the window's width). A button under the rows, **Show all N**
-(N is the number of confirmed faces listed), opens the rest in place and then reads **Show fewer**; with every face in three
+shows at most **three rows** of tiles (how many fit in a row depends on the window's width). A button under the rows, **Show all**
+(without a number: the header counts photos, and a count of faces beside it would only confuse), opens the rest in place and then reads **Show fewer**; with every face in three
 rows there is no button. Opening the page again starts with three rows. Beside it, **Select all** selects the faces on screen.
 
 - *Order.* The faces you confirmed during this visit (from More, or by naming) come first, the latest first, inside the three

@@ -743,8 +743,8 @@ fn confirmed_foot(app: &mut LightcraftApp, ui: &mut egui::Ui, entries: &[Entry],
         }
     }
     if app.ui.person_rows.needs_button(total) {
-        let label =
-            if app.ui.person_rows.expanded { crate::i18n::tr("Show fewer").to_string() } else { crate::i18n::tr_format!("Show all {n}", n = total) };
+        // (no number: the header counts photos, and a count of the faces here beside it only confuses)
+        let label = crate::i18n::tr(if app.ui.person_rows.expanded { "Show fewer" } else { "Show all" }).to_string();
         let r = Rect::from_min_size(at + vec2(120.0, 4.0), vec2(130.0, 24.0));
         let b = ui.put(r, egui::Button::new(label));
         register(ui, "person:showAll", b.rect);

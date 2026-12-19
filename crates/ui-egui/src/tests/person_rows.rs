@@ -1,5 +1,6 @@
 //! A person's page shows their confirmed faces in at most three rows, the most varied faces first, and the rest behind
-//! "Show all N". Driven through the control channel on the real engine (recognition is off here, so the faces are in
+//! "Show all" (no number: the page header counts photos). Driven through the control channel on the real engine
+//! (recognition is off here, so the faces are in
 //! the order the catalog lists them; the picking itself is tested in the engine).
 
 use std::sync::Arc;
@@ -76,15 +77,15 @@ fn many_confirmed_faces_show_three_rows_and_a_button_that_opens_the_rest_in_plac
     assert!(per_row >= 3, "a row has several tiles: {per_row}");
     assert_eq!(rows_on_screen(&mut h), 3, "three rows");
     assert_eq!(tiles(&mut h).len(), 3 * per_row, "and no more tiles than three rows hold");
-    assert!(said(&h, "Show all 60"), "{:?}", h.painted_text());
+    assert!(said(&h, "Show all"), "{:?}", h.painted_text());
     click(&mut h, "person:showAll");
-    assert!(said(&h, "Show fewer") && !said(&h, "Show all 60"), "{:?}", h.painted_text());
+    assert!(said(&h, "Show fewer") && !said(&h, "Show all"), "{:?}", h.painted_text());
     assert!(rows_on_screen(&mut h) > 3, "the rest opened in place");
     let first: Vec<(u64, usize)> = tiles(&mut h).iter().take(3 * per_row).map(|t| (t.0, t.1)).collect();
     assert_eq!(first, (0..3 * per_row).map(|i| (tiles(&mut h)[0].0, i)).collect::<Vec<_>>(), "the faces at the top stay where they were");
     click(&mut h, "person:showAll");
     assert_eq!(rows_on_screen(&mut h), 3, "and back to three rows");
-    assert!(said(&h, "Show all 60"));
+    assert!(said(&h, "Show all"));
 }
 
 #[test]
@@ -116,7 +117,7 @@ fn opening_the_page_again_starts_with_three_rows() {
     }
     run(&mut h, "view.person", json!({"name": "Ann Lee"}));
     assert_eq!(rows_on_screen(&mut h), 3, "closed again");
-    assert!(said(&h, "Show all 60"), "{:?}", h.painted_text());
+    assert!(said(&h, "Show all"), "{:?}", h.painted_text());
 }
 
 #[test]
@@ -134,7 +135,7 @@ fn a_face_confirmed_during_the_visit_takes_a_place_in_the_three_rows_before_the_
     assert_eq!(after.len(), before.len());
     assert_eq!((after[0].0, after[0].1), (ids[1].0, 0), "the new face is first: {after:?}");
     assert_eq!((after[1].0, after[1].1), (ids[0].0, 0), "and the others follow in the order they had");
-    assert!(said(&h, "Show all 61"), "{:?}", h.painted_text());
+    assert!(said(&h, "Show all"), "{:?}", h.painted_text());
     name(&mut h, ids[2]);
     let after = tiles(&mut h);
     assert_eq!(
@@ -171,18 +172,18 @@ fn select_all_and_the_delete_key_act_on_the_tiles_on_screen_only() {
 }
 
 #[test]
-fn a_source_change_that_leaves_fewer_confirmed_faces_updates_the_rows_and_the_count() {
+fn a_source_change_that_leaves_fewer_confirmed_faces_updates_the_rows_and_the_button() {
     let (mut h, ids) = ann_with(30);
     set_regions(&mut h, ids[1], (0..4).map(|i| region(i as f64 * 0.1, Some("Ann Lee"))).collect());
     h.settle(T);
-    assert!(said(&h, "Show all 34"), "{:?}", h.painted_text());
+    assert!(said(&h, "Show all"), "{:?}", h.painted_text());
     let album = run(&mut h, "album.create", json!({"name": "Few"}))["id"].as_u64().unwrap();
     run(&mut h, "album.addPhotos", json!({"id": album, "ids": [ids[1].0]}));
     run(&mut h, "library.source", json!({"kind": "album", "id": album}));
     assert_eq!(tiles(&mut h).len(), 4, "the four faces of the album's photo");
     assert!(h.painted_text().iter().all(|t| !t.starts_with("Show all")), "{:?}", h.painted_text());
     run(&mut h, "library.source", json!({"kind": "all"}));
-    assert!(said(&h, "Show all 34"), "{:?}", h.painted_text());
+    assert!(said(&h, "Show all"), "{:?}", h.painted_text());
 }
 
 #[test]
