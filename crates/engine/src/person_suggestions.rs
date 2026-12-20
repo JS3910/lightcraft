@@ -67,6 +67,16 @@ impl Candidate {
     }
 }
 
+/// What [`Suggestions::take_up`] found.
+struct TakenUp {
+    /// The candidates in scope that are the same faces as before.
+    unchanged: HashSet<Key>,
+    /// How many candidates, in scope or not, are the same faces as before.
+    kept: usize,
+    /// A face kept aside came into scope with what was compared for it.
+    entered: bool,
+}
+
 pub(crate) struct Suggestions {
     pub name: String,
     pub tag: String,
@@ -74,8 +84,16 @@ pub(crate) struct Suggestions {
     pub stamp: Option<(u64, u64)>,
     /// The photos the candidates were taken from (a hash of them; none: the whole library).
     pub scope: Option<u64>,
+    /// Those photos (none: the whole library). A candidate in another photo is kept aside, with what it was compared with,
+    /// and is neither compared nor listed until a refresh finds it in scope again.
+    pub in_scope: Option<HashSet<u64>>,
     gallery: Vec<Face>,
+    /// The candidates in scope, in key order: those compared and listed.
     candidates: Vec<Candidate>,
+    /// The candidates out of scope, kept as they were left; a refresh keeps them up to date with the gallery as it does
+    /// the others (a face it lost is taken out of their closest faces), so that a later view of other photos, the whole
+    /// library included, takes up what was compared for them.
+    parked: HashMap<Key, Candidate>,
     next: usize,
     // Best fully scored candidates so far, published between work slices.
     published: Vec<(Key, f32)>,
@@ -96,8 +114,10 @@ impl Suggestions {
             index_edits: 0,
             stamp: None,
             scope: None,
+            in_scope: None,
             gallery: Vec::new(),
             candidates: Vec::new(),
+            parked: HashMap::new(),
             next: 0,
             published: Vec::new(),
             published_next: 0,
@@ -164,29 +184,8 @@ impl Suggestions {
         added.sort_by_key(|face| face.key);
         self.gallery.extend(added);
         // (a face the gallery gains is compared, which marks the job as changed; one it loses or a change of candidates does here)
-        let before = self.candidates.len();
-        let mut previous: HashMap<_, _> = std::mem::take(&mut self.candidates).into_iter().map(|c| (c.face.key, c)).collect();
-        // (the faces that are still candidates and the same faces: a stale score of anything else says nothing of it)
-        let mut unchanged = HashSet::new();
-        self.candidates = candidates
-            .into_iter()
-            .filter_map(|face| {
-                if freeze_additions && !previous.contains_key(&face.key) {
-                    self.deferred = true;
-                    return None;
-                }
-                let old = previous.remove(&face.key).filter(|old| same_face(&old.face, &face));
-                if old.is_some() {
-                    unchanged.insert(face.key);
-                }
-                let old = old.and_then(|mut old| old.best.remove(&removed).then_some(old));
-                Some(match old {
-                    Some(old) => Candidate { face, compared: retained_prefix.get(old.compared).copied().unwrap_or(0), ..old },
-                    None => Candidate { face, best: BestTwo::default(), compared: 0 },
-                })
-            })
-            .collect();
-        self.candidates.sort_by_key(|candidate| candidate.face.key);
+        let before = self.candidates.len() + self.parked.len();
+        let taken = self.take_up(candidates, &removed, &retained_prefix, freeze_additions);
         // A published tile must still be unnamed and represent the same face content.
         self.published.retain(|(key, _)| {
             self.candidates
@@ -195,11 +194,57 @@ impl Suggestions {
                 .and_then(|i| self.candidates.get(i))
                 .is_some_and(|c| c.compared > 0)
         });
-        self.stale.retain(|key, _| unchanged.contains(key));
-        self.dirty |= !removed.is_empty() || before != self.candidates.len() || unchanged.len() != self.candidates.len();
+        self.stale.retain(|key, _| taken.unchanged.contains(key));
+        let after = self.candidates.len() + self.parked.len();
+        self.dirty |= !removed.is_empty() || before != after || taken.kept != after;
         self.next = self.candidates.iter().position(|candidate| candidate.compared < self.gallery.len()).unwrap_or(self.candidates.len());
         self.stamp = Some(stamp);
         self.published_next = 0;
+        // faces kept aside that come into scope needing nothing more are listed at once, not after the pass: a view of photos
+        // compared before is complete as it opens
+        if taken.entered {
+            self.publish_progress();
+        }
+    }
+
+    /// The faces that may be the person now (`candidates`, the whole library's), each with what was compared for it when it
+    /// is the same face as before (less the gallery faces `removed`, its count of faces compared moved to `retained_prefix`),
+    /// split into those in scope and those kept aside.
+    fn take_up(&mut self, candidates: Vec<Face>, removed: &HashSet<Key>, retained_prefix: &[usize], freeze_additions: bool) -> TakenUp {
+        let mut previous: HashMap<Key, (Candidate, bool)> =
+            std::mem::take(&mut self.candidates).into_iter().map(|c| (c.face.key, (c, false))).collect();
+        previous.extend(std::mem::take(&mut self.parked).into_iter().map(|(key, c)| (key, (c, true))));
+        let mut taken = TakenUp { unchanged: HashSet::new(), kept: 0, entered: false };
+        let mut active = Vec::with_capacity(candidates.len());
+        for face in candidates {
+            let here = self.in_scope.as_ref().is_none_or(|photos| photos.contains(&face.key.0));
+            if here && freeze_additions && !previous.contains_key(&face.key) {
+                self.deferred = true;
+                continue;
+            }
+            let old = previous.remove(&face.key).filter(|(old, _)| same_face(&old.face, &face));
+            if let Some((_, was_parked)) = &old {
+                taken.kept += 1;
+                taken.entered |= here && *was_parked;
+                if here {
+                    // (the faces that are still candidates in scope and the same faces: a stale score of anything else says nothing of it)
+                    taken.unchanged.insert(face.key);
+                }
+            }
+            let old = old.and_then(|(mut old, _)| old.best.remove(removed).then_some(old));
+            let candidate = match old {
+                Some(old) => Candidate { face, compared: retained_prefix.get(old.compared).copied().unwrap_or(0), ..old },
+                None => Candidate { face, best: BestTwo::default(), compared: 0 },
+            };
+            if here {
+                active.push(candidate);
+            } else {
+                self.parked.insert(candidate.face.key, candidate);
+            }
+        }
+        active.sort_by_key(|candidate| candidate.face.key);
+        self.candidates = active;
+        taken
     }
 
     /// A cursor can yield between individual examples, even when a person has thousands of faces.
@@ -472,9 +517,11 @@ impl Suggestions {
             face(&mut out, f, embedding_hash(&f.embedding));
             place.insert(f.key, at);
         }
-        out.extend_from_slice(&u32::try_from(self.candidates.len()).unwrap_or(u32::MAX).to_le_bytes());
-        let hashes: Vec<u64> = self.candidates.par_iter().map(|c| embedding_hash(&c.face.embedding)).collect();
-        for (c, hash) in self.candidates.iter().zip(hashes) {
+        // (the candidates kept aside too: the file is what was compared, whatever the view)
+        let all: Vec<&Candidate> = self.candidates.iter().chain(self.parked.values()).collect();
+        out.extend_from_slice(&u32::try_from(all.len()).unwrap_or(u32::MAX).to_le_bytes());
+        let hashes: Vec<u64> = all.par_iter().map(|c| embedding_hash(&c.face.embedding)).collect();
+        for (c, hash) in all.into_iter().zip(hashes) {
             face(&mut out, &c.face, hash);
             // a closest face the gallery no longer has cannot be written: the candidate is written as not compared yet
             let mut best = [(0u32, 0f32); KEPT_IN_FILE];
@@ -509,7 +556,8 @@ impl Suggestions {
     /// embedding hashes the same. The faces the gallery had then and has no longer are taken out by the next
     /// [`Suggestions::refresh`], with what they did to each candidate's score, and the faces it has gained since are compared
     /// then; a candidate not written is compared from the start. `None` for a file of another person, model or version, or one
-    /// that is damaged. The job comes back without a stamp: the caller refreshes it with the same faces before using it.
+    /// that is damaged. The job comes back without a stamp and with every candidate in scope: the caller sets its scope and
+    /// refreshes it with the same faces before using it.
     pub fn decode(bytes: &[u8], name: &str, tag: &str, gallery: &[Face], candidates: &[Face]) -> Option<Suggestions> {
         let (bytes, check) = bytes.split_last_chunk::<8>()?;
         if bytes_hash(bytes) != u64::from_le_bytes(*check) {
@@ -664,6 +712,55 @@ mod tests {
         let (gallery, candidates) = (pick(&embeddings, &named, true), pick(&embeddings, &named, false));
         assert!(Suggestions::decode(&bytes, "bob", "model@1", &gallery, &candidates).is_none(), "another person's file");
         assert!(Suggestions::decode(&bytes, "ann", "model@2", &gallery, &candidates).is_none(), "another model's file");
+    }
+
+    /// What was compared in one view is kept for the others: a view of other photos, or of overlapping ones, compares only the
+    /// faces never compared (and, for the faces kept aside meanwhile, only the faces the person gained since); the whole
+    /// library, once compared, needs nothing more in any view, also after being written to its file and read back.
+    #[test]
+    fn what_one_view_compared_is_kept_for_every_other_view() {
+        let looks: Vec<Arc<[f32]>> = (0..40)
+            .map(|i| {
+                let t = i as f32 * 0.17;
+                Arc::from([t.cos(), t.sin(), (t * 3.0).sin() * 0.5])
+            })
+            .collect();
+        let mut named = 4;
+        let gallery = |named: usize| looks.iter().take(named).enumerate().map(|(i, e)| face(i as u64, e.clone())).collect::<Vec<_>>();
+        let candidates = |named: usize| looks.iter().enumerate().skip(named).map(|(i, e)| face(i as u64, e.clone())).collect::<Vec<_>>();
+        // (photos 4..16, 12..28 and 28..40: the first two overlap, the third is apart)
+        let view = |from: u64, to: u64| Some((from..to).collect::<HashSet<u64>>());
+        let waiting = |job: &Suggestions| job.candidates.iter().filter(|c| c.compared < job.gallery.len()).count();
+        let mut job = Suggestions::new("ann".into(), "m".into());
+        let mut stamp = 0;
+        let mut look = |job: &mut Suggestions, named: usize, scope: Option<HashSet<u64>>| {
+            stamp += 1;
+            job.in_scope = scope;
+            job.refresh(gallery(named), candidates(named), (stamp, 0));
+            let left = waiting(job);
+            job.step(None);
+            let refs: Vec<&[f32]> = looks.iter().take(named).map(|e| &e[..]).collect();
+            scores_as_from_scratch(job, &refs, job.candidates.len(), &format!("view {stamp}"));
+            left
+        };
+        assert_eq!(look(&mut job, named, view(4, 16)), 12, "the first view compares its faces");
+        assert_eq!(look(&mut job, named, view(12, 28)), 12, "an overlapping view compares only the faces the first left");
+        assert_eq!(look(&mut job, named, view(4, 16)), 0, "the first view again: nothing");
+        // a face of the second view is confirmed while the third view is shown: the faces kept aside need that one face only
+        named = 5;
+        assert_eq!(look(&mut job, named, view(28, 40)), 12);
+        let aside = job.parked.values().filter(|c| c.compared + 1 == job.gallery.len()).count();
+        assert_eq!(aside, job.parked.len(), "each face kept aside is one face behind");
+        assert_eq!(look(&mut job, named, None), 35 - 12, "the whole library: every face but the third view's, for that one face");
+        let bytes = job.encode();
+        for scope in [view(20, 30), None] {
+            let mut back = Suggestions::decode(&bytes, "ann", "m", &gallery(named), &candidates(named)).unwrap();
+            back.in_scope = scope.clone();
+            back.refresh(gallery(named), candidates(named), (99, 0));
+            assert!(back.complete(), "read back, any view is complete as it opens");
+            let refs: Vec<&[f32]> = looks.iter().take(named).map(|e| &e[..]).collect();
+            scores_as_from_scratch(&back, &refs, back.candidates.len(), "read back");
+        }
     }
 
     /// A damaged file (cut short, or any byte changed) is refused or read into a job that still scores as from scratch: it

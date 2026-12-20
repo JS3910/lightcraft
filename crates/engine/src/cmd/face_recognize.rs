@@ -1058,26 +1058,30 @@ mod imp {
             *slot =
                 crate::more_worker::Slot::new(crate::person_suggestions::Suggestions::new(key.to_string(), s.faces.index.tag.clone()), kept, shown);
         }
-        // other photos to look in are other candidates: taken up at once, not after the running pass
+        // other photos to look in are taken up at once, not after the running pass; the faces of the photos left are kept aside
+        // with what was compared for them, for a later view
         use std::hash::{Hash, Hasher};
         let scope_sig = scope.map(|ids| {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             ids.hash(&mut h);
             h.finish()
         });
+        let in_scope = || scope.map(|ids| ids.iter().map(|id| id.0).collect::<std::collections::HashSet<u64>>());
         if let Some(job) = slot.job.as_mut().filter(|job| job.scope != scope_sig) {
             job.scope = scope_sig;
+            job.in_scope = in_scope();
             job.stamp = None;
         }
         let refresh =
             slot.job.as_mut().is_some_and(|job| job.index_edits != s.faces.index.edit_generation || job.refresh_needed(stamp, budget.is_none()));
         if refresh {
-            let (gallery, candidates) = more_faces(s, key, scope);
+            let (gallery, candidates) = more_faces(s, key);
             if std::mem::take(&mut slot.restore)
                 && let Some(bytes) = slot.dir.as_deref().and_then(|dir| crate::more_worker::read_file(dir, key))
                 && let Some(mut kept) = crate::person_suggestions::Suggestions::decode(&bytes, key, &s.faces.index.tag, &gallery, &candidates)
             {
                 kept.scope = scope_sig;
+                kept.in_scope = in_scope();
                 slot.job = Some(kept);
             }
             if let Some(job) = &mut slot.job {
@@ -1118,10 +1122,9 @@ mod imp {
         Similar { items, ready: true, pending, complete: job.current_complete(), matching: job.progress(), rescoring }
     }
 
-    /// The embedded faces named as the person whose lower-cased name is `key` (their gallery, all of the library's) and the
-    /// unnamed embedded faces they may be (in `scope`'s photos when given, and not those that rejected them).
-    fn more_faces(s: &Session, key: &str, scope: Option<&[PhotoId]>) -> (Vec<crate::person_suggestions::Face>, Vec<crate::person_suggestions::Face>) {
-        let in_scope: Option<std::collections::HashSet<PhotoId>> = scope.map(|ids| ids.iter().copied().collect());
+    /// The embedded faces named as the person whose lower-cased name is `key` (their gallery) and the unnamed embedded faces they
+    /// may be (not those that rejected them), all of the library's: the job keeps aside those out of its scope.
+    fn more_faces(s: &Session, key: &str) -> (Vec<crate::person_suggestions::Face>, Vec<crate::person_suggestions::Face>) {
         let (mut gallery, mut candidates) = (Vec::new(), Vec::new());
         for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
             for (index, r) in ph.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Face) {
@@ -1131,7 +1134,7 @@ mod imp {
                     continue;
                 }
                 // a face that rejected this person is not offered to them again
-                if !is_person && (r.rejects(key) || in_scope.as_ref().is_some_and(|v| !v.contains(&ph.id))) {
+                if !is_person && r.rejects(key) {
                     continue;
                 }
                 let face = crate::person_suggestions::Face {

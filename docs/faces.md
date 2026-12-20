@@ -653,11 +653,14 @@ Reading the tables:
 **What More costs.** Opening a person's page scores every unnamed face against every face of theirs
 (`crates/engine/src/person_suggestions.rs`). The comparing is done on a thread of its own (`crates/engine/src/more_worker.rs`),
 on every core but one, from the page's first ask until the pass is complete, whether the page is still on the screen or not;
-a pass that takes longer than a moment has a row in the activity stack, **Finding a person's More faces**, with the person's
+a pass that takes longer than a moment has a row in the activity stack, **Comparing unnamed faces with a person's faces**, with the person's
 name. The page shows the best matches found so far with the count of faces checked; an ask that gives the thread new work (a
 confirmation, an undo) waits for it up to the page's few milliseconds, so a small pass is in that answer. Each unnamed face
 keeps its closest few faces of theirs, so a face they gain costs one comparison for each unnamed face, and one they lose only
 the comparisons for the faces whose closest ones it was.
+More looks only in the People view's photos, but what was compared for the faces of other photos is not lost: those faces
+are kept aside with it (and kept up to date with the faces the person gains and loses), so another view, overlapping or not,
+compares only its faces that were never compared, and the whole library, once compared, needs nothing more in any view.
 What was worked out for a person is kept in the library folder, one file per person (`face-more-<model id>/`), written when a
 pass is complete (at most every 30 seconds), when another person's page is opened and when LightCraft closes; the 32 people
 written or opened most recently are kept. Opening their page in a later session reads it and compares only what changed

@@ -5,9 +5,10 @@
 ### A person's More is found in the background and remembered
 - Opening a person's page in a large library no longer leaves **More** saying "Finding faces" for minutes: the unnamed
   faces are compared with the person's faces on a thread of their own, on all cores but one, and the work goes on when
-  you leave the page. A long first pass has a row in the activity stack, **Finding a person's More faces**.
+  you leave the page. A long first pass has a row in the activity stack, **Comparing unnamed faces with a person's faces**.
 - What was found is kept in the library folder for each person (the 32 opened most recently), so their page opened again,
-  in this session or the next, compares only the faces named, unnamed or found since.
+  in this session or the next, compares only the faces named, unnamed or found since. This holds across views too: what
+  was compared while the grid showed some photos is kept when it shows others, so only faces never compared are compared.
 
 ### A person is counted in photos everywhere
 - A person's page now says how many **photos** they are in, the same number as their card in People; it used to count

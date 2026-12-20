@@ -335,7 +335,7 @@ fn slice(shared: &Shared, activity: &Activity, pool: Option<&rayon::ThreadPool>)
         slot.task = None;
         slot.started = None;
     } else if slot.task.is_none() && slot.started.is_some_and(|t| t.elapsed() >= ROW_AFTER) {
-        let task = activity.start("faceMore", "Finding a person's More faces", Cancel::No);
+        let task = activity.start("faceMore", "Comparing unnamed faces with a person's faces", Cancel::No);
         task.detail(&slot.shown);
         slot.task = Some(task);
     }
