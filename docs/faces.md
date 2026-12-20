@@ -645,16 +645,25 @@ Reading the tables:
   same list work each time, which is why the three figures match). A view of several hundred thousand unnamed faces is where it
   would be felt, and where the next step would be keeping the fingerprints between calls.
 - **More** on a person's page is out of scope here: it is the person's unnamed look-alikes against every face of theirs,
-  on the calling thread, and cost 4 to 28 ms at these sizes when last measured (for a person with thousands of faces, see "What More costs").
+  on a thread of its own (see "What More costs").
 - A first arrangement of 30,000 faces against 6,000 named takes 1.7 s with 8 threads and 3.8 s with 4: the longest the Unnamed
   section shows its status; narrowing the source or the filters (the People view follows the grid) keeps it small.
 
 
 **What More costs.** Opening a person's page scores every unnamed face against every face of theirs
-(`crates/engine/src/person_suggestions.rs`). The page asks in slices of a few milliseconds, each compared on every core, and
-shows the best matches found so far with the count of faces checked. Each unnamed face keeps its closest few faces of theirs,
-for the person last asked about, so a face they gain costs one comparison for each unnamed face, and one they lose only the
-comparisons for the faces whose closest ones it was. Faces that a scan finds while a pass is running wait for the next one.
+(`crates/engine/src/person_suggestions.rs`). The comparing is done on a thread of its own (`crates/engine/src/more_worker.rs`),
+on every core but one, from the page's first ask until the pass is complete, whether the page is still on the screen or not;
+a pass that takes longer than a moment has a row in the activity stack, **Finding a person's More faces**, with the person's
+name. The page shows the best matches found so far with the count of faces checked; an ask that gives the thread new work (a
+confirmation, an undo) waits for it up to the page's few milliseconds, so a small pass is in that answer. Each unnamed face
+keeps its closest few faces of theirs, so a face they gain costs one comparison for each unnamed face, and one they lose only
+the comparisons for the faces whose closest ones it was.
+What was worked out for a person is kept in the library folder, one file per person (`face-more-<model id>/`), written when a
+pass is complete (at most every 30 seconds), when another person's page is opened and when LightCraft closes; the 32 people
+written or opened most recently are kept. Opening their page in a later session reads it and compares only what changed
+meanwhile: faces named, unnamed, found or embedded again (a face is the same only at the same photo, region and embedding). A
+file holds each unnamed face's two closest faces of theirs, about 45 bytes a face (some 10 MB for 220,000 unnamed faces); a
+damaged file, or one of another model, is ignored and the pass is done again. Faces that a scan finds while a pass is running wait for the next one.
 While a pass runs, the faces listed before it began that it has not scored again yet are answered in `rescoring`, with the
 score they had, so the page keeps their tiles: a face in neither list has gone (named, rejected or its box removed), and only
 then does the face after it move into its place. Without them every confirmation would look, part-way through, as if most

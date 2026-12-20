@@ -74,6 +74,8 @@ pub mod media;
 pub mod memory;
 pub mod merge;
 mod model_download;
+#[cfg(not(target_arch = "wasm32"))]
+mod more_worker;
 pub mod open_path;
 pub mod originals;
 mod pdf;

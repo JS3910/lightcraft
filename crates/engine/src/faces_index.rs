@@ -585,7 +585,7 @@ impl crate::Session {
     /// of a large library.
     #[doc(hidden)]
     pub fn test_hold_more_matching(&mut self, hold: bool) {
-        self.faces.hold_more = hold;
+        self.faces.more.set_hold(hold);
     }
 }
 
@@ -993,7 +993,8 @@ mod tests {
 /// What the recognition commands keep between calls: the loaded model and the embeddings made with it.
 #[derive(Default)]
 pub(crate) struct FacesState {
-    pub suggestions: Option<crate::person_suggestions::Suggestions>,
+    /// A person's More: the job, the thread that works it out and the files it is kept in.
+    pub more: crate::more_worker::More,
     /// `<model id>@<sha256>` and the loaded model.
     pub embedder: Option<(String, Arc<lightcraft_faces::runtime::Embedder>)>,
     pub index: Index,
@@ -1027,9 +1028,6 @@ pub(crate) struct FacesState {
     pub peak: u64,
     /// Last error from saving `index` (surfaced to CLI/UI until a later save succeeds or the library changes).
     pub last_save_error: Option<String>,
-    /// Tests only: a `faces.person` with a matching budget does no matching, so its pass stays part-way.
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub hold_more: bool,
 }
 
 impl FacesState {
@@ -1043,7 +1041,7 @@ impl FacesState {
     /// fails are dropped, with a warning in the log), and nothing of it is kept (photo ids are only unique within a
     /// library). The loaded model stays; the index is reloaded for the new library.
     pub fn library_changed(&mut self) {
-        self.suggestions = None;
+        self.more.close(true);
         self.index.reset("", 0, None);
         self.scanned.reset(None);
         self.scan_failed.clear();

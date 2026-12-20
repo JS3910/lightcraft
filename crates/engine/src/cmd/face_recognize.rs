@@ -430,7 +430,7 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
     // The UI already holds the confirmed list. Polling the matcher must not rebuild thousands
     // of JSON objects and parse them again on every animation frame.
     if p["moreOnly"] == true {
-        let similar = imp::similar(s, &key, limit, budget, more_in.as_deref());
+        let similar = imp::similar(s, &key, name, limit, budget, more_in.as_deref());
         return Ok(
             json!({"more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending, "complete": similar.complete, "matching": {"done": similar.matching.0, "total": similar.matching.1}, "rescoring": similar.rescoring}),
         );
@@ -467,7 +467,7 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|(photo, index, rect)| json!({"photo": photo.0, "index": index, "rect": rect_json(&rect), "view": rect_json(&s.face_view(photo, rect))}))
         .collect();
     let similar = if in_library > 0 {
-        imp::similar(s, &key, limit, budget, more_in.as_deref())
+        imp::similar(s, &key, name, limit, budget, more_in.as_deref())
     } else {
         Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0), rescoring: Vec::new() }
     };
@@ -630,7 +630,7 @@ mod imp {
         let before = s.catalog.revision;
         if s.apply_system(Op::SetMeta { id, meta: Box::new(meta) }).is_ok() {
             // Only unnamed regions were appended. Preserve any intervening user edit as a stale stamp.
-            if let Some((revision, _)) = s.faces.suggestions.as_mut().and_then(|job| job.stamp.as_mut())
+            if let Some((revision, _)) = s.faces.more.lock().job.as_mut().and_then(|job| job.stamp.as_mut())
                 && *revision == before
             {
                 *revision = s.catalog.revision;
@@ -1035,7 +1035,11 @@ mod imp {
     /// found; `ready` says whether recognition is running at all.
     ///
     /// With `scope`, only faces in those photos are candidates; the person's gallery is always all their faces in the library.
-    pub fn similar(s: &mut Session, key: &str, limit: usize, budget: Option<Duration>, scope: Option<&[PhotoId]>) -> Similar {
+    ///
+    /// With a `budget` the comparing is left to More's own thread ([`crate::more_worker`]), which goes on after the answer
+    /// until the pass is complete; the answer waits for it at most the budget. Without one it is all done before the answer.
+    /// `shown` is the name as the page shows it (for the activity row).
+    pub fn similar(s: &mut Session, key: &str, shown: &str, limit: usize, budget: Option<Duration>, scope: Option<&[PhotoId]>) -> Similar {
         let none = Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0), rescoring: Vec::new() };
         let Some(dir) = s.face_models_dir.clone() else { return none };
         if !enabled_cached(s, &dir) {
@@ -1044,8 +1048,15 @@ mod imp {
         let Ok(embedder) = current_with(s, "faces.person", false) else { return none };
         let pending = s.faces.queue.len() + s.faces.in_flight.len();
         let stamp = (s.catalog.revision, s.faces.index.generation);
-        if s.faces.suggestions.as_ref().is_none_or(|job| job.name != key || job.tag != s.faces.index.tag) {
-            s.faces.suggestions = Some(crate::person_suggestions::Suggestions::new(key.to_string(), s.faces.index.tag.clone()));
+        let more = &s.faces.more;
+        let mut slot = more.lock();
+        if slot.job.as_ref().is_none_or(|job| job.name != key || job.tag != s.faces.index.tag) {
+            // the person before is written to their file (another page, or the same page of another model), beside the window
+            crate::more_worker::retire(&mut slot);
+            let model = s.faces.index.tag.split('@').next().unwrap_or_default();
+            let kept = s.faces.index.path.as_ref().and_then(|p| p.parent()).map(|library| library.join(format!("face-more-{model}")));
+            *slot =
+                crate::more_worker::Slot::new(crate::person_suggestions::Suggestions::new(key.to_string(), s.faces.index.tag.clone()), kept, shown);
         }
         // other photos to look in are other candidates: taken up at once, not after the running pass
         use std::hash::{Hash, Hasher};
@@ -1054,42 +1065,22 @@ mod imp {
             ids.hash(&mut h);
             h.finish()
         });
-        if let Some(job) = s.faces.suggestions.as_mut().filter(|job| job.scope != scope_sig) {
+        if let Some(job) = slot.job.as_mut().filter(|job| job.scope != scope_sig) {
             job.scope = scope_sig;
             job.stamp = None;
         }
-        let in_scope: Option<std::collections::HashSet<PhotoId>> = scope.map(|ids| ids.iter().copied().collect());
-        if s.faces
-            .suggestions
-            .as_mut()
-            .is_some_and(|job| job.index_edits != s.faces.index.edit_generation || job.refresh_needed(stamp, budget.is_none()))
-        {
-            let (mut gallery, mut candidates) = (Vec::new(), Vec::new());
-            for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
-                for (index, r) in ph.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Face) {
-                    let Some(e) = s.faces.index.get(ph.id.0, &r.rect) else { continue };
-                    let is_person = r.name.as_deref().is_some_and(|n| n.trim().to_lowercase() == key);
-                    if r.name.is_some() && !is_person {
-                        continue;
-                    }
-                    // a face that rejected this person is not offered to them again
-                    if !is_person && (r.rejects(key) || in_scope.as_ref().is_some_and(|v| !v.contains(&ph.id))) {
-                        continue;
-                    }
-                    let face = crate::person_suggestions::Face {
-                        key: (ph.id.0, index),
-                        rect: r.rect,
-                        view: s.faces.index.view(ph.id.0, &r.rect).unwrap_or(r.rect),
-                        embedding: e.clone(),
-                    };
-                    if is_person {
-                        gallery.push(face);
-                    } else {
-                        candidates.push(face);
-                    }
-                }
+        let refresh =
+            slot.job.as_mut().is_some_and(|job| job.index_edits != s.faces.index.edit_generation || job.refresh_needed(stamp, budget.is_none()));
+        if refresh {
+            let (gallery, candidates) = more_faces(s, key, scope);
+            if std::mem::take(&mut slot.restore)
+                && let Some(bytes) = slot.dir.as_deref().and_then(|dir| crate::more_worker::read_file(dir, key))
+                && let Some(mut kept) = crate::person_suggestions::Suggestions::decode(&bytes, key, &s.faces.index.tag, &gallery, &candidates)
+            {
+                kept.scope = scope_sig;
+                slot.job = Some(kept);
             }
-            if let Some(job) = &mut s.faces.suggestions {
+            if let Some(job) = &mut slot.job {
                 job.index_edits = s.faces.index.edit_generation;
                 if budget.is_some() {
                     job.refresh_incremental(gallery, candidates, stamp);
@@ -1098,16 +1089,65 @@ mod imp {
                 }
             }
         }
-        // (tests can hold a budgeted pass part-way, as a large library leaves it between frames)
-        #[cfg(any(test, feature = "test-hooks"))]
-        let budget = if s.faces.hold_more { budget.map(|_| Duration::ZERO) } else { budget };
-        let Some(job) = &mut s.faces.suggestions else { return none };
-        job.step(budget);
+        match budget {
+            None => {
+                if let Some(job) = &mut slot.job {
+                    job.step(None);
+                }
+            }
+            Some(budget) => {
+                if more.kick(&mut slot, &s.activity) {
+                    // new work (a confirmation compares one face of theirs with each unnamed face) is waited for, so it is
+                    // usually in this answer; a pass already running is only looked at
+                    if refresh {
+                        drop(slot);
+                        more.wait(budget);
+                        slot = more.lock();
+                    }
+                } else if let Some(job) = &mut slot.job {
+                    // (no thread: slices on the calling thread; tests can hold them, as a large library leaves a pass)
+                    job.step(Some(if more.held() { Duration::ZERO } else { budget }));
+                }
+            }
+        }
+        let Some(job) = &slot.job else { return none };
         let bar = embedder.manifest().thresholds.match_cosine.unwrap_or(DEFAULT_THRESHOLD) * 0.8;
         let item = |(face, score): (&crate::person_suggestions::Face, f32)| json!({"photo": face.key.0, "index": face.key.1, "rect": super::rect_json(&face.rect), "view": super::rect_json(&face.view), "score": score});
         let items = job.results(bar, limit).into_iter().map(item).collect();
         let rescoring = job.rescoring(bar, limit).into_iter().map(item).collect();
         Similar { items, ready: true, pending, complete: job.current_complete(), matching: job.progress(), rescoring }
+    }
+
+    /// The embedded faces named as the person whose lower-cased name is `key` (their gallery, all of the library's) and the
+    /// unnamed embedded faces they may be (in `scope`'s photos when given, and not those that rejected them).
+    fn more_faces(s: &Session, key: &str, scope: Option<&[PhotoId]>) -> (Vec<crate::person_suggestions::Face>, Vec<crate::person_suggestions::Face>) {
+        let in_scope: Option<std::collections::HashSet<PhotoId>> = scope.map(|ids| ids.iter().copied().collect());
+        let (mut gallery, mut candidates) = (Vec::new(), Vec::new());
+        for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
+            for (index, r) in ph.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Face) {
+                let Some(e) = s.faces.index.get(ph.id.0, &r.rect) else { continue };
+                let is_person = r.name.as_deref().is_some_and(|n| n.trim().to_lowercase() == key);
+                if r.name.is_some() && !is_person {
+                    continue;
+                }
+                // a face that rejected this person is not offered to them again
+                if !is_person && (r.rejects(key) || in_scope.as_ref().is_some_and(|v| !v.contains(&ph.id))) {
+                    continue;
+                }
+                let face = crate::person_suggestions::Face {
+                    key: (ph.id.0, index),
+                    rect: r.rect,
+                    view: s.faces.index.view(ph.id.0, &r.rect).unwrap_or(r.rect),
+                    embedding: e.clone(),
+                };
+                if is_person {
+                    gallery.push(face);
+                } else {
+                    candidates.push(face);
+                }
+            }
+        }
+        (gallery, candidates)
     }
 
     /// `faces` (a person's confirmed faces, in the order the catalog lists them) with up to `count` faces that look as different
@@ -1639,13 +1679,13 @@ mod imp {
             put(&mut s, b, 0.1, unit(&[(0, 0.95), (1, 0.05)])); // looks just like Ann
             put(&mut s, b, 0.5, unit(&[(1, 1.0)])); // looks like Bob, not Ann
             put(&mut s, c, 0.3, unit(&[(0, 0.8), (1, 0.6)])); // somewhat like Ann
-            let r = similar(&mut s, "ann", 10, None, None);
+            let r = similar(&mut s, "ann", "Ann", 10, None, None);
             assert!(r.ready);
             let found: Vec<(u64, u64)> = r.items.iter().map(|i| (i["photo"].as_u64().unwrap(), i["index"].as_u64().unwrap())).collect();
             assert_eq!(found, vec![(b.0, 0), (c.0, 0)], "best first; the face that looks like Bob is left out");
             assert!(r.items[0]["score"].as_f64().unwrap() > r.items[1]["score"].as_f64().unwrap());
-            assert_eq!(similar(&mut s, "ann", 1, None, None).items.len(), 1, "capped");
-            assert!(similar(&mut s, "nobody", 10, None, None).items.is_empty());
+            assert_eq!(similar(&mut s, "ann", "Ann", 1, None, None).items.len(), 1, "capped");
+            assert!(similar(&mut s, "nobody", "Nobody", 10, None, None).items.is_empty());
             let _ = std::fs::remove_dir_all(&d);
         }
 
@@ -1715,7 +1755,14 @@ mod imp {
         Vec::new()
     }
 
-    pub fn similar(_: &mut Session, _: &str, _: usize, _: Option<std::time::Duration>, _: Option<&[lightcraft_catalog::PhotoId]>) -> super::Similar {
+    pub fn similar(
+        _: &mut Session,
+        _: &str,
+        _: &str,
+        _: usize,
+        _: Option<std::time::Duration>,
+        _: Option<&[lightcraft_catalog::PhotoId]>,
+    ) -> super::Similar {
         super::Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0), rescoring: Vec::new() }
     }
 
@@ -1822,7 +1869,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Faces of a Person",
             [],
             None,
-            "{name, more?: 120, scope?: \"visible\", varied?: 0, budgetMs?: 1..20, moreOnly?: false} → {name, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}, rescoring: [{photo, index, rect, view, score}]} — the faces named `name` across the library (`total` and `inLibrary` count photos, as `faces.people` does, not faces: a photo with two faces of this name counts once; `inLibrary` is how many photos they are named in, in scope or not, and `confirmed` still lists every face), and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on); confirm one with `faces.setName`. With `scope: \"visible\"` the confirmed faces and `total` are those in the photos the People view shows, and More looks in those photos too, except that a person filter naming this same person (trimmed, any capitalization) is ignored for More, so filtering to them still shows faces that might be them; a person filter naming anyone else still applies. More always scores against all of the person's named faces in the library, so a person with no named faces in the scope (`total` 0) still gets their possible faces from it. Without a scope the whole library. With budgetMs, poll until complete; fully scored suggestions appear during matching, with checked-face progress; new scan arrivals wait for the active pass to finish; a pass that has not finished leaves out of `more` the faces it has not scored again yet and lists those that were listed before it began in `rescoring` (same shape, with the score they had), so a face that is in neither has gone; moreOnly omits name, total, inLibrary and confirmed. Without budgetMs, waits for all matches. With `varied: N` (at most 5000) the first N faces of `confirmed` (fewer when fewer have an embedding) are the ones that look as different from each other as possible: the most typical face first (closest to the average of the person's embedded faces), then each next face the one least like those already picked; faces without a usable embedding are never picked; all the other faces follow in the order they have without `varied`. Every face is listed once, and `confirmed` is still capped at 5000",
+            "{name, more?: 120, scope?: \"visible\", varied?: 0, budgetMs?: 1..20, moreOnly?: false} → {name, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}, rescoring: [{photo, index, rect, view, score}]} — the faces named `name` across the library (`total` and `inLibrary` count photos, as `faces.people` does, not faces: a photo with two faces of this name counts once; `inLibrary` is how many photos they are named in, in scope or not, and `confirmed` still lists every face), and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on); confirm one with `faces.setName`. With `scope: \"visible\"` the confirmed faces and `total` are those in the photos the People view shows, and More looks in those photos too, except that a person filter naming this same person (trimmed, any capitalization) is ignored for More, so filtering to them still shows faces that might be them; a person filter naming anyone else still applies. More always scores against all of the person's named faces in the library, so a person with no named faces in the scope (`total` 0) still gets their possible faces from it. Without a scope the whole library. With budgetMs, the matching runs on a thread of its own until complete, asked again or not (an ask that gives it new work waits for it at most budgetMs); poll until complete; what was matched for a person is kept in the library folder for the next session; fully scored suggestions appear during matching, with checked-face progress; new scan arrivals wait for the active pass to finish; a pass that has not finished leaves out of `more` the faces it has not scored again yet and lists those that were listed before it began in `rescoring` (same shape, with the score they had), so a face that is in neither has gone; moreOnly omits name, total, inLibrary and confirmed. Without budgetMs, waits for all matches. With `varied: N` (at most 5000) the first N faces of `confirmed` (fewer when fewer have an embedding) are the ones that look as different from each other as possible: the most typical face first (closest to the average of the person's embedded faces), then each next face the one least like those already picked; faces without a usable embedding are never picked; all the other faces follow in the order they have without `varied`. Every face is listed once, and `confirmed` is still capped at 5000",
             super::always,
             person
         ),

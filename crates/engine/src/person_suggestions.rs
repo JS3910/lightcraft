@@ -84,6 +84,8 @@ pub(crate) struct Suggestions {
     /// The scores published before the last change to the gallery, of the faces that are still candidates (the same faces)
     /// and have not been scored again yet: see [`Suggestions::rescoring`].
     stale: HashMap<Key, f32>,
+    /// Something changed since the job was last written to its file ([`Suggestions::encode`]) or read from it.
+    pub dirty: bool,
 }
 
 impl Suggestions {
@@ -101,6 +103,7 @@ impl Suggestions {
             published_next: 0,
             deferred: false,
             stale: HashMap::new(),
+            dirty: false,
         }
     }
 
@@ -160,6 +163,8 @@ impl Suggestions {
         }
         added.sort_by_key(|face| face.key);
         self.gallery.extend(added);
+        // (a face the gallery gains is compared, which marks the job as changed; one it loses or a change of candidates does here)
+        let before = self.candidates.len();
         let mut previous: HashMap<_, _> = std::mem::take(&mut self.candidates).into_iter().map(|c| (c.face.key, c)).collect();
         // (the faces that are still candidates and the same faces: a stale score of anything else says nothing of it)
         let mut unchanged = HashSet::new();
@@ -191,6 +196,7 @@ impl Suggestions {
                 .is_some_and(|c| c.compared > 0)
         });
         self.stale.retain(|key, _| unchanged.contains(key));
+        self.dirty |= !removed.is_empty() || before != self.candidates.len() || unchanged.len() != self.candidates.len();
         self.next = self.candidates.iter().position(|candidate| candidate.compared < self.gallery.len()).unwrap_or(self.candidates.len());
         self.stamp = Some(stamp);
         self.published_next = 0;
@@ -200,6 +206,7 @@ impl Suggestions {
     pub fn step(&mut self, budget: Option<Duration>) {
         // Synchronous command clients can use every core to finish the remaining comparisons.
         let Some(budget) = budget else {
+            self.dirty |= !self.complete();
             self.candidates.par_iter_mut().for_each(|candidate| {
                 for example in self.gallery.iter().skip(candidate.compared) {
                     candidate.compare(example);
@@ -214,21 +221,32 @@ impl Suggestions {
             if start.elapsed() >= budget {
                 break;
             }
-            self.compare_batch();
+            self.compare_batch(512);
         }
         self.publish_progress();
     }
 
-    /// One batch on every core, small enough that the clock is looked at again soon: at most [`PAIRS`] comparisons
+    /// The background thread's slice ([`crate::more_worker`]): batches until the pass is complete or `enough` says to stop.
+    /// The batches are larger than [`Suggestions::step`]'s, as nobody waits for the clock between them (each costs the threads
+    /// a wait for the slowest of them), yet still about a millisecond, so a caller that wants the job is let in soon.
+    pub fn work(&mut self, enough: impl Fn() -> bool) {
+        while !self.complete() && !enough() {
+            self.compare_batch(32_768);
+        }
+        self.publish_progress();
+    }
+
+    /// One batch on every core, small enough that the clock is looked at again soon: at most `pairs` comparisons
     /// a thread, so a gallery of thousands is still left part-way through.
-    fn compare_batch(&mut self) {
-        const PAIRS: usize = 512;
-        let width = (PAIRS / self.gallery.len().max(1)).max(1) * rayon::current_num_threads();
+    fn compare_batch(&mut self, pairs: usize) {
+        let pairs = pairs.max(1);
+        self.dirty = true;
+        let width = (pairs / self.gallery.len().max(1)).max(1) * rayon::current_num_threads();
         let end = self.next.saturating_add(width).min(self.candidates.len());
         let gallery = &self.gallery;
         let Some(batch) = self.candidates.get_mut(self.next..end) else { return };
         batch.par_iter_mut().for_each(|candidate| {
-            for example in gallery.iter().skip(candidate.compared).take(PAIRS) {
+            for example in gallery.iter().skip(candidate.compared).take(pairs) {
                 candidate.compare(example);
             }
         });
@@ -320,6 +338,228 @@ fn same_face(a: &Face, b: &Face) -> bool {
     a.rect == b.rect && Arc::ptr_eq(&a.embedding, &b.embedding)
 }
 
+/// What a person's job is written as ([`Suggestions::encode`]): `"LCFM"`, the version, then (little-endian) the model tag and
+/// the person's key (each a `u16` length and the bytes), the gallery (`u32` count, then per face its photo `u64`, region
+/// `u32` and embedding hash `u64`, in the job's order) and the candidates (`u32` count, then per face its photo, region and
+/// hash, how many of the gallery's faces it was compared with `u32`, the best score left out `f32` (NaN: none), and its
+/// closest gallery faces, a `u8` count of at most two and each one's place in the gallery `u32` and score `f32`), and last a
+/// `u64` hash of everything before it ([`bytes_hash`]), so that a damaged file is refused rather than read as other scores.
+const MAGIC: &[u8; 4] = b"LCFM";
+const VERSION: u8 = 1;
+/// The closest gallery faces kept of each candidate in the file: the two its score is the mean of. The spares
+/// [`BestTwo`] keeps in memory are folded into the best score left out, so a candidate whose best face is taken away after
+/// a load is compared again rather than ranked by a spare it no longer has.
+const KEPT_IN_FILE: usize = 2;
+
+/// A face's embedding, hashed (FNV-1a a number at a time, over its bits): a face written to a file is the same face when it is
+/// read back only if its embedding hashes the same (its photo may have been replaced since).
+fn embedding_hash(embedding: &[f32]) -> u64 {
+    embedding.iter().fold(0xcbf2_9ce4_8422_2325, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// A file's bytes, hashed eight at a time (FNV-1a over `u64` words, the last word padded with zeros, then the length):
+/// any byte changed, or the file cut short, changes it.
+fn bytes_hash(bytes: &[u8]) -> u64 {
+    let (words, tail) = bytes.as_chunks::<8>();
+    let mut last = [0u8; 8];
+    for (to, from) in last.iter_mut().zip(tail) {
+        *to = *from;
+    }
+    let mix = |h: u64, w: u64| (h ^ w).wrapping_mul(0x0000_0100_0000_01b3);
+    let h = words.iter().map(|w| u64::from_le_bytes(*w)).fold(0xcbf2_9ce4_8422_2325, mix);
+    mix(mix(h, u64::from_le_bytes(last)), bytes.len() as u64)
+}
+
+/// Little-endian reading of a file's bytes that never panics: `None` once they run out.
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (head, rest) = self.0.split_first_chunk::<N>()?;
+        self.0 = rest;
+        Some(*head)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        self.take::<1>().map(|b| b[0])
+    }
+    fn u32(&mut self) -> Option<u32> {
+        self.take().map(u32::from_le_bytes)
+    }
+    fn u64(&mut self) -> Option<u64> {
+        self.take().map(u64::from_le_bytes)
+    }
+    fn f32(&mut self) -> Option<f32> {
+        self.take().map(f32::from_le_bytes)
+    }
+    fn text(&mut self) -> Option<&str> {
+        let len = usize::from(u16::from_le_bytes(self.take()?));
+        let (text, rest) = (self.0.get(..len)?, self.0.get(len..)?);
+        self.0 = rest;
+        std::str::from_utf8(text).ok()
+    }
+    fn face(&mut self) -> Option<(Key, u64)> {
+        let photo = self.u64()?;
+        let index = usize::try_from(self.u32()?).ok()?;
+        Some(((photo, index), self.u64()?))
+    }
+}
+
+/// One candidate as the file has it.
+struct Stored {
+    key: Key,
+    hash: u64,
+    compared: usize,
+    omitted: Option<f32>,
+    best: [(usize, f32); KEPT_IN_FILE],
+    kept: usize,
+}
+
+impl Stored {
+    fn read(r: &mut Reader) -> Option<Stored> {
+        let (key, hash) = r.face()?;
+        let compared = usize::try_from(r.u32()?).ok()?;
+        let omitted = Some(r.f32()?).filter(|v| !v.is_nan());
+        let kept = usize::from(r.u8()?);
+        let mut best = [(0, 0.0); KEPT_IN_FILE];
+        if kept > KEPT_IN_FILE {
+            return None;
+        }
+        for slot in best.iter_mut().take(kept) {
+            *slot = (usize::try_from(r.u32()?).ok()?, r.f32()?);
+        }
+        Some(Stored { key, hash, compared, omitted, best, kept })
+    }
+
+    /// The candidate it is of `face` (the face it was written of), against `gallery` as read: `None` when what it says does
+    /// not fit that gallery (a damaged file), so the face is compared afresh.
+    fn candidate(self, face: &Face, gallery: &[Face]) -> Option<Candidate> {
+        if self.compared > gallery.len() || self.omitted.is_some_and(|v| !v.is_finite()) {
+            return None;
+        }
+        let mut best = BestTwo { matches: Vec::with_capacity(self.kept), omitted_max: self.omitted };
+        for (at, score) in self.best.into_iter().take(self.kept) {
+            // (a closest face is one of those it was compared with, and they are kept best first)
+            if at >= self.compared || !score.is_finite() || best.matches.last().is_some_and(|(_, s)| *s < score) {
+                return None;
+            }
+            best.matches.push((gallery.get(at)?.key, score));
+        }
+        let face = Face { key: face.key, rect: face.rect, view: face.view, embedding: face.embedding.clone() };
+        Some(Candidate { face, best, compared: self.compared })
+    }
+}
+
+impl Suggestions {
+    /// The job as bytes, to be written to its file and read back by [`Suggestions::decode`] in a later session. Everything
+    /// it has compared is kept, finished or not; what it has published is not (it is worked out again from the candidates).
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(64 + self.gallery.len() * 20 + self.candidates.len() * 45);
+        out.extend_from_slice(MAGIC);
+        out.push(VERSION);
+        for text in [&self.tag, &self.name] {
+            let text = text.as_bytes().get(..usize::from(u16::MAX)).unwrap_or(text.as_bytes());
+            out.extend_from_slice(&(text.len() as u16).to_le_bytes());
+            out.extend_from_slice(text);
+        }
+        let face = |out: &mut Vec<u8>, f: &Face, hash: u64| {
+            out.extend_from_slice(&f.key.0.to_le_bytes());
+            out.extend_from_slice(&u32::try_from(f.key.1).unwrap_or(u32::MAX).to_le_bytes());
+            out.extend_from_slice(&hash.to_le_bytes());
+        };
+        out.extend_from_slice(&u32::try_from(self.gallery.len()).unwrap_or(u32::MAX).to_le_bytes());
+        let mut place = HashMap::with_capacity(self.gallery.len());
+        for (at, f) in self.gallery.iter().enumerate() {
+            face(&mut out, f, embedding_hash(&f.embedding));
+            place.insert(f.key, at);
+        }
+        out.extend_from_slice(&u32::try_from(self.candidates.len()).unwrap_or(u32::MAX).to_le_bytes());
+        let hashes: Vec<u64> = self.candidates.par_iter().map(|c| embedding_hash(&c.face.embedding)).collect();
+        for (c, hash) in self.candidates.iter().zip(hashes) {
+            face(&mut out, &c.face, hash);
+            // a closest face the gallery no longer has cannot be written: the candidate is written as not compared yet
+            let mut best = [(0u32, 0f32); KEPT_IN_FILE];
+            let (mut kept, mut lost) = (0, false);
+            for ((key, score), slot) in c.best.matches.iter().zip(best.iter_mut()) {
+                match place.get(key).and_then(|at| u32::try_from(*at).ok()) {
+                    Some(at) => {
+                        *slot = (at, *score);
+                        kept += 1;
+                    }
+                    None => lost = true,
+                }
+            }
+            let (compared, kept) = if lost { (0, 0) } else { (c.compared, kept) };
+            let spares = c.best.matches.iter().skip(KEPT_IN_FILE).map(|(_, s)| *s);
+            let omitted = c.best.omitted_max.into_iter().chain(spares).reduce(f32::max).filter(|_| compared > 0);
+            out.extend_from_slice(&u32::try_from(compared).unwrap_or(0).to_le_bytes());
+            out.extend_from_slice(&omitted.unwrap_or(f32::NAN).to_le_bytes());
+            out.push(kept as u8);
+            for (at, score) in best.into_iter().take(kept) {
+                out.extend_from_slice(&at.to_le_bytes());
+                out.extend_from_slice(&score.to_le_bytes());
+            }
+        }
+        let check = bytes_hash(&out);
+        out.extend_from_slice(&check.to_le_bytes());
+        out
+    }
+
+    /// The job [`Suggestions::encode`] wrote for `name` with model `tag`, fitted to the person's faces now (`gallery`) and the
+    /// faces they may be (`candidates`): a face is the one written only when it is at the same photo and region and its
+    /// embedding hashes the same. The faces the gallery had then and has no longer are taken out by the next
+    /// [`Suggestions::refresh`], with what they did to each candidate's score, and the faces it has gained since are compared
+    /// then; a candidate not written is compared from the start. `None` for a file of another person, model or version, or one
+    /// that is damaged. The job comes back without a stamp: the caller refreshes it with the same faces before using it.
+    pub fn decode(bytes: &[u8], name: &str, tag: &str, gallery: &[Face], candidates: &[Face]) -> Option<Suggestions> {
+        let (bytes, check) = bytes.split_last_chunk::<8>()?;
+        if bytes_hash(bytes) != u64::from_le_bytes(*check) {
+            return None;
+        }
+        let mut r = Reader(bytes.strip_prefix(MAGIC.as_slice())?);
+        if r.u8()? != VERSION || r.text()? != tag || r.text()? != name {
+            return None;
+        }
+        let now: HashMap<Key, &Face> = gallery.iter().map(|f| (f.key, f)).collect();
+        let count = usize::try_from(r.u32()?).ok()?;
+        let mut then = Vec::with_capacity(count.min(r.0.len() / 20));
+        let mut seen = HashSet::with_capacity(then.capacity());
+        for _ in 0..count {
+            let (key, hash) = r.face()?;
+            // (a face twice in the gallery: a damaged file, which the refresh would read as a face taken away)
+            if !seen.insert(key) {
+                return None;
+            }
+            then.push(match now.get(&key).filter(|f| embedding_hash(&f.embedding) == hash) {
+                Some(f) => Face { key, rect: f.rect, view: f.view, embedding: f.embedding.clone() },
+                // (a face the gallery had then and not now: never the same as any face, so the refresh takes it out)
+                None => Face { key, rect: Rect { x0: f64::NAN, y0: 0.0, x1: 0.0, y1: 0.0 }, view: Rect::default(), embedding: Arc::from([]) },
+            });
+        }
+        let now: HashMap<Key, (&Face, u64)> = candidates.par_iter().map(|f| (f.key, (f, embedding_hash(&f.embedding)))).collect();
+        let count = usize::try_from(r.u32()?).ok()?;
+        let mut kept = Vec::with_capacity(count.min(r.0.len() / 25));
+        for _ in 0..count {
+            let stored = Stored::read(&mut r)?;
+            if let Some((face, _)) = now.get(&stored.key).filter(|(_, hash)| *hash == stored.hash)
+                && let Some(candidate) = stored.candidate(face, &then)
+            {
+                kept.push(candidate);
+            }
+        }
+        if !r.0.is_empty() {
+            return None;
+        }
+        kept.sort_by_key(|c| c.face.key);
+        kept.dedup_by_key(|c| c.face.key);
+        let mut job = Suggestions::new(name.to_string(), tag.to_string());
+        job.gallery = then;
+        job.candidates = kept;
+        job.next = job.candidates.iter().position(|c| c.compared < job.gallery.len()).unwrap_or(job.candidates.len());
+        job.publish_progress();
+        Some(job)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,6 +604,101 @@ mod tests {
             }
             let unnamed = named.iter().filter(|n| !**n).count();
             assert_eq!(job.results(f32::MIN, 1000).len(), if gallery.is_empty() { 0 } else { unnamed }, "step {step}");
+        }
+    }
+
+    /// Every face's score in `job` is what scoring it from scratch against `gallery` gives, and every candidate is listed.
+    fn scores_as_from_scratch(job: &Suggestions, gallery: &[&[f32]], candidates: usize, what: &str) {
+        for (found, score) in job.results(f32::MIN, 1000) {
+            let want = lightcraft_faces::matching::person_score(&found.embedding, gallery, lightcraft_faces::matching::TOP_FACES);
+            assert!(want.is_some_and(|w| (w - score).abs() < 1e-5), "{what}: face {:?} {score} {want:?}", found.key);
+        }
+        assert_eq!(job.results(f32::MIN, 1000).len(), if gallery.is_empty() { 0 } else { candidates }, "{what}");
+    }
+
+    /// A job written to its file part-way or complete, and read back in a later session after faces were named, unnamed and
+    /// embedded again (a replaced photo) meanwhile, scores as scoring from scratch would.
+    #[test]
+    fn a_job_read_back_from_its_file_scores_as_from_scratch_after_any_changes() {
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut rng = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 20) as usize
+        };
+        let random =
+            |rng: &mut dyn FnMut() -> usize| -> Arc<[f32]> { (0..8).map(|_| (rng() % 2001) as f32 / 1000.0 - 1.0).collect::<Vec<_>>().into() };
+        let mut embeddings: Vec<Arc<[f32]>> = (0..60).map(|_| random(&mut rng)).collect();
+        let mut named: Vec<bool> = (0..embeddings.len()).map(|i| i < 10).collect();
+        let pick = |embeddings: &[Arc<[f32]>], named: &[bool], want: bool| -> Vec<Face> {
+            embeddings.iter().zip(named).enumerate().filter(|(_, (_, n))| **n == want).map(|(i, (e, _))| face(i as u64, e.clone())).collect()
+        };
+        let mut job = Suggestions::new("ann".into(), "model@1".into());
+        job.refresh(pick(&embeddings, &named, true), pick(&embeddings, &named, false), (0, 0));
+        for step in 1..40u64 {
+            // part-way or complete, it is written
+            for _ in 0..rng() % 300 {
+                job.compare_next();
+            }
+            let bytes = job.encode();
+            // meanwhile: faces named and unnamed, and a photo replaced
+            for _ in 0..rng() % 3 {
+                let at = rng() % named.len();
+                named[at] = !named[at];
+            }
+            if step % 3 == 0 {
+                let at = rng() % embeddings.len();
+                embeddings[at] = random(&mut rng);
+            }
+            let (gallery, candidates) = (pick(&embeddings, &named, true), pick(&embeddings, &named, false));
+            job = Suggestions::decode(&bytes, "ann", "model@1", &gallery, &candidates).unwrap_or_else(|| panic!("step {step}: read back"));
+            assert!(!job.dirty, "what was read back is what the file holds");
+            let unnamed = candidates.len();
+            job.refresh(gallery, candidates, (step, 0));
+            job.step(None);
+            let gallery: Vec<&[f32]> = embeddings.iter().zip(&named).filter(|(_, n)| **n).map(|(e, _)| &e[..]).collect();
+            scores_as_from_scratch(&job, &gallery, unnamed, &format!("step {step}"));
+        }
+        let bytes = job.encode();
+        let (gallery, candidates) = (pick(&embeddings, &named, true), pick(&embeddings, &named, false));
+        assert!(Suggestions::decode(&bytes, "bob", "model@1", &gallery, &candidates).is_none(), "another person's file");
+        assert!(Suggestions::decode(&bytes, "ann", "model@2", &gallery, &candidates).is_none(), "another model's file");
+    }
+
+    /// A damaged file (cut short, or any byte changed) is refused or read into a job that still scores as from scratch: it
+    /// never panics and never leaves a wrong score.
+    #[test]
+    fn a_damaged_file_is_refused_or_still_scores_right() {
+        let looks: Vec<Arc<[f32]>> = (0..12)
+            .map(|i| {
+                let t = i as f32 * 0.4;
+                Arc::from([t.cos(), t.sin(), 0.3])
+            })
+            .collect();
+        let gallery = || looks.iter().take(4).enumerate().map(|(i, e)| face(i as u64, e.clone())).collect::<Vec<_>>();
+        let candidates = || looks.iter().enumerate().skip(4).map(|(i, e)| face(i as u64, e.clone())).collect::<Vec<_>>();
+        let mut job = Suggestions::new("ann".into(), "m".into());
+        job.refresh(gallery(), candidates(), (1, 0));
+        job.step(None);
+        let bytes = job.encode();
+        let refs: Vec<&[f32]> = looks.iter().take(4).map(|e| &e[..]).collect();
+        let check = |damaged: &[u8], what: &str| {
+            if let Some(mut job) = Suggestions::decode(damaged, "ann", "m", &gallery(), &candidates()) {
+                job.refresh(gallery(), candidates(), (2, 0));
+                job.step(None);
+                scores_as_from_scratch(&job, &refs, 8, what);
+            }
+        };
+        for len in 0..bytes.len() {
+            check(&bytes[..len], &format!("cut at {len}"));
+        }
+        for at in 0..bytes.len() {
+            for flip in [0x01, 0x80, 0xff] {
+                let mut damaged = bytes.clone();
+                damaged[at] ^= flip;
+                check(&damaged, &format!("byte {at} ^ {flip:#x}"));
+            }
         }
     }
 

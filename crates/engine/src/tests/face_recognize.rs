@@ -574,6 +574,64 @@ fn faces_person_lists_a_persons_faces_and_looks_for_more_only_while_recognition_
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A person's More is worked out on its own thread after the page has stopped asking, and kept for the next session: there
+/// the page's first ask is complete although the thread is held and compares nothing (fork issue 33: every first visit of a
+/// session compared every unnamed face again, and only in slices of the frames in which the page was drawn).
+#[test]
+fn a_persons_more_goes_on_without_the_page_and_is_kept_for_the_next_session() {
+    let d = temp("more-kept");
+    let library = d.join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    let session = |models: &str| {
+        let (mut s, _) = setup(&d.join(models), 64);
+        s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
+        let (a, b) = two_photos(&s);
+        set_regions(&mut s, a, vec![region(0.1, Some("Ann")), region(0.5, None)]);
+        set_regions(&mut s, b, vec![region(0.1, None), region(0.5, None)]);
+        let looks = [
+            (a, 0.1, unit64(&[(0, 1.0)])),
+            (a, 0.5, unit64(&[(0, 0.8), (1, 0.6)])),
+            (b, 0.1, unit64(&[(0, 0.9), (2, 0.4)])),
+            (b, 0.5, unit64(&[(1, 1.0)])),
+        ];
+        for (id, x, v) in looks {
+            s.faces.index.insert(id.0, &region(x, None).rect, v);
+        }
+        // (the demo has no library folder: the index is pointed at one, as an open library's is)
+        s.faces.index.path = Some(library.join("face-embeddings.bin"));
+        s
+    };
+    let ask = json!({"name": "Ann", "budgetMs": 1, "more": 10});
+    let mut s = session("one");
+    s.faces.more.set_hold(true);
+    let first = s.execute("faces.person", &ask).unwrap();
+    assert_eq!(first["complete"], false, "held, the pass is part-way: {first}");
+    // nobody asks again; the thread finishes on its own
+    s.faces.more.set_hold(false);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !s.faces.more.lock().job.as_ref().is_some_and(crate::person_suggestions::Suggestions::complete) {
+        assert!(std::time::Instant::now() < until, "the pass never finished without the page");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let done = s.execute("faces.person", &ask).unwrap();
+    assert_eq!(done["complete"], true);
+    let all = s.execute("faces.person", &json!({"name": "Ann", "more": 10})).unwrap();
+    assert_eq!(done["more"], all["more"], "what the thread found is what working it all out at once finds");
+    assert!(done["more"].as_array().is_some_and(|m| !m.is_empty()), "{done}");
+    let tag = s.faces.index.tag.clone();
+    drop(s);
+    let kept: Vec<_> = std::fs::read_dir(library.join(format!("face-more-{}", tag.split('@').next().unwrap()))).unwrap().collect();
+    assert_eq!(kept.len(), 1, "one file, for Ann");
+
+    let mut s = session("two");
+    assert_eq!(s.faces.index.tag, tag, "the same model");
+    s.faces.more.set_hold(true);
+    let again = s.execute("faces.person", &ask).unwrap();
+    assert_eq!(again["complete"], true, "read from Ann's file, with nothing left to compare: {again}");
+    assert_eq!(again["more"], done["more"]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 pub(crate) fn unit64(parts: &[(usize, f32)]) -> Vec<f32> {
     let mut v = vec![0.0f32; 64];
     for (i, x) in parts {
