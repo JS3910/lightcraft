@@ -42,7 +42,9 @@ if (-not $Repo) { $Repo = Get-ForkCheckout }
 $now = [DateTimeOffset]::Now
 Update-ForkRemotes -Repo $Repo
 $facts = Get-TrackingFacts -Repo $Repo -Fork $Fork -Upstream $Upstream
+$facts | Add-Member pullRequests (Get-PullRequestFacts -Upstream $Upstream)
 $facts | Add-Member claims (Get-ClaimsFacts -Upstream $Upstream -Tickets $facts.tickets)
+$facts | Add-Member divergences (Get-DivergenceFacts -Tickets $facts.tickets -Upstream $Upstream)
 $state = Read-CheckinState -Path $StatePath
 $digest = New-CheckinDigest -Facts $facts -State $state -Now $now
 if ($NoSave) { $digest | ConvertTo-Json -Depth 20; return }

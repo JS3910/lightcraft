@@ -1,0 +1,51 @@
+{
+  "tickets": [
+    { "number": 2, "title": "Our pull request merged upstream", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "Upstream: issue 6048, PR 6067\n\n## What\n\nNames in a box." },
+    { "number": 13, "title": "Upstream's own version merged (one of two)", "state": "CLOSED", "labels": ["upstream: superseded"],
+      "text": "Upstream: PR 2640, claimed by someone-else\n\n## What\n\nA face panel." },
+    { "number": 14, "title": "Upstream's own version merged (two of two)", "state": "CLOSED", "labels": ["upstream: superseded"],
+      "text": "Upstream: PR 2640, claimed by someone-else\n\n## What\n\nA face list." },
+    { "number": 5, "title": "Upstream closed the issue as done", "state": "CLOSED", "labels": ["upstream: candidate"],
+      "text": "Upstream: issue 4942\n\n## What\n\nA filter." },
+    { "number": 9, "title": "Upstream declined it", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "Upstream: issue 6050, PR 6068\n\n## What\n\nA sort." },
+    { "number": 11, "title": "Still open upstream", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "Upstream: issue 6051, PR 6061\n\n**Upstream:** PR 6061 merged? Not yet." },
+    { "number": 23, "title": "Our pull request closed, the issue still open", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "Upstream: issue 6047, PR 6083\n\n## What\n\nMore." },
+    { "number": 18, "title": "Merged, with a converge ticket open", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "Upstream: PR 6070\n\n## What\n\nA count." },
+    { "number": 20, "title": "Merged, with its converge ticket closed", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "Upstream: PR 6082\n\n## What\n\nA button." },
+    { "number": 21, "title": "Converged already", "state": "CLOSED", "labels": ["upstream: converged"],
+      "text": "Upstream: PR 6060\n\n## What\n\nA flag." },
+    { "number": 50, "title": "Declined, kept as the fork's own", "state": "CLOSED", "labels": ["upstream: fork only"],
+      "text": "Upstream: issue 6099\n\n## What\n\nA fork-only tweak upstream declined." },
+    { "number": 30, "title": "No upstream counterpart", "state": "OPEN", "labels": ["upstream: candidate"],
+      "text": "## What\n\nA fork-only idea." },
+    { "number": 90, "title": "Converge: take upstream's count", "state": "OPEN", "labels": ["upstream: fork only"],
+      "text": "Converges: #18\nUpstream: PR 6070\n\nTake upstream's version." },
+    { "number": 91, "title": "Converge: take upstream's button", "state": "CLOSED", "labels": ["upstream: fork only"],
+      "text": "Converges: #20\nUpstream: PR 6082\n\nTake upstream's version." }
+  ],
+  "divergences": {
+    "me": "our-login",
+    "upstreamItems": [
+      { "type": "issue", "number": 6048, "title": "Names in a box", "author": "our-login", "state": "CLOSED", "stateReason": "COMPLETED", "merged": false, "closedAt": "2026-12-20T10:00:00Z" },
+      { "type": "pr", "number": 6067, "title": "Names in a box", "author": "our-login", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-20T10:00:00Z" },
+      { "type": "pr", "number": 2640, "title": "Faces", "author": "someone-else", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-15T10:00:00Z" },
+      { "type": "issue", "number": 4942, "title": "Filter", "author": "someone-else", "state": "CLOSED", "stateReason": "COMPLETED", "merged": false, "closedAt": "2026-12-16T10:00:00Z" },
+      { "type": "issue", "number": 6050, "title": "Sort", "author": "our-login", "state": "CLOSED", "stateReason": "NOT_PLANNED", "merged": false, "closedAt": "2026-12-17T10:00:00Z" },
+      { "type": "pr", "number": 6068, "title": "Sort", "author": "our-login", "state": "CLOSED", "stateReason": null, "merged": false, "closedAt": "2026-12-17T10:00:00Z" },
+      { "type": "issue", "number": 6051, "title": "Open issue", "author": "our-login", "state": "OPEN", "stateReason": null, "merged": false, "closedAt": null },
+      { "type": "pr", "number": 6061, "title": "Open PR", "author": "our-login", "state": "OPEN", "stateReason": null, "merged": false, "closedAt": null },
+      { "type": "issue", "number": 6047, "title": "More", "author": "our-login", "state": "OPEN", "stateReason": null, "merged": false, "closedAt": null },
+      { "type": "pr", "number": 6083, "title": "More", "author": "our-login", "state": "CLOSED", "stateReason": null, "merged": false, "closedAt": "2026-12-18T10:00:00Z" },
+      { "type": "pr", "number": 6070, "title": "Count", "author": "our-login", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-18T10:00:00Z" },
+      { "type": "pr", "number": 6082, "title": "Button", "author": "our-login", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-18T10:00:00Z" },
+      { "type": "issue", "number": 6099, "title": "Tweak", "author": "our-login", "state": "CLOSED", "stateReason": "NOT_PLANNED", "merged": false, "closedAt": "2026-12-18T10:00:00Z" },
+      { "type": "pr", "number": 6060, "title": "Flag", "author": "our-login", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-18T10:00:00Z" }
+    ]
+  }
+}
