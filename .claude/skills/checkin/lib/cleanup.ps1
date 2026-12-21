@@ -148,13 +148,15 @@ function Get-CleanupLogItems {
 
 function Get-CleanupSection {
     param(
-        $Facts,
+        # The check-in's facts, like every other section; this one reads facts.cleanup.
+        [Parameter(Mandatory)] $Facts,
         [Parameter(Mandatory)] [DateTimeOffset] $Now,
         # Nothing touched more recently than this is removed: another session may still use it.
         [int] $RecentHours = 24,
         [string[]] $ProtectedNames = @('main', 'agent-local'),
         [string[]] $ProtectedPrefixes = @('checkin', 'sync/')
     )
+    $Facts = if ($Facts.PSObject.Properties.Name -contains 'cleanup') { $Facts.cleanup }
     if (-not $Facts) { return New-DigestSection @() }
     $worktrees = @(Get-CleanupWorktreeItems $Facts $Now $RecentHours $ProtectedNames $ProtectedPrefixes)
     New-DigestSection @(

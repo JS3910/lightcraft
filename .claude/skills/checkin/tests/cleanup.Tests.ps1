@@ -7,7 +7,7 @@ BeforeAll {
         Get-Content "$PSScriptRoot/fixtures/cleanup/facts.json" -Raw | ConvertFrom-Json -DateKind String
     }
     function Get-Section {
-        Get-CleanupSection -Facts (Get-Fixture) -Now ([DateTimeOffset]::Parse('2026-12-21T12:00:00+01:00'))
+        Get-CleanupSection -Facts ([pscustomobject]@{ cleanup = (Get-Fixture) }) -Now ([DateTimeOffset]::Parse('2026-12-21T12:00:00+01:00'))
     }
     function Get-Candidates($Section, $What) {
         @($Section.items | Where-Object { $_.kind -eq 'cleanupCandidate' -and $_.facts.what -eq $What })

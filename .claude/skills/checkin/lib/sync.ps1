@@ -11,7 +11,7 @@ function Find-TicketsForConflict {
     }
     foreach ($t in @($Tickets)) {
         foreach ($file in @($Conflict.files)) {
-            if ([string]$t.text -match ('(?<![\w/.-])' + [regex]::Escape($file) + '(?![\w/-])')) { [void]$numbers.Add([int]$t.number) }
+            if (Test-TicketNamesWord $t $file) { [void]$numbers.Add([int]$t.number) }
         }
     }
     foreach ($n in ($numbers | Sort-Object)) {

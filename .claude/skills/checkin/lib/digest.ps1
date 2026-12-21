@@ -40,7 +40,7 @@ function New-CheckinDigest {
             divergences = Get-DivergencesSection -Facts $Facts
             activity = Get-ActivitySection -Facts $Facts -Since $span.upstreamSince
             contribute = Get-ContributeSection -Facts $Facts
-            cleanup  = Get-CleanupSection -Facts $Facts.cleanup -Now $Now
+            cleanup  = Get-CleanupSection -Facts $Facts -Now $Now
             sync     = Get-SyncSection -Facts $Facts
         }
     }

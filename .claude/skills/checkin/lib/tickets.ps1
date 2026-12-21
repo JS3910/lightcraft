@@ -19,15 +19,17 @@ function Find-TicketsNamingCommit {
 }
 
 function Test-TicketNamesWord {
-    # Whether a ticket's text holds this name as a word of its own (a branch or folder name).
+    # Whether a ticket's text holds this name as a word of its own (a branch, folder or file name).
     param($Ticket, [string]$Name)
     [string]$Ticket.text -match ('(?<![\w/.-])' + [regex]::Escape($Name) + '(?![\w/-])')
 }
 
-function Test-TicketNamesPullRequest {
-    # Whether a ticket's text names this upstream pull request in plain words ("PR 6174").
-    param($Ticket, [int]$Number)
-    [string]$Ticket.text -match "(?i)\b(PR|pull request)\s+$Number\b"
+function Test-TicketNamesUpstreamItem {
+    # Whether a ticket's text names this upstream item in plain words ("issue 2496", "PR 6174");
+    # -PullRequestOnly: only as a pull request.
+    param($Ticket, [int]$Number, [switch]$PullRequestOnly)
+    $kinds = if ($PullRequestOnly) { 'PR|pull request' } else { 'issue|PR|pull request' }
+    [string]$Ticket.text -match "(?i)\b($kinds)\s+$Number\b"
 }
 
 function Find-TicketsNamingBranch {
@@ -46,7 +48,7 @@ function Find-TicketsNamingBranch {
     foreach ($t in $Tickets) {
         if (Test-TicketNamesWord $t $Branch.name) { [void]$numbers.Add($t.number) }
         foreach ($pr in $heads) {
-            if (Test-TicketNamesPullRequest $t $pr.number) { [void]$numbers.Add($t.number) }
+            if (Test-TicketNamesUpstreamItem $t $pr.number -PullRequestOnly) { [void]$numbers.Add($t.number) }
         }
     }
     foreach ($c in @($Branch.commits) + $onMain) {

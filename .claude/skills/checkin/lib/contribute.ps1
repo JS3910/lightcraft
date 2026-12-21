@@ -6,36 +6,6 @@
 # upstream issue and pull request (number, title, state, isPullRequest, author). Without
 # contribute, candidates are listed as ready with searched = $false.
 
-$script:ContributeStopWords = [Collections.Generic.HashSet[string]]@(
-    'a', 'an', 'the', 'and', 'or', 'but', 'nor', 'of', 'in', 'on', 'at', 'to', 'by', 'for', 'from',
-    'with', 'without', 'into', 'onto', 'out', 'up', 'off', 'over', 'as', 'is', 'are', 'be', 'been',
-    'it', 'its', 'this', 'that', 'these', 'those', 'their', 'them', 'they', 'there', 'what', 'which',
-    'who', 'whom', 'when', 'where', 'while', 'how', 'all', 'any', 'every', 'each', 'some', 'no', 'not',
-    'never', 'one', 'two', 'can', 'could', 'should', 'would', 'will', 'does', 'did', 'done', 'has',
-    'have', 'had', 'get', 'gets', 'than', 'then', 'also', 'only', 'own', 'more', 'most', 'less',
-    'whatever', 'instead', 'again', 'still', 'too', 'very', 'via', 'per', 'between'
-)
-
-function Get-TitleKeywords {
-    # The words of a title that say what it is about: no feature-code prefix (LR-LIB-PEOPLE:),
-    # no stop words, nothing shorter than three letters, lower case, a plural's s dropped.
-    param([string]$Title)
-    $text = $Title -replace '^\s*\[?[A-Za-z]+(-[A-Za-z0-9]+)+\]?:\s*', ''
-    $words = foreach ($w in ($text.ToLowerInvariant() -split "[^\p{L}\p{N}]+")) {
-        if ($w.Length -lt 3 -or $script:ContributeStopWords.Contains($w)) { continue }
-        if ($w.Length -gt 3 -and $w.EndsWith('s') -and -not $w.EndsWith('ss')) { $w = $w.Substring(0, $w.Length - 1) }
-        $w
-    }
-    $seen = [Collections.Generic.HashSet[string]]::new()
-    @(foreach ($w in $words) { if ($seen.Add($w)) { $w } })
-}
-
-function Test-TicketNamesUpstreamItem {
-    # Whether a ticket's text names this upstream item in plain words ("issue 2496", "PR 6174").
-    param($Ticket, [int]$Number)
-    [string]$Ticket.text -match "(?i)\b(issue|PR|pull request)\s+$Number\b"
-}
-
 function New-UpstreamTitleIndex {
     # The upstream items that are not ours, by the keywords of their titles, and each keyword's
     # weight: rarer words weigh more (the log of how few titles use it), so words most upstream
@@ -45,7 +15,7 @@ function New-UpstreamTitleIndex {
     $byWord = @{}
     foreach ($u in @($Items)) {
         if ($Login -and $u.author -eq $Login) { continue }
-        foreach ($w in (Get-TitleKeywords $u.title)) {
+        foreach ($w in (Get-TitleWords $u.title)) {
             if (-not $byWord.ContainsKey($w)) { $byWord[$w] = [Collections.Generic.List[int]]::new() }
             $byWord[$w].Add($entries.Count)
         }
@@ -64,7 +34,7 @@ function Find-UpstreamMatches {
     # Likely duplicates of a ticket: upstream items whose titles share at least two of its keywords,
     # carrying at least $Threshold of its keywords' total weight. Heaviest first, at most $Max.
     param($Ticket, $Index, [double]$Threshold = 0.6, [int]$Max = 5)
-    $keywords = @(Get-TitleKeywords $Ticket.title)
+    $keywords = @(Get-TitleWords $Ticket.title)
     $weights = @{}
     foreach ($w in $keywords) { $weights[$w] = Get-KeywordWeight $Index $w }
     $total = ($weights.Values | Measure-Object -Sum).Sum
@@ -115,11 +85,11 @@ function Get-ContributeSection {
                 $likely = @(if ($searched) { Find-UpstreamMatches $t $index })
                 if ($likely.Count) {
                     New-DigestItem 'possiblySuperseded' 2 @{
-                        number = $t.number; title = $t.title; keywords = @(Get-TitleKeywords $t.title); matches = $likely
+                        number = $t.number; title = $t.title; keywords = @(Get-TitleWords $t.title); matches = $likely
                     }
                 } else {
                     New-DigestItem 'readyToContribute' 1 @{
-                        number = $t.number; title = $t.title; keywords = @(Get-TitleKeywords $t.title); searched = $searched
+                        number = $t.number; title = $t.title; keywords = @(Get-TitleWords $t.title); searched = $searched
                     }
                 }
             } elseif (Test-TicketLabel $t 'upstream: unsure') {
