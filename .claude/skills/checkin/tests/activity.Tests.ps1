@@ -63,6 +63,25 @@ Describe 'activity on upstream items we opened, commented on or claimed' {
     }
 }
 
+Describe 'a chance to contribute' {
+    It 'reports a new upstream issue that asks for what a closed fork ticket built' {
+        $item = Get-Item (Get-Section) 'chanceToContribute' 6435
+
+        $item.facts.tickets.number | Should -Contain 66
+    }
+
+    It 'does not offer a fork-only ticket''s work' {
+        $facts = Get-Fixture
+        $facts.activity.upstreamItems += [pscustomobject]@{ number = 6600; isPullRequest = $false; state = 'OPEN'
+            title = 'Generated pictures: read the model, refiner and LoRAs as keywords'; createdAt = '2026-12-20T16:00:00Z'
+            author = 'someone'; authorIsBot = $false; files = @() }
+
+        $section = Get-ActivitySection -Facts $facts -Since ([DateTimeOffset]::Parse('2026-12-14T12:00:00+01:00'))
+
+        @($section.items | Where-Object { $_.kind -eq 'chanceToContribute' -and $_.facts.number -eq 6600 }) | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'upstream activity that touches our work' {
     It 'reports an item whose title has the feature code of an open pull request of ours' {
         $item = Get-Item (Get-Section) 'relevantActivity' 6400
@@ -96,6 +115,30 @@ Describe 'upstream activity that touches our work' {
 
         Get-Item $section 'relevantActivity' 6300 | Should -BeNullOrEmpty
         Get-Item $section 'relevantActivity' 6060 | Should -BeNullOrEmpty
+    }
+
+    It 'takes no overlap from a hub file that many upstream pull requests change' {
+        $facts = Get-Fixture
+        foreach ($n in 7001..7010) {
+            $facts.activity.upstreamItems += [pscustomobject]@{ number = $n; isPullRequest = $true; state = 'OPEN'
+                title = "Change $n"; createdAt = '2026-12-20T16:00:00Z'; author = "person$n"; authorIsBot = $false
+                files = @('crates/engine/src/person_suggestions.rs') }
+        }
+
+        $section = Get-ActivitySection -Facts $facts -Since ([DateTimeOffset]::Parse('2026-12-14T12:00:00+01:00'))
+
+        @($section.items | Where-Object { $_.kind -eq 'relevantActivity' -and $_.facts.number -eq 7001 }) | Should -BeNullOrEmpty
+    }
+
+    It 'takes no overlap from a hub file that many of our own branches change' {
+        $facts = Get-Fixture
+        foreach ($n in 1..8) {
+            $facts.activity.branchFiles += [pscustomobject]@{ name = "contrib/$n"; subjects = @("change $n"); files = @('crates/catalog/src/sidecar.rs') }
+        }
+
+        $section = Get-ActivitySection -Facts $facts -Since ([DateTimeOffset]::Parse('2026-12-14T12:00:00+01:00'))
+
+        @($section.items | Where-Object { $_.kind -eq 'relevantActivity' -and $_.facts.number -eq 6437 }) | Should -BeNullOrEmpty
     }
 
     It 'only counts <what>' -TestCases @(

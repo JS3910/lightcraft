@@ -89,17 +89,20 @@ function Get-OurArea {
 }
 
 function Get-CommonFiles {
-    # Files that nearly every change touches, so sharing one says nothing about the area: the given
-    # patterns, and any file that more than a tenth (and at least $MinPullRequests) of the span's
-    # pull requests by people change.
-    param($Items, [string[]]$Patterns, [int]$MinPullRequests = 5)
+    # Files that many changes touch, so sharing one says little about the area: files matching the
+    # patterns (tests, translations, docs, lock files), hub files that more than $MinPullRequests
+    # (or one in a hundred) of the span's pull requests by people change, and hub files of our own
+    # that more than $MaxOurSources of our pull requests, divergences and branches change.
+    param($Items, $Area, [string[]]$Patterns, [int]$MinPullRequests = 5, [int]$MaxOurSources = 6)
     $prs = @($Items | Where-Object { $_.isPullRequest -and -not (Test-BotLogin $_.author ([bool]$_.authorIsBot)) })
-    $limit = [Math]::Max($MinPullRequests, [Math]::Ceiling($prs.Count / 10))
+    $limit = [Math]::Max($MinPullRequests, [Math]::Ceiling($prs.Count / 100))
     $counts = @{}
     foreach ($pr in $prs) { foreach ($f in @($pr.files | Select-Object -Unique)) { $counts[$f] = 1 + [int]$counts[$f] } }
     $common = [Collections.Generic.HashSet[string]]::new()
-    foreach ($f in $counts.Keys) {
-        if ($counts[$f] -gt $limit) { [void]$common.Add($f); continue }
+    foreach ($f in @($counts.Keys) + @($Area.files.Keys)) {
+        if ([int]$counts[$f] -gt $limit -or ($Area.files.ContainsKey($f) -and $Area.files[$f].Count -gt $MaxOurSources)) {
+            [void]$common.Add($f); continue
+        }
         foreach ($p in $Patterns) { if ($f -like $p) { [void]$common.Add($f); break } }
     }
     , $common
@@ -125,28 +128,80 @@ function Get-AreaMatches {
     }
 }
 
+function Get-BuiltTickets {
+    # Fork tickets whose work the fork has built and could offer: closed, and labelled candidate,
+    # unsure or proposed (not fork only, superseded or converged). Each with its title words and
+    # the feature codes of the fork commits it names.
+    param($Facts)
+    $offerable = @('upstream: candidate', 'upstream: unsure', 'upstream: proposed')
+    foreach ($t in @($Facts.tickets | Where-Object state -eq 'CLOSED')) {
+        if (-not @($t.labels | Where-Object { $offerable -contains $_ }).Count) { continue }
+        $hashes = @(Get-TicketHashes $t)
+        $subjects = @($Facts.forkCommits | Where-Object { $h = $_.hash; @($hashes | Where-Object { $h.StartsWith($_) }).Count } | ForEach-Object subject)
+        [pscustomobject]@{
+            number = $t.number
+            title  = $t.title
+            words  = @(Get-TitleWords $t.title | Select-Object -Unique)
+            codes  = @(Get-FeatureCodes ($subjects -join "`n"))
+        }
+    }
+}
+
+function Find-BuiltTicketsFor {
+    # The built tickets a new upstream issue asks for: a shared feature code, or at least $MinWords
+    # telling title words that make up at least half of the shorter title's.
+    param($Issue, $Built, [int]$MinWords = 2)
+    $words = @(Get-TitleWords $Issue.title | Select-Object -Unique)
+    $codes = @(Get-FeatureCodes $Issue.title)
+    foreach ($t in @($Built)) {
+        $shared = @($words | Where-Object { $t.words -contains $_ })
+        $shorter = [Math]::Max(1, [Math]::Min($words.Count, $t.words.Count))
+        $byWords = $shared.Count -ge $MinWords -and ($shared.Count / $shorter) -ge 0.5
+        $byCode = @($codes | Where-Object { $c = $_; @($t.codes | Where-Object { Test-FeatureCodesMatch $c $_ }).Count }).Count -gt 0
+        if ($byWords -or $byCode) {
+            [pscustomobject]@{ number = $t.number; title = $t.title; sharedWords = $shared; byFeatureCode = $byCode }
+        }
+    }
+}
+
 function Get-ActivitySection {
     param(
         [Parameter(Mandatory)] $Facts,
         [Parameter(Mandatory)] [DateTimeOffset] $Since,
         # Files every kind of change touches; sharing one of them is no overlap.
-        [string[]] $CommonFilePatterns = @('Cargo.lock', '*Cargo.toml', 'CHANGELOG*', 'ROADMAP.md', 'docs/gaps.md',
-            'docs/parity-checklist.md', 'assets/ATTRIBUTION.md', '.github/*')
+        [string[]] $CommonFilePatterns = @('Cargo.lock', '*Cargo.toml', '*.md', 'docs/*', '.github/*', '*/locales/*',
+            '*/tests.rs', '*/tests/*', '*_tests.rs', '*/tests_*')
     )
     $activity = $Facts.activity
-    $followed = @(Get-FollowedActivityItems $activity $Since)
+    if (-not $activity) { return New-DigestSection @() }
+    $followed =@(Get-FollowedActivityItems $activity $Since)
     # Items reported as followed activity, including others' new pull requests on them, are not reported again.
     $reported = [Collections.Generic.HashSet[int]]::new()
     foreach ($i in @($activity.involved)) { [void]$reported.Add([int]$i.number) }
     foreach ($s in @($followed.facts.newPullRequests)) { if ($s) { [void]$reported.Add([int]$s.number) } }
 
     $area = Get-OurArea $Facts
-    $common = Get-CommonFiles $activity.upstreamItems $CommonFilePatterns
+    $common = Get-CommonFiles $activity.upstreamItems $area $CommonFilePatterns
+    $built = @(Get-BuiltTickets $Facts)
     $relevant = [Collections.Generic.List[object]]::new()
     $others = [Collections.Generic.List[object]]::new()
     foreach ($u in @($activity.upstreamItems)) {
         if ($reported.Contains([int]$u.number) -or $u.author -eq $activity.me) { continue }
         $matched = @(Get-AreaMatches $u $area $common)
+        $isNewIssue = -not $u.isPullRequest -and $u.state -eq 'OPEN' -and (ConvertTo-Instant $u.createdAt) -gt $Since -and
+            -not (Test-BotLogin $u.author ([bool]$u.authorIsBot))
+        $tickets = @(if ($isNewIssue) { Find-BuiltTicketsFor $u $built })
+        if ($tickets.Count) {
+            $relevant.Add((New-DigestItem 'chanceToContribute' 1 @{
+                number    = $u.number
+                title     = $u.title
+                author    = $u.author
+                createdAt = $u.createdAt
+                tickets   = $tickets
+                matchedBy = $matched
+            }))
+            continue
+        }
         if ($matched.Count) {
             $relevant.Add((New-DigestItem 'relevantActivity' 1 @{
                 number        = $u.number
