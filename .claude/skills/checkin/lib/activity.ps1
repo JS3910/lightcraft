@@ -53,13 +53,121 @@ function Get-FollowedActivityItems {
     }
 }
 
+function Add-AreaSource {
+    param([hashtable]$Map, [string]$Key, [string]$Source)
+    if (-not $Map.ContainsKey($Key)) { $Map[$Key] = [Collections.Generic.List[string]]::new() }
+    if (-not $Map[$Key].Contains($Source)) { $Map[$Key].Add($Source) }
+}
+
+function Get-OurArea {
+    # What our work touches, each with where it comes from ("fork ticket 85", "upstream PR 6174",
+    # "branch name"): the feature codes and files of our open upstream pull requests, of the divergence
+    # tickets' commits and of the open branches, and the upstream counterparts of open fork tickets.
+    param($Facts)
+    $a = $Facts.activity
+    $codes = @{}; $files = @{}; $counterparts = @{}
+    foreach ($pr in @($a.ourPullRequests)) {
+        $source = "upstream PR $($pr.number)"
+        foreach ($c in (Get-FeatureCodes $pr.title)) { Add-AreaSource $codes $c $source }
+        foreach ($f in @($pr.files)) { Add-AreaSource $files $f $source }
+    }
+    foreach ($dc in @($a.divergenceCommits)) {
+        $source = "fork ticket $($dc.ticket)"
+        foreach ($c in (Get-FeatureCodes $dc.subject)) { Add-AreaSource $codes $c $source }
+        foreach ($f in @($dc.files)) { Add-AreaSource $files $f $source }
+    }
+    foreach ($b in @($a.branchFiles)) {
+        $source = "branch $($b.name)"
+        foreach ($c in (Get-FeatureCodes (@($b.subjects) -join "`n"))) { Add-AreaSource $codes $c $source }
+        foreach ($f in @($b.files)) { Add-AreaSource $files $f $source }
+    }
+    foreach ($t in @($Facts.tickets | Where-Object state -eq 'OPEN')) {
+        foreach ($c in (Get-FeatureCodes $t.title)) { Add-AreaSource $codes $c "fork ticket $($t.number)" }
+        foreach ($cp in (Get-TicketCounterparts $t).counterparts) { Add-AreaSource $counterparts ([string]$cp.number) ([string]$t.number) }
+    }
+    [pscustomobject]@{ codes = $codes; files = $files; counterparts = $counterparts }
+}
+
+function Get-CommonFiles {
+    # Files that nearly every change touches, so sharing one says nothing about the area: the given
+    # patterns, and any file that more than a tenth (and at least $MinPullRequests) of the span's
+    # pull requests by people change.
+    param($Items, [string[]]$Patterns, [int]$MinPullRequests = 5)
+    $prs = @($Items | Where-Object { $_.isPullRequest -and -not (Test-BotLogin $_.author ([bool]$_.authorIsBot)) })
+    $limit = [Math]::Max($MinPullRequests, [Math]::Ceiling($prs.Count / 10))
+    $counts = @{}
+    foreach ($pr in $prs) { foreach ($f in @($pr.files | Select-Object -Unique)) { $counts[$f] = 1 + [int]$counts[$f] } }
+    $common = [Collections.Generic.HashSet[string]]::new()
+    foreach ($f in $counts.Keys) {
+        if ($counts[$f] -gt $limit) { [void]$common.Add($f); continue }
+        foreach ($p in $Patterns) { if ($f -like $p) { [void]$common.Add($f); break } }
+    }
+    , $common
+}
+
+function Get-AreaMatches {
+    # Why an upstream item not involving us touches our area: { by: counterpart, tickets },
+    # { by: featureCode, code, ours }, { by: files, files, ours }. Files count only for pull requests by people.
+    param($Item, $Area, $CommonFiles)
+    if ($Area.counterparts.ContainsKey([string]$Item.number)) {
+        [pscustomobject]@{ by = 'counterpart'; tickets = @($Area.counterparts[[string]$Item.number] | ForEach-Object { [int]$_ }) }
+    }
+    foreach ($c in (Get-FeatureCodes $Item.title)) {
+        $ours = @($Area.codes.Keys | Where-Object { Test-FeatureCodesMatch $c $_ } | ForEach-Object { $Area.codes[$_] } | Select-Object -Unique)
+        if ($ours.Count) { [pscustomobject]@{ by = 'featureCode'; code = $c; ours = $ours } }
+    }
+    if ($Item.isPullRequest -and -not (Test-BotLogin $Item.author ([bool]$Item.authorIsBot))) {
+        $shared = @($Item.files | Where-Object { $Area.files.ContainsKey($_) -and -not $CommonFiles.Contains($_) } | Select-Object -Unique)
+        if ($shared.Count) {
+            $ours = @($shared | ForEach-Object { $Area.files[$_] } | Select-Object -Unique)
+            [pscustomobject]@{ by = 'files'; files = $shared; ours = $ours }
+        }
+    }
+}
+
 function Get-ActivitySection {
     param(
         [Parameter(Mandatory)] $Facts,
-        [Parameter(Mandatory)] [DateTimeOffset] $Since
+        [Parameter(Mandatory)] [DateTimeOffset] $Since,
+        # Files every kind of change touches; sharing one of them is no overlap.
+        [string[]] $CommonFilePatterns = @('Cargo.lock', '*Cargo.toml', 'CHANGELOG*', 'ROADMAP.md', 'docs/gaps.md',
+            'docs/parity-checklist.md', 'assets/ATTRIBUTION.md', '.github/*')
     )
     $activity = $Facts.activity
-    New-DigestSection @(
-        Get-FollowedActivityItems $activity $Since
-    )
+    $followed = @(Get-FollowedActivityItems $activity $Since)
+    # Items reported as followed activity, including others' new pull requests on them, are not reported again.
+    $reported = [Collections.Generic.HashSet[int]]::new()
+    foreach ($i in @($activity.involved)) { [void]$reported.Add([int]$i.number) }
+    foreach ($s in @($followed.facts.newPullRequests)) { if ($s) { [void]$reported.Add([int]$s.number) } }
+
+    $area = Get-OurArea $Facts
+    $common = Get-CommonFiles $activity.upstreamItems $CommonFilePatterns
+    $relevant = [Collections.Generic.List[object]]::new()
+    $others = [Collections.Generic.List[object]]::new()
+    foreach ($u in @($activity.upstreamItems)) {
+        if ($reported.Contains([int]$u.number) -or $u.author -eq $activity.me) { continue }
+        $matched = @(Get-AreaMatches $u $area $common)
+        if ($matched.Count) {
+            $relevant.Add((New-DigestItem 'relevantActivity' 1 @{
+                number        = $u.number
+                isPullRequest = [bool]$u.isPullRequest
+                title         = $u.title
+                author        = $u.author
+                state         = $u.state
+                isNew         = (ConvertTo-Instant $u.createdAt) -gt $Since
+                matchedBy     = $matched
+            }))
+        } else {
+            $others.Add($u)
+        }
+    }
+    $other = if ($others.Count) {
+        New-DigestItem 'otherActivity' 0 @{
+            count        = $others.Count
+            issues       = @($others | Where-Object { -not $_.isPullRequest }).Count
+            pullRequests = @($others | Where-Object isPullRequest).Count
+            numbers      = @($others | ForEach-Object number)
+        }
+    }
+    New-DigestSection @($followed + $relevant + $other)
 }

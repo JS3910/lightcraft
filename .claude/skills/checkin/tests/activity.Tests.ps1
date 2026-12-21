@@ -62,3 +62,52 @@ Describe 'activity on upstream items we opened, commented on or claimed' {
         $merged.urgency | Should -BeLessThan $reply.urgency
     }
 }
+
+Describe 'upstream activity that touches our work' {
+    It 'reports an item whose title has the feature code of an open pull request of ours' {
+        $item = Get-Item (Get-Section) 'relevantActivity' 6400
+
+        $item.facts.matchedBy.by | Should -Contain 'featureCode'
+        ($item.facts.matchedBy | Where-Object by -eq 'featureCode').ours | Should -Contain 'upstream PR 6174'
+    }
+
+    It 'reports a pull request that changes a file a divergence commit changes' {
+        $item = Get-Item (Get-Section) 'relevantActivity' 6401
+
+        $files = $item.facts.matchedBy | Where-Object by -eq 'files'
+        $files.files | Should -Contain 'crates/engine/src/person_suggestions.rs'
+        $files.ours | Should -Contain 'fork ticket 85'
+    }
+
+    It 'reports a pull request that changes a file an open branch changes' {
+        $item = Get-Item (Get-Section) 'relevantActivity' 6437
+
+        ($item.facts.matchedBy | Where-Object by -eq 'files').ours | Should -Contain 'branch sidecar-search'
+    }
+
+    It 'reports activity on the upstream counterpart of an open fork ticket' {
+        $item = Get-Item (Get-Section) 'relevantActivity' 6500
+
+        ($item.facts.matchedBy | Where-Object by -eq 'counterpart').tickets | Should -Contain 70
+    }
+
+    It 'reports an item we take part in only once, as followed activity' {
+        $section = Get-Section
+
+        Get-Item $section 'relevantActivity' 6300 | Should -BeNullOrEmpty
+        Get-Item $section 'relevantActivity' 6060 | Should -BeNullOrEmpty
+    }
+
+    It 'only counts <what>' -TestCases @(
+        @{ number = 6403; what = 'an unrelated upstream issue' }
+        @{ number = 6402; what = 'a pull request that shares only a file every change touches' }
+        @{ number = 6436; what = 'a bot''s pull request, whatever files it changes' }
+    ) {
+        $section = Get-Section
+
+        @($section.items | Where-Object { $_.facts.number -eq $number }) | Should -BeNullOrEmpty
+        $others = @($section.items | Where-Object kind -eq 'otherActivity')
+        $others.facts.numbers | Should -Contain $number
+        $others.facts.count | Should -BeGreaterThan 2
+    }
+}
