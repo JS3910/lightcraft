@@ -93,6 +93,8 @@ function Get-TrackingSection {
         [string[]] $IgnoredBranches = @('main', 'agent-local')
     )
     $tickets = @($Facts.tickets)
+    # The sync's branches merge upstream into main (sync.ps1): no work of ours to ticket.
+    $IgnoredBranches = @($IgnoredBranches) + @($Facts.branches.name | Where-Object { $_ -like 'sync/*' })
     New-DigestSection @(
         Get-UntrackedCommitItems $Facts.forkCommits $tickets $Since
         Get-UntrackedBranchItems $Facts $tickets $IgnoredBranches

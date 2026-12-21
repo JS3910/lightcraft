@@ -27,6 +27,13 @@ Describe 'tracking: commits on main' {
 }
 
 Describe 'tracking: branches and worktrees' {
+    It 'leaves out a sync branch, whose merge of upstream is no work of ours' {
+        $facts = Get-Fixture
+        $facts.branches += [pscustomobject]@{ name = 'sync/2026-12-21'; tip = 'ffff000000000000000000000000000000000009'; worktree = 'C:/work/wt/upstream-sync'; dirty = $false; pushed = $true; commits = @([pscustomobject]@{ hash = 'ffff000000000000000000000000000000000009'; subject = 'Merge upstream ffff00000 into main' }) }
+
+        (Get-Items (Get-TrackingSection -Facts $facts -Since $since) 'untrackedBranch').facts.name | Should -Not -Contain 'sync/2026-12-21'
+    }
+
     It 'reports a branch with work outside main that no fork ticket names as an untracked branch' {
         $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
 
