@@ -40,6 +40,20 @@ function Test-NonWorkBranch {
     $false
 }
 
+function Get-CommonFilePatterns {
+    # Files every kind of change touches (lock files, manifests, docs, translations, tests): sharing one
+    # says little about which piece of work a change belongs to. Activity and the sync's conflict naming use it.
+    @('Cargo.lock', '*Cargo.toml', '*.md', 'docs/*', '.github/*', '*/locales/*',
+        '*/tests.rs', '*/tests/*', '*_tests.rs', '*/tests_*')
+}
+
+function Test-CommonFile {
+    # Whether a path matches one of the common-file patterns (Get-CommonFilePatterns).
+    param([string] $Path, [string[]] $Patterns = (Get-CommonFilePatterns))
+    foreach ($p in $Patterns) { if ($Path -like $p) { return $true } }
+    $false
+}
+
 function Get-UrgencyLevels {
     # The one urgency scale every section uses, so "most urgent first" holds across sections:
     #   count    0  counted only

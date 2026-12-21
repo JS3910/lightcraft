@@ -41,12 +41,26 @@ function Get-SyncCandidates {
     }
 }
 
-function Get-SyncConflictForkCommits {
-    # The fork's own commits on main that change the conflicting files: where the divergence is.
+function Get-SyncConflictFiles {
+    # Each conflicting file with the fork's own commits on main that change it (where the divergence is):
+    # how many there are, and the latest $Max of them. The classifier says when the list is cut.
     param([string] $Repo, [string[]] $Files, [string] $UpstreamRef = 'upstream/main', [int] $Max = 30)
-    if (-not $Files) { return @() }
-    $lines = Invoke-Native { git -C $Repo log --no-merges "--max-count=$Max" --format='%H%x09%s' main --not $UpstreamRef -- @Files }
-    @(ConvertFrom-CommitLines $lines)
+    foreach ($f in @($Files | Where-Object { $_ })) {
+        $lines = Invoke-Native { git -C $Repo log --no-merges "--max-count=$Max" --format='%H%x09%s' main --not $UpstreamRef -- $f }
+        [pscustomobject]@{
+            path            = $f
+            forkCommitCount = Get-RevCount $Repo @('--no-merges', 'main', '--not', $UpstreamRef, '--', $f)
+            forkCommits     = @(ConvertFrom-CommitLines $lines)
+        }
+    }
+}
+
+function Test-SyncAtOrBefore {
+    # Whether $Commit is $Failed or one of its ancestors: a target that brings nothing the failed one did not.
+    param([string] $Repo, [string] $Commit, [string] $Failed)
+    if (-not $Commit -or -not $Failed) { return $false }
+    if ($Commit -eq $Failed) { return $true }
+    (Invoke-NativeResult { git -C $Repo merge-base --is-ancestor $Commit $Failed }).exitCode -eq 0
 }
 
 function Get-SyncRunFacts {
@@ -73,6 +87,7 @@ function Get-SyncFacts {
         ahead   = & $count "$UpstreamRef..main"
         running = $null
         run     = $null
+        failed  = $null
         search  = $null
     }
     if ($State -and $State.sync) {
@@ -96,6 +111,8 @@ function Get-SyncFacts {
         target        = $null
         behindAfter   = $null
         firstConflict = $null
+        conflictTarget = $null
+        cut           = $search.cut
     }
     if ($search.target) {
         $h = $search.target.hash
@@ -107,8 +124,23 @@ function Get-SyncFacts {
         $result.firstConflict = [pscustomobject]@{
             hash        = $h
             subject     = & $subject $h
-            files       = @($search.firstConflict.files)
-            forkCommits = @(Get-SyncConflictForkCommits $Repo @($search.firstConflict.files) $UpstreamRef)
+            files       = @(Get-SyncConflictFiles $Repo @($search.firstConflict.files) $UpstreamRef)
+        }
+    }
+    if ($search.conflictTarget) {
+        $h = $search.conflictTarget.hash
+        $result.conflictTarget = [pscustomobject]@{
+            hash = $h; subject = & $subject $h; ci = $search.conflictTarget.ci; brings = & $count "main..$h"
+            behindAfter = Get-RevCount $Repo @($UpstreamRef, '--not', 'main', $h); files = @($search.conflictTarget.files)
+        }
+    }
+    # The last failed sync (state.failedSync): whether today's targets bring anything past its target.
+    if ($State -and $State.PSObject.Properties.Name -contains 'failedSync' -and $State.failedSync) {
+        $f = $State.failedSync
+        $facts.failed = [pscustomobject]@{
+            target = $f.target; branch = $f.branch; runId = $f.runId; url = $f.url; at = $f.at
+            coversTarget         = Test-SyncAtOrBefore $Repo $result.target.hash $f.target
+            coversConflictTarget = Test-SyncAtOrBefore $Repo $result.conflictTarget.hash $f.target
         }
     }
     $facts.search = [pscustomobject]$result

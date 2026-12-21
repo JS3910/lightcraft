@@ -4,20 +4,33 @@
       "text": "Upstream: PR 6060\n\nThe fork's catalog format.\n\n**Commits:** 1a2b3c4d (2026-12-16)" },
     { "number": 40, "title": "Sidebar order", "state": "CLOSED", "labels": ["upstream: fork only"],
       "text": "What: the sidebar keeps its order. Touches crates/ui-egui/src/sidebar.rs." },
-    { "number": 12, "title": "Unrelated", "state": "OPEN", "labels": ["upstream: candidate"], "text": "Upstream: issue 9\n\nNothing here." }
+    { "number": 12, "title": "Unrelated", "state": "OPEN", "labels": ["upstream: candidate"],
+      "text": "Upstream: issue 9\n\nNothing here but rows in docs/parity-checklist.md (9f9f9f9f) and a line in the app (8e8e8e8e)." },
+    { "number": 61, "title": "Sync to upstream 1bd3df3 failed on the fork's CI", "state": "OPEN", "labels": ["upstream: fork only"],
+      "text": "The sync of `sync/2026-12-20` failed: test (engine)." }
   ],
   "sync": {
     "behind": 1829, "ahead": 162,
     "running": null,
+    "failed": null,
     "search": {
-      "candidates": 155, "cleanUpTo": "c0ffee0000000000000000000000000000000002", "behindAfter": 1700,
+      "candidates": 155, "cleanUpTo": "c0ffee0000000000000000000000000000000002", "behindAfter": 1700, "cut": false,
       "target": { "hash": "c0ffee0000000000000000000000000000000001", "subject": "Merge pull request 6012", "brings": 129, "ci": "success" },
       "checked": [ { "hash": "c0ffee0000000000000000000000000000000002", "ci": "failure" }, { "hash": "c0ffee0000000000000000000000000000000001", "ci": "success" } ],
       "firstConflict": {
         "hash": "c0ffee0000000000000000000000000000000003", "subject": "Merge pull request 6398",
-        "files": ["crates/catalog/src/journal.rs", "crates/ui-egui/src/sidebar.rs"],
-        "forkCommits": [ { "hash": "1a2b3c4d5e6f00000000000000000000000000aa", "subject": "LRC-LIB-PEOPLE: catalog format 21" } ]
-      }
+        "files": [
+          { "path": "crates/catalog/src/journal.rs", "forkCommitCount": 1,
+            "forkCommits": [ { "hash": "1a2b3c4d5e6f00000000000000000000000000aa", "subject": "LRC-LIB-PEOPLE: catalog format 21" } ] },
+          { "path": "crates/ui-egui/src/sidebar.rs", "forkCommitCount": 0, "forkCommits": [] },
+          { "path": "docs/parity-checklist.md", "forkCommitCount": 1,
+            "forkCommits": [ { "hash": "9f9f9f9f00000000000000000000000000000001", "subject": "LRC-LIB-PEOPLE: parity rows" } ] },
+          { "path": "crates/ui-egui/src/app.rs", "forkCommitCount": 45,
+            "forkCommits": [ { "hash": "8e8e8e8e00000000000000000000000000000001", "subject": "LRC-LIB-PEOPLE: one line in the app" } ] }
+        ]
+      },
+      "conflictTarget": { "hash": "c0ffee0000000000000000000000000000000004", "subject": "Merge pull request 6410", "brings": 140, "ci": "success",
+        "files": ["crates/catalog/src/journal.rs", "docs/parity-checklist.md"] }
     }
   }
 }

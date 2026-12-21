@@ -103,7 +103,7 @@ function Get-CommonFiles {
         if ([int]$counts[$f] -gt $limit -or ($Area.files.ContainsKey($f) -and $Area.files[$f].Count -gt $MaxOurSources)) {
             [void]$common.Add($f); continue
         }
-        foreach ($p in $Patterns) { if ($f -like $p) { [void]$common.Add($f); break } }
+        if (Test-CommonFile $f $Patterns) { [void]$common.Add($f) }
     }
     , $common
 }
@@ -169,8 +169,7 @@ function Get-ActivitySection {
         [Parameter(Mandatory)] $Facts,
         [Parameter(Mandatory)] [DateTimeOffset] $Since,
         # Files every kind of change touches; sharing one of them is no overlap.
-        [string[]] $CommonFilePatterns = @('Cargo.lock', '*Cargo.toml', '*.md', 'docs/*', '.github/*', '*/locales/*',
-            '*/tests.rs', '*/tests/*', '*_tests.rs', '*/tests_*')
+        [string[]] $CommonFilePatterns = (Get-CommonFilePatterns)
     )
     $activity = $Facts.activity
     if (-not $activity) { return New-DigestSection @() }
