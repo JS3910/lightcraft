@@ -1,8 +1,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
 
 BeforeAll {
-    . "$PSScriptRoot/../lib/tickets.ps1"
-    . "$PSScriptRoot/../lib/tracking.ps1"
+    . "$PSScriptRoot/../lib/load.ps1"
 
     function Get-Fixture {
         Get-Content "$PSScriptRoot/fixtures/tracking.json" -Raw | ConvertFrom-Json -DateKind String
