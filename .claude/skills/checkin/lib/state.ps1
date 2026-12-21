@@ -1,12 +1,13 @@
 # The state file and the saved report. Every path is a parameter, so tests use a temp folder.
-# State: { lastCheckin: <ISO time of the last completed check-in>, sync: <the sync in progress, or null> }.
+# State: { lastCheckin: <ISO time of the last completed check-in>, sync: <the sync in progress, or null>,
+# failedSync: <the target of the last sync whose CI failed, or null> }.
 # A run: { digest: <stamp>.digest.json, report: <stamp>.md }, side by side in the log folder.
 
 function Read-CheckinState {
     param([Parameter(Mandatory)] [string] $Path)
-    if (-not (Test-Path $Path)) { return [pscustomobject]@{ lastCheckin = $null; sync = $null } }
+    if (-not (Test-Path $Path)) { return [pscustomobject]@{ lastCheckin = $null; sync = $null; failedSync = $null } }
     $state = Get-Content $Path -Raw | ConvertFrom-Json -DateKind String
-    foreach ($key in 'lastCheckin', 'sync') {
+    foreach ($key in 'lastCheckin', 'sync', 'failedSync') {
         if (-not ($state.PSObject.Properties.Name -contains $key)) { $state | Add-Member $key $null }
     }
     $state

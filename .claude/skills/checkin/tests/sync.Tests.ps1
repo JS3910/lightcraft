@@ -213,6 +213,36 @@ Describe 'sync: finishing a sync' {
             (Read-CheckinState -Path $statePath).sync.branch | Should -Be 'sync/2026-12-20'
         }
 
+        It 'does not push main while main holds commits the fork''s main lacks, and keeps the sync' {
+            # Work committed to main and not pushed yet: the sync's push would publish it unchecked.
+            $unpushed = Add-TestCommit $repo.path 'fork: work not pushed yet' @{ 'more.txt' = 'more' }
+            $s = Read-CheckinState -Path $statePath
+            $s.sync.base = $unpushed
+            Write-CheckinState -Path $statePath -State $s
+
+            $result = Complete-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $passing -Running @()
+
+            $result.kind | Should -Be 'syncWaiting'
+            $result.facts.reasons | Should -Contain 'mainNotPushed'
+            Get-Ref main | Should -Be $unpushed
+            Get-OriginMain | Should -Be $repo.fork
+            (Read-CheckinState -Path $statePath).sync | Should -Not -BeNullOrEmpty
+        }
+
+        It 'records the target of a failed sync, and forgets it once a sync merges' {
+            Complete-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $failing -Running @() | Out-Null
+            $failed = (Read-CheckinState -Path $statePath).failedSync
+            $failed.target | Should -Be $repo.up.u2
+            $failed.branch | Should -Be 'sync/2026-12-20'
+
+            $s = Read-CheckinState -Path $statePath
+            $s.sync = [pscustomobject]@{ branch = 'sync/2026-12-20'; runId = 4243; target = $repo.up.u2; base = $repo.fork; merge = $merge; startedAt = '2026-12-21T08:05:00+01:00' }
+            Write-CheckinState -Path $statePath -State $s
+            (Complete-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $passing -Running @()).kind | Should -Be 'syncMerged'
+
+            (Read-CheckinState -Path $statePath).failedSync | Should -BeNullOrEmpty
+        }
+
         It 'drops the sync when main moved since it was merged' {
             Add-TestCommit $repo.path 'fork: more work' @{ 'more.txt' = 'more' } | Out-Null
             $moved = Get-Ref main
@@ -231,7 +261,7 @@ Describe 'sync: finishing a sync' {
         $ci = { param($Branch, $RunId) $script:recorded = (Read-CheckinState -Path $statePath).sync; [pscustomobject]@{ runId = 7; conclusion = 'success'; failingJobs = @() } }
 
         $result = Start-UpstreamSync -Repo $repo.path -Worktree $worktree -Target $repo.up.u2 -StatePath $statePath `
-            -Now ([DateTimeOffset]::Parse('2026-12-21T12:00:00+01:00')) -ForkCi $ci -Running @()
+            -Now ([DateTimeOffset]::Parse('2026-12-21T12:00:00+01:00')) -ForkCi $ci -Running @() -TempDir $root
 
         $script:recorded.branch | Should -Match '^sync/2026-12-21'
         $script:recorded.target | Should -Be $repo.up.u2
@@ -240,6 +270,65 @@ Describe 'sync: finishing a sync' {
         Invoke-TestGit $repo.path merge-base --is-ancestor $repo.fork main | Out-Null
         Get-OriginMain | Should -Be (Get-Ref main)
         ([string](Invoke-TestGit $origin rev-parse $script:recorded.branch)).Trim() | Should -Be (Get-Ref main)
+    }
+
+    Context 'a conflict settled by a recorded decision' {
+        BeforeEach {
+            $worktree = Join-Path $root 'wt/upstream-sync'
+            $at = [DateTimeOffset]::Parse('2026-12-21T12:00:00+01:00')
+            $ci = { param($Branch, $RunId) [pscustomobject]@{ runId = 8; conclusion = 'success'; failingJobs = @() } }
+            $start = @{ Repo = $repo.path; Worktree = $worktree; StatePath = $statePath; Now = $at; ForkCi = $ci; Running = @(); TempDir = $root }
+        }
+
+        It 'leaves the conflicted merge in the sync worktree, records it as resolving and pushes nothing' {
+            $result = Start-UpstreamSync @start -Target $repo.up.u4 -AllowConflict
+
+            $result.kind | Should -Be 'syncResolving'
+            $result.facts.files | Should -Contain 'shared.txt'
+            $recorded = (Read-CheckinState -Path $statePath).sync
+            $recorded.phase | Should -Be 'resolving'
+            Get-Ref main | Should -Be $repo.fork
+            @(Invoke-TestGit $origin for-each-ref --format='%(refname)' refs/heads/sync) | Should -BeNullOrEmpty
+        }
+
+        It 'will not go on while a file is still unmerged' {
+            Start-UpstreamSync @start -Target $repo.up.u4 -AllowConflict | Out-Null
+
+            { Continue-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $ci -Running @() -TempDir $root } | Should -Throw '*shared.txt*'
+            (Read-CheckinState -Path $statePath).sync.phase | Should -Be 'resolving'
+        }
+
+        It 'commits the resolved merge, pushes the sync branch and finishes the sync like a clean one' {
+            Start-UpstreamSync @start -Target $repo.up.u4 -AllowConflict | Out-Null
+            # The agent resolves by the decision: keep the fork's line.
+            Set-Content -LiteralPath (Join-Path $worktree 'shared.txt') -Value 'fork line' -Encoding utf8
+            Invoke-TestGit $worktree add shared.txt | Out-Null
+
+            $result = Continue-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $ci -Running @() -TempDir $root
+
+            $result.kind | Should -Be 'syncMerged'
+            Invoke-TestGit $repo.path merge-base --is-ancestor $repo.up.u4 main | Out-Null
+            Get-OriginMain | Should -Be (Get-Ref main)
+            (Read-CheckinState -Path $statePath).sync | Should -BeNullOrEmpty
+        }
+
+        It 'is refused by -Resume, which only finishes a merged sync' {
+            Start-UpstreamSync @start -Target $repo.up.u4 -AllowConflict | Out-Null
+
+            { Complete-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $ci -Running @() } | Should -Throw '*-Continue*'
+        }
+
+        It 'can be dropped with -Abort, leaving main, the worktree and the state as before the merge' {
+            Start-UpstreamSync @start -Target $repo.up.u4 -AllowConflict | Out-Null
+
+            $result = Stop-UpstreamSync -Repo $repo.path -StatePath $statePath
+
+            $result.kind | Should -Be 'syncAborted'
+            (Read-CheckinState -Path $statePath).sync | Should -BeNullOrEmpty
+            @(Invoke-TestGit $worktree status --porcelain) | Should -BeNullOrEmpty
+            @(Invoke-TestGit $repo.path for-each-ref --format='%(refname)' refs/heads/sync) | Should -BeNullOrEmpty
+            Get-Ref main | Should -Be $repo.fork
+        }
     }
 }
 
