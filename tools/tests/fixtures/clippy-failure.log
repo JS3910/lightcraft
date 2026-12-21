@@ -1,0 +1,6 @@
+gate / lint (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:05:01.0000000Z     Checking lightcraft-engine v0.1.0 (/home/runner/work/lightcraft/lightcraft/crates/engine)
+gate / lint (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:05:09.0000000Z error: this `if` has identical blocks
+gate / lint (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:05:09.1000000Z    --> crates/engine/src/faces.rs:42:9
+gate / lint (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:05:09.2000000Z ##[error]this `if` has identical blocks
+gate / lint (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:05:09.3000000Z error: could not compile `lightcraft-engine` (lib) due to 1 previous error
+gate / lint (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:05:09.4000000Z ##[error]Process completed with exit code 101.

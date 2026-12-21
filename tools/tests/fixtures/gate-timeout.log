@@ -1,0 +1,47 @@
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2419101Z ^[[36;1m# stopped answering moves to the end of the list, and mirrors outside ubuntu.com take^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2419658Z ^[[36;1m# over when no ubuntu.com host resolves. Without the check, every attempt spent its^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2420323Z ^[[36;1m# time on the same dead names.^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2420604Z ^[[36;1mnetwork() {^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2420836Z ^[[36;1m  local attempt status^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2421112Z ^[[36;1m  for ((attempt = 1; ; attempt++)); do^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2421721Z ^[[36;1m    sudo "$CONFIGURE_MIRRORS" || echo "::warning::install-apt-packages: configuring the apt mirrors failed; keeping the current sources"^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2422323Z ^[[36;1m    status=0^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2422718Z ^[[36;1m    sudo timeout --kill-after=30 "$APT_NETWORK_TIMEOUT" apt-get "${opts[@]}" "$@" || status=$?^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2423291Z ^[[36;1m    if [ "$status" -eq 0 ] || [ "$attempt" -ge "$APT_NETWORK_ATTEMPTS" ]; then^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2423673Z ^[[36;1m      return "$status"^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2423925Z ^[[36;1m    fi^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2424421Z ^[[36;1m    echo "::warning::install-apt-packages: apt-get $1 attempt $attempt exited $status (124: over ${APT_NETWORK_TIMEOUT}s); retrying"^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2424977Z ^[[36;1m    sleep 5^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2425181Z ^[[36;1m  done^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2425380Z ^[[36;1m}^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2425726Z ^[[36;1m# Error-Mode=any: an index that failed to download fails the update, so it is retried^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2426296Z ^[[36;1m# (apt-get update otherwise warns and exits 0). Indexes still missing after the last^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2427076Z ^[[36;1m# attempt are only a warning, as before: often they belong to a repository the packages^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2427619Z ^[[36;1m# don't need, and a package that does need one fails the download below.^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2428065Z ^[[36;1mif ! network update -o APT::Update::Error-Mode=any; then^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2428810Z ^[[36;1m  echo "::warning::install-apt-packages: apt-get update failed $APT_NETWORK_ATTEMPTS times; continuing with the indexes it has"^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2429359Z ^[[36;1mfi^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2429688Z ^[[36;1m# shellcheck disable=SC2086 # the list is split into package names on purpose^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2430492Z ^[[36;1mif ! network install -y --no-install-recommends --download-only -- $PACKAGE_LIST; then^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2431152Z ^[[36;1m  echo "::error::install-apt-packages: downloading the packages failed $APT_NETWORK_ATTEMPTS times"^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2431616Z ^[[36;1m  exit 1^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2431815Z ^[[36;1mfi^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2432181Z ^[[36;1m# Everything is downloaded: this only unpacks and configures, with no mirror to wait on.^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2432641Z ^[[36;1m# shellcheck disable=SC2086^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T12:41:30.2433033Z ^[[36;1msudo apt-get "${opts[@]}" install -y --no-install-recommends -- $PACKAGE_LIST^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:08.4396016Z test tests::docking_acceptance::panel_close_sync_replacement_cancels_held_divider ... ok
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:08.5201528Z test tests::docking_acceptance::preset_hover_survives_float_movement_without_mutating_photo ... ok
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:09.1599726Z test tests::docking_acceptance::reset_during_held_divider_drag_keeps_replacement_layout_on_later_movement ... ok
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:09.2296454Z test tests::docking_acceptance::the_color_mixer_command_brings_tools_forward ... ok
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:09.7741986Z test tests::docking_acceptance::the_convert_negative_command_brings_tools_forward ... ok
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:10.4541110Z test tests::docking_acceptance::window_menu_reopens_closed_panels_in_their_dock_columns ... ok
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:10.9144411Z test tests::docking_acceptance::the_gaps_between_dock_panes_show_chrome_not_the_dark_clear_colour ... ok
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:12.9441918Z test tests::drag_contract::a_drop_on_a_keyword_every_photo_has_does_nothing ... ok
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:13.5081671Z test tests::drag_contract::a_drag_started_before_full_screen_ends_with_the_button_and_esc_leaves ... ok
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:13.7705106Z ##[error]the gate command ran for over 50 min and was stopped. The 'Processes running one minute before the gate timeout' group shows what was still running; for cargo test, the 'has been running for over 60 seconds' lines name the hung tests.
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:13.9061268Z ##[error]Process completed with exit code 124.
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:13.9140778Z ##[end-action id=__storytold_craft-common-actions_2.__run;outcome=failure;conclusion=failure;duration_ms=3000166]
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:13.9314848Z ##[group]Run mkdir -p "$(dirname "$RESULT")" && echo "$STATUS" > "$RESULT"
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:13.9315337Z ^[[36;1mmkdir -p "$(dirname "$RESULT")" && echo "$STATUS" > "$RESULT"^[[0m
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:14.0317419Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+gate / test 2/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:14.0317802Z env:

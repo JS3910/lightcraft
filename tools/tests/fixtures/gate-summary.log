@@ -1,0 +1,18 @@
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4241844Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4242611Z env:
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4242871Z   GIT_CONFIG_COUNT: 1
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4243154Z   GIT_CONFIG_KEY_0: init.defaultBranch
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4243496Z   GIT_CONFIG_VALUE_0: main
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4244010Z   RESULT: /home/runner/work/_temp/gate-result
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4244336Z   OS: ubuntu-24.04
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4244570Z   SHARDS: 4
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4244969Z   RAN: [1,2,3,4]
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4245230Z   BUILD: false
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4245449Z   MARKDOWN_ONLY: 
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4245726Z   SELECT_RESULT: success
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4245997Z ##[endgroup]
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4384565Z ##[error]test 2/4 (ubuntu-24.04) did not pass
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4397456Z ##[error]Process completed with exit code 1.
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.4497086Z Post job cleanup.
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:32.5078152Z [harden-runner] post-step
+gate / gate (ubuntu-24.04)	UNKNOWN STEP	2026-12-19T13:32:33.5100377Z log:

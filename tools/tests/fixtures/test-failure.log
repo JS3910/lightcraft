@@ -1,0 +1,19 @@
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:01.1000000Z test tests::people::a_named_face_keeps_its_name ... ok
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:01.2000000Z test tests::people::unnamed_faces_sort_by_size ... FAILED
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:01.3000000Z test tests::people::a_failed_scan_is_reported ... ok
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.0000000Z test faces::rows::the_row_clicked_in_stays ... FAILED
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.1000000Z
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.2000000Z failures:
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.3000000Z
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.4000000Z ---- tests::people::unnamed_faces_sort_by_size stdout ----
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.5000000Z thread 'tests::people::unnamed_faces_sort_by_size' panicked at crates/engine/src/tests/people.rs:120:5:
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.6000000Z assertion `left == right` failed
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.7000000Z
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.8000000Z failures:
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:02.9000000Z     faces::rows::the_row_clicked_in_stays
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:03.0000000Z     tests::people::unnamed_faces_sort_by_size
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:03.1000000Z
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:03.2000000Z test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:03.3000000Z
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:03.4000000Z error: test failed, to rerun pass `-p lightcraft-engine --lib`
+gate / test 3/4 (ubuntu-24.04)	UNKNOWN STEP	2026-12-20T10:12:03.5000000Z ##[error]Process completed with exit code 101.
