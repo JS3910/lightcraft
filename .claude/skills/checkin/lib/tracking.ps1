@@ -58,10 +58,12 @@ function Get-TicketProgress {
 
 function Get-ForkTicketItems {
     param($Facts, $Tickets, [string[]]$IgnoredBranches)
+    # An upstream pull request's branch carries what was offered upstream, not the ticket's own
+    # work, so pull requests play no part here: a ticket that only names one is not carried by it.
     $carriers = @{}
     foreach ($b in @($Facts.branches)) {
         if ($IgnoredBranches -contains $b.name) { continue }
-        foreach ($n in (Find-TicketsNamingBranch $b $Tickets $Facts.forkCommits $Facts.upstreamPullRequests)) {
+        foreach ($n in (Find-TicketsNamingBranch $b $Tickets $Facts.forkCommits @())) {
             $n = [int]$n
             if (-not $carriers.ContainsKey($n)) { $carriers[$n] = [Collections.Generic.List[object]]::new() }
             $carriers[$n].Add($b)

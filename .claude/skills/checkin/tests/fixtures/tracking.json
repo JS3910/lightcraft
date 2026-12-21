@@ -13,7 +13,9 @@
     { "number": 62, "title": "A ticket with an upstream pull request", "state": "CLOSED", "labels": ["upstream: proposed"],
       "text": "**Upstream:** Proposed: upstream issue 2496, PR 6174." },
     { "number": 70, "title": "An open ticket nobody has started", "state": "OPEN", "labels": ["bug", "upstream: candidate"],
-      "text": "A test fails on main." }
+      "text": "A test fails on main." },
+    { "number": 85, "title": "Divergence: the sort stays the fork's own", "state": "OPEN", "labels": ["upstream: proposed"],
+      "text": "Upstream: PR 6174\n\nThe fork keeps its own sort until that PR merges." }
   ],
   "branches": [
     { "name": "loose-idea", "tip": "cccc333300000000000000000000000000000003", "worktree": null, "dirty": null, "pushed": false,

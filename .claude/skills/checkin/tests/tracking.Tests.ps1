@@ -55,6 +55,13 @@ Describe 'tracking: branches and worktrees' {
         $item.facts.progress | Should -Be $progress
     }
 
+    It 'does not count an upstream pull request''s branch as work in progress on a ticket that only names the pull request' {
+        $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
+
+        $item = Get-Items $section 'forkTicket' | Where-Object { $_.facts.number -eq 85 }
+        $item.facts.branches | Should -Not -Contain 'pr/people-sort'
+    }
+
     It 'leaves closed fork tickets out of the progress list' {
         $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
 
