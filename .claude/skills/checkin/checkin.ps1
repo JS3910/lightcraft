@@ -48,6 +48,7 @@ $facts | Add-Member divergences (Get-DivergenceFacts -Tickets $facts.tickets -Up
 $facts | Add-Member activity (Get-ActivityFacts -Repo $Repo -Upstream $Upstream -Facts $facts -Now $now -Since (Get-CheckinSpan -State (Read-CheckinState -Path $StatePath) -Now $now).upstreamSince)
 $facts | Add-Member contribute (Get-ContributeFacts -Upstream $Upstream)
 $facts | Add-Member cleanup (Get-CleanupFacts -Repo $Repo -Fork $Fork -Upstream $Upstream)
+$facts | Add-Member sync (Get-SyncFacts -Repo $Repo -Upstream $Upstream -Fork $Fork -State (Read-CheckinState -Path $StatePath))
 $state = Read-CheckinState -Path $StatePath
 $digest = New-CheckinDigest -Facts $facts -State $state -Now $now
 if ($NoSave) { $digest | ConvertTo-Json -Depth 20; return }

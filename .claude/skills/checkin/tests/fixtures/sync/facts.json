@@ -1,0 +1,23 @@
+{
+  "tickets": [
+    { "number": 85, "title": "People folders keep catalog format 21", "state": "OPEN", "labels": ["upstream: candidate"],
+      "text": "Upstream: PR 6060\n\nThe fork's catalog format.\n\n**Commits:** 1a2b3c4d (2026-12-16)" },
+    { "number": 40, "title": "Sidebar order", "state": "CLOSED", "labels": ["upstream: fork only"],
+      "text": "What: the sidebar keeps its order. Touches crates/ui-egui/src/sidebar.rs." },
+    { "number": 12, "title": "Unrelated", "state": "OPEN", "labels": ["upstream: candidate"], "text": "Upstream: issue 9\n\nNothing here." }
+  ],
+  "sync": {
+    "behind": 1829, "ahead": 162,
+    "running": null,
+    "search": {
+      "candidates": 155, "cleanUpTo": "c0ffee0000000000000000000000000000000002", "behindAfter": 1700,
+      "target": { "hash": "c0ffee0000000000000000000000000000000001", "subject": "Merge pull request 6012", "brings": 129, "ci": "success" },
+      "checked": [ { "hash": "c0ffee0000000000000000000000000000000002", "ci": "failure" }, { "hash": "c0ffee0000000000000000000000000000000001", "ci": "success" } ],
+      "firstConflict": {
+        "hash": "c0ffee0000000000000000000000000000000003", "subject": "Merge pull request 6398",
+        "files": ["crates/catalog/src/journal.rs", "crates/ui-egui/src/sidebar.rs"],
+        "forkCommits": [ { "hash": "1a2b3c4d5e6f00000000000000000000000000aa", "subject": "LRC-LIB-PEOPLE: catalog format 21" } ]
+      }
+    }
+  }
+}

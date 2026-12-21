@@ -41,6 +41,7 @@ function New-CheckinDigest {
             activity = Get-ActivitySection -Facts $Facts -Since $span.upstreamSince
             contribute = Get-ContributeSection -Facts $Facts
             cleanup  = Get-CleanupSection -Facts $Facts.cleanup -Now $Now
+            sync     = Get-SyncSection -Facts $Facts
         }
     }
 }
