@@ -59,10 +59,10 @@ function Get-Run([long]$Id) {
     Invoke-Gh run view $Id -R $Repo --json 'status,conclusion,url,attempt,jobs' | ConvertFrom-Json
 }
 
-function Wait-Run([long]$Id) {
+function Wait-Run([long]$Id, [int]$AfterAttempt = 0) {
     while ($true) {
         $run = Get-Run $Id
-        if ($run.status -eq 'completed') { return $run }
+        if (Test-RunDone $run -AfterAttempt $AfterAttempt) { return $run }
         $done = @($run.jobs | Where-Object status -eq 'completed').Count
         Write-Status "run $Id $($run.status): $done of $(@($run.jobs).Count) jobs done"
         Start-Sleep -Seconds $PollSeconds
@@ -71,8 +71,8 @@ function Wait-Run([long]$Id) {
 
 function Get-FailedJobs($Run) {
     foreach ($job in @($Run.jobs | Where-Object { $_.conclusion -in 'failure', 'timed_out', 'cancelled', 'startup_failure' })) {
-        $log = (& gh run view -R $Repo --job $job.databaseId --log-failed 2>$null) -join "`n"
-        $failure = Get-JobFailure -Conclusion $job.conclusion -Log $log
+        $read = Invoke-GhResult run view -R $Repo --job $job.databaseId --log-failed
+        $failure = Get-JobFailure -Conclusion $job.conclusion -Log ($read.out -join "`n") -LogUnavailable:($read.exitCode -ne 0)
         [pscustomobject]@{
             id     = [long]$job.databaseId
             name   = $job.name
@@ -97,13 +97,13 @@ if ($run.conclusion -ne 'success' -and -not $NoRerun) {
         Write-Status "rerunning the failed jobs: $(($plan.jobs.name) -join ', ')"
         Invoke-Gh run rerun $RunId -R $Repo --failed | Out-Null
         Start-Sleep -Seconds 15
-        $run = Wait-Run $RunId
+        $run = Wait-Run $RunId -AfterAttempt $run.attempt
     } elseif ($plan.mode -eq 'jobs') {
         foreach ($job in $plan.jobs) {
             Write-Status "rerunning $($job.name) ($($job.kind))"
             Invoke-Gh run rerun $RunId -R $Repo --job $job.id | Out-Null
             Start-Sleep -Seconds 15
-            $run = Wait-Run $RunId
+            $run = Wait-Run $RunId -AfterAttempt $run.attempt
         }
     }
 }

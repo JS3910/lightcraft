@@ -27,7 +27,10 @@ $script:InfrastructureErrors = @(
 ) -join '|'
 
 function Get-JobFailure {
-    param([string]$Conclusion, [AllowEmptyString()][string]$Log)
+    # -LogUnavailable: gh could not read the job's log. Its kind is then unknown: an empty log read as
+    # "the runner went away" (infrastructure) would rerun a real failure.
+    param([string]$Conclusion, [AllowEmptyString()][string]$Log, [switch]$LogUnavailable)
+    if ($LogUnavailable -and $Conclusion -ne 'timed_out') { return [pscustomobject]@{ kind = 'unknown'; tests = @(); errors = @() } }
     $lines = @(Get-LogText $Log)
     $errors = @($lines | Where-Object { $_ -match '^##\[error\]' } | ForEach-Object { $_.Substring(9) })
     $tests = @($lines | ForEach-Object { if ($_ -match '^test (\S+) \.\.\. FAILED$') { $Matches[1] } } | Sort-Object -Unique)
@@ -45,6 +48,13 @@ function Get-JobFailure {
         $kind = 'infrastructure'
     }
     [pscustomobject]@{ kind = $kind; tests = $tests; errors = $messages }
+}
+
+# Whether a run has finished: completed, and after a rerun on an attempt later than $AfterAttempt, since
+# right after `gh run rerun` the run still shows the earlier attempt, completed.
+function Test-RunDone {
+    param($Run, [int]$AfterAttempt = 0)
+    $Run.status -eq 'completed' -and [int]$Run.attempt -gt $AfterAttempt
 }
 
 # Which failed jobs to run again, given each one's kind from Get-JobFailure.

@@ -51,6 +51,33 @@ Describe 'Get-JobFailure' {
     It 'calls a job GitHub stopped at its own time limit a timeout' {
         (Get-JobFailure -Conclusion timed_out -Log '').kind | Should -Be 'timeout'
     }
+
+    It 'calls a failed job whose log could not be read unknown, not infrastructure' {
+        (Get-JobFailure -Conclusion failure -Log '' -LogUnavailable).kind | Should -Be 'unknown'
+    }
+}
+
+Describe 'Test-RunDone' {
+    It 'waits for the rerun''s attempt, not the completed attempt before it' {
+        $old = [pscustomobject]@{ status = 'completed'; attempt = 1 }
+        $rerun = [pscustomobject]@{ status = 'completed'; attempt = 2 }
+        $running = [pscustomobject]@{ status = 'in_progress'; attempt = 2 }
+
+        Test-RunDone $old -AfterAttempt 1 | Should -BeFalse
+        Test-RunDone $running -AfterAttempt 1 | Should -BeFalse
+        Test-RunDone $rerun -AfterAttempt 1 | Should -BeTrue
+    }
+
+    It 'takes a completed run as done when no rerun is awaited' {
+        Test-RunDone ([pscustomobject]@{ status = 'completed'; attempt = 1 }) | Should -BeTrue
+    }
+}
+
+Describe 'Get-RerunPlan with a job of unknown kind' {
+    It 'never reruns a job whose failure is unknown' {
+        $plan = Get-RerunPlan @([pscustomobject]@{ id = 1; name = 'job 1'; kind = 'unknown' }, [pscustomobject]@{ id = 2; name = 'job 2'; kind = 'timeout' })
+        $plan.jobs.id | Should -Not -Contain 1
+    }
 }
 
 Describe 'Get-RerunPlan' {
