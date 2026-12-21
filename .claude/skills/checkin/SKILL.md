@@ -48,6 +48,20 @@ Its tracking section holds no `untracked*` item.
 
 `forkTicket` items are the open fork tickets matched with the branches and worktrees that carry them; `facts.progress` is `inProgress`, `finishedNotInMain`, `inMain` (the work is in `main`, the ticket still open) or `notStarted`. Report them; close nothing on your own.
 
+### cleanup
+
+Do this section last, after every other section has acted, so nothing still needs a worktree it removes. Each `cleanupCandidate` has a `facts.what`:
+
+- `worktree`: clean, fully in `main`, no open pull request on its branch, untouched for a day, nothing running from it. Check it once more by hand right before removing it (`git -C <path> status --porcelain` empty, `git -C <repo> rev-list --count main..<head>` 0, no `cargo`/`rustc` naming the path in `Get-CimInstance Win32_Process`), then `git -C <repo> worktree remove <path>`, as its own step. Never `--force`.
+- `branch`: in `main`, no open pull request. When `facts.afterWorktree` is set, only after that worktree is gone. `git -C <repo> branch -d <name>` (never `-D`), as its own step.
+- `log`: `facts.action` is `delete` (every pull request it belongs to merged or closed) or `move` (into `facts.to`, created if missing; `logs/unsorted` when nothing owns it). Delete with `Remove-Item -LiteralPath`; move with `Move-Item -LiteralPath`.
+
+A check that fails turns the candidate into a kept item: leave it, and say why in the report. `cleanupKept` items say why something stays (`facts.reasons`: `protected`, `recent`, `running`, `dirty`, `aheadOfMain`, `openPullRequest`); act on none of them. Main, `agent-local`, `checkin*` and `sync/*` are never candidates.
+
+Then follow the `prune-lightcraft-build-cache` skill for the build folders, with the free space on C: before and after.
+
+Report under **Done on its own** every worktree, branch and log removed or moved (logs may be counted per folder), and the prune's result. Under **Needs you**, only worktrees kept for `dirty` or `aheadOfMain` whose branch's pull request merged or closed: the user decides whether that work is still wanted. Clean-up makes no drafts.
+
 ## 3. Report
 
 Write the report, in Markdown, to the report path the gather printed (`<log folder>\<stamp>.md`):

@@ -35,6 +35,7 @@ function New-CheckinDigest {
         firstRun      = $span.firstRun
         sections      = [pscustomobject]@{
             tracking = Get-TrackingSection -Facts $Facts -Since $span.since
+            cleanup  = Get-CleanupSection -Facts $Facts.cleanup -Now $Now
         }
     }
 }
