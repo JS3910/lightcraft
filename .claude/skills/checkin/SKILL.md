@@ -116,6 +116,27 @@ What could go upstream next. This section changes no label, and neither do you: 
 
 `upstream: fork only` tickets never appear. In the report, the possibly superseded tickets go under **Needs you**, with what was found; the ready and unsure ones go there too, in their own groups, as one line each (number and title). Counts line: `contribute: 2 possibly superseded, 25 ready, 4 unsure`. This section brings no drafts: proposing a ticket upstream is separate work the user picks from the list.
 
+### sync
+
+Merges as much of upstream as merges cleanly, checked only on the fork's GitHub CI: nothing is built or tested on this machine. Act on it first, before the other sections, so its CI runs while you work on them. The acting script is `sync.ps1` beside `checkin.ps1`; it waits for the CI run (about 40 minutes), so start it in the background and read its JSON when it ends.
+
+- `syncInProgress`: a sync the previous check-in left running (`facts.branch`, `facts.runId`, `facts.run` with its status). Finish it: `& "<this skill's folder>\sync.ps1" -Resume`. Nothing else in this section happens until it is finished; the next target comes at the next check-in.
+- `syncTarget`: the furthest upstream commit that merges into `main` without conflict and whose upstream CI passed (`facts.hash`, `facts.brings` commits, `facts.behindAfter`). Merge it: `& "<this skill's folder>\sync.ps1" -Target <facts.hash>`. It merges in `C:\Code\lightcraft-work\wt\upstream-sync`, pushes a dated `sync/` branch to the fork, records the sync in the state file, and runs `fork-ci.ps1` on it (which reruns once a job that failed on a timeout or on infrastructure).
+- `syncConflict`: the first upstream commit that conflicts (`facts.files`, the fork commits that change them in `facts.forkCommits`, and the fork tickets they touch in `facts.tickets`, `divergence` set for a divergence). The merge stops before it. Put it under **Needs you** with its files and tickets. When a divergence ticket records a decision that settles the conflict, quote it and say how it would resolve; going past the conflict is separate work the user starts.
+- `syncNoTarget`: upstream is ahead but nothing can be merged: `reason` is `conflictAtFirst` (the very next upstream commit conflicts: see `syncConflict`) or `noPassingCi` (no clean commit's upstream CI passed; `facts.checked` lists what was looked at). Report it.
+- `syncGap`: how far behind (`behind`) and ahead (`ahead`) of upstream's `main` the fork's `main` is, and `behindAfter` when there is a target.
+
+`sync.ps1` prints one item when it ends:
+
+- `syncMerged`: `main` was fast-forwarded in the main checkout and pushed to the fork. Report it under **Done on its own** with `behindBefore` and `behindAfter`.
+- `syncFailed`: a job failed for another reason than a timeout or infrastructure (`facts.failingJobs`, with their tests and errors). `main` is untouched. Open a fork ticket for the failure (`upstream: fork only` unless the failure is upstream's own code), naming the `sync/` branch and the run URL, and report it.
+- `syncWaiting`: CI passed, but `main` can't move now (`facts.reasons`: `dirty`, `running`, `notOnMain` for the main checkout). The sync stays recorded; the next check-in finishes it. Under **Needs you** only when the user has to act (uncommitted changes in their checkout).
+- `syncStale`: `main` moved since the merge; the sync was dropped and the next check-in merges onto the new `main`. Report it.
+
+Never fast-forward or push `main` yourself, never `--force`, and never push to the `upstream` remote (its push URL is disabled and stays so). The `sync/` branches stay on the fork; clean-up never touches them.
+
+In **Counts**: `sync: 1,829 behind, 162 ahead; target brings 20 (1,809 behind after); first conflict in 2 files`.
+
 ### cleanup
 
 Do this section last, after every other section has acted, so nothing still needs a worktree it removes. Each `cleanupCandidate` has a `facts.what`:
