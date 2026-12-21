@@ -46,7 +46,9 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/lib/load.ps1"
 
 if (-not $Repo) { $Repo = Get-ForkCheckout }
-$forkCi = { param($Branch, $RunId) Invoke-ForkCiScript -Branch $Branch -RunId $RunId -Fork $Fork }.GetNewClosure()
+$forkRepo = $Fork
+# No GetNewClosure: its new module scope cannot see the functions load.ps1 put in this script's scope.
+$forkCi = { param($Branch, $RunId) Invoke-ForkCiScript -Branch $Branch -RunId $RunId -Fork $forkRepo }
 $result = switch ($PSCmdlet.ParameterSetName) {
     'resume' { Complete-UpstreamSync -Repo $Repo -StatePath $StatePath -ForkCi $forkCi }
     'continue' { Continue-UpstreamSync -Repo $Repo -StatePath $StatePath -ForkCi $forkCi -TempDir $TempDir }
