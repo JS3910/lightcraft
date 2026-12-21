@@ -95,6 +95,16 @@ Every **divergence** (a fork ticket with an `Upstream:` line, not labelled `upst
 
 Report: "divergences: 1 end condition met, 1 converge open, 30 watched"; each converge ticket opened and each label added under "Done on its own"; a `declined` converge's keep-or-drop under "Needs you". No drafts: all of this is on the fork.
 
+### contribute
+
+What could go upstream next. This section changes no label, and neither do you: every item here is the user's decision.
+
+- `possiblySuperseded`: a closed `upstream: candidate` ticket whose title shares its keywords, the rarer ones weighing more, with the titles of upstream issues or pull requests that are not ours. `facts.matches` holds each one: number, title, state, whether it is a pull request, the `shared` words, its `score` (the share of the keywords' weight it carries), and `namedByTicket` when the ticket names it itself (often the upstream issue that asked for the work, not a duplicate). Open the likeliest (`gh issue view <n> -R storytold/lightcraft`, `gh pr view`) and say in the report what upstream has and how it compares with the ticket. Never relabel it `upstream: superseded`: a wrong guess would hide our work.
+- `readyToContribute`: a closed `upstream: candidate` ticket with no likely duplicate upstream. List it. `searched: false` means the upstream items were not fetched: say so, it was not checked.
+- `unsureTicket`: a ticket labelled `upstream: unsure` (`facts.state` says whether its work is done). List it apart, as the user's call whether it goes upstream.
+
+`upstream: fork only` tickets never appear. In the report, the possibly superseded tickets go under **Needs you**, with what was found; the ready and unsure ones go there too, in their own groups, as one line each (number and title). Counts line: `contribute: 2 possibly superseded, 25 ready, 4 unsure`. This section brings no drafts: proposing a ticket upstream is separate work the user picks from the list.
+
 ### cleanup
 
 Do this section last, after every other section has acted, so nothing still needs a worktree it removes. Each `cleanupCandidate` has a `facts.what`:
