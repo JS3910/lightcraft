@@ -8,9 +8,10 @@ This repo is **single-context**, and upstream keeps neither a `GLOSSARY.md` nor 
 
 - **`CLAUDE.md`** (project rules) and the docs it points to: `ROADMAP.md`, `docs/gaps.md`, `docs/parity-checklist.md`, `docs/target-app-parity.md`.
 - **The feature doc for the area you touch**, for example `docs/faces.md` for People and faces (face, unnamed face, suggestion, confirm, person), `docs/control-protocol.md`, `docs/background-tasks.md`.
-- **`GLOSSARY.md`** at the repo root and **`docs/adr/`**, should they ever exist.
+- **`docs/agents/GLOSSARY.md`**: the fork's own glossary, for how the fork relates to upstream (divergence, converge, claims, check-in). It lives on the `agent-local` branch with these docs and never goes upstream. Add and sharpen terms there.
+- **`GLOSSARY.md`** at the repo root and **`docs/adr/`**, should upstream ever add them.
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The owner has decided not to add a `GLOSSARY.md` here: this is not their codebase, and its existing terminology is kept. Record changed behaviour in the project's own docs, following its conventions.
+If any of these files don't exist, **proceed silently**. Don't flag their absence. Don't add a root `GLOSSARY.md` or rename LightCraft's own concepts: that vocabulary is upstream's, kept in its docs. Record changed behaviour in the project's own docs, following its conventions.
 
 ## File structure
 

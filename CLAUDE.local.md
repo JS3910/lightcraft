@@ -14,7 +14,7 @@ The five default triage labels, unchanged. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Single-context. There is no `GLOSSARY.md`; vocabulary comes from the project's own docs (for People and faces, `docs/faces.md`). See `docs/agents/domain.md`.
+Single-context. LightCraft's vocabulary comes from the project's own docs (for People and faces, `docs/faces.md`); the fork's own words, for how it relates to upstream, are in `docs/agents/GLOSSARY.md`. See `docs/agents/domain.md`.
 
 ## Working rules
 
