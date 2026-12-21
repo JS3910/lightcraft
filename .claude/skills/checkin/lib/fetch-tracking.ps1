@@ -72,7 +72,7 @@ function Get-BranchFacts {
             worktree = $worktree
             dirty    = Test-WorktreeDirty $worktree
             pushed   = [bool]$upstreamRef -and ($track -notmatch 'ahead|gone')
-            commits  = Get-CommitsOutsideBothMains $Repo $name
+            commits  = @(Get-CommitsOutsideBothMains $Repo $name)
         }
     }
 }
@@ -88,7 +88,7 @@ function Get-DetachedWorktreeFacts {
             path    = $path
             head    = $head
             dirty   = Test-WorktreeDirty $path
-            commits = Get-CommitsOutsideBothMains $Repo $head
+            commits = @(Get-CommitsOutsideBothMains $Repo $head)
         }
     }
 }
@@ -122,10 +122,10 @@ function Get-TrackingFacts {
         [Parameter(Mandatory)] [string] $Upstream
     )
     [pscustomobject]@{
-        forkCommits          = Get-ForkCommitFacts $Repo
+        forkCommits          = @(Get-ForkCommitFacts $Repo)
         tickets              = @(Get-ForkTicketFacts $Fork)
         branches             = @(Get-BranchFacts $Repo)
         detachedWorktrees    = @(Get-DetachedWorktreeFacts $Repo)
-        upstreamPullRequests = Get-UpstreamPullRequestFacts $Upstream
+        upstreamPullRequests = @(Get-UpstreamPullRequestFacts $Upstream)
     }
 }

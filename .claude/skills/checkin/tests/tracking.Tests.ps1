@@ -55,6 +55,14 @@ Describe 'tracking: branches and worktrees' {
         $item.facts.progress | Should -Be $progress
     }
 
+    It 'lists no branches for a ticket that no branch carries' {
+        $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
+
+        $item = Get-Items $section 'forkTicket' | Where-Object { $_.facts.number -eq 70 }
+        @($item.facts.branches | Where-Object { $true }).Count | Should -Be 0
+        ($item.facts | ConvertTo-Json -Compress) | Should -Match '"branches":\[\]'
+    }
+
     It 'does not count an upstream pull request''s branch as work in progress on a ticket that only names the pull request' {
         $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
 

@@ -22,7 +22,7 @@ function Get-UntrackedBranchItems {
     param($Facts, $Tickets, [string[]]$IgnoredBranches)
     foreach ($b in @($Facts.branches)) {
         if ($IgnoredBranches -contains $b.name) { continue }
-        $commits = Get-CommitsOutsideMain $b $Facts.forkCommits
+        $commits = @(Get-CommitsOutsideMain $b $Facts.forkCommits)
         if (-not $commits.Count) { continue }
         if (@(Find-TicketsNamingBranch $b $Tickets $Facts.forkCommits $Facts.upstreamPullRequests).Count) { continue }
         New-DigestItem 'untrackedBranch' 2 @{
@@ -36,7 +36,7 @@ function Get-UntrackedWorktreeItems {
     param($Facts, $Tickets)
     foreach ($w in @($Facts.detachedWorktrees)) {
         $asBranch = [pscustomobject]@{ name = (Split-Path $w.path -Leaf); commits = @($w.commits) }
-        $commits = Get-CommitsOutsideMain $asBranch $Facts.forkCommits
+        $commits = @(Get-CommitsOutsideMain $asBranch $Facts.forkCommits)
         if (-not $commits.Count) { continue }
         if (@(Find-TicketsNamingBranch $asBranch $Tickets $Facts.forkCommits @()).Count) { continue }
         New-DigestItem 'untrackedWorktree' 2 @{ path = $w.path; head = $w.head; dirty = $w.dirty; commits = $commits }
@@ -72,14 +72,14 @@ function Get-ForkTicketItems {
     $urgency = @{ finishedNotInMain = 1; inMain = 1; inProgress = 0; notStarted = 0 }
     foreach ($t in @($Tickets | Where-Object state -eq 'OPEN')) {
         $number = [int]$t.number
-        $branches = if ($carriers.ContainsKey($number)) { @($carriers[$number]) } else { @() }
+        $branches = @(if ($carriers.ContainsKey($number)) { $carriers[$number] })
         $progress = Get-TicketProgress $branches $Facts.forkCommits
         New-DigestItem 'forkTicket' $urgency[$progress] @{
             number    = $t.number
             title     = $t.title
             labels    = @($t.labels)
             progress  = $progress
-            branches  = @($branches.name)
+            branches  = @($branches | ForEach-Object name)
             worktrees = @($branches.worktree | Where-Object { $_ })
         }
     }
