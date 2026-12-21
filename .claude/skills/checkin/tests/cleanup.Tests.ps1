@@ -7,7 +7,12 @@ BeforeAll {
         Get-Content "$PSScriptRoot/fixtures/cleanup/facts.json" -Raw | ConvertFrom-Json -DateKind String
     }
     function Get-Section {
-        Get-CleanupSection -Facts ([pscustomobject]@{ cleanup = (Get-Fixture) }) -Now ([DateTimeOffset]::Parse('2026-12-21T12:00:00+01:00'))
+        # The state records sync/2026-12-21 as the sync in progress (facts.sync.running).
+        $facts = [pscustomobject]@{
+            cleanup = (Get-Fixture)
+            sync    = [pscustomobject]@{ running = [pscustomobject]@{ branch = 'sync/2026-12-21' } }
+        }
+        Get-CleanupSection -Facts $facts -Now ([DateTimeOffset]::Parse('2026-12-21T12:00:00+01:00'))
     }
     function Get-Candidates($Section, $What) {
         @($Section.items | Where-Object { $_.kind -eq 'cleanupCandidate' -and $_.facts.what -eq $What })
@@ -25,13 +30,17 @@ Describe 'cleanup: worktrees' {
         @{ path = 'C:/work/wt/pr-in-review'; reason = 'openPullRequest' }
         @{ path = 'C:/work/wt/just-cut'; reason = 'recent' }
         @{ path = 'C:/work/wt/building'; reason = 'running' }
-        @{ path = 'C:/work/wt/checkin-90'; reason = 'protected' }
+        @{ path = 'C:/work/wt/upstream-sync'; reason = 'protected' }
     ) {
         $section = Get-Section
 
         (Get-Candidates $section 'worktree').facts.path | Should -Not -Contain $path
         $kept = @($section.items | Where-Object { $_.kind -eq 'cleanupKept' -and $_.facts.path -eq $path })
         $kept.facts.reasons | Should -Contain $reason
+    }
+
+    It 'treats a checkin- worktree fully in main like any other worktree' {
+        (Get-Candidates (Get-Section) 'worktree').facts.path | Should -Contain 'C:/work/wt/checkin-90'
     }
 
     It 'never lists the main checkout' {
@@ -62,15 +71,17 @@ Describe 'cleanup: loose logs' {
         (Get-Log $name).facts.action | Should -Be 'delete'
     }
 
-    It 'moves <name>, a log of <what>, into <folder>' -TestCases @(
-        @{ name = 'pr-inreview-fix1-clippy.log'; what = 'an open pull request'; folder = 'pr-in-review' }
-        @{ name = 'pr-review-ui1.log'; what = 'an open pull request, named in short'; folder = 'pr-in-review' }
-        @{ name = 'beyondmain-look.log'; what = 'a worktree with no pull request'; folder = 'beyond-main' }
+    It 'moves <name>, a log of <what>, into the logs folder of the worktree it belongs to' -TestCases @(
+        @{ name = 'pr-inreview-fix1-clippy.log'; what = 'an open pull request'; worktree = 'C:/work/wt/pr-in-review' }
+        @{ name = 'pr-review-ui1.log'; what = 'an open pull request, named in short'; worktree = 'C:/work/wt/pr-in-review' }
+        @{ name = 'beyondmain-look.log'; what = 'a worktree with no pull request'; worktree = 'C:/work/wt/beyond-main' }
     ) {
         $log = Get-Log $name
+        $logs = (Get-Fixture).workFolder + '/logs'
 
         $log.facts.action | Should -Be 'move'
-        $log.facts.to | Should -Be "C:/work/logs/$folder"
+        Split-Path $log.facts.to -Parent | ForEach-Object { $_ -replace '\\', '/' } | Should -Be $logs
+        Split-Path $log.facts.to -Leaf | Should -Be (Split-Path $worktree -Leaf)
     }
 
     It 'moves a log it can tie to nothing (or to an issue, not a pull request) out of the work folder''s root' -TestCases @(
@@ -94,6 +105,7 @@ Describe 'cleanup: branches' {
     It 'marks <branch> as a candidate (<why>)' -TestCases @(
         @{ branch = 'done-in-main'; why = 'its worktree is a candidate' }
         @{ branch = 'old-idea-merged'; why = 'no worktree, fully in main' }
+        @{ branch = 'sync/2026-12-20'; why = 'a sync branch fully in main that no sync in progress holds' }
     ) {
         (Get-Candidates (Get-Section) 'branch').facts.name | Should -Contain $branch
     }
@@ -104,6 +116,7 @@ Describe 'cleanup: branches' {
         @{ branch = 'pr/in-review'; why = 'an open pull request' }
         @{ branch = 'agent-local'; why = 'the fork''s agent files' }
         @{ branch = 'main'; why = 'main itself' }
+        @{ branch = 'sync/2026-12-21'; why = 'the sync the state records as in progress' }
     ) {
         (Get-Candidates (Get-Section) 'branch').facts.name | Should -Not -Contain $branch
     }

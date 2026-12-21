@@ -3,12 +3,10 @@
 # Facts: workFolder, mainCheckout, worktrees, branches, pullRequests, looseLogs (fetch-cleanup.ps1).
 
 function Test-CleanupProtected {
-    # Branches and worktrees clean-up never touches: main, the fork's agent files, the /checkin work.
-    param([string]$Name, [string[]]$ProtectedNames, [string[]]$ProtectedPrefixes)
-    if (-not $Name) { return $false }
-    if ($ProtectedNames -contains $Name) { return $true }
-    foreach ($p in $ProtectedPrefixes) { if ($Name.StartsWith($p)) { return $true } }
-    $false
+    # Branches clean-up never touches: main, the fork's agent files, and the sync the state records as in
+    # progress. Everything else, sync/ and checkin- branches too, goes once it is fully in main.
+    param([string]$Name, [string[]]$ProtectedNames)
+    [bool]$Name -and $ProtectedNames -contains $Name
 }
 
 function Test-OpenPullRequestOn {
@@ -19,11 +17,9 @@ function Test-OpenPullRequestOn {
 
 function Get-WorktreeKeepReasons {
     # Why a worktree stays; none means it is a clean-up candidate.
-    param($Worktree, $Facts, [DateTimeOffset]$Now, [int]$RecentHours, [string[]]$ProtectedNames, [string[]]$ProtectedPrefixes)
+    param($Worktree, $Facts, [DateTimeOffset]$Now, [int]$RecentHours, [string[]]$ProtectedNames)
     $cut = $Now.AddHours(-$RecentHours)
-    $folder = Split-Path $Worktree.path -Leaf
-    if ((Test-CleanupProtected $Worktree.branch $ProtectedNames $ProtectedPrefixes) -or
-        (Test-CleanupProtected $folder @() $ProtectedPrefixes)) { 'protected' }
+    if (Test-CleanupProtected $Worktree.branch $ProtectedNames) { 'protected' }
     if ((ConvertTo-Instant $Worktree.created) -gt $cut -or (ConvertTo-Instant $Worktree.lastWrite) -gt $cut) { 'recent' }
     if ($Worktree.running) { 'running' }
     if ($Worktree.dirty -ne $false) { 'dirty' }
@@ -32,10 +28,10 @@ function Get-WorktreeKeepReasons {
 }
 
 function Get-CleanupWorktreeItems {
-    param($Facts, [DateTimeOffset]$Now, [int]$RecentHours, [string[]]$ProtectedNames, [string[]]$ProtectedPrefixes)
+    param($Facts, [DateTimeOffset]$Now, [int]$RecentHours, [string[]]$ProtectedNames)
     foreach ($w in @($Facts.worktrees)) {
         if ($w.path -eq $Facts.mainCheckout) { continue }
-        $reasons = @(Get-WorktreeKeepReasons $w $Facts $Now $RecentHours $ProtectedNames $ProtectedPrefixes)
+        $reasons = @(Get-WorktreeKeepReasons $w $Facts $Now $RecentHours $ProtectedNames)
         if ($reasons.Count) {
             New-DigestItem 'cleanupKept' 'count' @{ what = 'worktree'; path = $w.path; branch = $w.branch; reasons = $reasons }
         } else {
@@ -48,10 +44,10 @@ function Get-CleanupBranchItems {
     # A branch goes after its worktree, when the worktree is a candidate; a branch without one goes
     # when it holds nothing main lacks and has no open pull request. Kept branches are not listed:
     # most hold work outside main, which the tracking section reports.
-    param($Facts, $WorktreeItems, [string[]]$ProtectedNames, [string[]]$ProtectedPrefixes)
+    param($Facts, $WorktreeItems, [string[]]$ProtectedNames)
     $goingWorktrees = @($WorktreeItems | Where-Object kind -eq 'cleanupCandidate' | ForEach-Object { $_.facts.path })
     foreach ($b in @($Facts.branches)) {
-        if (Test-CleanupProtected $b.name $ProtectedNames $ProtectedPrefixes) { continue }
+        if (Test-CleanupProtected $b.name $ProtectedNames) { continue }
         if ($b.worktree) {
             if ($goingWorktrees -notcontains $b.worktree) { continue }
         } elseif ([int]$b.aheadOfMain -gt 0 -or (Test-OpenPullRequestOn $b.name $Facts.pullRequests)) {
@@ -153,15 +149,17 @@ function Get-CleanupSection {
         [Parameter(Mandatory)] [DateTimeOffset] $Now,
         # Nothing touched more recently than this is removed: another session may still use it.
         [int] $RecentHours = 24,
-        [string[]] $ProtectedNames = @('main', 'agent-local'),
-        [string[]] $ProtectedPrefixes = @('checkin', 'sync/')
+        [string[]] $ProtectedNames = @('main', 'agent-local')
     )
+    # The sync in progress (state.sync, as facts.sync.running) keeps its branch and the worktree on it.
+    $running = if ($Facts.PSObject.Properties.Name -contains 'sync' -and $Facts.sync) { $Facts.sync.running }
+    if ($running -and $running.branch) { $ProtectedNames = @($ProtectedNames) + [string]$running.branch }
     $Facts = if ($Facts.PSObject.Properties.Name -contains 'cleanup') { $Facts.cleanup }
     if (-not $Facts) { return New-DigestSection @() }
-    $worktrees = @(Get-CleanupWorktreeItems $Facts $Now $RecentHours $ProtectedNames $ProtectedPrefixes)
+    $worktrees = @(Get-CleanupWorktreeItems $Facts $Now $RecentHours $ProtectedNames)
     New-DigestSection @(
         $worktrees
-        Get-CleanupBranchItems $Facts $worktrees $ProtectedNames $ProtectedPrefixes
+        Get-CleanupBranchItems $Facts $worktrees $ProtectedNames
         Get-CleanupLogItems $Facts $Now $RecentHours
     )
 }

@@ -21,6 +21,8 @@
     { "path": "C:/work/wt/checkin-90", "branch": "checkin-90", "head": "a000000000000000000000000000000000000002", "aheadOfMain": 0, "dirty": false,
       "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false },
     { "path": "C:/work/wt/old-base", "branch": null, "head": "a000000000000000000000000000000000000002", "aheadOfMain": 0, "dirty": false,
+      "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false },
+    { "path": "C:/work/wt/upstream-sync", "branch": "sync/2026-12-21", "head": "a000000000000000000000000000000000000006", "aheadOfMain": 0, "dirty": false,
       "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false }
   ],
   "branches": [
@@ -35,6 +37,8 @@
     { "name": "building", "tip": "a000000000000000000000000000000000000002", "worktree": "C:/work/wt/building", "aheadOfMain": 0 },
     { "name": "checkin-90", "tip": "a000000000000000000000000000000000000002", "worktree": "C:/work/wt/checkin-90", "aheadOfMain": 0 },
     { "name": "old-idea-merged", "tip": "a000000000000000000000000000000000000002", "worktree": null, "aheadOfMain": 0 },
+    { "name": "sync/2026-12-20", "tip": "a000000000000000000000000000000000000002", "worktree": null, "aheadOfMain": 0 },
+    { "name": "sync/2026-12-21", "tip": "a000000000000000000000000000000000000006", "worktree": "C:/work/wt/upstream-sync", "aheadOfMain": 0 },
     { "name": "old-idea-open", "tip": "a000000000000000000000000000000000000005", "worktree": null, "aheadOfMain": 1 }
   ],
   "pullRequests": [
