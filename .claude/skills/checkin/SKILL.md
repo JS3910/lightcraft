@@ -48,6 +48,17 @@ Its tracking section holds no `untracked*` item.
 
 `forkTicket` items are the open fork tickets matched with the branches and worktrees that carry them; `facts.progress` is `inProgress`, `finishedNotInMain`, `inMain` (the work is in `main`, the ticket still open) or `notStarted`. Report them; close nothing on your own.
 
+### pullRequests
+
+Our upstream pull requests. Findings are only listed: no code work, rebase or push happens in a check-in; each fix is separate work the user picks from the report.
+
+- `openPullRequest`: one per open pull request. `facts.ci` is `failing` (with `failingChecks`), `pending`, `passed`, `awaitingApproval` (the runs wait for a maintainer to approve them: not run, never "passed") or `notRun` (no CI on the head; upstream runs none while the pull request conflicts). Also `reviewDecision`, `unresolvedThreads` (each with `author`, `bot`, `path`, `url`, the first comment's `body`), `conflicting` (with upstream's `main`), `bases` and `canLeaveDraft` (a draft whose base pull requests have all merged), and `handedToMergeBot` (upstream's merge bot has approved it or holds it in an integration batch: **not to be pushed to**).
+- `mergedPullRequest`, `closedPullRequest`: ours that merged or closed unmerged since `upstreamSince`.
+
+Urgency 3 (failing checks, change requests) goes at the top of **Needs you** with the other most urgent items. In the report, one line per open pull request: number, title, CI, review decision, the number of unresolved threads (people and bots apart, the people's threads named), conflict, and "merge bot: don't push" where it applies. List what merged and closed under its own heading.
+
+**Drafts**: for each `canLeaveDraft`, "take upstream PR N out of draft" (`gh pr ready N -R storytold/lightcraft`); for a conflicting one a reviewer or maintainer asked to update, "push the updated branch to upstream PR N". Never for a pull request with `handedToMergeBot`. Each waits for the user's yes like any other public change.
+
 ## 3. Report
 
 Write the report, in Markdown, to the report path the gather printed (`<log folder>\<stamp>.md`):
