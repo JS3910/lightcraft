@@ -1,0 +1,13 @@
+{
+  "forkCommits": [
+    { "hash": "aaaa111100000000000000000000000000000001", "committed": "2026-12-20T10:00:00+01:00", "subject": "LRC-LIB-PEOPLE: a change nobody ticketed" },
+    { "hash": "bbbb222200000000000000000000000000000002", "committed": "2026-12-20T11:00:00+01:00", "subject": "LRC-LIB-PEOPLE: a change a ticket names" }
+  ],
+  "tickets": [
+    { "number": 10, "title": "A closed ticket naming its commit", "state": "CLOSED", "labels": ["upstream: candidate"],
+      "text": "## What\n\nSomething.\n\nDone in bbbb22220 (in main, pushed)." }
+  ],
+  "branches": [],
+  "detachedWorktrees": [],
+  "upstreamPullRequests": []
+}
