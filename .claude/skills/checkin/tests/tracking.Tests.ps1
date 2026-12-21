@@ -44,6 +44,31 @@ Describe 'tracking: branches and worktrees' {
         (Get-Items $section 'untrackedBranch').facts.name | Should -Not -Contain $branch
     }
 
+    It 'reports open fork ticket <ticket> as <progress> (<why>)' -TestCases @(
+        @{ ticket = 32; progress = 'inProgress'; why = 'its worktree has uncommitted changes' }
+        @{ ticket = 40; progress = 'finishedNotInMain'; why = 'its branch holds commits outside main and no worktree is busy' }
+        @{ ticket = 70; progress = 'notStarted'; why = 'no branch or worktree carries it' }
+    ) {
+        $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
+
+        $item = Get-Items $section 'forkTicket' | Where-Object { $_.facts.number -eq $ticket }
+        $item.facts.progress | Should -Be $progress
+    }
+
+    It 'leaves closed fork tickets out of the progress list' {
+        $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
+
+        (Get-Items $section 'forkTicket').facts.number | Should -Not -Contain 10
+    }
+
+    It 'reports a detached worktree with work outside main as an untracked worktree, and one without as nothing' {
+        $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
+
+        $paths = (Get-Items $section 'untrackedWorktree').facts.path
+        $paths | Should -Contain 'C:/wt/try-something'
+        $paths | Should -Not -Contain 'C:/wt/upstream-base'
+    }
+
     It 'leaves out the fork''s own agent-local branch' {
         $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
 

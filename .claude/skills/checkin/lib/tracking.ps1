@@ -31,6 +31,58 @@ function Get-UntrackedBranchItems {
     }
 }
 
+function Get-UntrackedWorktreeItems {
+    # A worktree on a detached head is named like a branch, by its folder name.
+    param($Facts, $Tickets)
+    foreach ($w in @($Facts.detachedWorktrees)) {
+        $asBranch = [pscustomobject]@{ name = (Split-Path $w.path -Leaf); commits = @($w.commits) }
+        $commits = Get-CommitsOutsideMain $asBranch $Facts.forkCommits
+        if (-not $commits.Count) { continue }
+        if (@(Find-TicketsNamingBranch $asBranch $Tickets $Facts.forkCommits @()).Count) { continue }
+        New-DigestItem 'untrackedWorktree' 2 @{ path = $w.path; head = $w.head; dirty = $w.dirty; commits = $commits }
+    }
+}
+
+function Get-TicketProgress {
+    # Where an open ticket's work stands, from the branches that carry it:
+    # inProgress (a worktree with uncommitted changes, or one cut with nothing committed yet),
+    # finishedNotInMain (commits outside main, no worktree busy), inMain (its branches hold
+    # nothing main lacks), notStarted (no branch carries it).
+    param($Branches, $ForkCommits)
+    if (-not $Branches.Count) { return 'notStarted' }
+    if (@($Branches | Where-Object dirty).Count) { return 'inProgress' }
+    if (@($Branches | Where-Object { (Get-CommitsOutsideMain $_ $ForkCommits).Count }).Count) { return 'finishedNotInMain' }
+    if (@($Branches | Where-Object worktree).Count) { return 'inProgress' }
+    'inMain'
+}
+
+function Get-ForkTicketItems {
+    param($Facts, $Tickets, [string[]]$IgnoredBranches)
+    $carriers = @{}
+    foreach ($b in @($Facts.branches)) {
+        if ($IgnoredBranches -contains $b.name) { continue }
+        foreach ($n in (Find-TicketsNamingBranch $b $Tickets $Facts.forkCommits $Facts.upstreamPullRequests)) {
+            $n = [int]$n
+            if (-not $carriers.ContainsKey($n)) { $carriers[$n] = [Collections.Generic.List[object]]::new() }
+            $carriers[$n].Add($b)
+        }
+    }
+    $urgency = @{ finishedNotInMain = 1; inMain = 1; inProgress = 0; notStarted = 0 }
+    foreach ($t in @($Tickets | Where-Object state -eq 'OPEN')) {
+        $number = [int]$t.number
+        $branches = if ($carriers.ContainsKey($number)) { @($carriers[$number]) } else { @() }
+        $progress = Get-TicketProgress $branches $Facts.forkCommits
+        New-DigestItem 'forkTicket' $urgency[$progress] @{
+            number    = $t.number
+            title     = $t.title
+            labels    = @($t.labels)
+            progress  = $progress
+            branches  = @($branches.name)
+            worktrees = @($branches.worktree | Where-Object { $_ })
+        }
+    }
+}
+
 function Get-TrackingSection {
     param(
         [Parameter(Mandatory)] $Facts,
@@ -42,5 +94,7 @@ function Get-TrackingSection {
     New-DigestSection @(
         Get-UntrackedCommitItems $Facts.forkCommits $tickets $Since
         Get-UntrackedBranchItems $Facts $tickets $IgnoredBranches
+        Get-UntrackedWorktreeItems $Facts $tickets
+        Get-ForkTicketItems $Facts $tickets $IgnoredBranches
     )
 }
