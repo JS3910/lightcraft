@@ -1,0 +1,42 @@
+{
+  "forkCommits": [
+    { "hash": "aaaa111100000000000000000000000000000001", "committed": "2026-12-20T10:00:00+01:00", "subject": "LRC-LIB-PEOPLE: a change nobody ticketed" },
+    { "hash": "bbbb222200000000000000000000000000000002", "committed": "2026-12-20T11:00:00+01:00", "subject": "LRC-LIB-PEOPLE: a change a ticket names" }
+  ],
+  "tickets": [
+    { "number": 10, "title": "A closed ticket naming its commit", "state": "CLOSED", "labels": ["upstream: candidate"],
+      "text": "## What\n\nSomething.\n\nDone in bbbb22220 (in main, pushed)." },
+    { "number": 32, "title": "An open ticket whose branch carries its number", "state": "OPEN", "labels": ["upstream: candidate"],
+      "text": "## What to build\n\nA switch." },
+    { "number": 40, "title": "An open ticket naming its branch", "state": "OPEN", "labels": ["upstream: candidate"],
+      "text": "Work goes on in `sidecar-search`." },
+    { "number": 62, "title": "A ticket with an upstream pull request", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "**Upstream:** Proposed: upstream issue 2496, PR 6174." },
+    { "number": 70, "title": "An open ticket nobody has started", "state": "OPEN", "labels": ["bug", "upstream: candidate"],
+      "text": "A test fails on main." },
+    { "number": 85, "title": "Divergence: the sort stays the fork's own", "state": "OPEN", "labels": ["upstream: proposed"],
+      "text": "Upstream: PR 6174\n\nThe fork keeps its own sort until that PR merges." }
+  ],
+  "branches": [
+    { "name": "loose-idea", "tip": "cccc333300000000000000000000000000000003", "worktree": null, "dirty": null, "pushed": false,
+      "commits": [ { "hash": "cccc333300000000000000000000000000000003", "subject": "LRC-LIB-PEOPLE: an idea on a branch of its own" } ] },
+    { "name": "stacks-first-32", "tip": "dddd444400000000000000000000000000000004", "worktree": "C:/wt/stacks-first-32", "dirty": true, "pushed": false,
+      "commits": [ { "hash": "dddd444400000000000000000000000000000004", "subject": "LRC-LIB-PEOPLE: half a switch" } ] },
+    { "name": "sidecar-search", "tip": "eeee555500000000000000000000000000000005", "worktree": null, "dirty": null, "pushed": false,
+      "commits": [ { "hash": "eeee555500000000000000000000000000000005", "subject": "LRC-LIB-DELETE: sidecars found in one pass" } ] },
+    { "name": "pr/people-sort", "tip": "ffff666600000000000000000000000000000006", "worktree": "C:/wt/pr-people-sort", "dirty": false, "pushed": true,
+      "commits": [ { "hash": "ffff666600000000000000000000000000000006", "subject": "LR-LIB-PEOPLE: the sort, rebased for upstream" } ] },
+    { "name": "contrib/01-copy", "tip": "1111777700000000000000000000000000000007", "worktree": null, "dirty": null, "pushed": false,
+      "commits": [ { "hash": "1111777700000000000000000000000000000007", "subject": "LRC-LIB-PEOPLE: a change a ticket names" } ] },
+    { "name": "agent-local", "tip": "2222888800000000000000000000000000000008", "worktree": null, "dirty": null, "pushed": true,
+      "commits": [ { "hash": "2222888800000000000000000000000000000008", "subject": "The fork keeps its agent files here" } ] }
+  ],
+  "detachedWorktrees": [
+    { "path": "C:/wt/try-something", "head": "3333999900000000000000000000000000000009", "dirty": false,
+      "commits": [ { "hash": "3333999900000000000000000000000000000009", "subject": "LRC-LIB-PEOPLE: tried on a detached head" } ] },
+    { "path": "C:/wt/upstream-base", "head": "444400000000000000000000000000000000000a", "dirty": false, "commits": [] }
+  ],
+  "upstreamPullRequests": [
+    { "number": 6174, "headRefName": "pr/people-sort", "state": "OPEN" }
+  ]
+}

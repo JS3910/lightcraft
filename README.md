@@ -6,6 +6,7 @@ This branch is not LightCraft code. It holds the agent instructions for this for
 |---|---|---|
 | `CLAUDE.local.md` | `CLAUDE.local.md` at the root | `.git/info/exclude` |
 | `docs/agents/*.md` | `docs/agents/` | `.git/info/exclude` |
+| `.claude/skills/checkin/` | `.claude/skills/checkin/`: the `/checkin` skill, its script and its tests | `.git/info/exclude` |
 | `tools/heavy.ps1` | `C:\Code\lightcraft-work\heavy.ps1`, outside the checkout | (not in the checkout) |
 | `tools/fork-ci.ps1`, `tools/fork-ci-classify.ps1` | `C:\Code\lightcraft-work\`, outside the checkout | (not in the checkout) |
 | `tools/tests/` | stays here: Pester tests for the tools (`Invoke-Pester tools/tests`) | (not copied) |
@@ -23,10 +24,13 @@ git -C C:\Code\lightcraft worktree add C:\Code\lightcraft-work\wt\agent-local ag
 Copy-Item C:\Code\lightcraft-work\wt\agent-local\CLAUDE.local.md C:\Code\lightcraft\
 New-Item -ItemType Directory -Force C:\Code\lightcraft\docs\agents
 Copy-Item C:\Code\lightcraft-work\wt\agent-local\docs\agents\*.md C:\Code\lightcraft\docs\agents\
+New-Item -ItemType Directory -Force C:\Code\lightcraft\.claude\skills\checkin
+Copy-Item -Recurse -Force C:\Code\lightcraft-work\wt\agent-local\.claude\skills\checkin\* C:\Code\lightcraft\.claude\skills\checkin\
 Copy-Item C:\Code\lightcraft-work\wt\agent-local\tools\heavy.ps1 C:\Code\lightcraft-work\
 Copy-Item C:\Code\lightcraft-work\wt\agent-local\tools\fork-ci.ps1, C:\Code\lightcraft-work\wt\agent-local\tools\fork-ci-classify.ps1 C:\Code\lightcraft-work\
 Add-Content C:\Code\lightcraft\.git\info\exclude "CLAUDE.local.md"
 Add-Content C:\Code\lightcraft\.git\info\exclude "docs/agents/"
+Add-Content C:\Code\lightcraft\.git\info\exclude ".claude/skills/checkin/"
 git -C C:\Code\lightcraft worktree remove C:\Code\lightcraft-work\wt\agent-local
 ```
 
@@ -34,4 +38,8 @@ On a machine that already has the checkout, skip the clone and the two `remote` 
 
 ## Changing the files
 
-Change them on this branch, in a worktree as above. Stage them with `git add -f CLAUDE.local.md docs/agents`: the checkout's `.git/info/exclude` hides them from a plain `git add` here too. Commit and push, then copy them into each checkout again: the `fetch`, `worktree add`, `Copy-Item` and `worktree remove` lines above. A change made only in a checkout's copy stays on that machine.
+Change them on this branch, in a worktree as above. Stage them with `git add -f CLAUDE.local.md docs/agents .claude/skills/checkin`: the checkout's `.git/info/exclude` hides them from a plain `git add` here too. Commit and push, then copy them into each checkout again: the `fetch`, `worktree add`, `New-Item`, `Copy-Item` and `worktree remove` lines above. A change made only in a checkout's copy stays on that machine. The `Add-Content` lines are needed once per checkout.
+
+Worktrees of the checkout need no copy: Claude Code loads the main checkout's `.claude/skills` in a worktree that has none of its own.
+
+The `/checkin` tests run without a build: `Invoke-Pester .claude/skills/checkin/tests -Output Detailed` (Pester 5 or later, installed for the current user with `Install-Module Pester -Scope CurrentUser -Force -SkipPublisherCheck`).

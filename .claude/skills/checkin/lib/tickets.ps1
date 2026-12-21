@@ -1,0 +1,64 @@
+# What fork tickets name. Pure: ticket facts in, answers out.
+# A ticket's facts: number, title, state, labels, text (its body and comments joined).
+
+function Get-TicketHashes {
+    # Every hex word of 7 to 40 characters in a ticket's text: the commits it names.
+    param($Ticket)
+    [regex]::Matches([string]$Ticket.text, '(?<![0-9a-zA-Z])[0-9a-f]{7,40}(?![0-9a-zA-Z])') |
+        ForEach-Object { $_.Value }
+}
+
+function Find-TicketsNamingCommit {
+    # The numbers of the tickets whose text names this commit by a prefix of its hash.
+    param([string]$Hash, $Tickets)
+    foreach ($t in $Tickets) {
+        foreach ($h in (Get-TicketHashes $t)) {
+            if ($Hash.StartsWith($h)) { $t.number; break }
+        }
+    }
+}
+
+function Test-TicketNamesWord {
+    # Whether a ticket's text holds this name as a word of its own (a branch or folder name).
+    param($Ticket, [string]$Name)
+    [string]$Ticket.text -match ('(?<![\w/.-])' + [regex]::Escape($Name) + '(?![\w/-])')
+}
+
+function Test-TicketNamesPullRequest {
+    # Whether a ticket's text names this upstream pull request in plain words ("PR 6174").
+    param($Ticket, [int]$Number)
+    [string]$Ticket.text -match "(?i)\b(PR|pull request)\s+$Number\b"
+}
+
+function Find-TicketsNamingBranch {
+    # The numbers of the tickets that name a branch: by a ticket number at the end of its name
+    # (stacks-first-32), by its name, as the head of an upstream pull request the ticket names,
+    # or by one of its commits (directly, or through a commit on main with the same subject).
+    param($Branch, $Tickets, $ForkCommits, $PullRequests)
+    $numbers = [Collections.Generic.HashSet[int]]::new()
+    if ($Branch.name -match '-(\d+)$') {
+        $n = [int]$Matches[1]
+        if (@($Tickets | Where-Object number -eq $n).Count) { [void]$numbers.Add($n) }
+    }
+    $heads = @($PullRequests | Where-Object headRefName -eq $Branch.name)
+    $subjects = @($Branch.commits).subject
+    $onMain = @($ForkCommits | Where-Object { $subjects -contains $_.subject })
+    foreach ($t in $Tickets) {
+        if (Test-TicketNamesWord $t $Branch.name) { [void]$numbers.Add($t.number) }
+        foreach ($pr in $heads) {
+            if (Test-TicketNamesPullRequest $t $pr.number) { [void]$numbers.Add($t.number) }
+        }
+    }
+    foreach ($c in @($Branch.commits) + $onMain) {
+        foreach ($n in (Find-TicketsNamingCommit $c.hash $Tickets)) { [void]$numbers.Add($n) }
+    }
+    @($numbers | Sort-Object)
+}
+
+function Test-DivergenceTicket {
+    # Whether a fork ticket records a divergence, as the divergences section counts them: it names an
+    # upstream counterpart (Get-TicketCounterparts, claims.ps1) and is not settled (converged, fork only).
+    param($Ticket, [string[]] $SettledLabels = @('upstream: converged', 'upstream: fork only'))
+    if (@($Ticket.labels | Where-Object { $SettledLabels -contains $_ }).Count) { return $false }
+    [bool]@((Get-TicketCounterparts $Ticket).counterparts).Count
+}

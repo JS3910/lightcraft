@@ -1,0 +1,37 @@
+{
+  "tickets": [
+    { "number": 57, "title": "Previous Import replaces Recently Added", "state": "CLOSED", "labels": ["upstream: candidate"],
+      "text": "## What\n\nThe sidebar's Recently Added becomes Previous Import." },
+    { "number": 70, "title": "Import: a recipe review test fails on main", "state": "OPEN", "labels": ["bug", "upstream: candidate"],
+      "text": "A test fails on main." },
+    { "number": 28, "title": "Unnamed faces: stacks with a suggested name", "state": "CLOSED", "labels": ["upstream: candidate"],
+      "text": "Upstream: issue 2496\n\nStacks of one suggested person." },
+    { "number": 58, "title": "Generated pictures: model, refiner, LoRAs and embeddings become keywords", "state": "CLOSED", "labels": ["upstream: unsure"],
+      "text": "SwarmUI metadata as keywords." },
+    { "number": 82, "title": "/checkin: ready to contribute and possibly superseded", "state": "OPEN", "labels": ["upstream: fork only"],
+      "text": "Fork tooling." },
+    { "number": 77, "title": "/checkin tracer bullet: the skill runs and tracks the fork's own work", "state": "CLOSED", "labels": ["upstream: fork only", "upstream: candidate"],
+      "text": "Fork tooling, mislabelled twice." },
+    { "number": 69, "title": "The Named People cards can be sorted by name", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "Upstream: PR 6080" },
+    { "number": 64, "title": "Photo Grid shows the caption Square Grid shows", "state": "CLOSED", "labels": ["upstream: candidate"],
+      "text": "The caption in both grids." },
+    { "number": 66, "title": "Switching between Photo Grid and Square Grid keeps the place", "state": "CLOSED", "labels": ["upstream: candidate"],
+      "text": "The grid keeps its place." }
+  ],
+  "contribute": {
+    "login": "fork-owner",
+    "upstreamItems": [
+      { "number": 2496, "title": "LR-LIB-PEOPLE: stacks of unnamed faces with a suggested name", "state": "open", "isPullRequest": false, "author": "someone" },
+      { "number": 6201, "title": "LR-LIB-PEOPLE: Unnamed faces are grouped in stacks with a suggested name", "state": "merged", "isPullRequest": true, "author": "maintainer" },
+      { "number": 5100, "title": "Import dialog remembers the previous destination", "state": "closed", "isPullRequest": false, "author": "someone" },
+      { "number": 6080, "title": "LR-LIB-PEOPLE: The Named People cards can be sorted by name", "state": "open", "isPullRequest": true, "author": "fork-owner" },
+      { "number": 6300, "title": "LR-LIB-GRID: switching between Photo Grid and Square Grid keeps the scroll place", "state": "open", "isPullRequest": true, "author": "fork-owner" },
+      { "number": 4000, "title": "Square thumbnails in the grid", "state": "open", "isPullRequest": false, "author": "someone" },
+      { "number": 3601, "title": "Square Grid: the badge band crosses the photo's selection frame", "state": "closed", "isPullRequest": false, "author": "someone" },
+      { "number": 1771, "title": "Enter on the Photo Grid and Square Grid opens the selected photo", "state": "closed", "isPullRequest": false, "author": "someone" },
+      { "number": 2500, "title": "A shortcut to cycle between Photo Grid and Square Grid", "state": "closed", "isPullRequest": false, "author": "someone" },
+      { "number": 4994, "title": "Grid: Esc from a photo goes back to Photo Grid or Square Grid", "state": "merged", "isPullRequest": true, "author": "someone" }
+    ]
+  }
+}
