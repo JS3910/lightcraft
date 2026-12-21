@@ -11,12 +11,16 @@
     (<stamp>.md), appends the digest to it and records the digest's time as the last check-in.
     A check-in that never completes leaves the last check-in as it was.
 
+    -NoSave gathers and prints the digest without saving it: a check that the agent's acting
+    worked, which leaves no run behind.
+
 .EXAMPLE
     & .claude\skills\checkin\checkin.ps1
     & .claude\skills\checkin\checkin.ps1 -Complete C:\Code\lightcraft-work\logs\checkin\2026-12-21-1200.digest.json
 #>
 param(
     [string] $Complete,
+    [switch] $NoSave,
     [string] $StatePath = 'C:\Code\lightcraft-work\checkin\state.json',
     [string] $LogDir = 'C:\Code\lightcraft-work\logs\checkin',
     [string] $Repo,
@@ -40,6 +44,7 @@ Update-ForkRemotes -Repo $Repo
 $facts = Get-TrackingFacts -Repo $Repo -Fork $Fork -Upstream $Upstream
 $state = Read-CheckinState -Path $StatePath
 $digest = New-CheckinDigest -Facts $facts -State $state -Now $now
+if ($NoSave) { $digest | ConvertTo-Json -Depth 20; return }
 $run = Save-CheckinDigest -Digest $digest -LogDir $LogDir
 
 Write-Host "Digest: $($run.digest)"
