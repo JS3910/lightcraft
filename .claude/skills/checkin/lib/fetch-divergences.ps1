@@ -8,7 +8,7 @@ function Get-DivergenceFacts {
         [Parameter(Mandatory)] [string] $Upstream
     )
     $me = ([string](Invoke-Native { gh api user --jq .login })).Trim()
-    $numbers = @($Tickets | ForEach-Object { Get-DivergenceCounterparts $_ } | ForEach-Object number | Sort-Object -Unique)
+    $numbers = @($Tickets | ForEach-Object { (Get-TicketCounterparts $_).counterparts } | ForEach-Object number | Sort-Object -Unique)
     $owner, $name = $Upstream -split '/', 2
     $items = foreach ($chunk in 0..([math]::Ceiling($numbers.Count / 50) - 1)) {
         $part = @($numbers | Select-Object -Skip ($chunk * 50) -First 50)

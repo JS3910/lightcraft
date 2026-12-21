@@ -78,22 +78,6 @@ function Get-OurClaimItems {
     }
 }
 
-function Get-TicketCounterparts {
-    # A fork ticket's upstream-counterpart line, its first line: "Upstream: issue N, PR M, claimed by <login>".
-    # Null when the first line is no such line.
-    param($Ticket)
-    $first = ([string]$Ticket.text -split "`r?`n", 2)[0]
-    if ($first -notmatch '^\s*Upstream:\s*(.*)$') { return $null }
-    $line = $Matches[1]
-    $claimant = if ($line -match '(?i)\bclaimed by\s+@?([\w-]+)') { $Matches[1] } else { $null }
-    [pscustomobject]@{
-        counterparts = @([regex]::Matches($line, '(?i)\b(issue|PR)\s+(\d+)') | ForEach-Object {
-            [pscustomobject]@{ type = $_.Groups[1].Value.ToLowerInvariant(); number = [int]$_.Groups[2].Value }
-        })
-        claimant     = $claimant
-    }
-}
-
 function Get-QuestionToAuthor {
     # Our latest comment, on the issue or on the pull request, that asks the pull request's author
     # (mentions them), made since the pull request opened; and their first answer after it.

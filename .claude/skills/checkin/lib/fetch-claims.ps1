@@ -1,6 +1,6 @@
 # Fetch for the claims section: thin gh reads of upstream that return raw facts. Reads only.
 # Not unit-tested: the first real check-in verifies them. Uses Invoke-Native (fetch-tracking.ps1)
-# and Get-TicketCounterparts, Test-PullRequestNamesIssue (claims.ps1).
+# Get-TicketCounterparts (tickets.ps1) and Test-PullRequestNamesIssue (claims.ps1).
 
 $script:ClaimsPullRequestFields = 'number,title,state,isDraft,author,createdAt,closedAt,mergedAt,body,commits,comments'
 

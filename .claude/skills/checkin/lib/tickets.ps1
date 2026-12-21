@@ -55,9 +55,26 @@ function Find-TicketsNamingBranch {
     @($numbers | Sort-Object)
 }
 
+function Get-TicketCounterparts {
+    # The one reader of a fork ticket's upstream-counterpart line, the first line of its body:
+    # "Upstream: issue N, PR M, claimed by <login>". Null when the first line is no such line.
+    param($Ticket)
+    $first = ([string]$Ticket.text -split "`r?`n", 2)[0]
+    if ($first -notmatch '^\s*Upstream:\s*(.*)$') { return $null }
+    $line = $Matches[1]
+    $claimant = if ($line -match '(?i)\bclaimed by\s+@?([\w-]+)') { $Matches[1] } else { $null }
+    [pscustomobject]@{
+        line         = $first.Trim()
+        counterparts = @([regex]::Matches($line, '(?i)\b(issue|PR)\s+(\d+)\b') | ForEach-Object {
+            [pscustomobject]@{ type = $_.Groups[1].Value.ToLowerInvariant(); number = [int]$_.Groups[2].Value }
+        })
+        claimant     = $claimant
+    }
+}
+
 function Test-DivergenceTicket {
     # Whether a fork ticket records a divergence, as the divergences section counts them: it names an
-    # upstream counterpart (Get-TicketCounterparts, claims.ps1) and is not settled (converged, fork only).
+    # upstream counterpart (Get-TicketCounterparts) and is not settled (converged, fork only).
     param($Ticket, [string[]] $SettledLabels = @('upstream: converged', 'upstream: fork only'))
     if (@($Ticket.labels | Where-Object { $SettledLabels -contains $_ }).Count) { return $false }
     [bool]@((Get-TicketCounterparts $Ticket).counterparts).Count

@@ -1,17 +1,7 @@
 # The divergences section: every divergence checked against its end condition.
-# Pure: raw facts in, digest section out. Uses common.ps1.
-# A divergence is a fork ticket whose body names its upstream counterparts on the fixed line
-# "Upstream: issue N, PR N[, claimed by <login>]".
-
-function Get-DivergenceCounterparts {
-    # The upstream counterparts a ticket's "Upstream:" line names, as { type, number }.
-    param($Ticket)
-    $line = [regex]::Match([string]$Ticket.text, '(?m)^Upstream:[ \t]*(.+)$')
-    if (-not $line.Success) { return }
-    foreach ($m in [regex]::Matches($line.Groups[1].Value, '(?i)\b(issue|PR)\s+(\d+)\b')) {
-        [pscustomobject]@{ type = $m.Groups[1].Value.ToLowerInvariant(); number = [int]$m.Groups[2].Value }
-    }
-}
+# Pure: raw facts in, digest section out. Uses common.ps1 and tickets.ps1.
+# A divergence is a fork ticket whose body names its upstream counterparts on the fixed first line
+# "Upstream: issue N, PR N[, claimed by <login>]" (Get-TicketCounterparts).
 
 function Get-DivergenceEndCondition {
     # The end condition the counterparts' upstream state meets, or $null:
@@ -85,7 +75,7 @@ function Get-DivergencesSection {
     foreach ($t in $tickets) {
         if (@($t.labels | Where-Object { $SettledLabels -contains $_ }).Count) { continue }
         if (@(Get-ConvergedTickets $t).Count) { continue }
-        $counterparts = @(Get-DivergenceCounterparts $t)
+        $counterparts = @((Get-TicketCounterparts $t).counterparts)
         if (-not $counterparts.Count) { continue }
 
         $mine = @(if ($converges.ContainsKey([int]$t.number)) { $converges[[int]$t.number] })
