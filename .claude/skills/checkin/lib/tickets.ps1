@@ -17,3 +17,40 @@ function Find-TicketsNamingCommit {
         }
     }
 }
+
+function Test-TicketNamesWord {
+    # Whether a ticket's text holds this name as a word of its own (a branch or folder name).
+    param($Ticket, [string]$Name)
+    [string]$Ticket.text -match ('(?<![\w/.-])' + [regex]::Escape($Name) + '(?![\w/-])')
+}
+
+function Test-TicketNamesPullRequest {
+    # Whether a ticket's text names this upstream pull request in plain words ("PR 6174").
+    param($Ticket, [int]$Number)
+    [string]$Ticket.text -match "(?i)\b(PR|pull request)\s+$Number\b"
+}
+
+function Find-TicketsNamingBranch {
+    # The numbers of the tickets that name a branch: by a ticket number at the end of its name
+    # (stacks-first-32), by its name, as the head of an upstream pull request the ticket names,
+    # or by one of its commits (directly, or through a commit on main with the same subject).
+    param($Branch, $Tickets, $ForkCommits, $PullRequests)
+    $numbers = [Collections.Generic.HashSet[int]]::new()
+    if ($Branch.name -match '-(\d+)$') {
+        $n = [int]$Matches[1]
+        if (@($Tickets | Where-Object number -eq $n).Count) { [void]$numbers.Add($n) }
+    }
+    $heads = @($PullRequests | Where-Object headRefName -eq $Branch.name)
+    $subjects = @($Branch.commits).subject
+    $onMain = @($ForkCommits | Where-Object { $subjects -contains $_.subject })
+    foreach ($t in $Tickets) {
+        if (Test-TicketNamesWord $t $Branch.name) { [void]$numbers.Add($t.number) }
+        foreach ($pr in $heads) {
+            if (Test-TicketNamesPullRequest $t $pr.number) { [void]$numbers.Add($t.number) }
+        }
+    }
+    foreach ($c in @($Branch.commits) + $onMain) {
+        foreach ($n in (Find-TicketsNamingCommit $c.hash $Tickets)) { [void]$numbers.Add($n) }
+    }
+    @($numbers | Sort-Object)
+}

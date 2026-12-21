@@ -25,3 +25,28 @@ Describe 'tracking: commits on main' {
         (Get-Items $section 'untrackedCommit').facts.hash | Should -Not -Contain 'bbbb222200000000000000000000000000000002'
     }
 }
+
+Describe 'tracking: branches and worktrees' {
+    It 'reports a branch with work outside main that no fork ticket names as an untracked branch' {
+        $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
+
+        (Get-Items $section 'untrackedBranch').facts.name | Should -Contain 'loose-idea'
+    }
+
+    It 'leaves out <branch>, which a fork ticket names <how>' -TestCases @(
+        @{ branch = 'stacks-first-32'; how = 'by the ticket number at the end of its name' }
+        @{ branch = 'sidecar-search'; how = 'by its name' }
+        @{ branch = 'pr/people-sort'; how = 'as the head of an upstream pull request' }
+        @{ branch = 'contrib/01-copy'; how = 'through a commit on main with the same subject' }
+    ) {
+        $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
+
+        (Get-Items $section 'untrackedBranch').facts.name | Should -Not -Contain $branch
+    }
+
+    It 'leaves out the fork''s own agent-local branch' {
+        $section = Get-TrackingSection -Facts (Get-Fixture) -Since $since
+
+        (Get-Items $section 'untrackedBranch').facts.name | Should -Not -Contain 'agent-local'
+    }
+}
