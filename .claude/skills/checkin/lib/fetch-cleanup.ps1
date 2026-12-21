@@ -71,10 +71,11 @@ function Get-LooseLogFacts {
 }
 
 function Get-UpstreamItemState {
-    # An upstream issue or pull request by number, or nothing when there is none.
+    # An upstream issue or pull request by number, or nothing when there is none. Any other failure
+    # (auth, network) throws: a log must not be judged by a state that was never read.
     param([string] $Upstream, [int] $Number)
-    $json = gh api "repos/$Upstream/issues/$Number" 2>$null
-    if ($LASTEXITCODE -ne 0 -or -not $json) { return }
+    $json = Invoke-Native { gh api "repos/$Upstream/issues/$Number" } -NotFound $script:GhNotFound
+    if (-not $json) { return }
     $i = $json | ConvertFrom-Json -DateKind String
     $isPr = $null -ne $i.pull_request
     $state = if ($isPr -and $i.pull_request.merged_at) { 'MERGED' } else { ([string]$i.state).ToUpperInvariant() }

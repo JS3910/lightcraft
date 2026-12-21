@@ -6,10 +6,10 @@
 # -Running, the processes are read once the run has ended, not when the wait starts.
 
 function Invoke-SyncGit {
+    # git -C $Repo <args> through Invoke-Native: stdout is the result, stderr only goes into the error.
     param([string] $Repo)
-    $out = & git -C $Repo @args 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "git -C $Repo $($args -join ' ') failed ($LASTEXITCODE): $out" }
-    $out
+    $gitArgs = $args
+    Invoke-Native { git -C $Repo @gitArgs }
 }
 
 function Get-SyncRev {
@@ -19,11 +19,13 @@ function Get-SyncRev {
 
 function Invoke-ForkCiScript {
     # The default -ForkCi: fork-ci.ps1 on the sync branch, following $RunId when known. A sync recorded
-    # before its run id was known is looked up by branch first, so a run that started is never started twice.
+    # before its run id was known is looked up by branch first, so a run that started is never started twice;
+    # a failed lookup throws rather than start a second run.
     param([string] $Branch, $RunId, [string] $Fork = 'JS3910/lightcraft', [string] $Script = 'C:\Code\lightcraft-work\fork-ci.ps1')
     if (-not $RunId) {
-        $json = gh run list -R $Fork --workflow CI --branch $Branch -L 1 --json databaseId 2>$null
-        if ($LASTEXITCODE -eq 0 -and $json) { $RunId = @($json | ConvertFrom-Json)[0].databaseId }
+        $json = Invoke-Native { gh run list -R $Fork --workflow CI --branch $Branch -L 1 --json databaseId }
+        $found = @(($json -join "`n") | ConvertFrom-Json)
+        if ($found.Count) { $RunId = $found[0].databaseId }
     }
     $ciArgs = @{ Branch = $Branch; Repo = $Fork }
     if ($RunId) { $ciArgs.RunId = [long]$RunId }
@@ -34,16 +36,16 @@ function Invoke-ForkCiScript {
 function Get-SyncBehind {
     # How many commits of upstream's main $Rev lacks; $null when there is no upstream ref (tests).
     param([string] $Repo, [string] $Rev = 'main', [string] $UpstreamRef = 'upstream/main')
-    $n = & git -C $Repo rev-list --count "$Rev..$UpstreamRef" 2>$null
-    if ($LASTEXITCODE -ne 0) { return $null }
-    [int]([string]$n).Trim()
+    $r = Invoke-NativeResult { git -C $Repo rev-parse --verify --quiet "$UpstreamRef^{commit}" }
+    if ($r.exitCode -ne 0) { return $null }
+    Get-RevCount $Repo "$Rev..$UpstreamRef"
 }
 
 function Get-MainCheckoutBlockers {
     # Why main may not move in the main checkout now: not on main, uncommitted changes, something running.
     param([string] $Repo, [string[]] $Running)
     $reasons = [Collections.Generic.List[string]]::new()
-    $head = ([string](& git -C $Repo symbolic-ref --quiet --short HEAD 2>$null)).Trim()
+    $head = ([string](Invoke-NativeResult { git -C $Repo symbolic-ref --quiet --short HEAD }).out).Trim()
     if ($head -ne 'main') { $reasons.Add('notOnMain') }
     if (Invoke-SyncGit $Repo status --porcelain) { $reasons.Add('dirty') }
     $needle = "$((($Repo -replace '\\', '/').TrimEnd('/')))/"
@@ -132,14 +134,14 @@ function Start-UpstreamSync {
     $target = Get-SyncRev $Repo $Target
 
     if (-not (Test-Path $Worktree)) {
-        & git -C $Repo worktree prune 2>$null | Out-Null
+        Invoke-SyncGit $Repo worktree prune | Out-Null
         Invoke-SyncGit $Repo worktree add --quiet --detach $Worktree $base | Out-Null
     }
     if (Invoke-SyncGit $Worktree status --porcelain) { throw "The sync worktree $Worktree has uncommitted changes; leave it for the user." }
 
     $stamp = $Now.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
     $branch = "sync/$stamp"
-    $taken = @(& git -C $Repo for-each-ref --format='%(refname:short)' "refs/heads/$branch" "refs/remotes/origin/$branch")
+    $taken = @(Invoke-SyncGit $Repo for-each-ref --format='%(refname:short)' "refs/heads/$branch" "refs/remotes/origin/$branch")
     if ($taken.Count) { $branch = "sync/$stamp-$($Now.ToString('HHmm', [Globalization.CultureInfo]::InvariantCulture))" }
     Invoke-SyncGit $Worktree checkout --quiet -b $branch $base | Out-Null
 
@@ -150,11 +152,11 @@ function Start-UpstreamSync {
         "Upstream's main up to $($target.Substring(0, 9)), the furthest commit that merges",
         'without conflict and whose upstream CI passed.', '', $Trailer)
     try {
-        & git -C $Worktree merge --no-ff --quiet -F $message $target 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            & git -C $Worktree merge --abort 2>&1 | Out-Null
+        $merged = Invoke-NativeResult { git -C $Worktree merge --no-ff --quiet -F $message $target }
+        if ($merged.exitCode -ne 0) {
+            Invoke-NativeResult { git -C $Worktree merge --abort } | Out-Null
             Invoke-SyncGit $Worktree checkout --quiet --detach $base | Out-Null
-            & git -C $Repo branch -d $branch 2>&1 | Out-Null
+            Invoke-NativeResult { git -C $Repo branch -d $branch } | Out-Null
             throw "Merging $target stopped with a conflict; main and the state are unchanged."
         }
     } finally { Remove-Item -LiteralPath $message -ErrorAction SilentlyContinue }

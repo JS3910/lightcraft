@@ -50,11 +50,12 @@ function Get-SyncConflictForkCommits {
 }
 
 function Get-SyncRunFacts {
-    # The fork's CI run of a sync in progress, as gh sees it (read-only).
+    # The fork's CI run of a sync in progress, as gh sees it (read-only). Null when there is no such run;
+    # a failure to read it (auth, network) throws rather than read as "no run".
     param([string] $Fork, [string] $Branch, $RunId)
-    $json = if ($RunId) { gh run view $RunId -R $Fork --json status,conclusion,url 2>$null }
-    else { gh run list -R $Fork --workflow CI --branch $Branch -L 1 --json databaseId,status,conclusion,url 2>$null }
-    if ($LASTEXITCODE -ne 0 -or -not $json) { return $null }
+    $json = if ($RunId) { Invoke-Native { gh run view $RunId -R $Fork --json status,conclusion,url } -NotFound $script:GhNotFound }
+    else { Invoke-Native { gh run list -R $Fork --workflow CI --branch $Branch -L 1 --json databaseId,status,conclusion,url } }
+    if (-not $json) { return $null }
     @($json | ConvertFrom-Json -DateKind String)[0]
 }
 

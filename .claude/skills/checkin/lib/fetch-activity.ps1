@@ -166,8 +166,9 @@ function Get-DivergenceCommitFacts {
     param([string] $Repo, $Tickets)
     foreach ($t in @($Tickets | Where-Object { Test-DivergenceTicket $_ })) {
         foreach ($h in (Get-TicketHashes $t | Select-Object -Unique)) {
-            $full = git -C $Repo rev-parse --verify --quiet "$h^{commit}" 2>$null
-            if ($LASTEXITCODE -ne 0 -or -not $full) { continue }
+            $r = Invoke-NativeResult { git -C $Repo rev-parse --verify --quiet "$h^{commit}" }
+            if ($r.exitCode -ne 0 -or -not $r.out) { continue }
+            $full = ([string]$r.out[0]).Trim()
             $subject = Invoke-Native { git -C $Repo log -1 --format=%s $full }
             [pscustomobject]@{ ticket = $t.number; hash = [string]$full; subject = [string]$subject; files = Get-CommitFiles $Repo $full }
         }

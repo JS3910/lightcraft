@@ -5,10 +5,10 @@
 function Test-SyncMerge {
     # Whether $Commit merges into $Fork without conflict, and the conflicting files when it does not.
     param([Parameter(Mandatory)] [string] $Repo, [Parameter(Mandatory)] [string] $Fork, [Parameter(Mandatory)] [string] $Commit)
-    $out = @(& git -C $Repo merge-tree --write-tree --name-only --no-messages $Fork $Commit 2>&1)
-    $code = $LASTEXITCODE
-    if ($code -gt 1) { throw "git merge-tree $Fork $Commit failed ($code): $($out -join ' ')" }
-    $files = @($out | Select-Object -Skip 1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Select-Object -Unique)
+    $r = Invoke-NativeResult { git -C $Repo merge-tree --write-tree --name-only --no-messages $Fork $Commit }
+    $code = $r.exitCode
+    if ($code -gt 1) { throw "git merge-tree $Fork $Commit failed ($code): $($r.err)" }
+    $files = @($r.out | Select-Object -Skip 1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Select-Object -Unique)
     [pscustomobject]@{ clean = ($code -eq 0); files = $files }
 }
 

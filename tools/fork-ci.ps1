@@ -25,10 +25,20 @@ $ErrorActionPreference = 'Stop'
 
 function Write-Status([string]$Text) { Write-Host "fork-ci: $Text" }
 
+function Invoke-GhResult {
+    # gh <args> as { exitCode, out, err }: stdout is the data, stderr kept apart for the error message
+    # (the policy of the /checkin skill's Invoke-Native; this script stands alone, so it has its own copy).
+    $errors = [Collections.Generic.List[string]]::new()
+    $out = @(& gh @args 2>&1 | ForEach-Object {
+            if ($_ -is [Management.Automation.ErrorRecord]) { $errors.Add("$_") } else { $_ }
+        })
+    [pscustomobject]@{ exitCode = $LASTEXITCODE; out = $out; err = ($errors -join ' ').Trim() }
+}
+
 function Invoke-Gh {
-    $out = & gh @args 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "gh $($args -join ' ') failed: $out" }
-    $out
+    $r = Invoke-GhResult @args
+    if ($r.exitCode -ne 0) { throw "gh $($args -join ' ') failed: $($r.err)" }
+    $r.out
 }
 
 function Start-ForkRun {

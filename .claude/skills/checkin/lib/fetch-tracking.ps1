@@ -1,14 +1,6 @@
 # Fetch for the tracking section: thin calls to git and gh that return raw facts.
 # Reads only; the one change is `git fetch`, which updates remote-tracking refs.
-# Not unit-tested: the first real check-in verifies them.
-
-function Invoke-Native {
-    # Runs a native command and throws if it fails, so a check-in never classifies half the facts.
-    param([Parameter(Mandatory)] [scriptblock] $Command)
-    $out = & $Command
-    if ($LASTEXITCODE -ne 0) { throw "Failed ($LASTEXITCODE): $Command" }
-    $out
-}
+# Not unit-tested: the first real check-in verifies them. Uses Invoke-Native (native.ps1).
 
 function Get-ForkCheckout {
     # The main checkout of the repository at $From (a worktree shares its refs and worktree list).
