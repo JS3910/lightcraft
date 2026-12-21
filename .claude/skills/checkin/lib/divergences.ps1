@@ -82,22 +82,22 @@ function Get-DivergencesSection {
         $open = @($mine | Where-Object state -eq 'OPEN') | Select-Object -First 1
         $closed = @($mine | Where-Object state -ne 'OPEN') | Select-Object -First 1
         if ($open) {
-            Add-DivergenceGroup $groups "convergeOpen $($open.number)" $t @{ kind = 'convergeOpen'; urgency = 1; converge = $open.number }
+            Add-DivergenceGroup $groups "convergeOpen $($open.number)" $t @{ kind = 'convergeOpen'; urgency = 'report'; converge = $open.number }
             continue
         }
         if ($closed) {
-            Add-DivergenceGroup $groups "converged $($closed.number)" $t @{ kind = 'converged'; urgency = 2; converge = $closed.number }
+            Add-DivergenceGroup $groups "converged $($closed.number)" $t @{ kind = 'converged'; urgency = 'act'; converge = $closed.number }
             continue
         }
 
         $end = Get-DivergenceEndCondition $counterparts $upstreamItems $me
         if ($end) {
             Add-DivergenceGroup $groups "endConditionMet $($end.counterpart.number)" $t @{
-                kind = 'endConditionMet'; urgency = 3; endCondition = $end.endCondition; counterpart = $end.counterpart
+                kind = 'endConditionMet'; urgency = 'act'; endCondition = $end.endCondition; counterpart = $end.counterpart
             }
             continue
         }
-        $watched.Add((New-DigestItem 'divergence' 0 @{
+        $watched.Add((New-DigestItem 'divergence' 'count' @{
             tickets      = @([int]$t.number)
             titles       = @([string]$t.title)
             counterparts = @(foreach ($c in $counterparts) {

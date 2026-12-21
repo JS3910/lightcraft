@@ -28,10 +28,10 @@ function Get-SyncSection {
 
     $gap = @{ behind = $sync.behind; ahead = $sync.ahead }
     if ($sync.search -and $sync.search.target) { $gap.behindAfter = $sync.search.behindAfter }
-    $items.Add((New-DigestItem 'syncGap' 0 $gap))
+    $items.Add((New-DigestItem 'syncGap' 'count' $gap))
 
     if ($sync.running) {
-        $items.Add((New-DigestItem 'syncInProgress' 3 @{
+        $items.Add((New-DigestItem 'syncInProgress' 'act' @{
                     branch = $sync.running.branch; runId = $sync.running.runId; target = $sync.running.target
                     startedAt = $sync.running.startedAt; run = $sync.run
                 }))
@@ -41,17 +41,17 @@ function Get-SyncSection {
     $search = $sync.search
     if ($search) {
         if ($search.target) {
-            $items.Add((New-DigestItem 'syncTarget' 2 @{
+            $items.Add((New-DigestItem 'syncTarget' 'act' @{
                         hash = $search.target.hash; subject = $search.target.subject; brings = $search.target.brings
                         behindAfter = $search.behindAfter; candidates = $search.candidates
                     }))
         } elseif ($search.candidates) {
             $reason = if (-not $search.cleanUpTo) { 'conflictAtFirst' } else { 'noPassingCi' }
-            $items.Add((New-DigestItem 'syncNoTarget' 2 @{ reason = $reason; cleanUpTo = $search.cleanUpTo; checked = @($search.checked) }))
+            $items.Add((New-DigestItem 'syncNoTarget' 'report' @{ reason = $reason; cleanUpTo = $search.cleanUpTo; checked = @($search.checked) }))
         }
         if ($search.firstConflict) {
             $c = $search.firstConflict
-            $items.Add((New-DigestItem 'syncConflict' 3 @{
+            $items.Add((New-DigestItem 'syncConflict' 'needsYou' @{
                         hash = $c.hash; subject = $c.subject; files = @($c.files); forkCommits = @($c.forkCommits)
                         tickets = @(Find-TicketsForConflict $c $Facts.tickets)
                     }))

@@ -18,6 +18,38 @@ BeforeAll {
     $now = [DateTimeOffset]::Parse('2026-12-21T12:00:00+01:00')
 }
 
+Describe 'one urgency scale across sections' {
+    BeforeAll {
+        function Read-Fixture([string] $Path) { Get-Content "$PSScriptRoot/fixtures/$Path" -Raw | ConvertFrom-Json -DateKind String }
+        $items = @(
+            (Get-ClaimsSection -Facts (Read-Fixture 'claims/claims.json') -Now $now).items
+            (Get-PullRequestSection -Facts ([pscustomobject]@{ pullRequests = (Read-Fixture 'pullRequests/facts.json') }) -Since $now.AddDays(-3)).items
+            (Get-SyncSection -Facts (Read-Fixture 'sync/facts.json')).items
+            (Get-ContributeSection -Facts (Read-Fixture 'contribute/facts.json')).items
+            (Get-DivergencesSection -Facts (Read-Fixture 'divergences/divergences.json')).items
+        )
+    }
+
+    It 'gives every item an urgency on the scale' {
+        $levels = @((Get-UrgencyLevels).Values)
+        foreach ($i in $items) { $levels | Should -Contain $i.urgency -Because $i.kind }
+    }
+
+    It 'puts an at-risk claim and a failing pull request above a sync conflict and a possibly superseded ticket' {
+        $top = @($items | Where-Object { $_.kind -eq 'atRiskClaim' -or ($_.kind -eq 'openPullRequest' -and $_.facts.ci -eq 'failing') })
+        $below = @($items | Where-Object kind -in 'syncConflict', 'possiblySuperseded')
+        $top.Count | Should -BeGreaterThan 1
+        $below.Count | Should -BeGreaterThan 1
+        foreach ($t in $top) { foreach ($b in $below) { $t.urgency | Should -BeGreaterThan $b.urgency } }
+    }
+
+    It 'puts what waits for the user above what the agent does on its own' {
+        $user = @($items | Where-Object kind -in 'syncConflict', 'possiblySuperseded', 'lapsedClaim')
+        $own = @($items | Where-Object kind -in 'endConditionMet', 'syncTarget')
+        foreach ($u in $user) { foreach ($o in $own) { $u.urgency | Should -BeGreaterThan $o.urgency } }
+    }
+}
+
 Describe 'the span since the last check-in' {
     It 'starts the first run at the ticket back-fill and looks back a week upstream' {
         $facts = New-Facts @(

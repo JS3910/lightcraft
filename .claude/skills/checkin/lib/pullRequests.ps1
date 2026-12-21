@@ -61,14 +61,15 @@ function Test-HandedToMergeBot {
 }
 
 function Get-OpenPullRequestUrgency {
-    # 3: a failing check or a change request (the most urgent kind of item in any section);
-    # 2: something waits on us or a maintainer; 1: ready and waiting on nobody; 0: a draft at rest.
+    # The urgency level (Get-UrgencyLevels): urgent for a failing check or a change request; needsYou
+    # when something waits on us or a maintainer; report when ready and waiting on nobody; count for a
+    # draft at rest.
     param($PullRequest, $Facts)
-    if ($Facts.ci -eq 'failing' -or $Facts.reviewDecision -eq 'CHANGES_REQUESTED') { return 3 }
+    if ($Facts.ci -eq 'failing' -or $Facts.reviewDecision -eq 'CHANGES_REQUESTED') { return 'urgent' }
     if ($Facts.ci -eq 'awaitingApproval' -or $Facts.conflicting -or $Facts.canLeaveDraft -or
-        @($Facts.unresolvedThreads).Count) { return 2 }
-    if ($PullRequest.isDraft -and -not $Facts.handedToMergeBot) { return 0 }
-    1
+        @($Facts.unresolvedThreads).Count) { return 'needsYou' }
+    if ($PullRequest.isDraft -and -not $Facts.handedToMergeBot) { return 'count' }
+    'report'
 }
 
 function Get-OpenPullRequestItems {
@@ -101,7 +102,7 @@ function Get-ClosedPullRequestItems {
         $at = if ($merged) { $pr.mergedAt } else { $pr.closedAt }
         if (-not $at -or (ConvertTo-Instant $at) -le $Since) { continue }
         $kind = if ($merged) { 'mergedPullRequest' } else { 'closedPullRequest' }
-        New-DigestItem $kind 1 @{ number = $pr.number; title = $pr.title; url = $pr.url; at = $at }
+        New-DigestItem $kind 'report' @{ number = $pr.number; title = $pr.title; url = $pr.url; at = $at }
     }
 }
 

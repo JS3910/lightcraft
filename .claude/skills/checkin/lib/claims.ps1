@@ -64,7 +64,7 @@ function Get-OurClaimItems {
                 elseif ($age -ge $LapseAfterHours) { 'lapsedClaim' }
                 elseif ($age -ge $AtRiskAfterHours) { 'atRiskClaim' }
                 else { 'claim' }
-        $urgency = @{ claim = 0; atRiskClaim = 10; lapsedClaim = 9 }[$kind]
+        $urgency = @{ claim = 'count'; atRiskClaim = 'urgent'; lapsedClaim = 'needsYou' }[$kind]
         New-DigestItem $kind $urgency @{
             issue            = $issue.number
             title            = $issue.title
@@ -108,7 +108,7 @@ function Get-ClaimedElsewhereItems {
         $groups[$key].tickets.Add([int]$t.number)
         if (@($t.labels) -notcontains 'upstream: superseded') { $groups[$key].superseded = $false }
     }
-    $urgency = @{ takeOver = 2; ask = 2; readAnswer = 2; wait = 1; none = 0 }
+    $urgency = @{ takeOver = 'act'; ask = 'act'; readAnswer = 'act'; wait = 'report'; none = 'count' }
     foreach ($g in $groups.Values) {
         $claimant = $g.line.claimant
         $issueNumbers = @($g.line.counterparts | Where-Object type -eq 'issue' | ForEach-Object number)

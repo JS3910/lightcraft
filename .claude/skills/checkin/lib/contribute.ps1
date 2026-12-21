@@ -84,16 +84,16 @@ function Get-ContributeSection {
             if ($t.state -eq 'CLOSED' -and (Test-TicketLabel $t 'upstream: candidate')) {
                 $likely = @(if ($searched) { Find-UpstreamMatches $t $index })
                 if ($likely.Count) {
-                    New-DigestItem 'possiblySuperseded' 2 @{
+                    New-DigestItem 'possiblySuperseded' 'needsYou' @{
                         number = $t.number; title = $t.title; keywords = @(Get-TitleWords $t.title); matches = $likely
                     }
                 } else {
-                    New-DigestItem 'readyToContribute' 1 @{
+                    New-DigestItem 'readyToContribute' 'report' @{
                         number = $t.number; title = $t.title; keywords = @(Get-TitleWords $t.title); searched = $searched
                     }
                 }
             } elseif (Test-TicketLabel $t 'upstream: unsure') {
-                New-DigestItem 'unsureTicket' 1 @{ number = $t.number; title = $t.title; state = $t.state }
+                New-DigestItem 'unsureTicket' 'report' @{ number = $t.number; title = $t.title; state = $t.state }
             }
         }
     )

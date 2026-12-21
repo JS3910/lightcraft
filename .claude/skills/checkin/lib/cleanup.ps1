@@ -37,9 +37,9 @@ function Get-CleanupWorktreeItems {
         if ($w.path -eq $Facts.mainCheckout) { continue }
         $reasons = @(Get-WorktreeKeepReasons $w $Facts $Now $RecentHours $ProtectedNames $ProtectedPrefixes)
         if ($reasons.Count) {
-            New-DigestItem 'cleanupKept' 0 @{ what = 'worktree'; path = $w.path; branch = $w.branch; reasons = $reasons }
+            New-DigestItem 'cleanupKept' 'count' @{ what = 'worktree'; path = $w.path; branch = $w.branch; reasons = $reasons }
         } else {
-            New-DigestItem 'cleanupCandidate' 0 @{ what = 'worktree'; path = $w.path; branch = $w.branch; head = $w.head }
+            New-DigestItem 'cleanupCandidate' 'act' @{ what = 'worktree'; path = $w.path; branch = $w.branch; head = $w.head }
         }
     }
 }
@@ -57,7 +57,7 @@ function Get-CleanupBranchItems {
         } elseif ([int]$b.aheadOfMain -gt 0 -or (Test-OpenPullRequestOn $b.name $Facts.pullRequests)) {
             continue
         }
-        New-DigestItem 'cleanupCandidate' 0 @{ what = 'branch'; name = $b.name; tip = $b.tip; afterWorktree = $b.worktree }
+        New-DigestItem 'cleanupCandidate' 'act' @{ what = 'branch'; name = $b.name; tip = $b.tip; afterWorktree = $b.worktree }
     }
 }
 
@@ -128,7 +128,7 @@ function Get-CleanupLogItems {
     $logs = ($Facts.workFolder -replace '[\\/]+$', '') + '/logs'
     foreach ($log in @($Facts.looseLogs)) {
         if ((ConvertTo-Instant $log.lastWrite) -gt $cut) {
-            New-DigestItem 'cleanupKept' 0 @{ what = 'log'; name = $log.name; path = $log.path; reasons = @('recent') }
+            New-DigestItem 'cleanupKept' 'count' @{ what = 'log'; name = $log.name; path = $log.path; reasons = @('recent') }
             continue
         }
         $stem = [IO.Path]::GetFileNameWithoutExtension($log.name)
@@ -136,11 +136,11 @@ function Get-CleanupLogItems {
         $prs = @(Get-LogPullRequests $stem $owner $Facts.pullRequests)
         $refs = @($prs | ForEach-Object { [pscustomobject]@{ repo = $_.repo; number = $_.number; state = $_.state } })
         if ($prs.Count -and -not @($prs | Where-Object state -eq 'OPEN').Count) {
-            New-DigestItem 'cleanupCandidate' 0 @{ what = 'log'; name = $log.name; path = $log.path; action = 'delete'; pullRequests = $refs }
+            New-DigestItem 'cleanupCandidate' 'act' @{ what = 'log'; name = $log.name; path = $log.path; action = 'delete'; pullRequests = $refs }
             continue
         }
         $folder = if ($owner) { $owner.folder } else { 'unsorted' }
-        New-DigestItem 'cleanupCandidate' 0 @{
+        New-DigestItem 'cleanupCandidate' 'act' @{
             what = 'log'; name = $log.name; path = $log.path; action = 'move'; to = "$logs/$folder"; pullRequests = $refs
         }
     }

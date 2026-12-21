@@ -6,7 +6,7 @@ function Get-UntrackedCommitItems {
     foreach ($c in @($Commits)) {
         if ((ConvertTo-Instant $c.committed) -le $Since) { continue }
         if (@(Find-TicketsNamingCommit $c.hash $Tickets).Count) { continue }
-        New-DigestItem 'untrackedCommit' 2 @{ hash = $c.hash; committed = $c.committed; subject = $c.subject }
+        New-DigestItem 'untrackedCommit' 'act' @{ hash = $c.hash; committed = $c.committed; subject = $c.subject }
     }
 }
 
@@ -25,7 +25,7 @@ function Get-UntrackedBranchItems {
         $commits = @(Get-CommitsOutsideMain $b $Facts.forkCommits)
         if (-not $commits.Count) { continue }
         if (@(Find-TicketsNamingBranch $b $Tickets $Facts.forkCommits $Facts.upstreamPullRequests).Count) { continue }
-        New-DigestItem 'untrackedBranch' 2 @{
+        New-DigestItem 'untrackedBranch' 'act' @{
             name = $b.name; tip = $b.tip; worktree = $b.worktree; pushed = $b.pushed; commits = $commits
         }
     }
@@ -39,7 +39,7 @@ function Get-UntrackedWorktreeItems {
         $commits = @(Get-CommitsOutsideMain $asBranch $Facts.forkCommits)
         if (-not $commits.Count) { continue }
         if (@(Find-TicketsNamingBranch $asBranch $Tickets $Facts.forkCommits @()).Count) { continue }
-        New-DigestItem 'untrackedWorktree' 2 @{ path = $w.path; head = $w.head; dirty = $w.dirty; commits = $commits }
+        New-DigestItem 'untrackedWorktree' 'act' @{ path = $w.path; head = $w.head; dirty = $w.dirty; commits = $commits }
     }
 }
 
@@ -69,7 +69,7 @@ function Get-ForkTicketItems {
             $carriers[$n].Add($b)
         }
     }
-    $urgency = @{ finishedNotInMain = 1; inMain = 1; inProgress = 0; notStarted = 0 }
+    $urgency = @{ finishedNotInMain = 'report'; inMain = 'report'; inProgress = 'count'; notStarted = 'count' }
     foreach ($t in @($Tickets | Where-Object state -eq 'OPEN')) {
         $number = [int]$t.number
         $branches = @(if ($carriers.ContainsKey($number)) { $carriers[$number] })

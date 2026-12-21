@@ -40,10 +40,25 @@ function Test-NonWorkBranch {
     $false
 }
 
+function Get-UrgencyLevels {
+    # The one urgency scale every section uses, so "most urgent first" holds across sections:
+    #   count    0  counted only
+    #   report   1  reported; nothing to do
+    #   act      2  the agent acts on it in this check-in (fork-side writes)
+    #   needsYou 3  waits for the user: a decision, or a draft's yes
+    #   urgent   4  before anything else: a claim of ours about to lapse, failing checks or a change request
+    [ordered]@{ count = 0; report = 1; act = 2; needsYou = 3; urgent = 4 }
+}
+
 function New-DigestItem {
-    # One item of a section: a kind (camelCase glossary noun), an urgency (higher sorts first) and its facts.
-    param([string]$Kind, [int]$Urgency, [hashtable]$Facts)
-    [pscustomobject]@{ kind = $Kind; urgency = $Urgency; facts = [pscustomobject]$Facts }
+    # One item of a section: a kind (camelCase glossary noun), an urgency level (Get-UrgencyLevels; the
+    # digest holds its number, higher sorting first) and its facts.
+    param(
+        [string]$Kind,
+        [ValidateSet('count', 'report', 'act', 'needsYou', 'urgent')] [string]$Urgency,
+        [hashtable]$Facts
+    )
+    [pscustomobject]@{ kind = $Kind; urgency = (Get-UrgencyLevels)[$Urgency]; facts = [pscustomobject]$Facts }
 }
 
 function New-DigestSection {

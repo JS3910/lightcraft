@@ -38,7 +38,7 @@ function Get-FollowedActivityItems {
         if (-not $events.Count) { continue }
         $needsReply = [bool]@($events | Where-Object type -in 'comment', 'review').Count
         $newPullRequests = @($events | Where-Object type -eq 'crossReferenced' | ForEach-Object source)
-        $urgency = if ($needsReply -or $newPullRequests.Count) { 4 } else { 2 }
+        $urgency = if ($needsReply -or $newPullRequests.Count) { 'needsYou' } else { 'report' }
         New-DigestItem 'followedActivity' $urgency @{
             number          = $i.number
             isPullRequest   = [bool]$i.isPullRequest
@@ -192,7 +192,7 @@ function Get-ActivitySection {
             -not (Test-BotLogin $u.author ([bool]$u.authorIsBot))
         $tickets = @(if ($isNewIssue) { Find-BuiltTicketsFor $u $built })
         if ($tickets.Count) {
-            $relevant.Add((New-DigestItem 'chanceToContribute' 1 @{
+            $relevant.Add((New-DigestItem 'chanceToContribute' 'report' @{
                 number    = $u.number
                 title     = $u.title
                 author    = $u.author
@@ -203,7 +203,7 @@ function Get-ActivitySection {
             continue
         }
         if ($matched.Count) {
-            $relevant.Add((New-DigestItem 'relevantActivity' 1 @{
+            $relevant.Add((New-DigestItem 'relevantActivity' 'report' @{
                 number        = $u.number
                 isPullRequest = [bool]$u.isPullRequest
                 title         = $u.title
@@ -217,7 +217,7 @@ function Get-ActivitySection {
         }
     }
     $other = if ($others.Count) {
-        New-DigestItem 'otherActivity' 0 @{
+        New-DigestItem 'otherActivity' 'count' @{
             count        = $others.Count
             issues       = @($others | Where-Object { -not $_.isPullRequest }).Count
             pullRequests = @($others | Where-Object isPullRequest).Count
@@ -226,7 +226,7 @@ function Get-ActivitySection {
     }
     # A search lists at most 1000 items: say so when it found more, rather than read the rest as quiet.
     $cut = if ([int]$activity.involvedTotal -gt @($activity.involved).Count) {
-        New-DigestItem 'activityCut' 1 @{ search = 'involved'; total = [int]$activity.involvedTotal; listed = @($activity.involved).Count }
+        New-DigestItem 'activityCut' 'report' @{ search = 'involved'; total = [int]$activity.involvedTotal; listed = @($activity.involved).Count }
     }
     New-DigestSection @($followed + $relevant + $other + $cut)
 }

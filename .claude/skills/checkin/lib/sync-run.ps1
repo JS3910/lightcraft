@@ -80,7 +80,7 @@ function Complete-UpstreamSync {
         $facts.reruns = @($ci.reruns)
         $state.sync = $null
         Write-CheckinState -Path $StatePath -State $state
-        return New-DigestItem 'syncFailed' 3 $facts
+        return New-DigestItem 'syncFailed' 'act' $facts
     }
 
     if ((Get-SyncRev $Repo main) -ne $sync.base) {
@@ -88,7 +88,7 @@ function Complete-UpstreamSync {
         $facts.main = Get-SyncRev $Repo main
         $state.sync = $null
         Write-CheckinState -Path $StatePath -State $state
-        return New-DigestItem 'syncStale' 2 $facts
+        return New-DigestItem 'syncStale' 'report' $facts
     }
 
     if (-not $PSBoundParameters.ContainsKey('Running')) { $Running = Get-RunningCommandLines }
@@ -96,7 +96,7 @@ function Complete-UpstreamSync {
     if ($blockers.Count) {
         $facts.reasons = $blockers
         Write-CheckinState -Path $StatePath -State $state
-        return New-DigestItem 'syncWaiting' 3 $facts
+        return New-DigestItem 'syncWaiting' 'needsYou' $facts
     }
 
     $behindBefore = Get-SyncBehind $Repo main $UpstreamRef
@@ -107,7 +107,7 @@ function Complete-UpstreamSync {
     $facts.from = $sync.base
     $facts.behindBefore = $behindBefore
     $facts.behindAfter = Get-SyncBehind $Repo main $UpstreamRef
-    New-DigestItem 'syncMerged' 1 $facts
+    New-DigestItem 'syncMerged' 'report' $facts
 }
 
 function Start-UpstreamSync {
