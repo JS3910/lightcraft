@@ -1,0 +1,56 @@
+{
+  "workFolder": "C:/work",
+  "mainCheckout": "C:/repo",
+  "worktrees": [
+    { "path": "C:/repo", "branch": "main", "head": "a000000000000000000000000000000000000001", "aheadOfMain": 0, "dirty": false,
+      "created": "2026-11-01T10:00:00+01:00", "lastWrite": "2026-12-21T09:00:00+01:00", "running": true },
+    { "path": "C:/work/wt/done-in-main", "branch": "done-in-main", "head": "a000000000000000000000000000000000000002", "aheadOfMain": 0, "dirty": false,
+      "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false },
+    { "path": "C:/work/wt/beyond-main", "branch": "beyond-main", "head": "a000000000000000000000000000000000000003", "aheadOfMain": 2, "dirty": false,
+      "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false },
+    { "path": "C:/work/wt/half-done", "branch": "half-done", "head": "a000000000000000000000000000000000000002", "aheadOfMain": 0, "dirty": true,
+      "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false },
+    { "path": "C:/work/wt/pr-in-review", "branch": "pr/in-review", "head": "a000000000000000000000000000000000000002", "aheadOfMain": 0, "dirty": false,
+      "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false },
+    { "path": "C:/work/wt/pr-taken", "branch": "pr/taken", "head": "a000000000000000000000000000000000000004", "aheadOfMain": 3, "dirty": false,
+      "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false },
+    { "path": "C:/work/wt/just-cut", "branch": "just-cut", "head": "a000000000000000000000000000000000000002", "aheadOfMain": 0, "dirty": false,
+      "created": "2026-12-21T08:00:00+01:00", "lastWrite": "2026-12-21T08:00:00+01:00", "running": false },
+    { "path": "C:/work/wt/building", "branch": "building", "head": "a000000000000000000000000000000000000002", "aheadOfMain": 0, "dirty": false,
+      "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": true },
+    { "path": "C:/work/wt/checkin-90", "branch": "checkin-90", "head": "a000000000000000000000000000000000000002", "aheadOfMain": 0, "dirty": false,
+      "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false },
+    { "path": "C:/work/wt/old-base", "branch": null, "head": "a000000000000000000000000000000000000002", "aheadOfMain": 0, "dirty": false,
+      "created": "2026-12-10T10:00:00+01:00", "lastWrite": "2026-12-12T10:00:00+01:00", "running": false }
+  ],
+  "branches": [
+    { "name": "main", "tip": "a000000000000000000000000000000000000001", "worktree": "C:/repo", "aheadOfMain": 0 },
+    { "name": "agent-local", "tip": "b000000000000000000000000000000000000001", "worktree": null, "aheadOfMain": 0 },
+    { "name": "done-in-main", "tip": "a000000000000000000000000000000000000002", "worktree": "C:/work/wt/done-in-main", "aheadOfMain": 0 },
+    { "name": "beyond-main", "tip": "a000000000000000000000000000000000000003", "worktree": "C:/work/wt/beyond-main", "aheadOfMain": 2 },
+    { "name": "half-done", "tip": "a000000000000000000000000000000000000002", "worktree": "C:/work/wt/half-done", "aheadOfMain": 0 },
+    { "name": "pr/in-review", "tip": "a000000000000000000000000000000000000002", "worktree": "C:/work/wt/pr-in-review", "aheadOfMain": 0 },
+    { "name": "pr/taken", "tip": "a000000000000000000000000000000000000004", "worktree": "C:/work/wt/pr-taken", "aheadOfMain": 3 },
+    { "name": "just-cut", "tip": "a000000000000000000000000000000000000002", "worktree": "C:/work/wt/just-cut", "aheadOfMain": 0 },
+    { "name": "building", "tip": "a000000000000000000000000000000000000002", "worktree": "C:/work/wt/building", "aheadOfMain": 0 },
+    { "name": "checkin-90", "tip": "a000000000000000000000000000000000000002", "worktree": "C:/work/wt/checkin-90", "aheadOfMain": 0 },
+    { "name": "old-idea-merged", "tip": "a000000000000000000000000000000000000002", "worktree": null, "aheadOfMain": 0 },
+    { "name": "old-idea-open", "tip": "a000000000000000000000000000000000000005", "worktree": null, "aheadOfMain": 1 }
+  ],
+  "pullRequests": [
+    { "repo": "storytold/lightcraft", "number": 6100, "headRefName": "pr/in-review", "state": "OPEN", "isPullRequest": true },
+    { "repo": "storytold/lightcraft", "number": 6050, "headRefName": "pr/taken", "state": "MERGED", "isPullRequest": true },
+    { "repo": "storytold/lightcraft", "number": 3315, "headRefName": null, "state": "CLOSED", "isPullRequest": true },
+    { "repo": "storytold/lightcraft", "number": 5464, "headRefName": null, "state": "CLOSED", "isPullRequest": false }
+  ],
+  "looseLogs": [
+    { "name": "pr-taken-checks.log", "path": "C:/work/pr-taken-checks.log", "lastWrite": "2026-12-18T03:00:00+01:00" },
+    { "name": "pr-inreview-fix1-clippy.log", "path": "C:/work/pr-inreview-fix1-clippy.log", "lastWrite": "2026-12-18T03:00:00+01:00" },
+    { "name": "pr-review-ui1.log", "path": "C:/work/pr-review-ui1.log", "lastWrite": "2026-12-18T03:00:00+01:00" },
+    { "name": "beyondmain-look.log", "path": "C:/work/beyondmain-look.log", "lastWrite": "2026-12-18T03:00:00+01:00" },
+    { "name": "pr3315.diff", "path": "C:/work/pr3315.diff", "lastWrite": "2026-12-18T03:00:00+01:00" },
+    { "name": "timing-5464.log", "path": "C:/work/timing-5464.log", "lastWrite": "2026-12-18T03:00:00+01:00" },
+    { "name": "stray.log", "path": "C:/work/stray.log", "lastWrite": "2026-12-18T03:00:00+01:00" },
+    { "name": "pr-taken-now.log", "path": "C:/work/pr-taken-now.log", "lastWrite": "2026-12-21T11:30:00+01:00" }
+  ]
+}
