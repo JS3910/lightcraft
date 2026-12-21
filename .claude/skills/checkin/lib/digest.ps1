@@ -36,6 +36,7 @@ function New-CheckinDigest {
         sections      = [pscustomobject]@{
             tracking = Get-TrackingSection -Facts $Facts -Since $span.since
             pullRequests = Get-PullRequestSection -Facts $Facts -Since $span.upstreamSince
+            divergences = Get-DivergencesSection -Facts $Facts
         }
     }
 }
