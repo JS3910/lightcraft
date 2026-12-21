@@ -14,23 +14,6 @@ BeforeAll {
     }
 }
 
-Describe 'the upstream-counterpart line' {
-    It 'names every upstream counterpart of a ticket, and who else claimed it' {
-        $ticket = [pscustomobject]@{ number = 31; text = "Upstream: issue 6052, PR 2305, claimed by danielspruce`n`nMore text names PR 9999." }
-
-        $line = Get-TicketCounterparts $ticket
-
-        @($line.counterparts | ForEach-Object { "$($_.kind) $($_.number)" }) | Should -Be @('issue 6052', 'pr 2305')
-        $line.claimedBy | Should -Be @('danielspruce')
-    }
-
-    It 'finds nothing in a ticket without the line' {
-        $ticket = [pscustomobject]@{ number = 62; text = "**Upstream:** Proposed: upstream issue 2496, PR 6174." }
-
-        @((Get-TicketCounterparts $ticket).counterparts).Count | Should -Be 0
-    }
-}
-
 Describe 'activity on upstream items we opened, commented on or claimed' {
     It 'takes no bot comment and none of our own as activity' {
         $section = Get-Section

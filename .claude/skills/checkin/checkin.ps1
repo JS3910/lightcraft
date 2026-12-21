@@ -42,6 +42,9 @@ if (-not $Repo) { $Repo = Get-ForkCheckout }
 $now = [DateTimeOffset]::Now
 Update-ForkRemotes -Repo $Repo
 $facts = Get-TrackingFacts -Repo $Repo -Fork $Fork -Upstream $Upstream
+$facts | Add-Member pullRequests (Get-PullRequestFacts -Upstream $Upstream)
+$facts | Add-Member claims (Get-ClaimsFacts -Upstream $Upstream -Tickets $facts.tickets)
+$facts | Add-Member divergences (Get-DivergenceFacts -Tickets $facts.tickets -Upstream $Upstream)
 $facts | Add-Member activity (Get-ActivityFacts -Repo $Repo -Upstream $Upstream -Facts $facts -Now $now -Since (Get-CheckinSpan -State (Read-CheckinState -Path $StatePath) -Now $now).upstreamSince)
 $state = Read-CheckinState -Path $StatePath
 $digest = New-CheckinDigest -Facts $facts -State $state -Now $now

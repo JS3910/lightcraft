@@ -161,10 +161,10 @@ function Get-CommitFiles {
 }
 
 function Get-DivergenceCommitFacts {
-    # The commits each open divergence ticket names, with the files they change. A hash the
+    # The commits each divergence ticket names, with the files they change. A hash the
     # repository doesn't know (another repository's, or a word that only looks like one) is left out.
     param([string] $Repo, $Tickets)
-    foreach ($t in @($Tickets | Where-Object { $_.state -eq 'OPEN' -and (Test-DivergenceTicket $_) })) {
+    foreach ($t in @($Tickets | Where-Object { Test-DivergenceTicket $_ })) {
         foreach ($h in (Get-TicketHashes $t | Select-Object -Unique)) {
             $full = git -C $Repo rev-parse --verify --quiet "$h^{commit}" 2>$null
             if ($LASTEXITCODE -ne 0 -or -not $full) { continue }

@@ -48,6 +48,17 @@ Its tracking section holds no `untracked*` item.
 
 `forkTicket` items are the open fork tickets matched with the branches and worktrees that carry them; `facts.progress` is `inProgress`, `finishedNotInMain`, `inMain` (the work is in `main`, the ticket still open) or `notStarted`. Report them; close nothing on your own.
 
+### pullRequests
+
+Our upstream pull requests. Findings are only listed: no code work, rebase or push happens in a check-in; each fix is separate work the user picks from the report.
+
+- `openPullRequest`: one per open pull request. `facts.ci` is `failing` (with `failingChecks`), `pending`, `passed`, `awaitingApproval` (the runs wait for a maintainer to approve them: not run, never "passed") or `notRun` (no CI on the head; upstream runs none while the pull request conflicts). Also `reviewDecision`, `unresolvedThreads` (each with `author`, `bot`, `path`, `url`, the first comment's `body`), `conflicting` (with upstream's `main`), `bases` and `canLeaveDraft` (a draft whose base pull requests have all merged), and `handedToMergeBot` (upstream's merge bot has approved it or holds it in an integration batch: **not to be pushed to**).
+- `mergedPullRequest`, `closedPullRequest`: ours that merged or closed unmerged since `upstreamSince`.
+
+Urgency 3 (failing checks, change requests) goes at the top of **Needs you** with the other most urgent items. In the report, one line per open pull request: number, title, CI, review decision, the number of unresolved threads (people and bots apart, the people's threads named), conflict, and "merge bot: don't push" where it applies. List what merged and closed under its own heading.
+
+**Drafts**: for each `canLeaveDraft`, "take upstream PR N out of draft" (`gh pr ready N -R storytold/lightcraft`); for a conflicting one a reviewer or maintainer asked to update, "push the updated branch to upstream PR N". Never for a pull request with `handedToMergeBot`. Each waits for the user's yes like any other public change.
+
 ### activity
 
 Upstream activity since `upstreamSince`. Reading it leaves the user's GitHub notifications as they are; never mark one read.
@@ -58,6 +69,42 @@ Upstream activity since `upstreamSince`. Reading it leaves the user's GitHub not
 - `otherActivity`: everything else, as one count (`count`, `issues`, `pullRequests`). Report the count only.
 
 In the report: the counts line (`activity: 3 followed (2 need a reply), 5 relevant, 1 chance to contribute, 412 other`), followed and chance items under Needs you or the report body by urgency, and every reply under Drafts.
+
+### claims
+
+Claims follow craft-contrib's claims standard (`gh api repos/storytold/craft-contrib/contents/standards/claims.md --jq .content`, base64): a claim is live while its pull request is open, or while its comment is under 24 hours old or visible progress followed it (a draft pull request, a commit pushed to a linked pull request, an update comment). Every comment below is a **draft** for the user's yes on the exact text, in the public-comment style (matter-of-fact, no pleasantries, no "I think", hypothetical paths only, no offer of further work, nothing about the fork). Name upstream items in drafts as `#N`: they are posted upstream. In the report and in fork writes, name them in plain words ("upstream issue 1449").
+
+Ours (upstream issues we claimed with a comment, read with their pull requests of ours):
+
+- `atRiskClaim`: no visible progress for a while; it lapses at `facts.lapsesAt`. Most urgent. Draft an update comment for the issue that says what is done and what is next, from the work's fork ticket and branch. If the work is not going on, say so in **Needs you** instead: the user decides whether to keep the issue.
+- `lapsedClaim`: no longer live. Draft a re-claim (what is done, what comes next) when the work goes on, or a note that we stopped, with what we found, when it does not (standard, "Before you start" point 6). The user picks.
+- `claim`: live, by an open pull request of ours (`facts.liveBy = openPullRequest`) or by recent progress. Count them; nothing to do. Claiming with a comment is right when the work starts at once; it needs no pull request yet.
+
+Claimed elsewhere (`claimedElsewhere`, one per claimant and upstream counterpart, from the fork tickets whose upstream-counterpart line says `claimed by <login>`; `facts.tickets` lists them):
+
+- `nextStep = takeOver`: a comment-only claim that has lapsed (`status = lapsed`), or an open pull request whose author left our question unanswered past `facts.waitEndsAt`. Draft a take-over comment for the issue that says we take it over and why under the standard, and that our version builds on or credits theirs where it does.
+- `nextStep = ask`: their claim has an open pull request (`facts.pullRequest`) and we have not asked yet. Draft a question to its author (mention them) for the issue, or the pull request when there is no issue: whether they still work on it, and what our version adds. Say in the report that the standard's 24-hour wait ends 24 hours after the question is posted.
+- `nextStep = wait`: we asked; the wait ends at `facts.waitEndsAt`. Report it; no draft.
+- `nextStep = readAnswer`: the author answered (`facts.answeredAt`). Read the answer and report what it says and what it means for our version.
+- `nextStep = none`: live, ended (their pull request merged, or the issue closed: the divergences section judges what follows), or `facts.superseded` (the fork already judged their version to cover ours). Count them.
+- `status = noClaim` or `unknown`: the line names a claimant, but no claim of theirs was found. Check the issue, and correct the ticket's upstream-counterpart line if the claim is gone (a fork write, done and reported).
+
+In **Counts**: `claims: 1 at risk, 0 lapsed, 14 live; claimed elsewhere: 3 (2 to ask, 1 waiting)`.
+
+### divergences
+
+Every **divergence** (a fork ticket with an `Upstream:` line, not labelled `upstream: converged` or `upstream: fork only`) checked against its **end condition**. One item can hold several tickets (`facts.tickets`, `facts.titles`) when one upstream item or one converge ticket ties them together.
+
+- `endConditionMet`: `facts.endCondition` is `ourPullRequestMerged`, `upstreamVersionMerged` (someone else's pull request merged, or the issue closed as done) or `declined` (closed as not planned, or our pull request closed, with nothing left open); `facts.counterpart` is the upstream item that decided it. Open one **converge** ticket for the item, even when the sync merges cleanly:
+  - Title: `Converge: take upstream's version of <what the tickets change>` (for `declined`: `Converge: upstream declined <what>`).
+  - Body, first line `Converges: #13, #14, #15` (the fork tickets, as `#N`: this line is how the check-in finds the converge ticket). No `Upstream:` line. Then a "What": which upstream item ended the divergence and how, in plain words (`upstream PR 2640, merged 2026-12-18 by another contributor`), never `#N` or a URL for it; "take upstream's version of X, keep only what our pull request left out" (for `ourPullRequestMerged`: what our fork commits have beyond the merged pull request); and acceptance criteria: compare the two, list what ours has that upstream's lacks, replace ours with upstream's in `main`, keep or ticket the rest.
+  - For `declined` the "What" says the user decides: drop the fork's change (then converge as above) or keep it as the fork's own (label the original `upstream: fork only` and close the converge ticket as not planned).
+  - Label `upstream: fork only`.
+- `convergeOpen`: a converge ticket (`facts.converge`) is open for it. Report it; open nothing.
+- `converged`: its converge ticket is closed. Check that it was closed with its work in `main` (not as not planned), then label each ticket `upstream: converged`; it drops out of later check-ins.
+- `divergence`: no end condition met; `facts.counterparts` gives each counterpart's upstream state. Count them only.
+
+Report: "divergences: 1 end condition met, 1 converge open, 30 watched"; each converge ticket opened and each label added under "Done on its own"; a `declined` converge's keep-or-drop under "Needs you". No drafts: all of this is on the fork.
 
 ## 3. Report
 
