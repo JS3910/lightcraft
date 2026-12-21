@@ -18,6 +18,13 @@ function Find-TicketsNamingCommit {
     }
 }
 
+function Test-TicketWorkInMain {
+    # Whether a ticket's work is in main: one of the commits it names is a fork commit on main.
+    param($Ticket, $ForkCommits)
+    foreach ($c in @($ForkCommits)) { if (@(Find-TicketsNamingCommit $c.hash @($Ticket)).Count) { return $true } }
+    $false
+}
+
 function Test-TicketNamesWord {
     # Whether a ticket's text holds this name as a word of its own (a branch, folder or file name).
     param($Ticket, [string]$Name)

@@ -27,10 +27,13 @@
     { "number": 32, "title": "A claimant named only further down", "state": "OPEN", "labels": ["upstream: candidate"],
       "text": "## What\n\nSomething.\n\nUpstream: issue 206, claimed by judy" },
     { "number": 33, "title": "Superseded: their open pull request covers it", "state": "CLOSED", "labels": ["upstream: superseded"],
-      "text": "Upstream: PR 406, claimed by kim" }
+      "text": "Upstream: PR 406, claimed by kim" },
+    { "number": 34, "title": "Elsewhere: the line names an issue upstream does not have", "state": "OPEN", "labels": ["upstream: candidate"],
+      "text": "Upstream: issue 99999, claimed by lena" }
   ],
   "claims": {
     "login": "JS3910",
+    "missing": [99999],
     "issues": [
       { "number": 100, "title": "Ours: claimed three hours ago", "state": "OPEN", "author": "someone",
         "comments": [ { "author": "JS3910", "createdAt": "2026-12-21T08:00:00Z", "body": "Working on this." } ] },

@@ -50,8 +50,10 @@ function Add-DivergenceGroup {
 
 function Get-DivergencesSection {
     # Kinds: endConditionMet (no converge ticket yet: open one), convergeOpen (a converge ticket
-    # is open: report it), converged (the converge ticket is closed: label the divergence
-    # upstream: converged), divergence (no end condition met yet). Tickets labelled
+    # is open: report it), converged (the converge ticket closed as done with its commits in main:
+    # label the divergence upstream: converged), convergeNotPlanned (closed as not planned),
+    # convergeNotInMain (closed as done, none of its commits in main), badUpstreamLine (the line names
+    # a number upstream does not have), divergence (no end condition met yet). Tickets labelled
     # upstream: converged or upstream: fork only (a declined divergence the user chose to keep),
     # and the converge tickets themselves, are left out.
     param(
@@ -61,6 +63,9 @@ function Get-DivergencesSection {
     $tickets = @($Facts.tickets)
     $upstreamItems = @($Facts.divergences.upstreamItems)
     $me = [string]$Facts.divergences.me
+    # Counterpart numbers upstream has no issue or pull request for (the fetch found none).
+    $missing = @($Facts.divergences.missing | ForEach-Object { [int]$_ })
+    $bad = [Collections.Generic.List[object]]::new()
 
     $converges = @{}
     foreach ($c in $tickets) {
@@ -75,8 +80,17 @@ function Get-DivergencesSection {
     foreach ($t in $tickets) {
         if (@($t.labels | Where-Object { $SettledLabels -contains $_ }).Count) { continue }
         if (@(Get-ConvergedTickets $t).Count) { continue }
-        $counterparts = @((Get-TicketCounterparts $t).counterparts)
+        $line = Get-TicketCounterparts $t
+        $counterparts = @($line.counterparts)
         if (-not $counterparts.Count) { continue }
+
+        # A number upstream does not have: the line is wrong. Reported, and the rest of the line still checked.
+        $absent = @($counterparts | Where-Object { $missing -contains [int]$_.number } | ForEach-Object { [int]$_.number })
+        if ($absent.Count) {
+            $bad.Add((New-DigestItem 'badUpstreamLine' 'act' @{ tickets = @([int]$t.number); titles = @([string]$t.title); line = $line.line; missing = $absent }))
+            $counterparts = @($counterparts | Where-Object { $absent -notcontains [int]$_.number })
+            if (-not $counterparts.Count) { continue }
+        }
 
         $mine = @(if ($converges.ContainsKey([int]$t.number)) { $converges[[int]$t.number] })
         $open = @($mine | Where-Object state -eq 'OPEN') | Select-Object -First 1
@@ -86,7 +100,12 @@ function Get-DivergencesSection {
             continue
         }
         if ($closed) {
-            Add-DivergenceGroup $groups "converged $($closed.number)" $t @{ kind = 'converged'; urgency = 'act'; converge = $closed.number }
+            # Converged only when the converge ticket closed as done and its work is in main: a commit it
+            # names is a fork commit on main. Closed as not planned, or done with nothing in main, is reported.
+            $kind = if ($closed.stateReason -eq 'NOT_PLANNED') { 'convergeNotPlanned' }
+                    elseif ($closed.stateReason -eq 'COMPLETED' -and (Test-TicketWorkInMain $closed $Facts.forkCommits)) { 'converged' }
+                    else { 'convergeNotInMain' }
+            Add-DivergenceGroup $groups "$kind $($closed.number)" $t @{ kind = $kind; urgency = 'act'; converge = $closed.number }
             continue
         }
 
@@ -114,6 +133,7 @@ function Get-DivergencesSection {
             $facts.tickets = @($g.tickets); $facts.titles = @($g.titles)
             New-DigestItem $kind $urgency $facts
         }
+        $bad
         $watched
     )
 }

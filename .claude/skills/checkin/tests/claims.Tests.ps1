@@ -84,6 +84,13 @@ Describe 'claims: claimed elsewhere' {
         }
     }
 
+    It 'reports a counterpart upstream does not have as not found, with nothing to draft' {
+        $item = Get-Elsewhere (Get-Section) 34
+
+        $item.facts.status | Should -Be 'notFound'
+        $item.facts.nextStep | Should -Be 'none'
+    }
+
     It 'reports a comment claim from three hours ago as live, with nothing to do' {
         $item = Get-Elsewhere (Get-Section) 20
 

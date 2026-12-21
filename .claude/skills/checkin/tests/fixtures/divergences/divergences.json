@@ -26,11 +26,25 @@
       "text": "## What\n\nA fork-only idea." },
     { "number": 90, "title": "Converge: take upstream's count", "state": "OPEN", "labels": ["upstream: fork only"],
       "text": "Converges: #18\nUpstream: PR 6070\n\nTake upstream's version." },
-    { "number": 91, "title": "Converge: take upstream's button", "state": "CLOSED", "labels": ["upstream: fork only"],
-      "text": "Converges: #20\nUpstream: PR 6082\n\nTake upstream's version." }
+    { "number": 91, "title": "Converge: take upstream's button", "state": "CLOSED", "stateReason": "COMPLETED", "labels": ["upstream: fork only"],
+      "text": "Converges: #20\nUpstream: PR 6082\n\nTake upstream's version.\n\nDone in c0de0091 (2026-12-20)." },
+    { "number": 24, "title": "Merged, its converge closed as not planned", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "Upstream: PR 6084\n\n## What\n\nA badge." },
+    { "number": 92, "title": "Converge: take upstream's badge", "state": "CLOSED", "stateReason": "NOT_PLANNED", "labels": ["upstream: fork only"],
+      "text": "Converges: #24\n\nTake upstream's version." },
+    { "number": 25, "title": "Merged, its converge closed with nothing in main", "state": "CLOSED", "labels": ["upstream: proposed"],
+      "text": "Upstream: PR 6085\n\n## What\n\nA border." },
+    { "number": 93, "title": "Converge: take upstream's border", "state": "CLOSED", "stateReason": "COMPLETED", "labels": ["upstream: fork only"],
+      "text": "Converges: #25\n\nTake upstream's version. Worked on in deadbee93, never merged." },
+    { "number": 26, "title": "Names an upstream issue that does not exist", "state": "OPEN", "labels": ["upstream: candidate"],
+      "text": "Upstream: issue 99999, PR 6061\n\n## What\n\nA typo in the line." }
+  ],
+  "forkCommits": [
+    { "hash": "c0de0091aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "committed": "2026-12-20T10:00:00+01:00", "subject": "Take upstream's button" }
   ],
   "divergences": {
     "me": "our-login",
+    "missing": [99999],
     "upstreamItems": [
       { "type": "issue", "number": 6048, "title": "Names in a box", "author": "our-login", "state": "CLOSED", "stateReason": "COMPLETED", "merged": false, "closedAt": "2026-12-20T10:00:00Z" },
       { "type": "pr", "number": 6067, "title": "Names in a box", "author": "our-login", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-20T10:00:00Z" },
@@ -45,6 +59,8 @@
       { "type": "pr", "number": 6070, "title": "Count", "author": "our-login", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-18T10:00:00Z" },
       { "type": "pr", "number": 6082, "title": "Button", "author": "our-login", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-18T10:00:00Z" },
       { "type": "issue", "number": 6099, "title": "Tweak", "author": "our-login", "state": "CLOSED", "stateReason": "NOT_PLANNED", "merged": false, "closedAt": "2026-12-18T10:00:00Z" },
+      { "type": "pr", "number": 6084, "title": "Badge", "author": "someone-else", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-18T10:00:00Z" },
+      { "type": "pr", "number": 6085, "title": "Border", "author": "someone-else", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-18T10:00:00Z" },
       { "type": "pr", "number": 6060, "title": "Flag", "author": "our-login", "state": "MERGED", "stateReason": null, "merged": true, "closedAt": "2026-12-18T10:00:00Z" }
     ]
   }

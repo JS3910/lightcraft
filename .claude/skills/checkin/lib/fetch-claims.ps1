@@ -31,9 +31,11 @@ function ConvertTo-ClaimsPullRequest {
 }
 
 function Get-ClaimsIssue {
-    # An upstream issue with every comment on it.
+    # An upstream issue with every comment on it; null when upstream has no such issue (a bad Upstream line).
     param([string]$Upstream, [int]$Number)
-    $issue = Invoke-Native { gh api "repos/$Upstream/issues/$Number" } | ConvertFrom-Json -DateKind String
+    $json = Invoke-Native { gh api "repos/$Upstream/issues/$Number" } -NotFound $script:GhNotFound
+    if (-not $json) { return $null }
+    $issue = ($json -join "`n") | ConvertFrom-Json -DateKind String
     $comments = Invoke-Native { gh api --paginate --slurp "repos/$Upstream/issues/$Number/comments" } |
         ConvertFrom-Json -DateKind String
     [pscustomobject]@{
@@ -46,9 +48,11 @@ function Get-ClaimsIssue {
 }
 
 function Get-ClaimsPullRequest {
+    # Null when upstream has no such pull request (a bad Upstream line).
     param([string]$Upstream, [int]$Number)
-    ConvertTo-ClaimsPullRequest (Invoke-Native { gh pr view $Number -R $Upstream --json $script:ClaimsPullRequestFields } |
-            ConvertFrom-Json -DateKind String)
+    $json = Invoke-Native { gh pr view $Number -R $Upstream --json $script:ClaimsPullRequestFields } -NotFound $script:GhNotFound
+    if (-not $json) { return $null }
+    ConvertTo-ClaimsPullRequest (($json -join "`n") | ConvertFrom-Json -DateKind String)
 }
 
 function Get-ClaimsFacts {
@@ -65,6 +69,7 @@ function Get-ClaimsFacts {
     $login = $Login
     $issues = @{}
     $pullRequests = @{}
+    $missing = [Collections.Generic.List[int]]::new()
 
     # Commits only where they can matter: an open pull request keeps a claim live by itself, so only
     # our closed ones that name an issue we commented on are read in full. (Listing commits for every
@@ -84,15 +89,27 @@ function Get-ClaimsFacts {
         $line = Get-TicketCounterparts $t
         if (-not $line -or -not $line.claimant) { continue }
         foreach ($c in $line.counterparts) {
+            # A number upstream does not have is noted in missing and skipped, not the end of the gather.
+            if ($missing.Contains($c.number)) { continue }
             if ($c.type -eq 'pr') {
-                if (-not $pullRequests.ContainsKey($c.number)) { $pullRequests[$c.number] = Get-ClaimsPullRequest $Upstream $c.number }
+                if (-not $pullRequests.ContainsKey($c.number)) {
+                    $pr = Get-ClaimsPullRequest $Upstream $c.number
+                    if ($pr) { $pullRequests[$c.number] = $pr } else { $missing.Add($c.number) }
+                }
                 continue
             }
-            if (-not $issues.ContainsKey($c.number)) { $issues[$c.number] = Get-ClaimsIssue $Upstream $c.number }
+            if (-not $issues.ContainsKey($c.number)) {
+                $issue = Get-ClaimsIssue $Upstream $c.number
+                if (-not $issue) { $missing.Add($c.number); continue }
+                $issues[$c.number] = $issue
+            }
             $found = Invoke-Native { gh pr list -R $Upstream --author $line.claimant --state all --search "$($c.number)" --limit 100 --json number,body } |
                 ConvertFrom-Json -DateKind String
             foreach ($pr in @($found | Where-Object { Test-PullRequestNamesIssue $_ $c.number })) {
-                if (-not $pullRequests.ContainsKey([int]$pr.number)) { $pullRequests[[int]$pr.number] = Get-ClaimsPullRequest $Upstream $pr.number }
+                if (-not $pullRequests.ContainsKey([int]$pr.number)) {
+                    $full = Get-ClaimsPullRequest $Upstream $pr.number
+                    if ($full) { $pullRequests[[int]$pr.number] = $full }
+                }
             }
         }
     }
@@ -101,5 +118,6 @@ function Get-ClaimsFacts {
         login        = $login
         issues       = @($issues.Values | Sort-Object number)
         pullRequests = @($pullRequests.Values | Sort-Object number)
+        missing      = @($missing)
     }
 }

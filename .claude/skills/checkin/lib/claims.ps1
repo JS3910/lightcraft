@@ -162,6 +162,9 @@ function Get-ClaimedElsewhereItems {
         } elseif ($theirs.Count) {
             # Only closed pull requests of theirs, and no issue: nothing holds the claim any more.
             $facts.status = 'lapsed'; $facts.nextStep = 'takeOver'
+        } elseif (@($g.line.counterparts | Where-Object { @($Claims.missing) -contains $_.number }).Count) {
+            # The line names a number upstream does not have (the divergences section reports the bad line).
+            $facts.status = 'notFound'
         } else {
             $facts.status = 'unknown'
         }
