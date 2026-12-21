@@ -124,7 +124,7 @@ function Get-ClaimedElsewhereItems {
         $groups[$key].tickets.Add([int]$t.number)
         if (@($t.labels) -notcontains 'upstream: superseded') { $groups[$key].superseded = $false }
     }
-    $urgency = @{ takeOver = 5; ask = 4; readAnswer = 4; wait = 2; none = 0 }
+    $urgency = @{ takeOver = 2; ask = 2; readAnswer = 2; wait = 1; none = 0 }
     foreach ($g in $groups.Values) {
         $claimant = $g.line.claimant
         $issueNumbers = @($g.line.counterparts | Where-Object type -eq 'issue' | ForEach-Object number)
