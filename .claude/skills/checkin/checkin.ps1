@@ -45,6 +45,7 @@ $facts = Get-TrackingFacts -Repo $Repo -Fork $Fork -Upstream $Upstream
 $facts | Add-Member pullRequests (Get-PullRequestFacts -Upstream $Upstream)
 $facts | Add-Member claims (Get-ClaimsFacts -Upstream $Upstream -Tickets $facts.tickets)
 $facts | Add-Member divergences (Get-DivergenceFacts -Tickets $facts.tickets -Upstream $Upstream)
+$facts | Add-Member activity (Get-ActivityFacts -Repo $Repo -Upstream $Upstream -Facts $facts -Now $now -Since (Get-CheckinSpan -State (Read-CheckinState -Path $StatePath) -Now $now).upstreamSince)
 $facts | Add-Member contribute (Get-ContributeFacts -Upstream $Upstream)
 $facts | Add-Member cleanup (Get-CleanupFacts -Repo $Repo -Fork $Fork -Upstream $Upstream)
 $state = Read-CheckinState -Path $StatePath

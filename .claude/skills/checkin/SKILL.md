@@ -59,6 +59,17 @@ Urgency 3 (failing checks, change requests) goes at the top of **Needs you** wit
 
 **Drafts**: for each `canLeaveDraft`, "take upstream PR N out of draft" (`gh pr ready N -R storytold/lightcraft`); for a conflicting one a reviewer or maintainer asked to update, "push the updated branch to upstream PR N". Never for a pull request with `handedToMergeBot`. Each waits for the user's yes like any other public change.
 
+### activity
+
+Upstream activity since `upstreamSince`. Reading it leaves the user's GitHub notifications as they are; never mark one read.
+
+- `followedActivity`: an upstream issue or pull request we opened, commented on or claimed, with its `events` by others: comments and reviews by people (not us, not bots), state changes (`closed`, `merged`, `reopened`, `labeled`, by anyone but us) and `crossReferenced` pull requests by others (`facts.newPullRequests`). Read each comment (`facts.events[].url`). When `needsReply` is set and an answer is due, **draft** the reply in the public-comment style and put it in the drafts with the item's number; a new pull request or a claim by someone else on an issue we claimed goes under Needs you.
+- `relevantActivity`: upstream activity that doesn't involve us but touches our area; `facts.matchedBy` says how: `counterpart` (the upstream counterpart of open fork ticket(s) `tickets`), `featureCode` (the title's feature code matches one of `ours`) or `files` (the pull request changes `files` that `ours` change). Judge each: report those that affect our work in one line each with what they touch, and say which you left out as not relevant. If one affects an open fork ticket, comment on that ticket naming the upstream item in plain words ("upstream PR 6400", never `#6400` or a URL).
+- `chanceToContribute`: a new upstream issue that asks for something the fork built (`facts.tickets`, with the words or feature code they share). Read the issue; if it is a real match, list it under Needs you with the fork ticket and draft a reply offering the work. If not, say so in one line.
+- `otherActivity`: everything else, as one count (`count`, `issues`, `pullRequests`). Report the count only.
+
+In the report: the counts line (`activity: 3 followed (2 need a reply), 5 relevant, 1 chance to contribute, 412 other`), followed and chance items under Needs you or the report body by urgency, and every reply under Drafts.
+
 ### claims
 
 Claims follow craft-contrib's claims standard (`gh api repos/storytold/craft-contrib/contents/standards/claims.md --jq .content`, base64): a claim is live while its pull request is open, or while its comment is under 24 hours old or visible progress followed it (a draft pull request, a commit pushed to a linked pull request, an update comment). Every comment below is a **draft** for the user's yes on the exact text, in the public-comment style (matter-of-fact, no pleasantries, no "I think", hypothetical paths only, no offer of further work, nothing about the fork). Name upstream items in drafts as `#N`: they are posted upstream. In the report and in fork writes, name them in plain words ("upstream issue 1449").

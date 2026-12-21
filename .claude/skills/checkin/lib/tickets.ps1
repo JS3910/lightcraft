@@ -54,3 +54,11 @@ function Find-TicketsNamingBranch {
     }
     @($numbers | Sort-Object)
 }
+
+function Test-DivergenceTicket {
+    # Whether a fork ticket records a divergence, as the divergences section counts them: it names an
+    # upstream counterpart (Get-TicketCounterparts, claims.ps1) and is not settled (converged, fork only).
+    param($Ticket, [string[]] $SettledLabels = @('upstream: converged', 'upstream: fork only'))
+    if (@($Ticket.labels | Where-Object { $SettledLabels -contains $_ }).Count) { return $false }
+    [bool]@((Get-TicketCounterparts $Ticket).counterparts).Count
+}

@@ -38,6 +38,7 @@ function New-CheckinDigest {
             pullRequests = Get-PullRequestSection -Facts $Facts -Since $span.upstreamSince
             claims   = Get-ClaimsSection -Facts $Facts -Now $Now
             divergences = Get-DivergencesSection -Facts $Facts
+            activity = Get-ActivitySection -Facts $Facts -Since $span.upstreamSince
             contribute = Get-ContributeSection -Facts $Facts
             cleanup  = Get-CleanupSection -Facts $Facts.cleanup -Now $Now
         }
