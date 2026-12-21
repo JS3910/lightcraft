@@ -2,7 +2,8 @@
 # push it as a dated sync/ branch, run the fork's CI on it through fork-ci.ps1, and finish it: fast-forward
 # main and push it when every job passed and the main checkout is clean with nothing running from it.
 # State: state.sync = { branch, target, base, merge, startedAt, runId, conclusion } while a sync runs.
-# The fork-ci call (-ForkCi) and the process list (-Running) are parameters, so tests stub them.
+# The fork-ci call (-ForkCi) and the process list (-Running) are parameters, so tests stub them; without
+# -Running, the processes are read once the run has ended, not when the wait starts.
 
 function Invoke-SyncGit {
     param([string] $Repo)
@@ -46,7 +47,10 @@ function Get-MainCheckoutBlockers {
     if ($head -ne 'main') { $reasons.Add('notOnMain') }
     if (Invoke-SyncGit $Repo status --porcelain) { $reasons.Add('dirty') }
     $needle = "$((($Repo -replace '\\', '/').TrimEnd('/')))/"
-    if (@($Running | Where-Object { "$_".IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count) { $reasons.Add('running') }
+    # The agent's own files (this script, run from the checkout's skill folder) are not the app or a build.
+    $own = [regex]::Escape("$needle.claude/")
+    $busy = @($Running | ForEach-Object { "$_" -replace "(?i)$own", '' } | Where-Object { $_.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
+    if ($busy.Count) { $reasons.Add('running') }
     @($reasons)
 }
 
@@ -59,7 +63,7 @@ function Complete-UpstreamSync {
         [Parameter(Mandatory)] [string] $Repo,
         [Parameter(Mandatory)] [string] $StatePath,
         [scriptblock] $ForkCi = { param($Branch, $RunId) Invoke-ForkCiScript -Branch $Branch -RunId $RunId },
-        [string[]] $Running = (Get-RunningCommandLines),
+        [string[]] $Running,
         [string] $UpstreamRef = 'upstream/main'
     )
     $state = Read-CheckinState -Path $StatePath
@@ -88,6 +92,7 @@ function Complete-UpstreamSync {
         return New-DigestItem 'syncStale' 2 $facts
     }
 
+    if (-not $PSBoundParameters.ContainsKey('Running')) { $Running = Get-RunningCommandLines }
     $blockers = @(Get-MainCheckoutBlockers $Repo $Running)
     if ($blockers.Count) {
         $facts.reasons = $blockers
@@ -117,7 +122,7 @@ function Start-UpstreamSync {
         [string] $Worktree = 'C:\Code\lightcraft-work\wt\upstream-sync',
         [DateTimeOffset] $Now = [DateTimeOffset]::Now,
         [scriptblock] $ForkCi = { param($Branch, $RunId) Invoke-ForkCiScript -Branch $Branch -RunId $RunId },
-        [string[]] $Running = (Get-RunningCommandLines),
+        [string[]] $Running,
         [string] $UpstreamRef = 'upstream/main',
         [string] $Trailer = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
     )
@@ -167,5 +172,7 @@ function Start-UpstreamSync {
         conclusion   = $null
     }
     Write-CheckinState -Path $StatePath -State $state
-    Complete-UpstreamSync -Repo $Repo -StatePath $StatePath -ForkCi $ForkCi -Running $Running -UpstreamRef $UpstreamRef
+    $finish = @{ Repo = $Repo; StatePath = $StatePath; ForkCi = $ForkCi; UpstreamRef = $UpstreamRef }
+    if ($PSBoundParameters.ContainsKey('Running')) { $finish.Running = $Running }
+    Complete-UpstreamSync @finish
 }

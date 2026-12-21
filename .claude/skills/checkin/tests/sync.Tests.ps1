@@ -136,6 +136,14 @@ Describe 'sync: finishing a sync' {
             (Read-CheckinState -Path $statePath).sync | Should -BeNullOrEmpty
         }
 
+        It 'takes the sync script itself, run from the main checkout''s skill folder, for nothing running there' {
+            $self = @("pwsh -File $(ConvertTo-SlashPath $repo.path)/.claude/skills/checkin/sync.ps1 -Resume")
+
+            $result = Complete-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $passing -Running $self
+
+            $result.kind | Should -Be 'syncMerged'
+        }
+
         It 'leaves main alone and reports the failing jobs when the run failed' {
             $result = Complete-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $failing -Running @()
 
