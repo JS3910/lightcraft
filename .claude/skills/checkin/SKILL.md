@@ -48,6 +48,17 @@ Its tracking section holds no `untracked*` item.
 
 `forkTicket` items are the open fork tickets matched with the branches and worktrees that carry them; `facts.progress` is `inProgress`, `finishedNotInMain`, `inMain` (the work is in `main`, the ticket still open) or `notStarted`. Report them; close nothing on your own.
 
+### activity
+
+Upstream activity since `upstreamSince`. Reading it leaves the user's GitHub notifications as they are; never mark one read.
+
+- `followedActivity`: an upstream issue or pull request we opened, commented on or claimed, with its `events` by others: comments and reviews by people (not us, not bots), state changes (`closed`, `merged`, `reopened`, `labeled`, by anyone but us) and `crossReferenced` pull requests by others (`facts.newPullRequests`). Read each comment (`facts.events[].url`). When `needsReply` is set and an answer is due, **draft** the reply in the public-comment style and put it in the drafts with the item's number; a new pull request or a claim by someone else on an issue we claimed goes under Needs you.
+- `relevantActivity`: upstream activity that doesn't involve us but touches our area; `facts.matchedBy` says how: `counterpart` (the upstream counterpart of open fork ticket(s) `tickets`), `featureCode` (the title's feature code matches one of `ours`) or `files` (the pull request changes `files` that `ours` change). Judge each: report those that affect our work in one line each with what they touch, and say which you left out as not relevant. If one affects an open fork ticket, comment on that ticket naming the upstream item in plain words ("upstream PR 6400", never `#6400` or a URL).
+- `chanceToContribute`: a new upstream issue that asks for something the fork built (`facts.tickets`, with the words or feature code they share). Read the issue; if it is a real match, list it under Needs you with the fork ticket and draft a reply offering the work. If not, say so in one line.
+- `otherActivity`: everything else, as one count (`count`, `issues`, `pullRequests`). Report the count only.
+
+In the report: the counts line (`activity: 3 followed (2 need a reply), 5 relevant, 1 chance to contribute, 412 other`), followed and chance items under Needs you or the report body by urgency, and every reply under Drafts.
+
 ## 3. Report
 
 Write the report, in Markdown, to the report path the gather printed (`<log folder>\<stamp>.md`):
