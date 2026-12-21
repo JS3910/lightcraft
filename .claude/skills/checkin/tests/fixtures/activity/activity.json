@@ -1,0 +1,82 @@
+{
+  "forkCommits": [
+    { "hash": "e030634750000000000000000000000000000001", "committed": "2026-12-20T10:00:00+01:00", "subject": "LRC-LIB-PEOPLE: a person's More is found on a thread of its own" },
+    { "hash": "5555666600000000000000000000000000000002", "committed": "2026-12-10T10:00:00+01:00", "subject": "LRC-LIB-GRID: switching grids keeps the place" }
+  ],
+  "tickets": [
+    { "number": 85, "title": "Divergence: a person's More keeps the fork's scope", "state": "OPEN", "labels": ["upstream: candidate"],
+      "text": "Upstream: PR 6083, PR 6251\n\n## Divergence\n\nThe scope (e03063475).\n\n## End condition\n\nUpstream merges PR 6083." },
+    { "number": 70, "title": "Import: a recipe review test fails on main", "state": "OPEN", "labels": ["bug", "upstream: candidate"],
+      "text": "Upstream: issue 6500\n\nA test fails on main." },
+    { "number": 31, "title": "Stacks: a sturdier bar", "state": "CLOSED", "labels": ["upstream: candidate"],
+      "text": "Upstream: PR 2305, claimed by danielspruce\n\nStacks." },
+    { "number": 66, "title": "Switching between Photo Grid and Square Grid keeps the place", "state": "CLOSED", "labels": ["upstream: candidate"],
+      "text": "Back-filled.\n\n**Commits:** 55556666 (2026-12-10)" },
+    { "number": 58, "title": "Generated pictures: model, refiner and LoRAs become keywords", "state": "CLOSED", "labels": ["upstream: fork only"],
+      "text": "Fork only." }
+  ],
+  "branches": [],
+  "detachedWorktrees": [],
+  "upstreamPullRequests": [],
+  "activity": {
+    "me": "JS3910",
+    "involved": [
+      { "number": 6251, "isPullRequest": true, "title": "LR-LIB-PEOPLE: a face said not to be someone is never suggested for them again",
+        "url": "https://example.invalid/pull/6251", "state": "OPEN", "createdAt": "2026-12-18T10:00:00Z", "author": "JS3910", "authorIsBot": false,
+        "events": [
+          { "type": "comment", "at": "2026-12-20T10:00:00Z", "actor": "coderabbitai", "actorIsBot": true, "body": "Walkthrough of the change." },
+          { "type": "comment", "at": "2026-12-20T11:00:00Z", "actor": "JS3910", "actorIsBot": false, "body": "Rebased." }
+        ] },
+      { "number": 6047, "isPullRequest": false, "title": "Person page: varied confirmed faces",
+        "url": "https://example.invalid/issues/6047", "state": "OPEN", "createdAt": "2026-12-18T09:00:00Z", "author": "JS3910", "authorIsBot": false,
+        "events": [
+          { "type": "comment", "at": "2026-12-20T12:00:00Z", "actor": "tabasko78", "actorIsBot": false, "body": "Would this also work for pets?" },
+          { "type": "comment", "at": "2026-12-01T12:00:00Z", "actor": "lostwald", "actorIsBot": false, "body": "An old comment, before the span." }
+        ] },
+      { "number": 6050, "isPullRequest": false, "title": "Named People cards: rename in place",
+        "url": "https://example.invalid/issues/6050", "state": "OPEN", "createdAt": "2026-12-18T09:00:00Z", "author": "someone", "authorIsBot": false,
+        "events": [
+          { "type": "crossReferenced", "at": "2026-12-20T13:00:00Z", "actor": "wanikhawar", "actorIsBot": false,
+            "source": { "number": 6300, "isPullRequest": true, "title": "Rename people on their cards", "state": "OPEN", "author": "wanikhawar" } },
+          { "type": "labeled", "at": "2026-12-20T14:00:00Z", "actor": "Bruno-Alumn", "actorIsBot": false, "label": "needs-design" }
+        ] },
+      { "number": 6060, "isPullRequest": true, "title": "LR-LIB-RATING: any edit that takes the open photo out of the view moves on",
+        "url": "https://example.invalid/pull/6060", "state": "MERGED", "createdAt": "2026-12-18T09:00:00Z", "author": "JS3910", "authorIsBot": false,
+        "events": [
+          { "type": "merged", "at": "2026-12-20T15:00:00Z", "actor": "autocraft-bot", "actorIsBot": true }
+        ] }
+    ],
+    "upstreamItems": [
+      { "number": 6300, "isPullRequest": true, "title": "Rename people on their cards", "state": "OPEN", "createdAt": "2026-12-20T13:00:00Z",
+        "author": "wanikhawar", "authorIsBot": false, "files": ["crates/ui-egui/src/panels/people.rs"] },
+      { "number": 6400, "isPullRequest": true, "title": "LR-LIB-PEOPLE: the cards keep their order after an undo", "state": "OPEN", "createdAt": "2026-12-20T13:00:00Z",
+        "author": "nordinm", "authorIsBot": false, "files": ["crates/catalog/src/order.rs"] },
+      { "number": 6401, "isPullRequest": true, "title": "Suggestions run in a worker pool", "state": "MERGED", "createdAt": "2026-12-19T13:00:00Z",
+        "author": "hiimtrung", "authorIsBot": false, "files": ["crates/engine/src/person_suggestions.rs", "Cargo.lock"] },
+      { "number": 6402, "isPullRequest": true, "title": "Raw: a faster Nikon decoder", "state": "OPEN", "createdAt": "2026-12-19T13:00:00Z",
+        "author": "hvboq", "authorIsBot": false, "files": ["Cargo.lock", "crates/raw/src/nikon.rs"] },
+      { "number": 6403, "isPullRequest": false, "title": "[Bug]: Windows Start Menu shortcut shows a generic icon", "state": "OPEN", "createdAt": "2026-12-20T13:00:00Z",
+        "author": "jackxiao17", "authorIsBot": false, "files": [] },
+      { "number": 6435, "isPullRequest": false, "title": "[Feature]: switching between Photo Grid and Square Grid should keep my place", "state": "OPEN", "createdAt": "2026-12-20T16:00:00Z",
+        "author": "Perlsowisdom", "authorIsBot": false, "files": [] },
+      { "number": 6436, "isPullRequest": true, "title": "Integration batch integration-lightcraft-20261221-27", "state": "MERGED", "createdAt": "2026-12-20T16:00:00Z",
+        "author": "autocraft-bot", "authorIsBot": true, "files": ["crates/engine/src/person_suggestions.rs", "crates/catalog/src/sidecar.rs"] },
+      { "number": 6437, "isPullRequest": true, "title": "Sidecars are found in one pass", "state": "OPEN", "createdAt": "2026-12-20T16:00:00Z",
+        "author": "Bruno-Alumn", "authorIsBot": false, "files": ["crates/catalog/src/sidecar.rs"] },
+      { "number": 6500, "isPullRequest": false, "title": "Recipe review test fails", "state": "CLOSED", "createdAt": "2026-12-01T16:00:00Z",
+        "author": "nordinm", "authorIsBot": false, "files": [] },
+      { "number": 6060, "isPullRequest": true, "title": "LR-LIB-RATING: any edit that takes the open photo out of the view moves on", "state": "MERGED", "createdAt": "2026-12-18T09:00:00Z",
+        "author": "JS3910", "authorIsBot": false, "files": ["crates/engine/src/cmd/rating.rs"] }
+    ],
+    "ourPullRequests": [
+      { "number": 6174, "title": "LR-LIB-PEOPLE: the Named People cards can be sorted by name", "files": ["crates/ui-egui/src/panels/people_cards.rs"] }
+    ],
+    "divergenceCommits": [
+      { "ticket": 85, "hash": "e030634750000000000000000000000000000001", "subject": "LRC-LIB-PEOPLE: a person's More is found on a thread of its own",
+        "files": ["crates/engine/src/person_suggestions.rs", "Cargo.lock"] }
+    ],
+    "branchFiles": [
+      { "name": "sidecar-search", "subjects": ["LRC-LIB-DELETE: sidecars found in one pass"], "files": ["crates/catalog/src/sidecar.rs"] }
+    ]
+  }
+}

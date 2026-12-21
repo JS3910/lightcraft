@@ -54,3 +54,31 @@ function Find-TicketsNamingBranch {
     }
     @($numbers | Sort-Object)
 }
+
+function Get-TicketCounterparts {
+    # A ticket's upstream-counterpart line, "Upstream: issue N, PR N, claimed by <login>": its first
+    # line that starts "Upstream:" followed by an issue or PR. Each counterpart is { kind: issue|pr,
+    # number, claimedBy } (claimedBy: the login named right after it, or $null); claimedBy lists them all.
+    param($Ticket)
+    $line = [regex]::Match([string]$Ticket.text, '(?im)^Upstream:[ \t]*((?:issue|PR)[ \t]+\d+.*)$')
+    $counterparts = [Collections.Generic.List[object]]::new()
+    $claimedBy = [Collections.Generic.List[string]]::new()
+    if ($line.Success) {
+        foreach ($part in ($line.Groups[1].Value -split ',')) {
+            $part = $part.Trim()
+            if ($part -match '^(issue|PR)\s+(\d+)\b') {
+                $counterparts.Add([pscustomobject]@{ kind = $Matches[1].ToLowerInvariant(); number = [int]$Matches[2]; claimedBy = $null })
+            } elseif ($part -match '^claimed by\s+([\w-]+)') {
+                $claimedBy.Add($Matches[1])
+                if ($counterparts.Count) { $counterparts[$counterparts.Count - 1].claimedBy = $Matches[1] }
+            }
+        }
+    }
+    [pscustomobject]@{ number = $Ticket.number; counterparts = @($counterparts); claimedBy = @($claimedBy) }
+}
+
+function Test-DivergenceTicket {
+    # Whether a fork ticket records a divergence: titled "Divergence: ..." or with an "End condition" heading.
+    param($Ticket)
+    ([string]$Ticket.title -match '^Divergence\b') -or ([string]$Ticket.text -match '(?im)^#+\s*End condition\s*$')
+}

@@ -1,0 +1,64 @@
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
+
+BeforeAll {
+    . "$PSScriptRoot/../lib/load.ps1"
+
+    function Get-Fixture {
+        Get-Content "$PSScriptRoot/fixtures/activity/activity.json" -Raw | ConvertFrom-Json -DateKind String
+    }
+    function Get-Section {
+        Get-ActivitySection -Facts (Get-Fixture) -Since ([DateTimeOffset]::Parse('2026-12-14T12:00:00+01:00'))
+    }
+    function Get-Item($Section, $Kind, $Number) {
+        @($Section.items | Where-Object { $_.kind -eq $Kind -and $_.facts.number -eq $Number })
+    }
+}
+
+Describe 'the upstream-counterpart line' {
+    It 'names every upstream counterpart of a ticket, and who else claimed it' {
+        $ticket = [pscustomobject]@{ number = 31; text = "Upstream: issue 6052, PR 2305, claimed by danielspruce`n`nMore text names PR 9999." }
+
+        $line = Get-TicketCounterparts $ticket
+
+        @($line.counterparts | ForEach-Object { "$($_.kind) $($_.number)" }) | Should -Be @('issue 6052', 'pr 2305')
+        $line.claimedBy | Should -Be @('danielspruce')
+    }
+
+    It 'finds nothing in a ticket without the line' {
+        $ticket = [pscustomobject]@{ number = 62; text = "**Upstream:** Proposed: upstream issue 2496, PR 6174." }
+
+        @((Get-TicketCounterparts $ticket).counterparts).Count | Should -Be 0
+    }
+}
+
+Describe 'activity on upstream items we opened, commented on or claimed' {
+    It 'takes no bot comment and none of our own as activity' {
+        $section = Get-Section
+
+        Get-Item $section 'followedActivity' 6251 | Should -BeNullOrEmpty
+    }
+
+    It 'reports a comment by someone else in the span as needing a reply, and leaves older ones out' {
+        $item = Get-Item (Get-Section) 'followedActivity' 6047
+
+        $item.facts.needsReply | Should -BeTrue
+        $item.facts.events.actor | Should -Contain 'tabasko78'
+        $item.facts.events.actor | Should -Not -Contain 'lostwald'
+    }
+
+    It 'reports a new pull request by someone else on an issue we follow, and its labels' {
+        $item = Get-Item (Get-Section) 'followedActivity' 6050
+
+        $item.facts.newPullRequests.number | Should -Contain 6300
+        $item.facts.events.label | Should -Contain 'needs-design'
+    }
+
+    It 'reports a merge of our pull request, even by a bot, below the items that need a reply' {
+        $section = Get-Section
+        $merged = Get-Item $section 'followedActivity' 6060
+        $reply = Get-Item $section 'followedActivity' 6047
+
+        $merged.facts.events.type | Should -Contain 'merged'
+        $merged.urgency | Should -BeLessThan $reply.urgency
+    }
+}
