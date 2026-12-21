@@ -48,6 +48,21 @@ Its tracking section holds no `untracked*` item.
 
 `forkTicket` items are the open fork tickets matched with the branches and worktrees that carry them; `facts.progress` is `inProgress`, `finishedNotInMain`, `inMain` (the work is in `main`, the ticket still open) or `notStarted`. Report them; close nothing on your own.
 
+### divergences
+
+Every **divergence** (a fork ticket with an `Upstream:` line, not labelled `upstream: converged` or `upstream: fork only`) checked against its **end condition**. One item can hold several tickets (`facts.tickets`, `facts.titles`) when one upstream item or one converge ticket ties them together.
+
+- `endConditionMet`: `facts.endCondition` is `ourPullRequestMerged`, `upstreamVersionMerged` (someone else's pull request merged, or the issue closed as done) or `declined` (closed as not planned, or our pull request closed, with nothing left open); `facts.counterpart` is the upstream item that decided it. Open one **converge** ticket for the item, even when the sync merges cleanly:
+  - Title: `Converge: take upstream's version of <what the tickets change>` (for `declined`: `Converge: upstream declined <what>`).
+  - Body, first line `Converges: #13, #14, #15` (the fork tickets, as `#N`: this line is how the check-in finds the converge ticket). No `Upstream:` line. Then a "What": which upstream item ended the divergence and how, in plain words (`upstream PR 2640, merged 2026-12-18 by another contributor`), never `#N` or a URL for it; "take upstream's version of X, keep only what our pull request left out" (for `ourPullRequestMerged`: what our fork commits have beyond the merged pull request); and acceptance criteria: compare the two, list what ours has that upstream's lacks, replace ours with upstream's in `main`, keep or ticket the rest.
+  - For `declined` the "What" says the user decides: drop the fork's change (then converge as above) or keep it as the fork's own (label the original `upstream: fork only` and close the converge ticket as not planned).
+  - Label `upstream: fork only`.
+- `convergeOpen`: a converge ticket (`facts.converge`) is open for it. Report it; open nothing.
+- `converged`: its converge ticket is closed. Check that it was closed with its work in `main` (not as not planned), then label each ticket `upstream: converged`; it drops out of later check-ins.
+- `divergence`: no end condition met; `facts.counterparts` gives each counterpart's upstream state. Count them only.
+
+Report: "divergences: 1 end condition met, 1 converge open, 30 watched"; each converge ticket opened and each label added under "Done on its own"; a `declined` converge's keep-or-drop under "Needs you". No drafts: all of this is on the fork.
+
 ## 3. Report
 
 Write the report, in Markdown, to the report path the gather printed (`<log folder>\<stamp>.md`):
