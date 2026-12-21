@@ -19,9 +19,9 @@ function Get-CommitsOutsideMain {
 }
 
 function Get-UntrackedBranchItems {
-    param($Facts, $Tickets, [string[]]$IgnoredBranches)
+    param($Facts, $Tickets)
     foreach ($b in @($Facts.branches)) {
-        if ($IgnoredBranches -contains $b.name) { continue }
+        if (Test-NonWorkBranch $b.name) { continue }
         $commits = @(Get-CommitsOutsideMain $b $Facts.forkCommits)
         if (-not $commits.Count) { continue }
         if (@(Find-TicketsNamingBranch $b $Tickets $Facts.forkCommits $Facts.upstreamPullRequests).Count) { continue }
@@ -57,12 +57,12 @@ function Get-TicketProgress {
 }
 
 function Get-ForkTicketItems {
-    param($Facts, $Tickets, [string[]]$IgnoredBranches)
+    param($Facts, $Tickets)
     # An upstream pull request's branch carries what was offered upstream, not the ticket's own
     # work, so pull requests play no part here: a ticket that only names one is not carried by it.
     $carriers = @{}
     foreach ($b in @($Facts.branches)) {
-        if ($IgnoredBranches -contains $b.name) { continue }
+        if (Test-NonWorkBranch $b.name) { continue }
         foreach ($n in (Find-TicketsNamingBranch $b $Tickets $Facts.forkCommits @())) {
             $n = [int]$n
             if (-not $carriers.ContainsKey($n)) { $carriers[$n] = [Collections.Generic.List[object]]::new() }
@@ -88,17 +88,14 @@ function Get-ForkTicketItems {
 function Get-TrackingSection {
     param(
         [Parameter(Mandatory)] $Facts,
-        [Parameter(Mandatory)] [DateTimeOffset] $Since,
-        # Branches that hold no LightCraft work: main itself, and the fork's agent files.
-        [string[]] $IgnoredBranches = @('main', 'agent-local')
+        [Parameter(Mandatory)] [DateTimeOffset] $Since
     )
     $tickets = @($Facts.tickets)
-    # The sync's branches merge upstream into main (sync.ps1): no work of ours to ticket.
-    $IgnoredBranches = @($IgnoredBranches) + @($Facts.branches.name | Where-Object { $_ -like 'sync/*' })
+    # Branches that hold no work of ours (main, agent-local, sync/*) are left out: Test-NonWorkBranch.
     New-DigestSection @(
         Get-UntrackedCommitItems $Facts.forkCommits $tickets $Since
-        Get-UntrackedBranchItems $Facts $tickets $IgnoredBranches
+        Get-UntrackedBranchItems $Facts $tickets
         Get-UntrackedWorktreeItems $Facts $tickets
-        Get-ForkTicketItems $Facts $tickets $IgnoredBranches
+        Get-ForkTicketItems $Facts $tickets
     )
 }

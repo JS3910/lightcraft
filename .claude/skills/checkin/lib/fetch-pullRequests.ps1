@@ -38,8 +38,9 @@ function ConvertFrom-CheckContext {
 }
 
 function Test-BotAuthor {
+    # A GraphQL author node is a bot's by its type, or by its login (Test-BotLogin, common.ps1).
     param($Author)
-    $Author.__typename -eq 'Bot' -or [string]$Author.login -match '\[bot\]$'
+    Test-BotLogin ([string]$Author.login) ($Author.__typename -eq 'Bot')
 }
 
 function Get-OpenPullRequestFact {
@@ -85,10 +86,15 @@ function Get-OpenPullRequestFact {
 function Get-PullRequestFacts {
     # Our upstream pull requests: the open ones in full, the merged and closed ones briefly, the
     # state of every base a draft builds on, and the merge bot's open integration batches.
-    param([Parameter(Mandatory)] [string] $Upstream, [string] $MergeBot = 'app/autocraft-bot')
-    $ours = Invoke-Native {
-        gh pr list -R $Upstream --author '@me' --state all --limit 1000 --json number,title,url,state,mergedAt,closedAt
-    } | ConvertFrom-Json -DateKind String
+    param(
+        [Parameter(Mandatory)] [string] $Upstream,
+        # Our upstream pull requests, any state (Get-OurUpstreamPullRequests).
+        [AllowEmptyCollection()] $OurPullRequests = @(),
+        [string] $MergeBot = 'app/autocraft-bot'
+    )
+    $ours = @($OurPullRequests | ForEach-Object {
+            [pscustomobject]@{ number = $_.number; title = $_.title; url = $_.url; state = $_.state; mergedAt = $_.mergedAt; closedAt = $_.closedAt }
+        })
     $open = @($ours | Where-Object state -eq 'OPEN' | ForEach-Object { Get-OpenPullRequestFact $Upstream $_.number })
     $bases = foreach ($n in @($open | ForEach-Object { Get-PullRequestBaseNumbers $_.body } | Select-Object -Unique)) {
         $known = @($ours | Where-Object number -eq $n)[0]

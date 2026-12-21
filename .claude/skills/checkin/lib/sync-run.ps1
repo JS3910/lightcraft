@@ -48,11 +48,8 @@ function Get-MainCheckoutBlockers {
     $head = ([string](Invoke-NativeResult { git -C $Repo symbolic-ref --quiet --short HEAD }).out).Trim()
     if ($head -ne 'main') { $reasons.Add('notOnMain') }
     if (Invoke-SyncGit $Repo status --porcelain) { $reasons.Add('dirty') }
-    $needle = "$((($Repo -replace '\\', '/').TrimEnd('/')))/"
     # The agent's own files (this script, run from the checkout's skill folder) are not the app or a build.
-    $own = [regex]::Escape("$needle.claude/")
-    $busy = @($Running | ForEach-Object { "$_" -replace "(?i)$own", '' } | Where-Object { $_.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
-    if ($busy.Count) { $reasons.Add('running') }
+    if (Test-RunningFrom $Repo $Running -Except '.claude') { $reasons.Add('running') }
     @($reasons)
 }
 

@@ -1,10 +1,11 @@
 # Fetch for the activity section: thin calls to gh and git that return raw facts.
 # Reads only. Searches and timelines leave the user's GitHub notifications untouched.
-# Not unit-tested: the first real check-in verifies them.
+# Not unit-tested: the first real check-in verifies them. Uses native.ps1.
 
 $script:InvolvedQuery = @'
 query($q: String!, $since: DateTime!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
+    issueCount
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
@@ -37,54 +38,22 @@ query($q: String!, $since: DateTime!, $endCursor: String) {
 }
 '@
 
-$script:UpdatedQuery = @'
-query($q: String!, $endCursor: String) {
-  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
-    issueCount
-    pageInfo { hasNextPage endCursor }
-    nodes {
-      __typename
-      ... on Issue { number title state createdAt author { __typename login } }
-      ... on PullRequest { number title state createdAt author { __typename login } files(first: 100) { nodes { path } } }
-    }
-  }
-}
-'@
-
-$script:CountQuery = 'query($q: String!) { search(query: $q, type: ISSUE, first: 1) { issueCount } }'
-
 function Invoke-GraphQLSearch {
-    # All pages of a search, as one list of nodes. The query goes through a temp file, so no quoting.
+    # All pages of a search: { nodes, total }, total being GitHub's count of matches. A search returns
+    # at most 1000 nodes, so fewer nodes than total means the list was cut.
     param([string] $Query, [hashtable] $Variables)
-    $file = New-TemporaryFile
-    try {
-        Set-Content -Path $file -Value $Query -Encoding utf8
-        $vars = foreach ($k in $Variables.Keys) { '-f'; "$k=$($Variables[$k])" }
-        $json = Invoke-Native { gh api graphql --paginate --slurp -F "query=@$file" @vars }
-        @(($json -join "`n") | ConvertFrom-Json -DateKind String | ForEach-Object { $_.data.search.nodes })
-    } finally {
-        Remove-Item $file -ErrorAction SilentlyContinue
+    $vars = foreach ($k in $Variables.Keys) { '-f'; "$k=$($Variables[$k])" }
+    $json = Invoke-Native { gh api graphql --paginate --slurp -f "query=$Query" @vars }
+    $pages = @(($json -join "`n") | ConvertFrom-Json -DateKind String)
+    [pscustomobject]@{
+        nodes = @($pages | ForEach-Object { $_.data.search.nodes })
+        total = [int](@($pages | ForEach-Object { $_.data.search.issueCount }) | Measure-Object -Maximum).Maximum
     }
 }
 
 function ConvertTo-SearchTime {
     param([DateTimeOffset] $Value)
     $Value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
-}
-
-function Get-UpdatedNodes {
-    # Upstream items of one type updated in [From, To). A search returns at most 1000, so a busier
-    # window is halved until each half fits.
-    param([string] $Upstream, [string] $Type, [DateTimeOffset] $From, [DateTimeOffset] $To)
-    $q = "repo:$Upstream is:$Type updated:$(ConvertTo-SearchTime $From)..$(ConvertTo-SearchTime $To.AddSeconds(-1))"
-    $count = ((Invoke-Native { gh api graphql -f "query=$script:CountQuery" -f "q=$q" }) -join "`n" | ConvertFrom-Json).data.search.issueCount
-    if ($count -gt 1000 -and ($To - $From).TotalMinutes -gt 10) {
-        $middle = $From.AddTicks(($To - $From).Ticks / 2)
-        Get-UpdatedNodes $Upstream $Type $From $middle
-        Get-UpdatedNodes $Upstream $Type $middle $To
-        return
-    }
-    Invoke-GraphQLSearch $script:UpdatedQuery @{ q = $q }
 }
 
 function ConvertFrom-ActorNode {
@@ -118,12 +87,13 @@ function ConvertFrom-TimelineNode {
 }
 
 function Get-InvolvedFacts {
-    # Upstream items we authored, commented on or were mentioned in, updated since $Since, with their timeline since then.
+    # Upstream items we authored, commented on or were mentioned in, updated since $Since, with their
+    # timeline since then: { items, total } (total: GitHub's count, more than the items when cut at 1000).
     param([string] $Upstream, [string] $Me, [DateTimeOffset] $Since)
-    $nodes = Invoke-GraphQLSearch $script:InvolvedQuery @{
+    $found = Invoke-GraphQLSearch $script:InvolvedQuery @{
         q = "repo:$Upstream involves:$Me updated:>=$(ConvertTo-SearchTime $Since)"; since = (ConvertTo-SearchTime $Since)
     }
-    foreach ($n in $nodes) {
+    $items = foreach ($n in $found.nodes) {
         $author = ConvertFrom-ActorNode $n
         [pscustomobject]@{
             number = $n.number; isPullRequest = $n.__typename -eq 'PullRequest'; title = $n.title; url = $n.url
@@ -131,18 +101,35 @@ function Get-InvolvedFacts {
             events = @($n.timelineItems.nodes | ForEach-Object { ConvertFrom-TimelineNode $_ })
         }
     }
+    [pscustomobject]@{ items = @($items); total = $found.total }
+}
+
+function Get-PullRequestFiles {
+    # The files each upstream pull request changes (the first 100), by number, 50 pull requests a query.
+    param([string] $Upstream, [int[]] $Numbers)
+    $owner, $name = $Upstream -split '/', 2
+    $files = @{}
+    for ($i = 0; $i -lt $Numbers.Count; $i += 50) {
+        $part = @($Numbers | Select-Object -Skip $i -First 50)
+        $fields = ($part | ForEach-Object { "n$_`: pullRequest(number: $_) { number files(first: 100) { nodes { path } } }" }) -join ' '
+        $json = Invoke-Native { gh api graphql -f "query=query { repository(owner: `"$owner`", name: `"$name`") { $fields } }" }
+        $repo = (($json -join "`n") | ConvertFrom-Json -DateKind String).data.repository
+        foreach ($p in $repo.PSObject.Properties) { if ($p.Value) { $files[[int]$p.Value.number] = @($p.Value.files.nodes.path) } }
+    }
+    $files
 }
 
 function Get-ActivityUpstreamItems {
-    param([string] $Upstream, [DateTimeOffset] $Since, [DateTimeOffset] $Now)
-    foreach ($type in 'issue', 'pr') {
-        foreach ($n in (Get-UpdatedNodes $Upstream $type $Since $Now.AddMinutes(1))) {
-            $author = ConvertFrom-ActorNode $n
-            [pscustomobject]@{
-                number = $n.number; isPullRequest = $n.__typename -eq 'PullRequest'; title = $n.title; state = $n.state
-                createdAt = $n.createdAt; author = $author.login; authorIsBot = $author.isBot
-                files = @($n.files.nodes.path)
-            }
+    # The upstream items (Get-UpstreamItemFacts, read once per check-in) updated since $Since, with the
+    # files of each pull request among them.
+    param([string] $Upstream, $UpstreamItems, [DateTimeOffset] $Since)
+    $updated = @($UpstreamItems | Where-Object { $_.updatedAt -and (ConvertTo-Instant $_.updatedAt) -ge $Since })
+    $files = Get-PullRequestFiles $Upstream @($updated | Where-Object isPullRequest | ForEach-Object { [int]$_.number })
+    foreach ($u in $updated) {
+        [pscustomobject]@{
+            number = $u.number; isPullRequest = [bool]$u.isPullRequest; title = $u.title; state = $u.state
+            createdAt = $u.createdAt; author = $u.author; authorIsBot = [bool]$u.authorIsBot
+            files = @(if ($u.isPullRequest -and $files.ContainsKey([int]$u.number)) { $files[[int]$u.number] })
         }
     }
 }
@@ -177,8 +164,9 @@ function Get-DivergenceCommitFacts {
 
 function Get-BranchFileFacts {
     # The open branches (work outside both mains) with the subjects and files of that work.
-    param([string] $Repo, $Branches, [string[]] $Ignored = @('main', 'agent-local'))
-    foreach ($b in @($Branches | Where-Object { $_.commits.Count -and $Ignored -notcontains $_.name })) {
+    # Branches with no work of ours (Test-NonWorkBranch: main, agent-local, sync/*) are left out.
+    param([string] $Repo, $Branches)
+    foreach ($b in @($Branches | Where-Object { $_.commits.Count -and -not (Test-NonWorkBranch $_.name) })) {
         $files = Invoke-Native { git -C $Repo log --no-renames --format= --name-only --max-count=50 $b.name --not main upstream/main }
         [pscustomobject]@{ name = $b.name; subjects = @($b.commits.subject); files = @($files | Where-Object { $_ } | Select-Object -Unique) }
     }
@@ -190,13 +178,15 @@ function Get-ActivityFacts {
         [Parameter(Mandatory)] [string] $Upstream,
         [Parameter(Mandatory)] $Facts,
         [Parameter(Mandatory)] [DateTimeOffset] $Since,
-        [DateTimeOffset] $Now = [DateTimeOffset]::Now
+        [Parameter(Mandatory)] [string] $Login,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] $UpstreamItems
     )
-    $me = [string](Invoke-Native { gh api user --jq .login })
+    $involved = Get-InvolvedFacts $Upstream $Login $Since
     [pscustomobject]@{
-        me                = $me.Trim()
-        involved          = @(Get-InvolvedFacts $Upstream $me.Trim() $Since)
-        upstreamItems     = @(Get-ActivityUpstreamItems $Upstream $Since $Now)
+        me                = $Login
+        involved          = @($involved.items)
+        involvedTotal     = $involved.total
+        upstreamItems     = @(Get-ActivityUpstreamItems $Upstream $UpstreamItems $Since)
         ourPullRequests   = @(Get-OurOpenPullRequestFacts $Upstream)
         divergenceCommits = @(Get-DivergenceCommitFacts $Repo $Facts.tickets)
         branchFiles       = @(Get-BranchFileFacts $Repo $Facts.branches)

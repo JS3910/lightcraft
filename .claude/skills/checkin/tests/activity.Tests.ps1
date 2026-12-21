@@ -44,6 +44,21 @@ Describe 'activity on upstream items we opened, commented on or claimed' {
         $merged.facts.events.type | Should -Contain 'merged'
         $merged.urgency | Should -BeLessThan $reply.urgency
     }
+
+    It 'says so when the search for the items we follow found more than it could list' {
+        $facts = Get-Fixture
+        $facts.activity | Add-Member -Force involvedTotal (@($facts.activity.involved).Count + 500)
+
+        $cut = @((Get-ActivitySection -Facts $facts -Since ([DateTimeOffset]::Parse('2026-12-14T12:00:00+01:00'))).items |
+                Where-Object kind -eq 'activityCut')
+
+        $cut.Count | Should -Be 1
+        $cut[0].facts.total | Should -BeGreaterThan $cut[0].facts.listed
+    }
+
+    It 'says nothing of a cut when every item found was listed' {
+        @((Get-Section).items | Where-Object kind -eq 'activityCut') | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'a chance to contribute' {

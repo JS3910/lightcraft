@@ -224,5 +224,9 @@ function Get-ActivitySection {
             numbers      = @($others | ForEach-Object number)
         }
     }
-    New-DigestSection @($followed + $relevant + $other)
+    # A search lists at most 1000 items: say so when it found more, rather than read the rest as quiet.
+    $cut = if ([int]$activity.involvedTotal -gt @($activity.involved).Count) {
+        New-DigestItem 'activityCut' 1 @{ search = 'involved'; total = [int]$activity.involvedTotal; listed = @($activity.involved).Count }
+    }
+    New-DigestSection @($followed + $relevant + $other + $cut)
 }

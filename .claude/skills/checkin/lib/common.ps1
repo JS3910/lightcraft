@@ -13,6 +13,33 @@ function ConvertTo-IsoTime {
     $Value.ToString("yyyy-MM-dd'T'HH:mm:sszzz", [Globalization.CultureInfo]::InvariantCulture)
 }
 
+function ConvertTo-SlashPath {
+    # A path with forward slashes and no trailing one, as git prints worktree paths.
+    param([string] $Path)
+    if ($Path) { ($Path -replace '\\', '/').TrimEnd('/') }
+}
+
+function Test-RunningFrom {
+    # Whether a process runs from a folder: a command line or executable (Get-RunningCommandLines) that
+    # names a path inside it. -Except: subfolders whose processes don't count (the agent's own scripts).
+    param([string] $Path, [string[]] $Running, [string[]] $Except = @())
+    $needle = "$(ConvertTo-SlashPath $Path)/"
+    foreach ($line in @($Running)) {
+        $text = "$line"
+        foreach ($e in $Except) { $text = $text -replace ('(?i)' + [regex]::Escape("$needle$e/")), '' }
+        if ($text.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    }
+    $false
+}
+
+function Test-NonWorkBranch {
+    # Branches that hold no work of ours to ticket or to compare areas with: main itself, the fork's
+    # agent files, and the sync's branches (they merge upstream into main). One list for every section.
+    param([string] $Name, [string[]] $Patterns = @('main', 'agent-local', 'sync/*'))
+    foreach ($p in $Patterns) { if ($Name -like $p) { return $true } }
+    $false
+}
+
 function New-DigestItem {
     # One item of a section: a kind (camelCase glossary noun), an urgency (higher sorts first) and its facts.
     param([string]$Kind, [int]$Urgency, [hashtable]$Facts)
@@ -47,21 +74,27 @@ function Test-FeatureCodesMatch {
     $A -eq $B -or $A.StartsWith("$B-") -or $B.StartsWith("$A-")
 }
 
+$script:TitleFiller = [Collections.Generic.HashSet[string]]@(
+    'the', 'and', 'nor', 'but', 'for', 'with', 'without', 'from', 'into', 'onto', 'out', 'off', 'over', 'under', 'via',
+    'per', 'that', 'this', 'these', 'those', 'when', 'where', 'while', 'what', 'which', 'who', 'whom', 'how', 'their',
+    'there', 'them', 'they', 'should', 'would', 'could', 'will', 'does', 'doesn', 'did', 'done', 'not', 'never', 'any',
+    'all', 'each', 'some', 'every', 'one', 'two', 'its', 'are', 'was', 'been', 'have', 'has', 'had', 'get', 'gets',
+    'can', 'cannot', 'also', 'more', 'most', 'less', 'than', 'then', 'only', 'after', 'before', 'about', 'again',
+    'like', 'make', 'makes', 'keep', 'keeps', 'way', 'new', 'use', 'uses', 'allow', 'support', 'feature', 'bug', 'fix',
+    'issue', 'lightcraft', 'photo', 'picture', 'image', 'file', 'work', 'show', 'say', 'own', 'whole', 'same',
+    'still', 'instead', 'between', 'whatever', 'too', 'very')
+
 function Get-TitleWords {
-    # The telling words of a title, lower case and singular, without filler and words every LightCraft
-    # title shares, for matching titles by what they are about.
+    # The one title tokeniser: the telling words of a title, each once, lower case and singular, without
+    # a feature-code prefix (LR-LIB-PEOPLE:), filler, words every LightCraft title shares, or anything
+    # under three letters. Activity matches titles by them; contribute weighs them.
     param([string]$Title)
-    $filler = @('the', 'and', 'for', 'with', 'from', 'into', 'that', 'this', 'when', 'what', 'which', 'their', 'there',
-        'them', 'they', 'should', 'would', 'could', 'does', 'doesn', 'not', 'any', 'all', 'every', 'one', 'its', 'are',
-        'was', 'been', 'have', 'has', 'can', 'cannot', 'out', 'also', 'more', 'than', 'only', 'after', 'before', 'about',
-        'over', 'under', 'like', 'make', 'makes', 'keep', 'keeps', 'way', 'new', 'use', 'uses', 'allow', 'support',
-        'feature', 'bug', 'fix', 'issue', 'lightcraft', 'photo', 'photos', 'picture', 'image', 'images', 'file', 'files',
-        'work', 'works', 'show', 'shows', 'say', 'says', 'my', 'own', 'whole', 'same', 'still', 'instead', 'between')
-    $words = [regex]::Matches($Title.ToLowerInvariant(), '[a-z][a-z0-9]+') | ForEach-Object { $_.Value }
-    foreach ($w in $words) {
-        if ($w.Length -lt 3 -or $filler -contains $w) { continue }
-        $stem = if ($w.Length -gt 4 -and $w.EndsWith('s') -and -not $w.EndsWith('ss')) { $w.Substring(0, $w.Length - 1) } else { $w }
-        if ($filler -contains $stem) { continue }
-        $stem
+    $text = $Title -replace '^\s*\[?[A-Za-z]+(-[A-Za-z0-9]+)+\]?:\s*', ''
+    $seen = [Collections.Generic.HashSet[string]]::new()
+    foreach ($w in ($text.ToLowerInvariant() -split "[^\p{L}\p{N}]+")) {
+        if ($w.Length -lt 3 -or $w -match '^\d+$' -or $script:TitleFiller.Contains($w)) { continue }
+        if ($w.Length -gt 3 -and $w.EndsWith('s') -and -not $w.EndsWith('ss')) { $w = $w.Substring(0, $w.Length - 1) }
+        if ($script:TitleFiller.Contains($w)) { continue }
+        if ($seen.Add($w)) { $w }
     }
 }

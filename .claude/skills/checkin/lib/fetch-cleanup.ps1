@@ -1,59 +1,36 @@
 # Fetch for the cleanup section: thin calls to git, gh and the file system that return raw facts.
-# Reads only. Uses Invoke-Native, Test-WorktreeDirty and Get-UpstreamPullRequestFacts (fetch-tracking.ps1).
-# Not unit-tested: the first real check-in verifies them.
-
-function ConvertTo-SlashPath {
-    param([string] $Path)
-    if ($Path) { ($Path -replace '\\', '/').TrimEnd('/') }
-}
-
-function Get-AheadOfMain {
-    param([string] $Repo, [string] $Rev)
-    [int]([string](Invoke-Native { git -C $Repo rev-list --count "main..$Rev" })).Trim()
-}
-
-function Get-RunningCommandLines {
-    # The command lines and executables of every process, to tell whether something runs from a folder.
-    @(Get-CimInstance Win32_Process | ForEach-Object { ConvertTo-SlashPath "$($_.ExecutablePath) $($_.CommandLine)" } |
-        Where-Object { $_ })
-}
+# Reads only. Uses native.ps1 (Invoke-Native, Get-RevCount, Get-WorktreeList, Get-LocalBranchList)
+# and Test-WorktreeDirty (fetch-tracking.ps1). Not unit-tested: the first real check-in verifies them.
 
 function Get-CleanupWorktreeFacts {
     # Every worktree whose folder exists (git worktree prune drops the rest), with its branch, how far
     # it is ahead of main, whether it has uncommitted changes, its folder's times, and whether a
     # process runs from it. Times are read before `git status`, which can touch the folder.
     param([Parameter(Mandatory)] [string] $Repo, [string[]] $Running)
-    $entries = (Invoke-Native { git -C $Repo worktree list --porcelain }) -join "`n" -split "`n`n"
-    foreach ($entry in @($entries | Where-Object { $_.Trim() })) {
-        $path = ConvertTo-SlashPath ([regex]::Match($entry, '(?m)^worktree (.+)$').Groups[1].Value)
-        if (-not $path -or -not (Test-Path $path)) { continue }
-        $head = [regex]::Match($entry, '(?m)^HEAD (\w+)$').Groups[1].Value
-        $branch = [regex]::Match($entry, '(?m)^branch refs/heads/(.+)$').Groups[1].Value
-        $item = Get-Item -LiteralPath $path -Force
-        $needle = "$path/"
+    foreach ($w in @(Get-WorktreeList $Repo)) {
+        if (-not (Test-Path $w.path)) { continue }
+        $item = Get-Item -LiteralPath $w.path -Force
         [pscustomobject]@{
-            path        = $path
-            branch      = if ($branch) { $branch } else { $null }
-            head        = $head
+            path        = $w.path
+            branch      = $w.branch
+            head        = $w.head
             created     = ConvertTo-IsoTime ([DateTimeOffset]$item.CreationTime)
             lastWrite   = ConvertTo-IsoTime ([DateTimeOffset]$item.LastWriteTime)
-            running     = [bool]@($Running | Where-Object { $_.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count
-            aheadOfMain = Get-AheadOfMain $Repo $head
-            dirty       = Test-WorktreeDirty $path
+            running     = Test-RunningFrom $w.path $Running
+            aheadOfMain = Get-RevCount $Repo "main..$($w.head)"
+            dirty       = Test-WorktreeDirty $w.path
         }
     }
 }
 
 function Get-CleanupBranchFacts {
     param([Parameter(Mandatory)] [string] $Repo)
-    $lines = Invoke-Native { git -C $Repo for-each-ref refs/heads --format='%(refname:short)%09%(objectname)%09%(worktreepath)' }
-    foreach ($line in @($lines | Where-Object { $_ })) {
-        $name, $tip, $worktree = $line -split "`t", 3
+    foreach ($b in @(Get-LocalBranchList $Repo)) {
         [pscustomobject]@{
-            name        = $name
-            tip         = $tip
-            worktree    = if ($worktree) { ConvertTo-SlashPath $worktree } else { $null }
-            aheadOfMain = Get-AheadOfMain $Repo $tip
+            name        = $b.name
+            tip         = $b.tip
+            worktree    = $b.worktree
+            aheadOfMain = Get-RevCount $Repo "main..$($b.tip)"
         }
     }
 }
@@ -76,7 +53,7 @@ function Get-UpstreamItemState {
     param([string] $Upstream, [int] $Number)
     $json = Invoke-Native { gh api "repos/$Upstream/issues/$Number" } -NotFound $script:GhNotFound
     if (-not $json) { return }
-    $i = $json | ConvertFrom-Json -DateKind String
+    $i = ($json -join "`n") | ConvertFrom-Json -DateKind String
     $isPr = $null -ne $i.pull_request
     $state = if ($isPr -and $i.pull_request.merged_at) { 'MERGED' } else { ([string]$i.state).ToUpperInvariant() }
     [pscustomobject]@{ repo = $Upstream; number = $Number; headRefName = $null; state = $state; isPullRequest = $isPr }
@@ -85,13 +62,13 @@ function Get-UpstreamItemState {
 function Get-CleanupPullRequestFacts {
     # Our pull requests on upstream and on the fork, any state, plus any upstream number a loose
     # log's name holds (pr3315.diff), so a log of someone else's pull request is judged too.
-    param([string] $Fork, [string] $Upstream, $LooseLogs)
+    param([string] $Fork, [string] $Upstream, $LooseLogs, [AllowEmptyCollection()] $OurPullRequests = @())
     $prs = [Collections.Generic.List[object]]::new()
-    foreach ($pr in @(Get-UpstreamPullRequestFacts $Upstream)) {
+    foreach ($pr in @($OurPullRequests)) {
         $prs.Add([pscustomobject]@{ repo = $Upstream; number = $pr.number; headRefName = $pr.headRefName; state = $pr.state; isPullRequest = $true })
     }
     $json = Invoke-Native { gh pr list -R $Fork --state all --limit 1000 --json number,headRefName,state }
-    foreach ($pr in @($json | ConvertFrom-Json -DateKind String)) {
+    foreach ($pr in @(($json -join "`n") | ConvertFrom-Json -DateKind String)) {
         $prs.Add([pscustomobject]@{ repo = $Fork; number = $pr.number; headRefName = $pr.headRefName; state = $pr.state; isPullRequest = $true })
     }
     $known = @($prs.number)
@@ -111,6 +88,7 @@ function Get-CleanupFacts {
         [Parameter(Mandatory)] [string] $Repo,
         [Parameter(Mandatory)] [string] $Fork,
         [Parameter(Mandatory)] [string] $Upstream,
+        [AllowEmptyCollection()] $OurPullRequests = @(),
         [string] $WorkFolder = 'C:\Code\lightcraft-work'
     )
     $running = Get-RunningCommandLines
@@ -120,7 +98,7 @@ function Get-CleanupFacts {
         mainCheckout = ConvertTo-SlashPath $Repo
         worktrees    = @(Get-CleanupWorktreeFacts $Repo $running)
         branches     = @(Get-CleanupBranchFacts $Repo)
-        pullRequests = @(Get-CleanupPullRequestFacts $Fork $Upstream $logs)
+        pullRequests = @(Get-CleanupPullRequestFacts $Fork $Upstream $logs $OurPullRequests)
         looseLogs    = $logs
     }
 }

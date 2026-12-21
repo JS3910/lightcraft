@@ -40,16 +40,21 @@ if ($Complete) {
 
 if (-not $Repo) { $Repo = Get-ForkCheckout }
 $now = [DateTimeOffset]::Now
-Update-ForkRemotes -Repo $Repo
-$facts = Get-TrackingFacts -Repo $Repo -Fork $Fork -Upstream $Upstream
-$facts | Add-Member pullRequests (Get-PullRequestFacts -Upstream $Upstream)
-$facts | Add-Member claims (Get-ClaimsFacts -Upstream $Upstream -Tickets $facts.tickets)
-$facts | Add-Member divergences (Get-DivergenceFacts -Tickets $facts.tickets -Upstream $Upstream)
-$facts | Add-Member activity (Get-ActivityFacts -Repo $Repo -Upstream $Upstream -Facts $facts -Now $now -Since (Get-CheckinSpan -State (Read-CheckinState -Path $StatePath) -Now $now).upstreamSince)
-$facts | Add-Member contribute (Get-ContributeFacts -Upstream $Upstream)
-$facts | Add-Member cleanup (Get-CleanupFacts -Repo $Repo -Fork $Fork -Upstream $Upstream)
-$facts | Add-Member sync (Get-SyncFacts -Repo $Repo -Upstream $Upstream -Fork $Fork -State (Read-CheckinState -Path $StatePath))
 $state = Read-CheckinState -Path $StatePath
+Update-ForkRemotes -Repo $Repo
+# Read once, shared by every section that needs them.
+$login = Get-GitHubLogin
+$ours = Get-OurUpstreamPullRequests -Upstream $Upstream
+$upstreamItems = @(Get-UpstreamItemFacts -Upstream $Upstream)
+
+$facts = Get-TrackingFacts -Repo $Repo -Fork $Fork -OurPullRequests $ours
+$facts | Add-Member pullRequests (Get-PullRequestFacts -Upstream $Upstream -OurPullRequests $ours)
+$facts | Add-Member claims (Get-ClaimsFacts -Upstream $Upstream -Tickets $facts.tickets -Login $login -OurPullRequests $ours)
+$facts | Add-Member divergences (Get-DivergenceFacts -Tickets $facts.tickets -Upstream $Upstream -Login $login)
+$facts | Add-Member activity (Get-ActivityFacts -Repo $Repo -Upstream $Upstream -Facts $facts -Login $login -UpstreamItems $upstreamItems -Since (Get-CheckinSpan -State $state -Now $now).upstreamSince)
+$facts | Add-Member contribute (Get-ContributeFacts -Login $login -UpstreamItems $upstreamItems)
+$facts | Add-Member cleanup (Get-CleanupFacts -Repo $Repo -Fork $Fork -Upstream $Upstream -OurPullRequests $ours)
+$facts | Add-Member sync (Get-SyncFacts -Repo $Repo -Upstream $Upstream -Fork $Fork -State $state)
 $digest = New-CheckinDigest -Facts $facts -State $state -Now $now
 if ($NoSave) { $digest | ConvertTo-Json -Depth 20; return }
 $run = Save-CheckinDigest -Digest $digest -LogDir $LogDir

@@ -5,9 +5,10 @@
 function Get-DivergenceFacts {
     param(
         [Parameter(Mandatory)] [AllowEmptyCollection()] $Tickets,
-        [Parameter(Mandatory)] [string] $Upstream
+        [Parameter(Mandatory)] [string] $Upstream,
+        [Parameter(Mandatory)] [string] $Login
     )
-    $me = ([string](Invoke-Native { gh api user --jq .login })).Trim()
+    $me = $Login
     $numbers = @($Tickets | ForEach-Object { (Get-TicketCounterparts $_).counterparts } | ForEach-Object number | Sort-Object -Unique)
     $owner, $name = $Upstream -split '/', 2
     $items = foreach ($chunk in 0..([math]::Ceiling($numbers.Count / 50) - 1)) {

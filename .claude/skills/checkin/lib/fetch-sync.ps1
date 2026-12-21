@@ -67,7 +67,7 @@ function Get-SyncFacts {
         $State,
         [string] $UpstreamRef = 'upstream/main'
     )
-    $count = { param($Range) [int]([string](Invoke-Native { git -C $Repo rev-list --count $Range })).Trim() }
+    $count = { param($Range) Get-RevCount $Repo $Range }
     $facts = [ordered]@{
         behind  = & $count "main..$UpstreamRef"
         ahead   = & $count "$UpstreamRef..main"
@@ -100,7 +100,7 @@ function Get-SyncFacts {
     if ($search.target) {
         $h = $search.target.hash
         $result.target = [pscustomobject]@{ hash = $h; subject = & $subject $h; ci = $search.target.ci; brings = & $count "main..$h" }
-        $result.behindAfter = [int]([string](Invoke-Native { git -C $Repo rev-list --count $UpstreamRef --not main $h })).Trim()
+        $result.behindAfter = Get-RevCount $Repo @($UpstreamRef, '--not', 'main', $h)
     }
     if ($search.firstConflict) {
         $h = $search.firstConflict.hash

@@ -57,17 +57,19 @@ function Get-ClaimsFacts {
     # claimant's pull requests that name those issues.
     param(
         [Parameter(Mandatory)] [string] $Upstream,
-        $Tickets
+        $Tickets,
+        [Parameter(Mandatory)] [string] $Login,
+        # Our upstream pull requests, any state (Get-OurUpstreamPullRequests).
+        [AllowEmptyCollection()] $OurPullRequests = @()
     )
-    $login = ([string](Invoke-Native { gh api user --jq .login })).Trim()
+    $login = $Login
     $issues = @{}
     $pullRequests = @{}
 
     # Commits only where they can matter: an open pull request keeps a claim live by itself, so only
     # our closed ones that name an issue we commented on are read in full. (Listing commits for every
     # pull request at once exceeds GitHub's GraphQL node limit.)
-    $ours = Invoke-Native { gh pr list -R $Upstream --author '@me' --state all --limit 1000 --json 'number,title,state,isDraft,author,createdAt,closedAt,mergedAt,body' } |
-        ConvertFrom-Json -DateKind String
+    $ours = @($OurPullRequests)
     $commented = Invoke-Native { gh search issues --repo $Upstream --commenter '@me' --include-prs=false --state open --limit 1000 --json number } |
         ConvertFrom-Json -DateKind String
     foreach ($i in @($commented)) { $issues[[int]$i.number] = Get-ClaimsIssue $Upstream $i.number }

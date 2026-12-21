@@ -52,72 +52,59 @@ function Get-BranchFacts {
     # Local branches with their worktree, whether it has uncommitted changes, whether the branch
     # is pushed (has an upstream it is not ahead of), and its commits outside both mains.
     param([Parameter(Mandatory)] [string] $Repo)
-    $lines = Invoke-Native {
-        git -C $Repo for-each-ref refs/heads --format='%(refname:short)%09%(objectname)%09%(worktreepath)%09%(upstream:short)%09%(upstream:track)'
-    }
-    foreach ($line in @($lines | Where-Object { $_ })) {
-        $name, $tip, $worktree, $upstreamRef, $track = $line -split "`t", 5
-        $worktree = if ($worktree) { $worktree } else { $null }
+    foreach ($b in @(Get-LocalBranchList $Repo)) {
         [pscustomobject]@{
-            name     = $name
-            tip      = $tip
-            worktree = $worktree
-            dirty    = Test-WorktreeDirty $worktree
-            pushed   = [bool]$upstreamRef -and ($track -notmatch 'ahead|gone')
-            commits  = @(Get-CommitsOutsideBothMains $Repo $name)
+            name     = $b.name
+            tip      = $b.tip
+            worktree = $b.worktree
+            dirty    = Test-WorktreeDirty $b.worktree
+            pushed   = [bool]$b.upstream -and ($b.track -notmatch 'ahead|gone')
+            commits  = @(Get-CommitsOutsideBothMains $Repo $b.name)
         }
     }
 }
 
 function Get-DetachedWorktreeFacts {
     param([Parameter(Mandatory)] [string] $Repo)
-    $entries = (Invoke-Native { git -C $Repo worktree list --porcelain }) -join "`n" -split "`n`n"
-    foreach ($entry in $entries) {
-        if ($entry -notmatch '(?m)^detached$') { continue }
-        $path = [regex]::Match($entry, '(?m)^worktree (.+)$').Groups[1].Value
-        $head = [regex]::Match($entry, '(?m)^HEAD (\w+)$').Groups[1].Value
+    foreach ($w in @(Get-WorktreeList $Repo | Where-Object detached)) {
         [pscustomobject]@{
-            path    = $path
-            head    = $head
-            dirty   = Test-WorktreeDirty $path
-            commits = @(Get-CommitsOutsideBothMains $Repo $head)
+            path    = $w.path
+            head    = $w.head
+            dirty   = Test-WorktreeDirty $w.path
+            commits = @(Get-CommitsOutsideBothMains $Repo $w.head)
         }
     }
 }
 
 function Get-ForkTicketFacts {
-    # Every fork ticket, open and closed, with its body and comments joined as its text.
+    # Every fork ticket, open and closed, with its body and comments joined as its text, and why it
+    # closed (stateReason: COMPLETED or NOT_PLANNED).
     param([Parameter(Mandatory)] [string] $Fork)
-    $json = Invoke-Native { gh issue list -R $Fork --state all --limit 2000 --json number,title,state,labels,body,comments }
-    foreach ($t in ($json | ConvertFrom-Json -DateKind String)) {
+    $json = Invoke-Native { gh issue list -R $Fork --state all --limit 2000 --json number,title,state,stateReason,labels,body,comments }
+    foreach ($t in (($json -join "`n") | ConvertFrom-Json -DateKind String)) {
         [pscustomobject]@{
-            number = $t.number
-            title  = $t.title
-            state  = $t.state
-            labels = @($t.labels.name)
-            text   = (@($t.body) + @($t.comments.body)) -join "`n`n"
+            number      = $t.number
+            title       = $t.title
+            state       = $t.state
+            stateReason = [string]$t.stateReason
+            labels      = @($t.labels.name)
+            text        = (@($t.body) + @($t.comments.body)) -join "`n`n"
         }
     }
-}
-
-function Get-UpstreamPullRequestFacts {
-    # Our pull requests on upstream, any state, with the fork branch each one is made from.
-    param([Parameter(Mandatory)] [string] $Upstream)
-    $json = Invoke-Native { gh pr list -R $Upstream --author '@me' --state all --limit 1000 --json number,headRefName,state }
-    @($json | ConvertFrom-Json -DateKind String)
 }
 
 function Get-TrackingFacts {
     param(
         [Parameter(Mandatory)] [string] $Repo,
         [Parameter(Mandatory)] [string] $Fork,
-        [Parameter(Mandatory)] [string] $Upstream
+        # Our upstream pull requests (Get-OurUpstreamPullRequests), with the fork branch each is made from.
+        [AllowEmptyCollection()] $OurPullRequests = @()
     )
     [pscustomobject]@{
         forkCommits          = @(Get-ForkCommitFacts $Repo)
         tickets              = @(Get-ForkTicketFacts $Fork)
         branches             = @(Get-BranchFacts $Repo)
         detachedWorktrees    = @(Get-DetachedWorktreeFacts $Repo)
-        upstreamPullRequests = @(Get-UpstreamPullRequestFacts $Upstream)
+        upstreamPullRequests = @($OurPullRequests | ForEach-Object { [pscustomobject]@{ number = $_.number; headRefName = $_.headRefName; state = $_.state } })
     }
 }
