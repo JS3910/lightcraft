@@ -45,6 +45,7 @@ $facts = Get-TrackingFacts -Repo $Repo -Fork $Fork -Upstream $Upstream
 $facts | Add-Member pullRequests (Get-PullRequestFacts -Upstream $Upstream)
 $facts | Add-Member claims (Get-ClaimsFacts -Upstream $Upstream -Tickets $facts.tickets)
 $facts | Add-Member divergences (Get-DivergenceFacts -Tickets $facts.tickets -Upstream $Upstream)
+$facts | Add-Member cleanup (Get-CleanupFacts -Repo $Repo -Fork $Fork -Upstream $Upstream)
 $state = Read-CheckinState -Path $StatePath
 $digest = New-CheckinDigest -Facts $facts -State $state -Now $now
 if ($NoSave) { $digest | ConvertTo-Json -Depth 20; return }
