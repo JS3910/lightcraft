@@ -97,7 +97,8 @@ if ($run.conclusion -ne 'success' -and -not $NoRerun) {
         }
     }
 }
-$failing = if ($run.conclusion -eq 'success') { @() } else { @(Get-FailedJobs $run | Select-Object name, kind, tests, errors) }
+$failing = @()
+if ($run.conclusion -ne 'success') { $failing = @(Get-FailedJobs $run | Select-Object name, kind, tests, errors) }
 [pscustomobject]@{
     repo        = $Repo
     branch      = $Branch
