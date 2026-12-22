@@ -798,6 +798,9 @@ pub struct Caches {
     pub unnamed_restart: bool,
     pub faces_save_error: Option<String>,
     pub faces_next_pump: f64,
+    /// A test filled in what the pump says: it is not asked.
+    #[cfg(test)]
+    pub faces_faked: bool,
     /// What the pump said about the order of the unnamed faces: how many were finished, whether one is being worked out,
     /// and how many of the catalog's revisions were the scan adding faces.
     pub faces_orders_done: u64,

@@ -103,7 +103,7 @@ fn suggest(h: &mut Headless, id: PhotoId, by_index: &[(usize, Option<&str>, &[(&
         );
     }
     h.app.caches.faces_active = true;
-    h.app.caches.faces_next_pump = f64::MAX;
+    h.app.caches.faces_faked = true;
     h.app.caches.face_hints = Some((id.0, h.app.session.catalog.revision, h.app.caches.faces_indexed, Arc::new(hints)));
     step(h);
 }
@@ -330,7 +330,7 @@ fn a_face_with_no_ranking_gets_matching_names_alphabetically() {
 fn opening_the_box_starts_no_embedding() {
     let (mut h, id) = loupe([None, None, None]);
     h.app.caches.faces_active = true;
-    h.app.caches.faces_next_pump = f64::MAX;
+    h.app.caches.faces_faked = true;
     open(&mut h, 0);
     type_text(&mut h, "a");
     assert!(h.app.ui.name_edit.is_some());

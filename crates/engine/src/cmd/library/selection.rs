@@ -240,14 +240,15 @@ pub(crate) fn watch_active(s: &mut Session, p: &Value) -> Option<ViewBefore> {
 /// THE rule for every command: an edit that took the active photo out of the view (the filter bar, a person filter, a
 /// search, Picks or a smart album shows it no more) goes on from its place, as after a delete: the photo after it is
 /// active, or the one before it at the end, or nothing for an empty view. A held view still shows the photo, so nothing
-/// moves. Nothing moves either when the command changed no photo, moved the selection itself, or left a slider drag open.
+/// moves. Nothing moves either when the command changed no photo, moved the selection itself, or left a slider drag open,
+/// nor when an undo or redo took the photo out of the library: it stays selected for the step that brings it back.
 /// Returns whether the selection moved. Idempotent: the photo it moved to is in the view.
 pub(crate) fn move_on_if_left(s: &mut Session, before: Option<ViewBefore>) -> bool {
     let Some((active, view, revision)) = before else { return false };
     if s.catalog.revision == revision || s.selection.active != Some(active) || s.interaction.is_some() {
         return false;
     }
-    if !view.contains(&active) || s.visible().contains(&active) {
+    if s.catalog.photo(active).is_none() || !view.contains(&active) || s.visible().contains(&active) {
         return false;
     }
     select_after_deletion(s, &view);

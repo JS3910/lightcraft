@@ -726,6 +726,10 @@ pub fn pump_ui_input(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
 
 /// Worker results and pacing on monotonic deadlines; safe while hidden.
 pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
+    #[cfg(test)]
+    if app.caches.faces_faked {
+        return;
+    }
     watch_downloads(app, ctx);
     let (pace, in_front) = scan_pace(app, ctx, now);
     // Let input change the worker limit and collect the last result straight away.

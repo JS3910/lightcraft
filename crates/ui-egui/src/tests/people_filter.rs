@@ -262,7 +262,7 @@ fn a_person_or_folder_dragged_onto_a_folder_goes_in_and_onto_the_header_comes_ou
     assert!(folders.values().all(|f| f.parent.is_none() && f.people.is_empty()), "{folders:?}");
 }
 
-/// However wide the window, the last control of the filter bar is on the bar: what does not fit goes to a second row.
+/// However wide the window, the last control of the filter bar is on the bar: what does not fit goes to a row below.
 #[test]
 fn the_filter_bar_never_runs_off_its_end() {
     let mut h = app();

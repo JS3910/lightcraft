@@ -31,7 +31,9 @@ pub const HEIGHT: f32 = 40.0;
 /// Bar width (points) below which the controls take two rows: one row needs 1672 with the default labels, and the people
 /// picker's room beside them.
 const WIDE: f32 = 2060.0;
-/// What the LoRA picker adds to that, with the strengths of a chosen one.
+/// Bar width below which Missing, the save and clear buttons and the presets take a row of their own, below the other pickers.
+const NARROW: f32 = 800.0;
+/// What the LoRA picker adds to both, with the strengths of a chosen one.
 const LORA_WIDE: f32 = 260.0;
 
 /// Colour-label swatches (UI colours, our own choice).
@@ -461,7 +463,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let f = app.session.filter.clone();
     let values = app.caches.filter_values(&app.session.catalog);
     let with_lora = f.lora.is_some() || !values.loras.is_empty();
-    let two_rows = ui.available_width() < WIDE + if with_lora { LORA_WIDE } else { 0.0 };
+    let lora_wide = if with_lora { LORA_WIDE } else { 0.0 };
+    let two_rows = ui.available_width() < WIDE + lora_wide;
+    let own_actions = ui.available_width() < NARROW + lora_wide;
     // the film pickers appear once the library holds a film note to pick (or a film filter is set), and take a row of their own
     let film_shown = !values.film_stocks.is_empty()
         || !values.film_cameras.is_empty()
@@ -469,7 +473,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         || f.film_stock.is_some()
         || f.film_camera.is_some()
         || f.film_lens.is_some();
-    let rows = if two_rows { 2.0 } else { 1.0 } + if film_shown { 1.0 } else { 0.0 };
+    let rows = if own_actions {
+        3.0
+    } else if two_rows {
+        2.0
+    } else {
+        1.0
+    } + if film_shown { 1.0 } else { 0.0 };
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows * (HEIGHT - 8.0) + 8.0), Sense::hover());
     ui.painter().rect_filled(bar, 0.0, t.chrome);
     ui.painter().line_segment([bar.left_bottom(), bar.right_bottom()], Stroke::new(1.0, t.divider));
@@ -482,6 +492,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     };
     let mut row1 = row(ui, 0.0);
     let mut row2 = row(ui, 1.0);
+    let mut action_row = row(ui, 2.0);
     // the last row, holding the film pickers
     let mut film_row = row(ui, rows - 1.0);
     let ui = &mut row1;
@@ -642,6 +653,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         lora_picker(app, ui, f.lora.as_ref(), values.loras.clone());
     }
 
+    let ui: &mut egui::Ui = if own_actions { &mut action_row } else { ui };
     // Missing values are independent of exact camera, lens and keyword filters.
     let mut items = vec![("Any photo".into(), json!({"missing": Value::Null}), f.missing.is_none())];
     items.extend(

@@ -98,7 +98,7 @@ fn closest(h: &mut Headless, id: PhotoId, index: usize, who: &[(&str, f32)]) {
     let candidates = who.iter().map(|(n, s)| (n.to_string(), *s)).collect();
     hints.by_index.insert(index, crate::panels::faces::Hint { suggestion: None, candidates });
     h.app.caches.faces_active = true;
-    h.app.caches.faces_next_pump = f64::MAX;
+    h.app.caches.faces_faked = true;
     h.app.caches.face_hints = Some((id.0, h.app.session.catalog.revision, h.app.caches.faces_indexed, Arc::new(hints)));
     step(h);
 }

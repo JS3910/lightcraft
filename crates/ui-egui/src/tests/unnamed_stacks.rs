@@ -700,7 +700,8 @@ fn the_tooltip_of_the_subtitle_says_the_bar_the_stacks_were_made_at() {
     let (mut h, [_, p1, p2]) = people();
     stack_up(&mut h, &[(p1, 0), (p1, 1), (p2, 0)]);
     // no run has finished: no bar to say, so no tooltip on the subtitle
-    assert!(widgets(&mut h, "unnamed:subtitle").is_empty());
+    assert_eq!(h.request("ui.hoverWidget", json!({"id": "unnamed:subtitle"}), T)["ok"], true);
+    assert!(!h.step_until(std::time::Duration::from_secs(2), |h| h.painted_text().iter().any(|t| t.contains("alike"))), "{:?}", h.painted_text());
     let mut list = (*crate::panels::unnamed::faces(&mut h.app, 0.0)).clone();
     list.stack_bar = Some(0.83);
     let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);

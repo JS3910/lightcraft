@@ -12,6 +12,7 @@ const T: Duration = Duration::from_secs(30);
 
 fn start(session: Session) -> Headless {
     let mut h = Headless::new(LightcraftApp::new(session, Services { png: None, ..Default::default() }), [1400.0, 1400.0], 1.0);
+    h.app.run("view.parentFolders", json!({"show": true})).unwrap();
     let r = h.request("ui.set", json!({"view": "photoGrid", "leftPanel": true}), T);
     assert_eq!(r["ok"], true, "{r}");
     h.settle(Duration::from_secs(120));
@@ -139,8 +140,6 @@ fn option_click_opens_and_folds_folders_keywords_and_dates() {
     click(&mut h, &toggle("date", "2026"), true);
     assert!(!has(&h, "source:date:2026-01"));
     // Folders: This Computer, down to the last folder
-    h.app.run("view.parentFolders", json!({"show": true})).unwrap();
-    frames(&mut h);
     let top = toggle("libraryFolder", "/");
     let (below, deepest) = ("source:libfolder:/lc-branch", "source:libfolder:/lc-branch/a/b/c");
     assert!(has(&h, below) && !has(&h, deepest), "This Computer starts open, the folders in it as they begin");
@@ -647,6 +646,7 @@ fn folder_branch_automation_refuses_what_it_cannot_do() {
         [1400.0, 1400.0],
         1.0,
     );
+    h.app.run("view.parentFolders", json!({"show": true})).unwrap();
     let r = h.request("ui.set", json!({"view": "photoGrid", "leftPanel": true}), T);
     assert_eq!(r["ok"], true, "{r}");
     h.settle(Duration::from_secs(120));
@@ -843,6 +843,7 @@ fn focused_leaf_keyword_refuses_instead_of_acting_on_selected_folder() {
         [1400.0, 1400.0],
         1.0,
     );
+    h.app.run("view.parentFolders", json!({"show": true})).unwrap();
     let r = h.request(
         "ui.set",
         json!({
@@ -920,6 +921,7 @@ fn branch_commands_do_not_fall_back_to_selected_folder_while_sidebar_has_focus()
         [1400.0, 1400.0],
         1.0,
     );
+    h.app.run("view.parentFolders", json!({"show": true})).unwrap();
     let r = h.request(
         "ui.set",
         json!({

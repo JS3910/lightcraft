@@ -283,7 +283,6 @@ const LAYOUT: &[(&str, &[&str])] = &[
         "Photo",
         &[
             "@Edit In",
-            "---",
             "@Add to Album",
             "photo.addToLibrary",
             "---",
@@ -316,7 +315,6 @@ const LAYOUT: &[(&str, &[&str])] = &[
             "dialog.createPreset",
             "---",
             "@Metadata",
-            "---",
             "app.showInFinder",
             "app.showInFolders",
             "photo.showInMap",
