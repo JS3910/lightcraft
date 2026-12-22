@@ -61,11 +61,40 @@ Describe 'pullRequests: reviews' {
 }
 
 Describe 'pullRequests: conflicts, drafts and the merge bot' {
-    It 'flags a pull request that conflicts with upstream''s main, and no other' {
+    It 'does not raise a conflict with upstream''s main that nobody asked us to resolve' {
         $section = Get-Section
 
-        (Get-PullRequest $section 6095).facts.conflicting | Should -BeTrue
-        (Get-PullRequest $section 6067).facts.conflicting | Should -BeFalse
+        $quiet = Get-PullRequest $section 6095
+        $quiet.facts.updateRequest | Should -BeNullOrEmpty
+        $quiet.urgency | Should -Be (Get-PullRequest $section 6067).urgency
+        $quiet.facts.Keys + $quiet.facts.PSObject.Properties.Name | Should -Not -Contain 'conflicting'
+    }
+
+    It 'raises a conflict a maintainer asked us to resolve, and takes the pull request back from the merge bot' {
+        $fixture = Get-Fixture
+        $pr = $fixture.open | Where-Object number -eq 6174
+        $pr.mergeable = 'CONFLICTING'
+        $ask = [pscustomobject]@{ author = 'maintainer'; bot = $false; ours = $false; createdAt = '2026-12-21T18:00:00Z'
+            body = 'Moving this to the backlog. What would unblock it: merge current main into the branch.' }
+        $pr.comments = @($pr.comments) + $ask
+        $section = Get-PullRequestSection -Facts ([pscustomobject]@{ pullRequests = $fixture }) -Since $since
+
+        $asked = Get-PullRequest $section 6174
+        $asked.facts.updateRequest.author | Should -Be 'maintainer'
+        $asked.facts.handedToMergeBot | Should -BeFalse
+        $asked.urgency | Should -BeGreaterThan (Get-PullRequest $section 6095).urgency
+    }
+
+    It 'does not take our own comment or a bot''s for a request to update' {
+        $fixture = Get-Fixture
+        $pr = $fixture.open | Where-Object number -eq 6095
+        $pr.comments = @(
+            [pscustomobject]@{ author = 'us'; bot = $false; ours = $true; createdAt = '2026-12-21T18:00:00Z'; body = 'I will rebase this.' }
+            [pscustomobject]@{ author = 'helper'; bot = $true; ours = $false; createdAt = '2026-12-21T18:00:00Z'; body = 'Please resolve the conflicts.' }
+        )
+        $section = Get-PullRequestSection -Facts ([pscustomobject]@{ pullRequests = $fixture }) -Since $since
+
+        (Get-PullRequest $section 6095).facts.updateRequest | Should -BeNullOrEmpty
     }
 
     It 'flags a draft whose base pull request merged as able to leave draft, and not one whose base is open' {

@@ -60,13 +60,24 @@ function Test-HandedToMergeBot {
     [bool]@($Batches | Where-Object { [string]$_.body -match $mention }).Count
 }
 
+function Get-UpdateRequest {
+    # The latest request by a person to bring the branch up to date with upstream's main, while it
+    # still conflicts. Upstream's rules say a conflict alone is no reason to update, so a conflict
+    # nobody asked about is not a fact of the digest at all.
+    param($PullRequest)
+    if ($PullRequest.mergeable -ne 'CONFLICTING') { return $null }
+    $asks = '(?i)\brebase\b|\b(?:merge|update)\b[^.\n]{0,40}\bmain\b|\b(?:resolve|fix)\b[^.\n]{0,40}\bconflicts?\b'
+    $PullRequest.comments | Where-Object { -not $_.bot -and -not $_.ours -and $_.body -match $asks } |
+        Sort-Object { ConvertTo-Instant $_.createdAt } | Select-Object -Last 1 -Property author, createdAt, body
+}
+
 function Get-OpenPullRequestUrgency {
     # The urgency level (Get-UrgencyLevels): urgent for a failing check or a change request; needsYou
     # when something waits on us or a maintainer; report when ready and waiting on nobody; count for a
     # draft at rest.
     param($PullRequest, $Facts)
     if ($Facts.ci -eq 'failing' -or $Facts.reviewDecision -eq 'CHANGES_REQUESTED') { return 'urgent' }
-    if ($Facts.ci -eq 'awaitingApproval' -or $Facts.conflicting -or $Facts.canLeaveDraft -or
+    if ($Facts.ci -eq 'awaitingApproval' -or $Facts.updateRequest -or $Facts.canLeaveDraft -or
         @($Facts.unresolvedThreads).Count) { return 'needsYou' }
     if ($PullRequest.isDraft -and -not $Facts.handedToMergeBot) { return 'count' }
     'report'
@@ -76,6 +87,7 @@ function Get-OpenPullRequestItems {
     param($PullRequests)
     foreach ($pr in @($PullRequests.open)) {
         $bases = @(Get-PullRequestBaseNumbers $pr.body)
+        $request = Get-UpdateRequest $pr
         $facts = @{
             number            = $pr.number
             title             = $pr.title
@@ -85,10 +97,11 @@ function Get-OpenPullRequestItems {
             failingChecks     = @(Get-FailingCheckNames $pr)
             reviewDecision    = [string]$pr.reviewDecision
             unresolvedThreads = @(Get-UnresolvedThreads $pr)
-            conflicting       = $pr.mergeable -eq 'CONFLICTING'
+            updateRequest     = $request
             bases             = $bases
             canLeaveDraft     = Test-CanLeaveDraft $pr $bases $PullRequests.bases
-            handedToMergeBot  = Test-HandedToMergeBot $pr $PullRequests.batches
+            # A request to update means it is with us again.
+            handedToMergeBot  = -not $request -and (Test-HandedToMergeBot $pr $PullRequests.batches)
         }
         New-DigestItem 'openPullRequest' (Get-OpenPullRequestUrgency $pr $facts) $facts
     }

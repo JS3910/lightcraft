@@ -15,7 +15,8 @@ query($owner: String!, $name: String!, $number: Int!) {
         isResolved isOutdated path
         comments(first: 1) { nodes { author { __typename login } body url } }
       } }
-      comments(last: 50) { nodes { author { __typename login } body createdAt } }
+      comments(last: 50) { nodes { author { __typename login } body createdAt viewerDidAuthor } }
+      reviews(last: 50) { nodes { author { __typename login } body createdAt viewerDidAuthor } }
     }
   }
 }
@@ -78,8 +79,12 @@ function Get-OpenPullRequestFact {
                     author = $first.author.login; bot = Test-BotAuthor $first.author
                     url = $first.url; body = $first.body
                 } })
-        comments       = @($pr.comments.nodes | ForEach-Object {
-                [pscustomobject]@{ author = $_.author.login; bot = Test-BotAuthor $_.author; createdAt = $_.createdAt; body = $_.body } })
+        # Comments and the texts of reviews alike.
+        comments       = @(@($pr.comments.nodes) + @($pr.reviews.nodes) | Where-Object { $_.body } | ForEach-Object {
+                [pscustomobject]@{
+                    author = $_.author.login; bot = Test-BotAuthor $_.author; ours = [bool]$_.viewerDidAuthor
+                    createdAt = $_.createdAt; body = $_.body
+                } })
     }
 }
 
