@@ -169,6 +169,8 @@ Report under **Done on its own** every worktree, branch and log removed or moved
 
 Write the report, in Markdown, to the report path the gather printed (`<log folder>\<stamp>.md`):
 
+**Every number gets a summary and a link.** The user does not know pull requests, issues and tickets by number. At its first mention, each one carries a very brief summary in plain words and a link: `[upstream PR 6251](https://github.com/storytold/lightcraft/pull/6251) (a rejected name is never suggested for that face again)`. Never a bare row of numbers: group a long list by topic, one linked entry each. This is for the report and the chat, and goes before any shorter form named in section 2; what you write on the fork (tickets, comments, commits) still names upstream items in plain words without a link.
+
 1. **Span**: the `since` and `now` of the digest, and whether this is the first run.
 2. **Counts**: one line per section, `tracking: 3 untracked, 12 open tickets (2 in progress, 1 finished but not in main, ...)`.
 3. **Needs you**: the items that wait for the user's decision, most urgent first.
