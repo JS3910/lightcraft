@@ -951,7 +951,7 @@ fn unnamed_faces_can_be_those_of_the_photos_the_view_shows() {
     assert_eq!(unnamed(&mut s, json!({"scope": null})).0, 3);
     s.execute("library.source", &json!({"kind": "recentlyDeleted"})).unwrap();
     assert_eq!(unnamed(&mut s, json!({"scope": "view"})).0, 3, "Recently Deleted: the library's faces");
-    for odd in [json!({"scope": "nope"}), json!({"scope": "view"}), json!({"scope": 5})] {
+    for odd in [json!({"scope": "nope"}), json!({"scope": "visible"}), json!({"scope": 5})] {
         assert!(s.execute("faces.unnamed", &odd).is_err(), "{odd}");
     }
 }
@@ -1023,9 +1023,17 @@ fn naming_a_face_does_not_wait_for_the_unnamed_faces_to_be_put_in_order_again() 
     ] {
         s.faces.index.insert(id.0, &region(x, None).rect, unit64(&v));
     }
+    // every face, those of a stack one by one, with the name suggested for it
     let listed = |r: &Value| -> Vec<(u64, u64, Option<String>)> {
-        let faces = r["faces"].as_array().unwrap().iter();
-        faces.map(|f| (f["photo"].as_u64().unwrap(), f["index"].as_u64().unwrap(), f["suggestion"]["name"].as_str().map(str::to_string))).collect()
+        let mut faces = Vec::new();
+        for f in r["faces"].as_array().unwrap() {
+            let name = f["suggestion"]["name"].as_str().map(str::to_string);
+            match f["stack"]["faces"].as_array() {
+                Some(stack) => faces.extend(stack.iter().map(|m| (m[0].as_u64().unwrap(), m[1].as_u64().unwrap(), name.clone()))),
+                None => faces.push((f["photo"].as_u64().unwrap(), f["index"].as_u64().unwrap(), name)),
+            }
+        }
+        faces
     };
     let before = s.execute("faces.unnamed", &json!({})).unwrap();
     assert_eq!(before["ordering"], false, "a caller that does not say otherwise gets the finished order");

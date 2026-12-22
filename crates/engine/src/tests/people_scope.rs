@@ -59,9 +59,6 @@ fn an_album_narrows_the_unnamed_faces_and_their_total_but_not_without_a_scope() 
     let r = s.execute("faces.unnamed", &json!({})).unwrap();
     assert_eq!(faces(&r, "faces"), vec![(a.0, 1), (a.0, 2), (b.0, 1), (c.0, 0)], "no scope: the whole library: {r}");
     assert_eq!(r["total"], 4);
-    // any other scope value is the whole library too (it is only a hint, never an error)
-    let r = s.execute("faces.unnamed", &json!({"scope": "everything"})).unwrap();
-    assert_eq!(r["total"], 4, "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

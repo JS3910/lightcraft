@@ -146,12 +146,12 @@ fn deleted_photos_and_photos_only_browsed_in_a_local_folder_do_not_count() {
         assert_eq!(summary(&r), owned(&[("Ann", 2), ("Bob", 2), ("Cat", 1)]), "{scope:?}: {r}");
         assert_eq!(r["hidden"], 0, "neither Dan's face nor the deleted photo's face is counted as left out: {r}");
     }
-    // Recently Deleted shows the deleted photo, which is still not a library photo
+    // Recently Deleted shows the deleted photo, which is still not a library photo: the people are the library's
     s.execute("library.source", &json!({"kind": "recentlyDeleted"})).unwrap();
     assert_eq!(s.visible().len(), 1, "the grid shows the deleted photo");
     let r = cards(&mut s, Some("view"));
-    assert_eq!(summary(&r), owned(&[]), "{r}");
-    assert_eq!(r["hidden"], 6, "the library's six faces, not Dan's nor the deleted photo's: {r}");
+    assert_eq!(summary(&r), owned(&[("Ann", 2), ("Bob", 2), ("Cat", 1)]), "{r}");
+    assert_eq!(r["hidden"], 0, "{r}");
 }
 
 #[test]
