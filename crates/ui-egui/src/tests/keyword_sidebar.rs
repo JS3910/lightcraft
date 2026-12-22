@@ -86,6 +86,99 @@ fn probe_keyword_sidebar_cost() {
     eprintln!("frame after a rating: {:?}", t.elapsed() / 10);
 }
 
+/// The colour a painted text shows in.
+fn ink(text: &egui::epaint::TextShape) -> egui::Color32 {
+    let color = text.galley.job.sections.first().map_or(egui::Color32::PLACEHOLDER, |section| section.format.color);
+    text.override_text_color.unwrap_or(if color == egui::Color32::PLACEHOLDER { text.fallback_color } else { color })
+}
+
+/// Resting on a keyword whose name the row cuts short shows one tooltip, on a card in the theme's colours, with the
+/// whole name and the keyword's path on lines that do not overlap (fork issue: two bare labels over the rows below,
+/// with no background, from the row's rich tooltip content, which the framework gives no card).
+#[test]
+fn a_cut_keyword_shows_one_tooltip_on_a_card_with_its_name_and_path() {
+    let name = "Blonde group: fair hair, long, seen from behind";
+    let path = format!("Face check|{name}");
+    for kind in crate::theme::ThemeKind::ALL {
+        let mut s = Session::new();
+        let mut p =
+            Photo::new(PhotoId(1), Source::File { path: "/lightcraft-kw-test/IMG_1.jpg".into() }, "IMG_1.jpg", "JPEG", 60, 40, "2026-01-01T00:00:00");
+        p.meta.keywords = vec![path.clone()];
+        s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        let app = LightcraftApp::new(s, Services { png: None, ..Default::default() });
+        let mut h = Headless::new(app, [1400.0, 900.0], 1.0);
+        for (method, params) in [
+            ("ui.set", json!({"view": "photoGrid", "leftPanel": true})),
+            ("engine.execute", json!({"command": "view.theme", "params": {"theme": kind.id()}})),
+        ] {
+            let r = h.request(method, params, T);
+            assert_eq!(r["ok"], true, "{r}");
+        }
+        h.settle(SETTLE);
+        let r = h.request("ui.clickWidget", json!({"id": "keywordToggle:Face check"}), T);
+        assert_eq!(r["ok"], true, "{r}");
+        h.settle(SETTLE);
+        // Given the row cuts the name short
+        assert!(!h.painted_text().iter().any(|text| text == name), "{kind:?}: the row shows the name whole; make it longer");
+        // When the pointer rests on it
+        let r = h.request("ui.hoverWidget", json!({"id": format!("source:keyword:{path}")}), T);
+        assert_eq!(r["ok"], true, "{r}");
+        let tips = |h: &Headless| {
+            let layers = h.view.ctx.memory(|m| m.areas().visible_layer_ids());
+            layers
+                .into_iter()
+                .filter(|layer| layer.order == egui::Order::Tooltip)
+                .filter_map(|layer| h.view.ctx.memory(|m| m.area_rect(layer.id)))
+                .collect::<Vec<_>>()
+        };
+        assert!(h.step_until(T, |h| !tips(h).is_empty() && h.painted_text().iter().any(|text| text.contains(&path))), "{kind:?}: a tooltip shows");
+        for _ in 0..10 {
+            h.step();
+        }
+        // Then one tooltip shows
+        let layers = tips(&h);
+        assert_eq!(layers.len(), 1, "{kind:?}: one tooltip, not {layers:?}");
+        let layer = layers[0].expand(1.0);
+        let shapes = h.view.painted_shapes();
+        let texts: Vec<&egui::epaint::TextShape> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                // (what the tooltip says, not a row's text that lies under it)
+                egui::epaint::Shape::Text(text) if layer.contains_rect(text.visual_bounding_rect()) && text.galley.job.text.contains(name) => {
+                    Some(text)
+                }
+                _ => None,
+            })
+            .collect();
+        // And it holds the whole name and the path
+        let said: String = texts.iter().map(|text| text.galley.job.text.as_str()).collect::<Vec<_>>().join("\n");
+        assert!(said.lines().any(|line| line == name) && said.lines().any(|line| line == path), "{kind:?}: the tooltip says {said:?}");
+        // On lines that do not overlap
+        for (i, a) in texts.iter().enumerate() {
+            for b in &texts[i + 1..] {
+                let overlap = a.visual_bounding_rect().intersect(b.visual_bounding_rect());
+                assert!(!overlap.is_positive(), "{kind:?}: {:?} and {:?} overlap", a.galley.job.text, b.galley.job.text);
+            }
+        }
+        // On an opaque card behind all of it, readable in this theme
+        let card = shapes.iter().find_map(|shape| match shape {
+            egui::epaint::Shape::Rect(rect)
+                if rect.fill.a() == 255
+                    && layer.contains_rect(rect.rect)
+                    && texts.iter().all(|text| rect.rect.contains_rect(text.visual_bounding_rect())) =>
+            {
+                Some(rect.fill)
+            }
+            _ => None,
+        });
+        let card = card.unwrap_or_else(|| panic!("{kind:?}: no card behind the tooltip's text {said:?}"));
+        for text in &texts {
+            let ratio = crate::widgets::button::contrast(ink(text), card);
+            assert!(ratio >= 4.5, "{kind:?}: {:?} is {ratio:.2}:1 on its card", text.galley.job.text);
+        }
+    }
+}
+
 /// A keyword holding line breaks (a camera preset's whole keyword list read as one keyword by
 /// 0.8.x: "Beautiful Bride\r\n Bride and Groom\r\n …") was drawn many lines tall over the rows
 /// around it: the ghost text in the Keywords section. A row's name is drawn on one line.

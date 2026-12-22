@@ -909,6 +909,16 @@ fn built_rows(ui: &egui::Ui, rows: Vec<SideRow>, salt: &str, want: Option<&Strin
     (shown, above, below)
 }
 
+/// What resting on a row says: its whole name where the pin cut it short, then the row's own tip, on lines of one
+/// tooltip; `None` for a row shown whole with no tip.
+fn row_tip(item: &SideRow, cut: bool) -> Option<String> {
+    match (cut, &item.tip) {
+        (true, Some(tip)) => Some(format!("{}\n{tip}", item.label)),
+        (true, None) => Some(item.label.clone()),
+        (false, tip) => tip.clone(),
+    }
+}
+
 /// The list row of `item`: its icon, label, count and the rest, in the columns `pinned` places
 /// (the name already cut where the pin keeps the count).
 fn list_row(item: &SideRow, pinned: &Pinned, tree: bool, show_counts: bool) -> ListRow<'static> {
@@ -1097,19 +1107,13 @@ fn show_side_list(ui: &mut egui::Ui, spec: &SideSpec<'_>, source: &SideRows) -> 
             // declared disclosure-part response; no invented hit geometry.
             icx.part_opener(DISCLOSURE);
         }
-        if pinned.cut || item.tip.is_some() {
-            // the whole name where the pin cut it short, then what resting on the row says
-            let (full, cut, tip) = (item.label.clone(), pinned.cut, item.tip.clone());
-            icx.tip(move |ui| {
-                if cut {
-                    ui.label(full);
-                }
-                if let Some(tip) = &tip {
-                    ui.label(tip.as_str());
-                }
-            });
+        let row = list_row(item, &pinned, tree, show_counts);
+        // One tooltip of text, which the framework draws on its tooltip card: rich tooltip content
+        // gets no card of its own, so labels put there showed with no background over the rows below.
+        match row_tip(item, pinned.cut) {
+            Some(tip) => row.tooltip(tip),
+            None => row,
         }
-        list_row(item, &pinned, tree, show_counts)
     });
     let live = !measuring(ui) && ui.is_enabled() && ui.is_visible() && out.response.enabled();
     if !live {
