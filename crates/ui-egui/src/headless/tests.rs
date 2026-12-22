@@ -5988,14 +5988,25 @@ fn settings_dialog_by_keyboard_and_clicks() {
     // Appearance cards (one row per theme, with its favorite star) sit above these controls;
     // scroll the compact settings viewport past them.
     h.request("ui.hoverWidget", json!({"id": "radio:theme-charcoal"}), t);
-    h.request("ui.scroll", json!({"dy": -700.0}), t);
-    for _ in 0..4 {
-        h.step();
-    }
+    // (a click on a control that is out of sight is refused: scroll on until it is taken)
+    let scroll_to_and_click = |h: &mut Headless, id: &str| {
+        let mut reply = Value::Null;
+        for _ in 0..40 {
+            reply = h.request("ui.clickWidget", json!({"id": id}), t);
+            if reply["ok"] == true {
+                return;
+            }
+            h.request("ui.scroll", json!({"dy": -50.0}), t);
+            for _ in 0..4 {
+                h.step();
+            }
+        }
+        panic!("{id} never came into view: {reply}");
+    };
     h.app.ui.settings.film_names = true; // not the default: the click turns it off
-    h.request("ui.clickWidget", json!({"id": "check:settings.filmNames"}), t);
+    scroll_to_and_click(&mut h, "check:settings.filmNames");
     assert!(!h.app.ui.settings.film_names);
-    h.request("ui.clickWidget", json!({"id": "button:settingsGridBadges-1"}), t);
+    scroll_to_and_click(&mut h, "button:settingsGridBadges-1");
     assert_eq!(h.app.ui.settings.grid_badges, crate::state::GridBadges::Always);
     h.request("ui.scroll", json!({"dy": 700.0}), t);
     for _ in 0..4 {
