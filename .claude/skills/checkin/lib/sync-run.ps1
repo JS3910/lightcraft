@@ -1,6 +1,6 @@
 # The sync's acting steps, run by sync.ps1 (never by the gather): merge the target in the sync worktree,
 # push it as a dated sync/ branch, run the fork's CI on it through fork-ci.ps1, and finish it: fast-forward
-# main and push it when every job passed and the main checkout is clean with nothing running from it.
+# main and push it when every job passed and the main checkout is clean with nothing building from it.
 # A merge that conflicts can be left for the agent to resolve by a recorded decision (-AllowConflict),
 # then committed and finished (Continue-UpstreamSync) or dropped (Stop-UpstreamSync).
 # State: state.sync = { branch, target, base, merge, startedAt, phase (resolving | ci), files, runId,
@@ -46,14 +46,14 @@ function Get-SyncBehind {
 }
 
 function Get-MainCheckoutBlockers {
-    # Why main may not move in the main checkout now: not on main, uncommitted changes, something running.
+    # Why main may not move in the main checkout now: not on main, uncommitted changes, a build compiling.
     param([string] $Repo, [string[]] $Running)
     $reasons = [Collections.Generic.List[string]]::new()
     $head = ([string](Invoke-NativeResult { git -C $Repo symbolic-ref --quiet --short HEAD }).out).Trim()
     if ($head -ne 'main') { $reasons.Add('notOnMain') }
     if (Invoke-SyncGit $Repo status --porcelain) { $reasons.Add('dirty') }
-    # The agent's own files (this script, run from the checkout's skill folder) are not the app or a build.
-    if (Test-RunningFrom $Repo $Running -Except '.claude') { $reasons.Add('running') }
+    # Only rustc counts: changing source does not touch a running app, nor the `cargo run` that waits for it.
+    if (Test-RunningFrom $Repo @($Running | Where-Object { $_ -match '\brustc\b' })) { $reasons.Add('building') }
     @($reasons)
 }
 

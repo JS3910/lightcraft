@@ -180,10 +180,11 @@ Describe 'sync: finishing a sync' {
             (Read-CheckinState -Path $statePath).sync | Should -BeNullOrEmpty
         }
 
-        It 'takes the sync script itself, run from the main checkout''s skill folder, for nothing running there' {
-            $self = @("pwsh -File $(ConvertTo-SlashPath $repo.path)/.claude/skills/checkin/sync.ps1 -Resume")
+        It 'moves main while the app runs from the main checkout' {
+            $root = ConvertTo-SlashPath $repo.path
+            $app = @("C:/tools/cargo.exe run --manifest-path $root/Cargo.toml", "$root/target/release/lightcraft.exe")
 
-            $result = Complete-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $passing -Running $self
+            $result = Complete-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $passing -Running $app
 
             $result.kind | Should -Be 'syncMerged'
         }
@@ -200,10 +201,10 @@ Describe 'sync: finishing a sync' {
 
         It 'keeps the sync for the next check-in when the main checkout <why>' -TestCases @(
             @{ why = 'has uncommitted changes'; reason = 'dirty'; running = @() }
-            @{ why = 'has something running from it'; reason = 'running' }
+            @{ why = 'has a build compiling from it'; reason = 'building' }
         ) {
             if ($reason -eq 'dirty') { Set-Content (Join-Path $repo.path 'readme.txt') 'edited' }
-            $lines = if ($reason -eq 'running') { @("C:/tools/cargo.exe run --manifest-path $(ConvertTo-SlashPath $repo.path)/Cargo.toml") } else { @() }
+            $lines = if ($reason -eq 'building') { @("C:/tools/rustc.exe --crate-name x --out-dir $(ConvertTo-SlashPath $repo.path)/target/release/deps") } else { @() }
 
             $result = Complete-UpstreamSync -Repo $repo.path -StatePath $statePath -ForkCi $passing -Running $lines
 
