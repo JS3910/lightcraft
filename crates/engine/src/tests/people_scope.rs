@@ -1,4 +1,4 @@
-//! The Unnamed faces (`faces.unnamed`) and a person's page (`faces.person`) with `scope: "visible"`: they list the faces of
+//! The Unnamed faces (`faces.unnamed`) and a person's page (`faces.person`) with `scope: "view"`: they list the faces of
 //! the People view's photos only (the source chosen in the sidebar, every filter, the person filter), while the
 //! suggestions and More's scores compare against every named face in the library. Without a scope they list the whole
 //! library, as before.
@@ -53,7 +53,7 @@ fn faces(r: &Value, key: &str) -> Vec<(u64, u64)> {
 fn an_album_narrows_the_unnamed_faces_and_their_total_but_not_without_a_scope() {
     let (mut s, [a, b, c], album, d) = library("scope-unnamed");
     s.execute("library.source", &json!({"kind": "album", "id": album})).unwrap();
-    let r = s.execute("faces.unnamed", &json!({"scope": "visible"})).unwrap();
+    let r = s.execute("faces.unnamed", &json!({"scope": "view"})).unwrap();
     assert_eq!(faces(&r, "faces"), vec![(a.0, 1), (a.0, 2), (c.0, 0)], "{r}");
     assert_eq!(r["total"], 3, "the total is within the scope: {r}");
     let r = s.execute("faces.unnamed", &json!({})).unwrap();
@@ -69,10 +69,10 @@ fn an_album_narrows_the_unnamed_faces_and_their_total_but_not_without_a_scope() 
 fn a_filter_narrows_the_unnamed_faces_too() {
     let (mut s, [a, b, _], _, d) = library("scope-unnamed-filter");
     s.execute("library.filter", &json!({"person": "Bob"})).unwrap();
-    let r = s.execute("faces.unnamed", &json!({"scope": "visible"})).unwrap();
+    let r = s.execute("faces.unnamed", &json!({"scope": "view"})).unwrap();
     assert_eq!(faces(&r, "faces"), vec![(b.0, 1)], "only the photos with Bob in them: {r}");
     s.execute("library.filter", &json!({"person": "Ann"})).unwrap();
-    let r = s.execute("faces.unnamed", &json!({"scope": "visible"})).unwrap();
+    let r = s.execute("faces.unnamed", &json!({"scope": "view"})).unwrap();
     assert_eq!(faces(&r, "faces"), vec![(a.0, 1), (a.0, 2)], "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -83,7 +83,7 @@ fn suggestions_in_a_folder_come_from_people_named_only_outside_it() {
     // the album holds neither Bob nor a face of his: his name is known only from the photo outside it
     s.execute("faces.setName", &json!({"id": a.0, "index": 0, "name": null})).unwrap();
     s.execute("library.source", &json!({"kind": "album", "id": album})).unwrap();
-    let r = s.execute("faces.unnamed", &json!({"scope": "visible"})).unwrap();
+    let r = s.execute("faces.unnamed", &json!({"scope": "view"})).unwrap();
     let like_bob = r["faces"].as_array().unwrap().iter().find(|f| f["photo"] == c.0).unwrap();
     assert_eq!(like_bob["suggestion"]["name"], "Bob", "Bob is named only in a photo outside the album: {r}");
     assert_eq!(r["faces"][0]["photo"], c.0, "and a suggested face comes first: {r}");
@@ -97,7 +97,7 @@ fn a_persons_confirmed_faces_and_total_follow_the_scope() {
     let r = s.execute("faces.person", &json!({"name": "Ann"})).unwrap();
     assert_eq!((r["total"].clone(), faces(&r, "confirmed")), (json!(2), vec![(a.0, 0), (b.0, 1)]), "{r}");
     s.execute("library.source", &json!({"kind": "album", "id": album})).unwrap();
-    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "view"})).unwrap();
     assert_eq!((r["total"].clone(), faces(&r, "confirmed")), (json!(1), vec![(a.0, 0)]), "only her faces in the album: {r}");
     let r = s.execute("faces.person", &json!({"name": "Ann"})).unwrap();
     assert_eq!(r["total"], 2, "no scope: the whole library: {r}");
@@ -111,10 +111,10 @@ fn more_looks_only_at_the_scoped_photos_but_scores_against_all_of_the_persons_fa
     let r = s.execute("faces.person", &json!({"name": "Ann"})).unwrap();
     assert_eq!(faces(&r, "more"), vec![(a.0, 1), (b.0, 1)], "{r}");
     s.execute("library.source", &json!({"kind": "album", "id": album})).unwrap();
-    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "view"})).unwrap();
     assert_eq!(faces(&r, "more"), vec![(a.0, 1)], "More is drawn from the album's photos only: {r}");
     // a person named only outside the album: no named faces in scope, yet More still searches the album for them
-    let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "view"})).unwrap();
     assert_eq!((r["total"].clone(), faces(&r, "confirmed")), (json!(0), vec![]), "Bob has no named face in the album: {r}");
     assert_eq!(faces(&r, "more"), vec![(c.0, 0)], "but his possible faces in the album are offered, scored against his face outside it: {r}");
     assert_eq!(r["ready"], true);
@@ -127,36 +127,36 @@ fn more_ignores_a_person_filter_for_the_open_person_only() {
     s.execute("library.filter", &json!({"person": "Bob"})).unwrap();
     // photos with Bob: only `b`; Ann's page asked from there still finds the faces in the photos Bob is not in?
     // no: the filter names Bob, not Ann, so it applies
-    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "view"})).unwrap();
     assert_eq!((r["total"].clone(), faces(&r, "more")), (json!(0), vec![(b.0, 1)]), "another person's filter still applies: {r}");
     // Bob's own page: the filter naming him is ignored for More (trimmed, any capitalization), his confirmed faces keep it
     s.execute("library.filter", &json!({"person": " bOB "})).unwrap();
-    let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "view"})).unwrap();
     assert_eq!((r["total"].clone(), faces(&r, "confirmed")), (json!(1), vec![(b.0, 0)]), "{r}");
     assert_eq!(faces(&r, "more"), vec![(c.0, 0)], "More from photos Bob is not named in: {r}");
     // one of several people any of whom will do: left out for More as well
     s.execute("library.filter", &json!({"person": null, "people": ["Ann", "Bob"]})).unwrap();
-    let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "view"})).unwrap();
     assert_eq!(faces(&r, "more"), vec![(c.0, 0)], "{r}");
     s.execute("library.filter", &json!({"people": []})).unwrap();
     // a filter bar filter (here a search nothing matches) still applies to More
     s.execute("library.filter", &json!({"person": "Bob", "text": "nothing-is-called-this"})).unwrap();
-    let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Bob", "scope": "view"})).unwrap();
     assert_eq!(faces(&r, "more"), vec![], "the search still narrows More: {r}");
     let _ = a;
     let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
-fn hostile_scopes_are_not_errors_and_never_panic() {
+fn an_unknown_scope_is_an_error() {
     let (mut s, _, _, d) = library("scope-hostile");
-    for scope in [json!(7), json!(null), json!(""), json!("VISIBLE"), json!(["visible"]), json!({"a": 1})] {
-        assert!(s.execute("faces.unnamed", &json!({"scope": scope})).is_ok());
-        let r = s.execute("faces.people", &json!({"scope": scope})).unwrap();
-        assert_eq!(r["hidden"], 0, "an unknown scope is the whole library: {r}");
-        assert_eq!(r["people"].as_array().map(Vec::len), Some(2), "{r}");
-        assert!(s.execute("faces.person", &json!({"name": "Ann", "scope": scope})).is_ok());
+    for scope in [json!(7), json!(""), json!("VIEW"), json!(["view"]), json!({"a": 1})] {
+        for command in ["faces.unnamed", "faces.people", "faces.person"] {
+            assert!(s.execute(command, &json!({"name": "Ann", "scope": scope})).is_err(), "{command} {scope}");
+        }
     }
+    let r = s.execute("faces.people", &json!({"scope": null})).unwrap();
+    assert_eq!((r["people"].as_array().map(Vec::len), r["hidden"].as_u64()), (Some(2), Some(0)), "no scope is the whole library: {r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -229,17 +229,17 @@ fn more_draws_from_the_photos_a_held_view_holds_while_ignoring_the_person_filter
     s.execute("library.filter", &json!({"flag": "pick", "person": "Ann"})).unwrap();
     s.execute("library.holdView", &json!({"on": true})).unwrap();
     assert_eq!(s.people_view_photos(), vec![a]);
-    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "view"})).unwrap();
     assert_eq!(faces(&r, "more"), vec![(a.0, 1)], "{r}");
     // `a` stops being a pick: the held view keeps it, so More keeps looking in it
     s.execute("photo.flag", &json!({"ids": [a.0], "flag": "none", "keepActive": true})).unwrap();
     assert_eq!(s.people_view_photos(), vec![a], "the held view still holds it");
-    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "view"})).unwrap();
     assert_eq!(faces(&r, "more"), vec![(a.0, 1)], "More takes the held photo too: {r}");
     // refreshed, it is gone from both
     s.execute("library.refresh", &json!({})).unwrap();
     assert_eq!(s.people_view_photos(), vec![]);
-    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "visible"})).unwrap();
+    let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "view"})).unwrap();
     assert_eq!(faces(&r, "more"), vec![], "{r}");
     let _ = std::fs::remove_dir_all(&d);
 }

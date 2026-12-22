@@ -11,10 +11,9 @@
 //! gathered across photos ([`Batchers`]), so the card gets a few large runs instead of two small ones per photo.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
 
 use lightcraft_catalog::PhotoId;
 use lightcraft_faces::align::{FaceCrop, Rgb, align_to_template, crop_box};
@@ -23,6 +22,7 @@ use lightcraft_faces::yunet::{Detector, Face, Options};
 use lightcraft_geom::Rect;
 use lightcraft_raster::Rgba8;
 
+use crate::activity::Activity;
 use crate::media::{PreviewLoader, RenderJob};
 
 /// Long edge of the picture faces are cut from.
@@ -164,7 +164,7 @@ pub(crate) fn gpu_pace(pace: Pace) -> (usize, f32) {
 pub(crate) struct Prepared {
     /// `<model id>@<sha256>` the embeddings are for.
     pub tag: String,
-    /// The session's face epoch when this was prepared: another library has been opened since if it differs.
+    /// The scan this was prepared for. A stopped scan or a model or library change invalidates it.
     pub epoch: u64,
     pub id: PhotoId,
     /// The photo's content key ([`crate::media::content_key`]) when this was prepared: its file was replaced (Reload
@@ -432,21 +432,47 @@ type Job = (Arc<Embedder>, Prepared);
 /// How many photos may be worked on at once, changed at any moment by the pace: a thread that has a job waits here until
 /// fewer than that are running. A pace of zero holds every job where it is, with nothing decoded.
 struct Limit {
-    allowed: AtomicUsize,
     /// The pace the limit was last set for (a [`Pace`] as a number): the pool a photo's parallel work uses.
     pace: AtomicU8,
-    running: Mutex<usize>,
+    slots: Mutex<Slots>,
     wake: Condvar,
 }
 
+/// Deciding that a job still belongs to this scan and admitting it must be one operation.
+struct Slots {
+    epoch: Option<u64>,
+    allowed: usize,
+    running: usize,
+    /// Jobs from this scan that have not yet sent a result, including queued jobs.
+    outstanding: usize,
+    on_drain: Option<Activity>,
+}
+
 impl Limit {
-    fn new() -> Limit {
-        Limit { allowed: AtomicUsize::new(0), pace: AtomicU8::new(Pace::Normal as u8), running: Mutex::new(0), wake: Condvar::new() }
+    fn new(epoch: u64) -> Limit {
+        Limit {
+            pace: AtomicU8::new(Pace::Normal as u8),
+            slots: Mutex::new(Slots { epoch: Some(epoch), allowed: 0, running: 0, outstanding: 0, on_drain: None }),
+            wake: Condvar::new(),
+        }
     }
 
     fn set(&self, n: usize, pace: Pace) {
         self.pace.store(pace as u8, Ordering::Relaxed);
-        self.allowed.store(n, Ordering::Relaxed);
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = std::mem::replace(&mut slots.allowed, n);
+        drop(slots);
+        if n > previous {
+            self.wake.notify_all();
+        }
+    }
+
+    fn set_epoch(&self, epoch: Option<u64>) {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        slots.epoch = epoch;
+        slots.outstanding = 0;
+        slots.on_drain = None;
+        drop(slots);
         self.wake.notify_all();
     }
 
@@ -454,20 +480,31 @@ impl Limit {
         Pace::from_u8(self.pace.load(Ordering::Relaxed))
     }
 
-    /// Wait for a place; the limit is looked at again whenever it changes and at least every 100 ms.
-    fn enter(&self) {
-        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        while *running >= self.allowed.load(Ordering::Relaxed) {
-            running = self.wake.wait_timeout(running, Duration::from_millis(100)).unwrap_or_else(PoisonError::into_inner).0;
+    /// Wait for a place or for the scan to end. A paused queue needs no polling.
+    fn enter(&self, epoch: u64) -> bool {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        while slots.epoch == Some(epoch) {
+            if slots.running < slots.allowed {
+                slots.running += 1;
+                return true;
+            }
+            slots = self.wake.wait(slots).unwrap_or_else(PoisonError::into_inner);
         }
-        *running += 1;
+        false
     }
 
-    fn leave(&self) {
-        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        *running = running.saturating_sub(1);
-        drop(running);
+    fn leave(&self, epoch: u64) {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        slots.running = slots.running.saturating_sub(1);
+        if slots.epoch == Some(epoch) {
+            slots.outstanding = slots.outstanding.saturating_sub(1);
+        }
+        let notify = if slots.outstanding == 0 { slots.on_drain.take() } else { None };
+        drop(slots);
         self.wake.notify_one();
+        if let Some(activity) = notify {
+            activity.wake();
+        }
     }
 }
 
@@ -507,12 +544,19 @@ pub(crate) struct Worker {
     limit: Arc<Limit>,
 }
 
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // A thread waiting for a place in a paused scan must also be able to leave.
+        self.limit.set_epoch(None);
+    }
+}
+
 impl Worker {
-    pub fn start(threads: usize) -> Option<Worker> {
+    pub fn start(threads: usize, epoch: u64) -> Option<Worker> {
         let (jobs, job_rx) = channel::<Job>();
         let (done_tx, done) = channel::<Done>();
         let job_rx = Arc::new(Mutex::new(job_rx));
-        let limit = Arc::new(Limit::new());
+        let limit = Arc::new(Limit::new(epoch));
         // (without the threads that gather the model runs, each photo runs the models itself)
         let batch = Batchers::start().map(Arc::new);
         let mut started = 0;
@@ -524,10 +568,14 @@ impl Worker {
                     // the session (the only sender) is dropped
                     let next = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
                     let Ok((embedder, prepared)) = next else { break };
-                    limit.enter();
+                    if !limit.enter(prepared.epoch) {
+                        continue;
+                    }
+                    let epoch = prepared.epoch;
                     let done = process(prepared, &embedder, Help { pace: Some(limit.pace()), batch: batch.as_deref() });
-                    limit.leave();
-                    if tx.send(done).is_err() {
+                    let sent = tx.send(done);
+                    limit.leave(epoch);
+                    if sent.is_err() {
                         break;
                     }
                 }
@@ -544,8 +592,33 @@ impl Worker {
         self.limit.set(n, pace);
     }
 
+    pub fn set_epoch(&self, epoch: u64) {
+        self.limit.set_epoch(Some(epoch));
+    }
+
+    pub fn drained(&self) -> bool {
+        self.limit.slots.lock().unwrap_or_else(PoisonError::into_inner).outstanding == 0
+    }
+
     pub fn submit(&self, embedder: Arc<Embedder>, prepared: Prepared) -> bool {
-        self.jobs.send((embedder, prepared)).is_ok()
+        let mut slots = self.limit.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.jobs.send((embedder, prepared)).is_err() {
+            return false;
+        }
+        slots.outstanding += 1;
+        true
+    }
+
+    /// Arm one wake after the last result is available, even if workers finish out of
+    /// order or the last one finished between submission and this call.
+    pub fn wake_when_done(&self, activity: &Activity) {
+        let mut slots = self.limit.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        if slots.outstanding == 0 {
+            drop(slots);
+            activity.wake();
+        } else {
+            slots.on_drain = Some(activity.clone());
+        }
     }
 
     /// Everything finished since the last call.
@@ -557,6 +630,8 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
 
     #[test]
     fn the_pace_sets_how_much_of_the_machine_the_scan_may_use() {
@@ -576,21 +651,38 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_reserve_cannot_start_after_the_scan_is_replaced() {
+        let worker = Worker::start(1, 0).unwrap();
+        let limit = worker.limit.clone();
+        worker.set_epoch(1);
+        worker.allow(1, Pace::Light);
+        assert!(!limit.enter(0), "the previous scan's file should not be opened");
+        assert!(limit.enter(1));
+        limit.leave(1);
+        worker.allow(0, Pace::Pause);
+        let (tx, rx) = channel();
+        let waiter = std::thread::spawn(move || tx.send(limit.enter(1)));
+        drop(worker);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok(false), "closing a paused scan releases waiting jobs");
+        waiter.join().unwrap().unwrap();
+    }
+
+    #[test]
     fn the_limit_holds_threads_to_the_pace_and_can_change_at_any_moment() {
-        let limit = Arc::new(Limit::new());
+        let limit = Arc::new(Limit::new(0));
         let (now, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let started = Arc::new(AtomicUsize::new(0));
         let threads: Vec<_> = (0..6)
             .map(|_| {
                 let (limit, now, peak, started) = (limit.clone(), now.clone(), peak.clone(), started.clone());
                 std::thread::spawn(move || {
-                    limit.enter();
+                    assert!(limit.enter(0));
                     started.fetch_add(1, Ordering::SeqCst);
                     let n = now.fetch_add(1, Ordering::SeqCst) + 1;
                     peak.fetch_max(n, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(40));
                     now.fetch_sub(1, Ordering::SeqCst);
-                    limit.leave();
+                    limit.leave(0);
                 })
             })
             .collect();
@@ -608,7 +700,7 @@ mod tests {
         }
         assert_eq!(started.load(Ordering::SeqCst), 6);
         assert!(peak.load(Ordering::SeqCst) >= 2, "it did run in parallel");
-        assert_eq!(*limit.running.lock().unwrap(), 0, "every place was given back");
+        assert_eq!(limit.slots.lock().unwrap().running, 0, "every place was given back");
     }
 
     #[test]

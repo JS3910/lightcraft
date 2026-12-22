@@ -22,14 +22,14 @@ fn with_a_stack(name: &str) -> (Headless, [PhotoId; 3], std::path::PathBuf) {
 
 /// The tiles of the list on screen, in order, each as the faces it holds.
 fn tiles(h: &Headless) -> Vec<Vec<(u64, usize)>> {
-    h.app.caches.unnamed.as_ref().map_or_else(Vec::new, |(_, _, _, l)| l.faces.iter().map(|f| f.keys()).collect())
+    h.app.caches.unnamed.as_ref().map_or_else(Vec::new, |(_, l)| l.faces.iter().map(|f| f.keys()).collect())
 }
 
 /// Draw frames until the list on screen is in its final order.
 fn settled(h: &mut Headless) {
     for _ in 0..400 {
         h.step();
-        if h.app.caches.unnamed.as_ref().is_some_and(|(_, _, _, l)| l.complete && !l.faces.is_empty()) {
+        if h.app.caches.unnamed.as_ref().is_some_and(|(_, l)| l.complete && !l.faces.is_empty()) {
             h.settle(T);
             return;
         }
@@ -44,7 +44,7 @@ fn click(h: &mut Headless, id: &str) {
 }
 
 fn subtitle(h: &Headless) -> String {
-    crate::panels::unnamed::subtitle(&h.app.caches.unnamed.as_ref().expect("a list").3, 0)
+    crate::panels::unnamed::subtitle(&h.app.caches.unnamed.as_ref().expect("a list").1, 0)
 }
 
 #[test]

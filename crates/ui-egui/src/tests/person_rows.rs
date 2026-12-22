@@ -189,7 +189,7 @@ fn a_source_change_that_leaves_fewer_confirmed_faces_updates_the_rows_and_the_bu
 #[test]
 fn the_page_asks_for_the_most_varied_faces_of_the_widest_window() {
     let r = crate::panels::person::request("Ann Lee");
-    assert_eq!((r["name"].as_str(), r["scope"].as_str()), (Some("Ann Lee"), Some("visible")));
+    assert_eq!((r["name"].as_str(), r["scope"].as_str()), (Some("Ann Lee"), Some("view")));
     let picks = r["varied"].as_u64().unwrap();
     assert!((3 * 50..=5000).contains(&picks), "three rows of a 4K window, bounded: {picks}");
 }

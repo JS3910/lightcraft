@@ -87,8 +87,8 @@ pub(super) fn suggest(h: &mut Headless, who: &[(PhotoId, usize, &str)]) {
     for f in &mut list.faces {
         f.suggestion = who.iter().find(|(p, i, _)| p.0 == f.photo && *i == f.index).map(|(_, _, s)| s.to_string());
     }
-    let (rev, indexed) = (h.app.session.catalog.revision, h.app.caches.faces_indexed);
-    h.app.caches.unnamed = Some((rev, indexed, f64::MAX, Arc::new(list)));
+    let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);
+    h.app.caches.unnamed = Some((asked, Arc::new(list)));
     step(h);
 }
 
@@ -244,7 +244,7 @@ fn a_box_on_an_unselected_tile_names_only_that_face_and_keeps_the_selection() {
 fn tab_and_shift_tab_move_the_box_between_tiles_without_confirming_a_suggestion() {
     let (mut h, [p0, p1, p2]) = people();
     suggest(&mut h, &[(p0, 1, "Ann Lee"), (p1, 0, "Bob Ray"), (p1, 1, "Cy Dee"), (p2, 0, "Di Fay")]);
-    let order: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().3.faces.iter().map(|f| (f.photo, f.index)).collect();
+    let order: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().1.faces.iter().map(|f| (f.photo, f.index)).collect();
     let undo = h.app.session.undo.len();
     ok(&mut h, "ui.clickWidget", json!({"id": format!("unnamed-name:{}:{}", order[1].0, order[1].1)}));
     let at = |h: &Headless| h.app.ui.name_edit.as_ref().map(|e| (e.photo, e.index));
@@ -301,7 +301,7 @@ fn only_one_name_box_is_open_in_the_people_view() {
 
 /// The faces in the order the view shows them.
 fn order(h: &Headless) -> Vec<(u64, usize)> {
-    h.app.caches.unnamed.as_ref().unwrap().3.faces.iter().map(|f| (f.photo, f.index)).collect()
+    h.app.caches.unnamed.as_ref().unwrap().1.faces.iter().map(|f| (f.photo, f.index)).collect()
 }
 
 fn name_of(h: &Headless, face: (u64, usize)) -> Option<String> {

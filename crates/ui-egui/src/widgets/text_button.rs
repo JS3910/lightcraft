@@ -1,7 +1,7 @@
 //! The legacy dense text-button face on the SDK component pipeline.
 //!
-//! This is not `buttons::Button`: its private style cannot express our exact semibold 11.5 pt
-//! label, +18/min-37 width and 24 pt height. Keep that face/measurement here; the framework
+//! This is not `buttons::Button`: its private style cannot express our exact Label-role
+//! label (`text_button_font`), +18/min-37 width and 24 pt height. Keep that face/measurement here; the framework
 //! owns sensing, primary activation, cancellation, focus, keyboard and accessibility.
 
 use std::ops::Deref;
@@ -68,19 +68,21 @@ struct DenseTextButton {
     /// One of a dialog's choices ([`super::choice_button`]): Space chooses it, the arrows are its caller's, and Return is
     /// left to the dialog's confirm.
     choice: bool,
+    /// A width fixed by the row the button shares, in place of the label's own.
+    width: Option<f32>,
 }
 
 impl DenseTextButton {
     fn new(ui: &Ui, label: &str, active: bool, face: Face) -> Self {
         let t = Tokens::get(ui.ctx());
-        let galley = ui.painter().layout_no_wrap(label.to_owned(), t.semibold(11.5), t.text);
-        Self { common: Common::new(), palette: Palette::from(&t), active, face, galley, opacity: ui.opacity(), choice: false }
+        let galley = ui.painter().layout_no_wrap(label.to_owned(), crate::widgets::text_button_font(ui), t.text);
+        Self { common: Common::new(), palette: Palette::from(&t), active, face, galley, opacity: ui.opacity(), choice: false, width: None }
             .label(label.to_owned())
             .selected(active)
     }
 
     fn desired_size(&self) -> Vec2 {
-        vec2(super::text_button_width(self.galley.size().x), 24.0)
+        vec2(self.width.unwrap_or_else(|| super::text_button_width(self.galley.size().x)), 24.0)
     }
 }
 
@@ -173,10 +175,32 @@ impl Outcome for TextButtonOutput {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, id: &str, label: &str, active: bool, face: Face, choice: bool) -> TextButtonOutput {
+pub(super) fn show(ui: &mut Ui, id: &str, label: &str, name: Option<&str>, active: bool, face: Face) -> TextButtonOutput {
+    show_wide(ui, id, label, name, active, face, None)
+}
+
+/// [`show`] `width` wide (when given) in place of the label's own width.
+pub(super) fn show_wide(ui: &mut Ui, id: &str, label: &str, name: Option<&str>, active: bool, face: Face, width: Option<f32>) -> TextButtonOutput {
+    show_with(ui, id, label, active, face, |mut button| {
+        if let Some(name) = name {
+            button = button.label(name.to_owned());
+        }
+        button.width = width.filter(|w| w.is_finite()).map(|w| w.max(1.0));
+        button
+    })
+}
+
+/// [`super::choice_button`].
+pub(super) fn show_choice(ui: &mut Ui, id: &str, label: &str, active: bool) -> TextButtonOutput {
+    show_with(ui, id, label, active, Face::Filled, |mut button| {
+        button.choice = true;
+        button
+    })
+}
+
+fn show_with(ui: &mut Ui, id: &str, label: &str, active: bool, face: Face, set: impl FnOnce(DenseTextButton) -> DenseTextButton) -> TextButtonOutput {
     let label = if id.starts_with("labelSet-") { label } else { crate::i18n::tr(label) };
-    let mut button = DenseTextButton::new(ui, label, active, face);
-    button.choice = choice;
+    let button = set(DenseTextButton::new(ui, label, active, face));
     // Use the existing egui layout allocation, not SDK flow allocation, to retain horizontal_wrapped
     // rows and RTL placement. It reserves the room and senses nothing: only the SDK leaf owns clicks.
     let (_, rect) = ui.allocate_space(button.desired_size());

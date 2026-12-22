@@ -17,6 +17,7 @@ use crate::LightcraftApp;
 use crate::theme::Tokens;
 use crate::widgets::register;
 use crate::widgets::register_response;
+use craft::theme::TypeRole;
 
 const PAD: f32 = 20.0;
 const SECTION_H: f32 = 56.0;
@@ -157,7 +158,7 @@ const MORE: usize = 1000;
 /// What the page asks `faces.person` for: the People view's photos, as many look-alikes as the engine gives, and as many
 /// varied faces first as three rows of the widest window hold (so a window change never needs the engine again).
 pub fn request(name: &str) -> Value {
-    json!({"name": name, "scope": "visible", "more": MORE, "varied": ROWS * super::people::columns(WIDEST, SMALLEST_EDGE)})
+    json!({"name": name, "scope": "view", "more": MORE, "varied": ROWS * super::people::columns(WIDEST, SMALLEST_EDGE)})
 }
 
 /// How the Confirmed section is laid out during one visit to a person's page: whether it is open, how many tiles a row has,
@@ -530,7 +531,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         ui.ctx().request_repaint();
     }
     let shown_name = if page.name.is_empty() { name.to_string() } else { page.name.clone() };
-    ui.add_space(8.0);
+    let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
+    ui.add_space(gap.item);
     ui.horizontal(|ui| {
         ui.add_space(PAD - 4.0);
         let back = Button::new(crate::i18n::tr("People"))
@@ -545,7 +547,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 let _ = app.run("view.people", json!({}));
             }
         }
-        ui.label(RichText::new(&shown_name).font(t.semibold(15.0)).color(t.text));
+        ui.label(RichText::new(&shown_name).font(Tokens::role(ui, TypeRole::Heading)).color(t.text));
         let rename = Button::new(crate::i18n::tr("Rename Person…")).id_salt("person:rename").variant(craft::theme::Variant::GHOST).show(ui);
         // Measurement must not publish automation targets or dispatch page actions.
         let real_pass = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
@@ -572,11 +574,12 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
             }
             if real_pass && clicked {
                 super::people::leave_for_photos(app, Some(&shown_name), true);
-                let _ = app.run("view.photoGrid", json!({}));
+                // (from the People view, the grid toggle goes back to the grid last on show)
+                let _ = app.run("view.gridToggle", json!({}));
             }
         });
     });
-    ui.add_space(6.0);
+    ui.add_space(gap.stack);
     // (a person with faces in the library but none in the People view's photos has a page, saying so)
     if page.total == 0 && page.in_library == 0 && app.ui.rejected_confirmed.is_empty() {
         super::empty_message(
@@ -675,7 +678,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         }
         // the "More" section
         let heading = pos2(area.left() + PAD, area.top() + more_top + 14.0);
-        let title = ui.painter().text(heading, Align2::LEFT_CENTER, crate::i18n::tr("More"), t.semibold(15.0), t.text);
+        let title = ui.painter().text(heading, Align2::LEFT_CENTER, crate::i18n::tr("More"), Tokens::role(ui, TypeRole::Heading), t.text);
         let sub = match &note {
             Some(n) => n.clone(),
             None => crate::i18n::tr_format!(
@@ -683,7 +686,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 name = shown_name
             ),
         };
-        ui.painter().text(pos2(area.left() + PAD, area.top() + more_top + 36.0), Align2::LEFT_CENTER, sub, t.font(12.0), t.text_dim);
+        ui.painter().text(
+            pos2(area.left() + PAD, area.top() + more_top + 36.0),
+            Align2::LEFT_CENTER,
+            sub,
+            Tokens::role(ui, TypeRole::Body),
+            t.text_dim,
+        );
         if !recognising {
             // beside the heading, above the line of text (which can be long)
             let r = Rect::from_min_size(pos2(title.right() + 14.0, heading.y - 12.0), vec2(120.0, 24.0));

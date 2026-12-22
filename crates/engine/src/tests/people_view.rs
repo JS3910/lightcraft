@@ -67,7 +67,7 @@ fn without_a_scope_the_cards_cover_the_whole_library_whatever_the_grid_shows() {
 fn a_folder_chosen_in_the_sidebar_includes_its_subfolders_and_counts_the_faces_it_leaves_out() {
     let (mut s, ids) = library();
     s.execute("library.source", &json!({"kind": "libraryFolder", "path": "/pics/2024"})).unwrap();
-    let r = cards(&mut s, Some("visible"));
+    let r = cards(&mut s, Some("view"));
     assert_eq!(summary(&r), owned(&[("Ann", 2), ("Bob", 1)]), "{r}");
     // Ann's largest face in the folder is the 0.3 one, in the subfolder
     assert_eq!(r["people"][0]["photo"], ids[1].0);
@@ -80,7 +80,7 @@ fn a_folder_chosen_in_the_sidebar_includes_its_subfolders_and_counts_the_faces_i
 fn a_filter_bar_filter_narrows_the_cards() {
     let (mut s, ids) = library();
     s.execute("library.filter", &json!({"rating": 5, "ratingOp": "exactly"})).unwrap();
-    let r = cards(&mut s, Some("visible"));
+    let r = cards(&mut s, Some("view"));
     assert_eq!(summary(&r), owned(&[("Bob", 2), ("Ann", 1), ("Cat", 1)]), "{r}");
     // Cat's only face among the photos shown is the 0.2 one
     let cat = r["people"].as_array().unwrap().iter().find(|c| c["name"] == "Cat").unwrap();
@@ -92,7 +92,7 @@ fn a_filter_bar_filter_narrows_the_cards() {
 fn the_search_narrows_the_cards_too() {
     let (mut s, _) = library();
     s.execute("library.filter", &json!({"text": "nothing-is-called-this"})).unwrap();
-    let r = cards(&mut s, Some("visible"));
+    let r = cards(&mut s, Some("view"));
     assert_eq!(summary(&r), owned(&[]));
     assert_eq!(r["hidden"], 7);
 }
@@ -101,7 +101,7 @@ fn the_search_narrows_the_cards_too() {
 fn a_person_filter_is_a_photo_filter_and_shows_everyone_named_in_those_photos() {
     let (mut s, _) = library();
     s.execute("library.filter", &json!({"person": "Ann"})).unwrap();
-    let r = cards(&mut s, Some("visible"));
+    let r = cards(&mut s, Some("view"));
     assert_eq!(summary(&r), owned(&[("Ann", 2), ("Bob", 1)]), "Bob is named in a photo with Ann, Cat is not: {r}");
 }
 
@@ -111,9 +111,9 @@ fn sorted_by_name_the_cards_go_a_to_z_whatever_the_capitals_and_the_counts() {
     for path in ["/pics/e.jpg", "/pics/f.jpg", "/pics/g.jpg"] {
         add(&mut s, path, 1, &[("adam", 0.2)]);
     }
-    let by_count = s.execute("faces.people", &json!({"scope": "visible"})).unwrap();
+    let by_count = s.execute("faces.people", &json!({"scope": "view"})).unwrap();
     assert_eq!(summary(&by_count)[0].0, "adam", "most photos first unless asked otherwise: {by_count}");
-    let by_name = s.execute("faces.people", &json!({"scope": "visible", "sort": "name"})).unwrap();
+    let by_name = s.execute("faces.people", &json!({"scope": "view", "sort": "name"})).unwrap();
     let names: Vec<String> = summary(&by_name).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["adam", "Ann", "Bob", "Cat"], "{by_name}");
     assert_eq!(by_name["hidden"], by_count["hidden"], "the sort changes the order only");
@@ -126,7 +126,7 @@ fn faces_in_the_hidden_photos_of_a_collapsed_stack_count() {
     s.selection = crate::Selection::single(ids[2]);
     s.execute("stack.group", &json!({"ids": [ids[2].0, ids[3].0], "top": ids[2].0, "collapsed": true})).unwrap();
     assert_eq!(s.visible().len(), 3, "the grid shows one photo for the stack");
-    let r = cards(&mut s, Some("visible"));
+    let r = cards(&mut s, Some("view"));
     assert_eq!(summary(&r), owned(&[("Ann", 2), ("Bob", 2), ("Cat", 2)]), "{r}");
     assert_eq!(r["hidden"], 0, "a collapsed stack keeps all its photos in scope, so none is left out: {r}");
     assert_eq!(s.people_view_photos().len(), 4);
@@ -141,7 +141,7 @@ fn deleted_photos_and_photos_only_browsed_in_a_local_folder_do_not_count() {
     p.meta.regions = vec![face(0.2, Some("Dan"))];
     s.catalog.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
     s.catalog.apply(Op::SetDeleted { id: ids[3], deleted: true }).unwrap();
-    for scope in [None, Some("visible")] {
+    for scope in [None, Some("view")] {
         let r = cards(&mut s, scope);
         assert_eq!(summary(&r), owned(&[("Ann", 2), ("Bob", 2), ("Cat", 1)]), "{scope:?}: {r}");
         assert_eq!(r["hidden"], 0, "neither Dan's face nor the deleted photo's face is counted as left out: {r}");
@@ -149,7 +149,7 @@ fn deleted_photos_and_photos_only_browsed_in_a_local_folder_do_not_count() {
     // Recently Deleted shows the deleted photo, which is still not a library photo
     s.execute("library.source", &json!({"kind": "recentlyDeleted"})).unwrap();
     assert_eq!(s.visible().len(), 1, "the grid shows the deleted photo");
-    let r = cards(&mut s, Some("visible"));
+    let r = cards(&mut s, Some("view"));
     assert_eq!(summary(&r), owned(&[]), "{r}");
     assert_eq!(r["hidden"], 6, "the library's six faces, not Dan's nor the deleted photo's: {r}");
 }
@@ -170,9 +170,9 @@ fn a_folder_chosen_in_the_sidebar_narrows_the_unnamed_faces_and_includes_its_sub
     s.execute("library.source", &json!({"kind": "libraryFolder", "path": "/pics/2024"})).unwrap();
     let mut want = vec![(ids[1].0, 1), (e.0, 0)];
     want.sort();
-    assert_eq!(listed(&mut s, Some("visible")), (want, 2), "the folder's photos, its subfolder's too");
+    assert_eq!(listed(&mut s, Some("view")), (want, 2), "the folder's photos, its subfolder's too");
     s.execute("library.source", &json!({"kind": "libraryFolder", "path": "/pics/2025"})).unwrap();
-    assert_eq!(listed(&mut s, Some("visible")), (vec![(f.0, 0)], 1));
+    assert_eq!(listed(&mut s, Some("view")), (vec![(f.0, 0)], 1));
     let (all, total) = listed(&mut s, None);
     assert_eq!((all.len(), total), (3, 3), "no scope: the whole library");
 }
@@ -211,7 +211,7 @@ fn a_browsed_local_folder_shows_only_its_library_photos_in_the_cards() {
     s.execute("library.browse", &json!({"path": dir.to_string_lossy()})).unwrap();
     assert!(s.visible().contains(&local), "the grid shows the Local photo");
     assert_eq!(s.people_view_photos(), vec![mine], "the browsed photo is not a library photo");
-    let r = cards(&mut s, Some("visible"));
+    let r = cards(&mut s, Some("view"));
     assert_eq!(summary(&r), owned(&[("Eve", 1)]), "{r}");
     assert_eq!(r["hidden"], 7, "the library's seven faces in /pics, not Dan's: {r}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -236,7 +236,7 @@ fn a_local_folder_source_includes_its_subfolders_only_when_asked() {
             s.catalog.apply(Op::SetMeta { id: *id, meta: Box::new(meta) }).unwrap();
         }
         s.execute("library.browse", &json!({"path": dir.to_string_lossy(), "subfolders": subfolders})).unwrap();
-        let r = cards(&mut s, Some("visible"));
+        let r = cards(&mut s, Some("view"));
         let names: Vec<String> = summary(&r).into_iter().map(|(n, _)| n).filter(|n| n == "Top" || n == "Deep").collect();
         assert_eq!(names.len(), if subfolders { 2 } else { 1 }, "subfolders {subfolders}: {r}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -284,7 +284,7 @@ fn each_filter_bar_field_narrows_the_cards() {
         s.catalog.apply(Op::AddPhoto { photo: Box::new(b) }).unwrap();
         let r = s.execute("library.filter", &filter).unwrap();
         assert_eq!(r["count"], 1, "{filter}: the filter leaves one photo: {r}");
-        let r = cards(&mut s, Some("visible"));
+        let r = cards(&mut s, Some("view"));
         assert_eq!(summary(&r), owned(&[("Ann", 1), ("Bob", 1)]), "{filter}: {r}");
         assert_eq!(r["hidden"], 1, "{filter}: Cat's face is left out: {r}");
     }
@@ -298,10 +298,10 @@ fn a_held_view_keeps_the_photos_the_grid_holds_and_a_refreshed_one_drops_them() 
         if hold {
             s.execute("library.holdView", &json!({"on": true})).unwrap();
         }
-        assert_eq!(cards(&mut s, Some("visible"))["hidden"], 3);
+        assert_eq!(cards(&mut s, Some("view"))["hidden"], 3);
         s.selection = crate::Selection::single(ids[2]);
         s.execute("photo.rate", &json!({"ids": [ids[2].0], "rating": 2})).unwrap();
-        let r = cards(&mut s, Some("visible"));
+        let r = cards(&mut s, Some("view"));
         if hold {
             assert_eq!(summary(&r), owned(&[("Bob", 2), ("Ann", 1), ("Cat", 1)]), "held: {r}");
         } else {

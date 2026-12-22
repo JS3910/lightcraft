@@ -103,7 +103,7 @@ fn confirm(h: &mut Headless, id: PhotoId, index: usize) {
 
 /// The engine's own order of the More faces now.
 fn engine_order(h: &mut Headless) -> Vec<String> {
-    let fresh = h.app.session.execute("faces.person", &json!({"name": "Ann Lee", "scope": "visible", "more": 1000})).unwrap();
+    let fresh = h.app.session.execute("faces.person", &json!({"name": "Ann Lee", "scope": "view", "more": 1000})).unwrap();
     fresh["more"]
         .as_array()
         .into_iter()

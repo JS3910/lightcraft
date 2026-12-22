@@ -36,8 +36,8 @@ fn stack_up(h: &mut Headless, members: &[(PhotoId, usize)]) {
     let mut faces: Vec<_> = list.faces.iter().filter(|f| !members.iter().any(|(p, i)| p.0 == f.photo && *i == f.index)).cloned().collect();
     faces.insert(0, head);
     let list = Unnamed { faces, ..list };
-    let (rev, indexed) = (h.app.session.catalog.revision, h.app.caches.faces_indexed);
-    h.app.caches.unnamed = Some((rev, indexed, f64::MAX, Arc::new(list)));
+    let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);
+    h.app.caches.unnamed = Some((asked, Arc::new(list)));
     h.step();
     h.step();
 }
@@ -67,7 +67,7 @@ fn a_stack_is_one_tile_with_a_count_and_its_faces_have_no_tiles_of_their_own() {
     let all = widgets(&mut h, "unnamed");
     let unique: std::collections::HashSet<_> = all.iter().collect();
     assert_eq!(all.len(), unique.len(), "{all:?}");
-    assert_eq!(h.app.caches.unnamed.as_ref().unwrap().3.face_count(), 4, "the heading counts the faces, not the tiles");
+    assert_eq!(h.app.caches.unnamed.as_ref().unwrap().1.face_count(), 4, "the heading counts the faces, not the tiles");
 }
 
 #[test]
@@ -138,10 +138,10 @@ fn the_delete_key_never_removes_the_boxes_of_a_stack() {
 #[test]
 fn the_subtitle_says_what_a_stack_is_only_when_there_is_one() {
     let (mut h, [_, p1, p2]) = people();
-    let before = crate::panels::unnamed::subtitle(&h.app.caches.unnamed.as_ref().unwrap().3, 0);
+    let before = crate::panels::unnamed::subtitle(&h.app.caches.unnamed.as_ref().unwrap().1, 0);
     assert!(!before.contains("stack"), "{before}");
     stack_up(&mut h, &[(p1, 0), (p1, 1), (p2, 0)]);
-    let after = crate::panels::unnamed::subtitle(&h.app.caches.unnamed.as_ref().unwrap().3, 0);
+    let after = crate::panels::unnamed::subtitle(&h.app.caches.unnamed.as_ref().unwrap().1, 0);
     assert!(after.contains("stack of faces") && after.contains("naming it names them all"), "{after}");
 }
 
@@ -209,8 +209,8 @@ fn stack_up_suggested(h: &mut Headless, members: &[(PhotoId, usize)], name: &str
     if let Some(head) = list.faces.iter_mut().find(|f| f.is_stack()) {
         head.suggestion = Some(name.to_string());
     }
-    let (rev, indexed) = (h.app.session.catalog.revision, h.app.caches.faces_indexed);
-    h.app.caches.unnamed = Some((rev, indexed, f64::MAX, Arc::new(list)));
+    let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);
+    h.app.caches.unnamed = Some((asked, Arc::new(list)));
     h.step();
     h.step();
 }
@@ -228,7 +228,7 @@ fn a_stack_with_a_suggestion_says_it_with_a_question_mark_and_has_the_tick_the_a
         assert_eq!(widgets(&mut h, &format!("unnamed-face-{kind}:{}:1", p0.0)).len(), usize::from(kind == "hide"), "{kind} on the single face");
     }
     assert_eq!(widgets(&mut h, "unnamed-stack-count:"), [count_id(p1, 0)]);
-    let list = h.app.caches.unnamed.as_ref().unwrap().3.clone();
+    let list = h.app.caches.unnamed.as_ref().unwrap().1.clone();
     let shown = crate::panels::unnamed::entries(&list, &h.app.ui.rejected_unnamed);
     assert_eq!(shown[0].suggestion.as_deref(), Some("Ann Lee"), "the strip says it, with its question mark");
 }
@@ -267,7 +267,7 @@ fn the_cross_on_a_stack_rejects_the_suggestion_for_every_face_in_one_step_and_th
     done(&mut h);
     // still one tile with its count, at the same place, and its strip is a question mark
     assert_eq!(widgets(&mut h, "unnamed-stack-count:"), [count_id(p1, 0)], "the stack stays in place");
-    let list = h.app.caches.unnamed.as_ref().unwrap().3.clone();
+    let list = h.app.caches.unnamed.as_ref().unwrap().1.clone();
     assert!(list.faces[0].is_stack() && list.faces[0].count() == 3, "{:?}", list.faces);
     let shown = crate::panels::unnamed::entries(&list, &h.app.ui.rejected_unnamed);
     assert_eq!(shown[0].suggestion, None, "a question mark, not the name again");
@@ -303,8 +303,8 @@ fn the_arrow_on_a_tile_after_a_stack_names_every_face_of_the_stack_too() {
     for f in list.faces.iter_mut().filter(|f| !f.is_stack()) {
         f.suggestion = Some("Cy Dee".into());
     }
-    let (rev, indexed) = (h.app.session.catalog.revision, h.app.caches.faces_indexed);
-    h.app.caches.unnamed = Some((rev, indexed, f64::MAX, Arc::new(list)));
+    let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);
+    h.app.caches.unnamed = Some((asked, Arc::new(list)));
     h.step();
     h.step();
     let undo = h.app.session.undo.len();
@@ -389,8 +389,8 @@ fn the_arrow_skips_a_stack_with_no_suggestion_and_the_faces_it_names_are_counted
         f.suggestion = Some("Cy Dee".into());
     }
     assert_eq!(crate::panels::unnamed::suggested_through(&list, 1, &h.app.ui.rejected_unnamed), 1, "the stack is a '?': skipped");
-    let (rev, indexed) = (h.app.session.catalog.revision, h.app.caches.faces_indexed);
-    h.app.caches.unnamed = Some((rev, indexed, f64::MAX, Arc::new(list)));
+    let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);
+    h.app.caches.unnamed = Some((asked, Arc::new(list)));
     h.step();
     h.step();
     ok(&mut h, "ui.clickWidget", json!({"id": format!("unnamed-face-above:{}:1", p0.0)}));
@@ -440,7 +440,7 @@ fn look_again(h: &mut Headless, what: &str, done: impl Fn(&Unnamed) -> bool) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         h.step();
-        let list = h.app.caches.unnamed.as_ref().map(|c| c.3.clone());
+        let list = h.app.caches.unnamed.as_ref().map(|c| c.1.clone());
         if list.as_ref().is_some_and(|l| l.complete && !l.ordering && done(l)) {
             break;
         }
@@ -703,8 +703,8 @@ fn the_tooltip_of_the_subtitle_says_the_bar_the_stacks_were_made_at() {
     assert!(widgets(&mut h, "unnamed:subtitle").is_empty());
     let mut list = (*crate::panels::unnamed::faces(&mut h.app, 0.0)).clone();
     list.stack_bar = Some(0.83);
-    let (rev, indexed) = (h.app.session.catalog.revision, h.app.caches.faces_indexed);
-    h.app.caches.unnamed = Some((rev, indexed, f64::MAX, Arc::new(list)));
+    let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);
+    h.app.caches.unnamed = Some((asked, Arc::new(list)));
     h.step();
     h.step();
     assert_eq!(widgets(&mut h, "unnamed:subtitle").len(), 1);

@@ -60,8 +60,8 @@ fn ordered(h: &mut Headless) {
     let until = Instant::now() + Duration::from_secs(30);
     loop {
         h.step();
-        if h.app.caches.unnamed.as_ref().is_some_and(|c| c.3.complete && !c.3.ordering)
-            && h.app.caches.unnamed_arranged == h.app.caches.faces_arranged
+        if h.app.caches.unnamed.as_ref().is_some_and(|c| c.1.complete && !c.1.ordering)
+            && h.app.caches.unnamed.as_ref().is_some_and(|c| c.0.orders_done == h.app.caches.faces_orders_done)
         {
             break;
         }
@@ -140,7 +140,7 @@ fn accepting_faces_of_an_open_stack_never_shuffles_the_others() {
     ann(&mut h, ids, 1, 24, (0.3, 0.5));
     run(&mut h, "view.people", json!({}));
     ordered(&mut h);
-    let stack = h.app.caches.unnamed.as_ref().unwrap().3.faces.iter().find(|f| f.is_stack()).cloned().expect("a stack");
+    let stack = h.app.caches.unnamed.as_ref().unwrap().1.faces.iter().find(|f| f.is_stack()).cloned().expect("a stack");
     assert!(stack.count() > 12 && stack.suggestion.is_some(), "{} faces, {:?}", stack.count(), stack.suggestion);
     click(&mut h, &format!("unnamed-stack-count:{}:{}", stack.photo, stack.index));
     let both = ["unnamed-face:", "unnamed-member-face:"];

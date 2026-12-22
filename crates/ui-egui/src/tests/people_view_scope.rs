@@ -84,12 +84,12 @@ fn choosing_an_album_narrows_the_unnamed_faces_to_its_photos() {
 }
 
 #[test]
-fn the_header_names_the_source_as_the_grid_does() {
+fn the_header_names_the_source_when_it_is_a_part_of_the_library() {
     let (mut h, [_, p1, _]) = people();
-    assert!(said(&h, "All Photos"), "{:?}", h.painted_text());
+    assert!(widgets(&mut h, "people:source").is_empty(), "everyone: there is no source to name");
     let album = album_of(&mut h, "Beach day", &[p1]);
     show_album(&mut h, album);
-    assert!(said(&h, "Beach day") && !said(&h, "All Photos"), "{:?}", h.painted_text());
+    assert!(said(&h, "· Beach day"), "{:?}", h.painted_text());
     assert_eq!(widgets(&mut h, "people:source").len(), 1);
 }
 
@@ -99,10 +99,11 @@ fn a_view_without_photos_says_why_and_how_many_faces_the_source_and_filters_hide
     let album = album_of(&mut h, "Nothing here", &[]);
     show_album(&mut h, album);
     assert!(said(&h, "No people in these photos"), "{:?}", h.painted_text());
-    assert!(said(&h, "5 faces are hidden by the current filters"), "the library's five faces: {:?}", h.painted_text());
+    assert!(said(&h, "Choose All Photos in the sidebar to see everyone"), "the album hides them, no filter: {:?}", h.painted_text());
     assert!(!said(&h, "No people yet"));
     // a filter the chips show, removable, after the message
     run(&mut h, "library.filter", json!({"text": "nothing-is-called-this"}));
+    assert!(said(&h, "5 faces are hidden by the current filters"), "the library's five faces: {:?}", h.painted_text());
     assert!(said(&h, "No people in these photos"));
     assert_eq!(widgets(&mut h, "filterchips").len(), 1, "the chips stay");
     // one face hidden is said in the singular
@@ -112,8 +113,7 @@ fn a_view_without_photos_says_why_and_how_many_faces_the_source_and_filters_hide
             super::person_tiles::set_regions(&mut h, photo, vec![]);
         }
     }
-    let album = album_of(&mut h, "Empty", &[]);
-    show_album(&mut h, album);
+    run(&mut h, "library.filter", json!({"text": "nothing-is-called-this"}));
     assert!(said(&h, "1 face is hidden by the current filters"), "{:?}", h.painted_text());
 }
 
@@ -333,7 +333,7 @@ fn scrolled() -> (Headless, [PhotoId; 3]) {
 }
 
 fn engine_order(h: &mut Headless) -> Vec<(u64, u64)> {
-    let r = run(h, "faces.unnamed", json!({"scope": "visible"}));
+    let r = run(h, "faces.unnamed", json!({"scope": "view"}));
     r["faces"].as_array().unwrap().iter().map(|f| (f["photo"].as_u64().unwrap(), f["index"].as_u64().unwrap())).collect()
 }
 
@@ -359,16 +359,16 @@ fn a_face_the_scan_finds_never_moves_the_tiles_on_screen() {
 /// Put the list the screen shows in the opposite order to the engine's, as when suggestions have changed the engine's order
 /// since the list was made: a list that is sorted afresh would no longer be the one on screen.
 fn reverse_shown_order(h: &mut Headless) {
-    let Some((rev, indexed, at, list)) = h.app.caches.unnamed.clone() else { panic!("no list shown") };
+    let Some((asked, list)) = h.app.caches.unnamed.clone() else { panic!("no list shown") };
     let mut list = (*list).clone();
     list.faces.reverse();
-    h.app.caches.unnamed = Some((rev, indexed, at, std::sync::Arc::new(list)));
+    h.app.caches.unnamed = Some((asked, std::sync::Arc::new(list)));
     h.step();
     h.step();
 }
 
 fn shown_list(h: &Headless) -> Vec<(u64, usize)> {
-    h.app.caches.unnamed.as_ref().map(|c| c.3.faces.iter().map(|f| (f.photo, f.index)).collect()).unwrap_or_default()
+    h.app.caches.unnamed.as_ref().map(|c| c.1.faces.iter().map(|f| (f.photo, f.index)).collect()).unwrap_or_default()
 }
 
 #[test]
@@ -394,12 +394,12 @@ fn a_face_shown_by_another_box_once_the_scan_embeds_it_keeps_its_tile() {
     let (mut h, [p0, _, _]) = scrolled();
     let before = tiles(&mut h);
     // the scan has embedded every face since the list was made: each is now shown by the detector's box, though its own is the same
-    let Some((rev, indexed, at, list)) = h.app.caches.unnamed.clone() else { panic!("no list shown") };
+    let Some((asked, list)) = h.app.caches.unnamed.clone() else { panic!("no list shown") };
     let mut was = (*list).clone();
     for f in &mut was.faces {
         f.view = lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 0.01, y1: 0.01 };
     }
-    h.app.caches.unnamed = Some((rev, indexed, at, std::sync::Arc::new(was)));
+    h.app.caches.unnamed = Some((asked, std::sync::Arc::new(was)));
     h.step();
     h.step();
     // and a face found in the first photo sorts before every tile on screen
@@ -465,14 +465,14 @@ fn opening_the_people_view_again_sorts_the_faces_afresh() {
     super::person_tiles::set_regions(&mut h, p0, regions);
     h.step();
     h.step();
-    let shown: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().3.faces.iter().map(|f| (f.photo, f.index)).collect();
+    let shown: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().1.faces.iter().map(|f| (f.photo, f.index)).collect();
     let as_engine: Vec<(u64, usize)> = engine_order(&mut h).iter().map(|(p, i)| (*p, *i as usize)).collect();
     assert_ne!(shown, as_engine, "the tiles in view were kept, so the list is not in the engine's order yet");
     run(&mut h, "view.photoGrid", json!({}));
     h.step();
     h.step();
     run(&mut h, "view.people", json!({}));
-    let shown: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().3.faces.iter().map(|f| (f.photo, f.index)).collect();
+    let shown: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().1.faces.iter().map(|f| (f.photo, f.index)).collect();
     assert_eq!(shown, as_engine, "opened again, the list is sorted afresh");
 }
 
@@ -486,7 +486,7 @@ fn changing_the_source_sorts_the_faces_afresh() {
     h.step();
     let album = album_of(&mut h, "Both", &[p0, p1]);
     show_album(&mut h, album);
-    let shown: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().3.faces.iter().map(|f| (f.photo, f.index)).collect();
+    let shown: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().1.faces.iter().map(|f| (f.photo, f.index)).collect();
     let engine: Vec<(u64, usize)> = engine_order(&mut h).iter().map(|(p, i)| (*p, *i as usize)).collect();
     assert_eq!(shown, engine);
 }
@@ -509,7 +509,7 @@ fn removing_a_box_above_the_screen_and_undoing_it_leave_the_tiles_on_screen_show
     let shown = h.app.caches.unnamed_shown.unwrap();
     assert!(shown.above > 0);
     // the face just above the screen goes: the later regions of its photo are renumbered, but no tile on screen changes its face
-    let list = h.app.caches.unnamed.as_ref().unwrap().3.clone();
+    let list = h.app.caches.unnamed.as_ref().unwrap().1.clone();
     let gone = &list.faces[shown.above - 1];
     assert_eq!(gone.photo, p1.0, "a face of the photo the screen is in");
     run(&mut h, "faces.removeBoxes", json!({"faces": [{"photo": gone.photo, "index": gone.index}]}));
@@ -550,7 +550,7 @@ fn a_refresh_with_a_changed_order_while_scrolled_keeps_the_tiles_on_screen() {
     h.step();
     let after = tiles(&mut h);
     assert_eq!(boxes(&h, &after)[..seen.len()], seen[..], "the tiles on screen still show the faces they showed");
-    let shown: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().3.faces.iter().map(|f| (f.photo, f.index)).collect();
+    let shown: Vec<(u64, usize)> = h.app.caches.unnamed.as_ref().unwrap().1.faces.iter().map(|f| (f.photo, f.index)).collect();
     let engine: Vec<(u64, usize)> = engine_order(&mut h).iter().map(|(p, i)| (*p, *i as usize)).collect();
     assert_ne!(shown, engine, "the list shown is not in the engine's order: the new face waits below the tiles in view");
     assert_eq!(shown.len(), engine.len());
@@ -558,7 +558,7 @@ fn a_refresh_with_a_changed_order_while_scrolled_keeps_the_tiles_on_screen() {
 
 /// The photos whose faces the Unnamed faces list on screen now.
 fn unnamed_photos(h: &Headless) -> Vec<u64> {
-    let mut v: Vec<u64> = h.app.caches.unnamed.as_ref().map(|c| c.3.faces.iter().map(|f| f.photo).collect()).unwrap_or_default();
+    let mut v: Vec<u64> = h.app.caches.unnamed.as_ref().map(|c| c.1.faces.iter().map(|f| f.photo).collect()).unwrap_or_default();
     v.dedup();
     v.sort_unstable();
     v

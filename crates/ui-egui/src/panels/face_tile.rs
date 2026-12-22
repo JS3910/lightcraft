@@ -617,7 +617,7 @@ pub fn open(app: &mut LightcraftApp, ctx: &egui::Context, entry: &Entry) {
     let input = NameBoxState::open(entry.suggestion.clone().unwrap_or_default(), ctx.cumulative_pass_nr());
     // one name box at a time: a box open on a Named People card closes
     app.ui.card_name = None;
-    app.ui.name_edit = Some(NameEdit { photo: entry.key.0, index: entry.key.1, current: None, input });
+    app.ui.name_edit = Some(NameEdit { photo: entry.key.0, index: entry.key.1, current: None, input, ..Default::default() });
 }
 
 /// Where the box goes: just under the tile's picture, at the strip.

@@ -216,19 +216,28 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
     if let Some(c) = f.virtual_copy {
         add(if c { "Virtual copies".into() } else { "Originals".into() }, json!({"virtualCopy": Null}));
     }
-    for (name, key, val) in
-        [("Camera", "camera", &f.camera), ("Lens", "lens", &f.lens), ("Keyword", "keyword", &f.keyword), ("Person", "person", &f.person)]
+    if let Some(field) = &f.missing
+        && let Some(label) = lightcraft_catalog::rules::choice_label("missing", field)
     {
+        add(format!("Missing {label}"), json!({"missing": Null}));
+    }
+    for (name, key, val) in [
+        ("Camera", "camera", &f.camera),
+        ("Lens", "lens", &f.lens),
+        ("Film stock", "filmStock", &f.film_stock),
+        ("Film camera", "filmCamera", &f.film_camera),
+        ("Film lens", "filmLens", &f.film_lens),
+        ("Keyword", "keyword", &f.keyword),
+        ("Person", "person", &f.person),
+    ] {
         if let Some(x) = val {
             add(format!("{name}: {x}"), json!({key: Null}));
         }
     }
     let lora = f.lora.as_ref().map(|l| (format!("LoRA: {}", l.describe()), json!({"lora": Null})));
-    for (label, clear) in lora.into_iter().chain(several_people(f)) {
+    let unnamed = f.unnamed_faces.then(|| ("Unnamed faces".to_string(), json!({"unnamedFaces": false})));
+    for (label, clear) in lora.into_iter().chain(several_people(f)).chain(unnamed) {
         add(label, clear);
-    }
-    if f.unnamed_faces {
-        add("Unnamed faces".into(), json!({"unnamedFaces": false}));
     }
     if let Some(d) = &f.date {
         add(format!("Date: {}", date_label(d)), json!({"date": Null}));

@@ -30,7 +30,7 @@ fn the_list_is_asked_again_when_a_result_was_taken_in_and_not_on_every_frame() {
         step(&mut h);
     }
     assert!(Arc::ptr_eq(&first, &faces(&mut h.app, 0.1)), "nothing changed: the same list, not asked again");
-    h.app.caches.faces_arranged += 1;
+    h.app.caches.faces_orders_done += 1;
     let second = faces(&mut h.app, 0.2);
     assert!(!Arc::ptr_eq(&first, &second), "a result was taken in: asked again");
     assert!(Arc::ptr_eq(&second, &faces(&mut h.app, 0.3)), "and only once for it");
@@ -82,7 +82,7 @@ pub(super) fn recognising(name: &str) -> (Headless, [PhotoId; 3], Arc<AtomicBool
 
 /// The faces of the list on screen, in order, as (photo, index).
 fn shown(h: &Headless) -> Vec<(u64, usize)> {
-    h.app.caches.unnamed.as_ref().map_or_else(Vec::new, |(_, _, _, l)| l.faces.iter().map(|f| (f.photo, f.index)).collect())
+    h.app.caches.unnamed.as_ref().map_or_else(Vec::new, |(_, l)| l.faces.iter().map(|f| (f.photo, f.index)).collect())
 }
 
 /// Wait (without drawing frames) until the run that was held has ended: its row is gone and its result is sent.
@@ -107,6 +107,11 @@ fn frames_until(h: &mut Headless, most: usize, done: impl Fn(&Headless) -> bool)
     })
 }
 
+/// Whether the list was asked for after the last order that came in.
+fn up_to_date(h: &Headless) -> bool {
+    h.app.caches.unnamed.as_ref().is_some_and(|(asked, _)| asked.orders_done == h.app.caches.faces_orders_done)
+}
+
 #[test]
 fn opening_the_view_shows_a_status_until_the_order_is_complete_then_the_tiles_without_any_input() {
     let (mut h, [p0, _, _], hold, dir) = recognising("open");
@@ -118,7 +123,7 @@ fn opening_the_view_shows_a_status_until_the_order_is_complete_then_the_tiles_wi
     assert_eq!(widgets(&mut h, "unnamed-face:"), 0, "no tiles that would jump when the order comes in");
     assert_eq!(widgets(&mut h, "unnamed:status"), 1, "a status instead");
     assert_eq!(widgets(&mut h, "unnamed:selectAll"), 0);
-    let list = h.app.caches.unnamed.as_ref().map(|(_, _, _, l)| l.clone()).expect("the list was asked for");
+    let list = h.app.caches.unnamed.as_ref().map(|(_, l)| l.clone()).expect("the list was asked for");
     assert!(list.ordering && list.faces.is_empty() && list.total == 4, "{list:?}");
     // the run ends. Nothing is touched; the window takes the result in by itself, within a few frames (it looks every 50 ms
     // while an order is being worked out, not every second or every five)
@@ -127,7 +132,7 @@ fn opening_the_view_shows_a_status_until_the_order_is_complete_then_the_tiles_wi
     let frames = frames_until(&mut h, 20, |h| !shown(h).is_empty());
     assert!(frames.is_some(), "the tiles never replaced the status ({} frames)", 20);
     h.settle(T);
-    assert_eq!(h.app.caches.unnamed_arranged, h.app.caches.faces_arranged, "the list is the one for the result that came in");
+    assert!(up_to_date(&h), "the list is the one for the result that came in");
     let order = shown(&h);
     assert_eq!(order.len(), 4);
     assert_eq!(order[0], (p0.0, 1), "the face that looks like Ann Lee comes first: {order:?}");
@@ -139,7 +144,7 @@ fn opening_the_view_shows_a_status_until_the_order_is_complete_then_the_tiles_wi
 fn a_naming_while_the_order_is_worked_out_removes_the_tile_and_moves_the_rest_up_and_the_result_is_merged() {
     let (mut h, [p0, p1, _], hold, dir) = recognising("naming");
     h.request("ui.set", json!({"view": "people"}), T);
-    assert!(frames_until(&mut h, 400, |h| h.app.caches.unnamed.as_ref().is_some_and(|(_, _, _, l)| !l.faces.is_empty() && !l.ordering)).is_some());
+    assert!(frames_until(&mut h, 400, |h| h.app.caches.unnamed.as_ref().is_some_and(|(_, l)| !l.faces.is_empty() && !l.ordering)).is_some());
     h.settle(T);
     let before = shown(&h);
     assert_eq!(before.len(), 4);
@@ -152,19 +157,13 @@ fn a_naming_while_the_order_is_worked_out_removes_the_tile_and_moves_the_rest_up
     let mut expect = before.clone();
     expect.retain(|k| *k != (p1.0, 0));
     assert_eq!(shown(&h), expect, "the tile left and nothing else moved");
-    assert!(
-        h.app.caches.unnamed.as_ref().is_some_and(|(_, _, _, l)| l.ordering && !l.faces.is_empty()),
-        "the best order there is, still being worked out"
-    );
+    assert!(h.app.caches.unnamed.as_ref().is_some_and(|(_, l)| l.ordering && !l.faces.is_empty()), "the best order there is, still being worked out");
     assert_eq!(widgets(&mut h, "unnamed:status"), 0, "tiles are on screen: no status");
     hold.store(false, Ordering::Relaxed);
     run_ended(&mut h);
-    assert!(
-        frames_until(&mut h, 20, |h| h.app.caches.unnamed.as_ref().is_some_and(|(_, _, _, l)| !l.ordering)).is_some(),
-        "the result was not taken in"
-    );
+    assert!(frames_until(&mut h, 20, |h| h.app.caches.unnamed.as_ref().is_some_and(|(_, l)| !l.ordering)).is_some(), "the result was not taken in");
     h.settle(T);
-    assert_eq!(h.app.caches.unnamed_arranged, h.app.caches.faces_arranged);
+    assert!(up_to_date(&h));
     let mut now = shown(&h);
     assert_eq!(now.len(), 3, "{now:?}");
     now.sort();
@@ -180,8 +179,8 @@ fn with_no_list_on_screen_and_an_order_that_is_not_final_the_section_shows_no_ti
     assert!(widgets(&mut h, "unnamed-face:") > 0, "tiles when the order is final");
     // a list that is only a status (what the first answer is while the order is worked out and nothing is on screen)
     let waiting = Unnamed { total: 4, ordering: true, ready: true, ..Default::default() };
-    let (rev, indexed) = (h.app.session.catalog.revision, h.app.caches.faces_indexed);
-    h.app.caches.unnamed = Some((rev, indexed, f64::MAX, Arc::new(waiting)));
+    let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);
+    h.app.caches.unnamed = Some((asked, Arc::new(waiting)));
     step(&mut h);
     assert_eq!(widgets(&mut h, "unnamed-face:"), 0);
     assert_eq!(widgets(&mut h, "unnamed:selectAll"), 0);
@@ -217,7 +216,7 @@ fn two_faces_the_engine_stacks_are_one_tile_with_a_count_and_naming_it_names_bot
     h.request("ui.set", json!({"view": "people"}), T);
     assert!(frames_until(&mut h, 400, |h| !shown(h).is_empty()).is_some(), "the tiles never came");
     h.settle(T);
-    let list = h.app.caches.unnamed.as_ref().map(|(_, _, _, l)| l.clone()).unwrap();
+    let list = h.app.caches.unnamed.as_ref().map(|(_, l)| l.clone()).unwrap();
     assert_eq!((list.faces.len(), list.face_count(), list.total), (4, 5, 5), "{list:?}");
     let stack = list.faces.iter().find(|f| f.is_stack()).expect("the stack").clone();
     assert_eq!(stack.count(), 2);
@@ -245,7 +244,7 @@ fn an_empty_list_on_screen_is_not_a_list_to_keep_places_in_when_the_first_faces_
     }
     h.request("ui.set", json!({"view": "people"}), T);
     h.settle(T);
-    let empty = h.app.caches.unnamed.as_ref().map(|(_, _, _, l)| l.clone()).expect("asked");
+    let empty = h.app.caches.unnamed.as_ref().map(|(_, l)| l.clone()).expect("asked");
     assert!(empty.faces.is_empty() && empty.complete && empty.total == 0, "{empty:?}");
     // the scan finds faces while the run for them is held
     hold.store(true, Ordering::Relaxed);
@@ -265,7 +264,7 @@ fn an_empty_list_on_screen_is_not_a_list_to_keep_places_in_when_the_first_faces_
 
 /// The list on screen (or the status), as the window last asked for it.
 fn list(h: &Headless) -> Arc<Unnamed> {
-    h.app.caches.unnamed.as_ref().map(|(_, _, _, l)| l.clone()).expect("the list was asked for")
+    h.app.caches.unnamed.as_ref().map(|(_, l)| l.clone()).expect("the list was asked for")
 }
 
 /// Cancel the run that puts the faces in order (its row's ✕), let it end, and draw frames until the window shows the stop.
@@ -315,7 +314,7 @@ fn a_stopped_order_with_no_list_on_screen_says_so_and_put_in_order_again_brings_
 fn a_stopped_order_with_tiles_on_screen_keeps_them_says_so_and_put_in_order_again_finishes_it() {
     let (mut h, [_, p1, _], hold, dir) = recognising("stopped-tiles");
     h.request("ui.set", json!({"view": "people"}), T);
-    assert!(frames_until(&mut h, 400, |h| h.app.caches.unnamed.as_ref().is_some_and(|(_, _, _, l)| !l.faces.is_empty() && !l.ordering)).is_some());
+    assert!(frames_until(&mut h, 400, |h| h.app.caches.unnamed.as_ref().is_some_and(|(_, l)| !l.faces.is_empty() && !l.ordering)).is_some());
     h.settle(T);
     // a naming starts a run, which is held and then cancelled
     hold.store(true, Ordering::Relaxed);
@@ -334,7 +333,7 @@ fn a_stopped_order_with_tiles_on_screen_keeps_them_says_so_and_put_in_order_agai
     assert_eq!(widgets(&mut h, "unnamed:restart"), 1, "Compare again is offered beside the tiles");
     assert_eq!(h.request("ui.clickWidget", json!({"id": "unnamed:restart"}), T)["ok"], true);
     assert!(
-        frames_until(&mut h, 400, |h| h.app.caches.unnamed.as_ref().is_some_and(|(_, _, _, l)| l.complete && !l.ordering)).is_some(),
+        frames_until(&mut h, 400, |h| h.app.caches.unnamed.as_ref().is_some_and(|(_, l)| l.complete && !l.ordering)).is_some(),
         "the order was never finished: {:?}",
         list(&h)
     );
@@ -357,14 +356,15 @@ fn while_the_scan_keeps_finding_faces_a_result_taken_in_does_not_start_the_next_
     set_regions(&mut h, ids[2], regions);
     let pump = |h: &mut Headless| {
         let v = h.app.session.execute("faces.pump", &json!({})).unwrap();
-        h.app.caches.faces_arranged = v["arranged"].as_u64().unwrap_or(0);
+        h.app.caches.faces_orders_done = v["ordersDone"].as_u64().unwrap_or(0);
     };
+    h.app.caches.faces_pending = 1;
     // the first ask starts a run; it ends and its result is taken in
     let status = faces(&mut h.app, 0.0);
     assert!(status.ordering && status.faces.is_empty(), "{status:?}");
     run_ended(&mut h);
     pump(&mut h);
-    let taken = h.app.caches.faces_arranged;
+    let taken = h.app.caches.faces_orders_done;
     assert!(taken > 0);
     // a status asks again at once when the result came in, whatever the scan has learned meanwhile
     h.app.caches.faces_indexed += 1;
@@ -378,7 +378,7 @@ fn while_the_scan_keeps_finding_faces_a_result_taken_in_does_not_start_the_next_
         assert!(Arc::ptr_eq(&first, &again), "asked again after {i} seconds although the result came in and the scan is still finding faces");
         run_ended(&mut h);
         pump(&mut h);
-        assert_eq!(h.app.caches.faces_arranged, taken, "no run was started");
+        assert_eq!(h.app.caches.faces_orders_done, taken, "no run was started");
     }
     let later = faces(&mut h.app, 12.0);
     assert!(!Arc::ptr_eq(&first, &later), "after the refresh it is asked for again");

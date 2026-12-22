@@ -48,7 +48,7 @@ fn ask(s: &mut Session, varied: usize) -> (Duration, usize) {
     let mut listed = 0;
     for _ in 0..5 {
         let started = Instant::now();
-        let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "visible", "varied": varied})).unwrap();
+        let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "view", "varied": varied})).unwrap();
         best = best.min(started.elapsed());
         listed = r["confirmed"].as_array().map_or(0, Vec::len);
     }
@@ -125,7 +125,7 @@ fn face_person_cost_of_more() {
         println!("a person of {named} faces, {unnamed} unnamed faces, {} threads:", rayon::current_num_threads());
         let time = |s: &mut Session, what: &str| {
             let started = Instant::now();
-            let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "visible", "more": 1000})).unwrap();
+            let r = s.execute("faces.person", &json!({"name": "Ann", "scope": "view", "more": 1000})).unwrap();
             println!("    {what:<22}{:>9.2?}", started.elapsed());
             json!([{"photo": r["more"][0]["photo"], "index": r["more"][0]["index"]}])
         };

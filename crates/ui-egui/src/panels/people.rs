@@ -5,7 +5,7 @@
 //!
 //! Everything here works from the photos the grid shows (`Session::people_view_photos`: the source chosen in the sidebar,
 //! every filter, a held view, stacks with all their photos, library photos only): the cards (`faces.people`), the Unnamed
-//! faces (`faces.unnamed`) and a person's page (`faces.person`) are asked for with `scope: "visible"`, and the header names
+//! faces (`faces.unnamed`) and a person's page (`faces.person`) are asked for with `scope: "view"`, and the header names
 //! the source. [`follow_view`] starts the faces afresh when the source or a filter changes. The face scan does those photos
 //! first (`faces.pump`).
 //!
@@ -23,6 +23,7 @@ use serde_json::json;
 use crate::LightcraftApp;
 use crate::theme::Tokens;
 use crate::widgets::register;
+use craft::theme::TypeRole;
 
 const GAP: f32 = 14.0;
 pub(super) const PAD: f32 = 20.0;
@@ -158,8 +159,8 @@ pub(crate) fn back_strip(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let t = Tokens::get(ui.ctx());
     egui::Panel::top("people_back").exact_size(34.0).frame(egui::Frame::NONE.fill(t.chrome)).show(ui, |ui| {
         let full = ui.max_rect();
-        let label = fit(ui.painter(), &label, t.font(13.0), (full.width() - 70.0).clamp(0.0, 320.0));
-        let width = ui.painter().layout_no_wrap(label.clone(), t.font(13.0), Color32::WHITE).size().x + 46.0;
+        let label = fit(ui.painter(), &label, Tokens::role(ui, TypeRole::Body), (full.width() - 70.0).clamp(0.0, 320.0));
+        let width = ui.painter().layout_no_wrap(label.clone(), Tokens::role(ui, TypeRole::Body), Color32::WHITE).size().x + 46.0;
         let r = Rect::from_min_size(pos2(full.left() + 12.0, full.center().y - 12.0), vec2(width.min(full.width() - 16.0), 24.0));
         let back = Button::new(label)
             .id_salt("people:return")
@@ -191,7 +192,8 @@ fn sort_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, rect: Rect) -> f32 {
     let t = Tokens::get(ui.ctx());
     // (the menu's name is its visible label)
     let label = crate::i18n::tr("Sort");
-    let painted = ui.painter().text(pos2(rect.left() - 8.0, rect.center().y), Align2::RIGHT_CENTER, label, t.font(13.0), t.text_dim);
+    let painted =
+        ui.painter().text(pos2(rect.left() - 8.0, rect.center().y), Align2::RIGHT_CENTER, label, Tokens::role(ui, TypeRole::Body), t.text_dim);
     let shown = Select::new(label, Bind::given(current), &entries).id_salt("people:sort").show_at(ui, rect);
     if super::detail::host::live(ui) {
         crate::widgets::register_response("people:sort", shown.response.rect, &shown.response);
@@ -214,29 +216,43 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let cards = app.caches.people(&mut app.session, app.ui.people_sort);
     let people = &cards.people;
     let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
-    let title =
-        ui.painter().text(pos2(head.left() + PAD, head.center().y), Align2::LEFT_CENTER, crate::i18n::tr("Named People"), t.semibold(15.0), t.text);
-    // where the faces come from, as the grid names it
+    let body = Tokens::role(ui, TypeRole::Body);
+    let title = ui.painter().text(
+        pos2(head.left() + PAD, head.center().y),
+        Align2::LEFT_CENTER,
+        crate::i18n::tr("Named People"),
+        Tokens::role(ui, TypeRole::Heading),
+        t.text,
+    );
     // (nothing here may reach the count at the right: the source name gives way first, then the chip's label)
     let count = people.len().to_string();
-    let count_w = ui.painter().layout_no_wrap(count.clone(), t.font(13.0), Color32::WHITE).size().x;
+    let count_w = ui.painter().layout_no_wrap(count.clone(), body.clone(), Color32::WHITE).size().x;
     // the Sort menu, left of the count (`people.sort`)
     let sort_rect = Rect::from_min_size(pos2(head.right() - PAD - count_w - 12.0 - SORT_W, head.center().y - 12.0), vec2(SORT_W, 24.0));
     let limit = sort_menu(app, ui, sort_rect) - 12.0;
     let last = app.ui.last_person.clone().filter(|n| people.iter().any(|p| p.name.to_lowercase() == n.to_lowercase()));
     // (the back chip keeps room for its arrow at least)
     let chip_room = if last.is_some() { 44.0 + 14.0 } else { 0.0 };
-    let source_max = (limit - (title.right() + 12.0) - chip_room).clamp(0.0, 260.0);
-    let source = fit(ui.painter(), &crate::i18n::source_title(&app.session), t.font(13.0), source_max);
-    let source_at = ui.painter().text(pos2(title.right() + 12.0, head.center().y), Align2::LEFT_CENTER, source, t.font(13.0), t.text_dim);
-    register(ui, "people:source", Rect::from_min_max(pos2(title.right() + 12.0, head.top()), pos2(source_at.right(), head.bottom())));
+    // the source they come from, when the view shows a part of the library (an album, a folder, Picks…)
+    let narrowed = app.session.people_follow_source();
+    let title = if narrowed {
+        let source_max = (limit - (title.right() + 8.0) - chip_room).clamp(0.0, 260.0);
+        let source = fit(ui.painter(), &format!("· {}", crate::i18n::source_title(&app.session)), body.clone(), source_max);
+        let r = ui.painter().text(pos2(title.right() + 8.0, head.center().y), Align2::LEFT_CENTER, source, body.clone(), t.text_dim);
+        register(ui, "people:source", r);
+        ui.interact(r, egui::Id::unique("people-source"), Sense::hover())
+            .on_hover_text(crate::i18n::tr("The people in the photos this view shows. Choose All Photos to see everyone."));
+        title.union(r)
+    } else {
+        title
+    };
     // the person page last left (a face opened from it, or its back button): one click returns to it
-    let room = limit - (source_at.right() + 14.0);
+    let room = limit - (title.right() + 14.0);
     if let Some(last) = last {
         let label_room = (room - 44.0).clamp(0.0, 224.0);
-        let label = if label_room < 24.0 { String::new() } else { fit(ui.painter(), &last, t.font(13.0), label_room) };
-        let width = ui.painter().layout_no_wrap(label.clone(), t.font(13.0), Color32::WHITE).size().x + 44.0;
-        let r = Rect::from_min_size(pos2(source_at.right() + 14.0, head.center().y - 12.0), vec2(width, 24.0));
+        let label = if label_room < 24.0 { String::new() } else { fit(ui.painter(), &last, body.clone(), label_room) };
+        let width = ui.painter().layout_no_wrap(label.clone(), body.clone(), Color32::WHITE).size().x + 44.0;
+        let r = Rect::from_min_size(pos2(title.right() + 14.0, head.center().y - 12.0), vec2(width, 24.0));
         let back = Button::new(label)
             .id_salt("people:last")
             .variant(craft::theme::Variant::GHOST)
@@ -250,7 +266,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             }
         }
     }
-    ui.painter().text(pos2(head.right() - PAD, head.center().y), Align2::RIGHT_CENTER, count, t.font(13.0), t.text_dim);
+    ui.painter().text(pos2(head.right() - PAD, head.center().y), Align2::RIGHT_CENTER, count, body, t.text_dim);
     // until face recognition is set up: what it takes, and a button that does the next step
     super::faces::setup_banner(app, ui);
     // the filters narrowing the list (a date, a keyword…), removable here
@@ -263,8 +279,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
     }
     app.ui.rejected_unnamed.visit("", ui.ctx().cumulative_pass_nr());
-    if people.is_empty() && unnamed.faces.is_empty() && !super::unnamed::waiting(&unnamed) {
-        empty_view(app, ui, &chips, cards.hidden);
+    if people.is_empty() && unnamed.faces.is_empty() && !unnamed.is_waiting() {
+        empty_view(app, ui, &chips, cards.hidden, narrowed);
         return;
     }
     super::chips::show(app, ui, &chips);
@@ -306,11 +322,16 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             first..last
         };
         if people.is_empty() {
+            let none = if narrowed {
+                "No one in these photos is named yet. Name the faces below."
+            } else {
+                "No named people yet. Name the faces below to start."
+            };
             ui.painter().text(
                 pos2(area.left() + PAD, area.top() + 24.0),
                 Align2::LEFT_CENTER,
-                crate::i18n::tr("No named people yet. Name the faces below to start."),
-                t.font(13.0),
+                crate::i18n::tr(none),
+                Tokens::role(ui, TypeRole::Body),
                 t.text_dim,
             );
         }
@@ -413,8 +434,8 @@ pub(crate) fn follow_view(app: &mut LightcraftApp) {
                     page.1 = u64::MAX;
                 }
                 if let Some(cached) = app.caches.unnamed.as_mut() {
-                    // out of date (no revision is u64::MAX), but still what the tiles on screen are kept against
-                    cached.0 = u64::MAX;
+                    // out of date, but still what the tiles on screen are kept against
+                    cached.0.expire();
                 }
             }
             drop_left_photos(app);
@@ -476,9 +497,9 @@ pub(crate) fn drop_left_photos(app: &mut LightcraftApp) {
 }
 
 /// The People view with nothing to show. With no faces in the library at all: "No people yet" and where people come from.
-/// Else the filters and the source leave none: "No people in these photos", how many faces they hide, and then the filter
-/// chips, which are removable.
-fn empty_view(app: &mut LightcraftApp, ui: &mut egui::Ui, chips: &[lightcraft_engine::FilterChip], hidden: usize) {
+/// Else the source leaves none (an album, a folder, Picks… and no filter): "No people in these photos" and where everyone is;
+/// or the filters do: how many faces they hide, and then the filter chips, which are removable.
+fn empty_view(app: &mut LightcraftApp, ui: &mut egui::Ui, chips: &[lightcraft_engine::FilterChip], hidden: usize, narrowed: bool) {
     let t = Tokens::get(ui.ctx());
     let (title, body) = if hidden == 0 {
         (
@@ -486,6 +507,9 @@ fn empty_view(app: &mut LightcraftApp, ui: &mut egui::Ui, chips: &[lightcraft_en
             crate::i18n::tr("Face names written to XMP by Lightroom and other apps show up here, and faces found in your photos can be named.")
                 .to_string(),
         )
+    } else if chips.is_empty() && narrowed {
+        // (no filter hides them: the source does)
+        (crate::i18n::tr("No people in these photos"), crate::i18n::tr("Choose All Photos in the sidebar to see everyone").to_string())
     } else if hidden == 1 {
         (crate::i18n::tr("No people in these photos"), crate::i18n::tr("1 face is hidden by the current filters").to_string())
     } else {
@@ -494,8 +518,8 @@ fn empty_view(app: &mut LightcraftApp, ui: &mut egui::Ui, chips: &[lightcraft_en
     let reserve = if chips.is_empty() { 0.0 } else { 44.0 };
     let avail = ui.available_rect_before_wrap();
     let (rect, _) = ui.allocate_exact_size(vec2(avail.width(), (avail.height() - reserve).max(120.0)), Sense::hover());
-    ui.painter().text(rect.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, title, t.semibold(18.0), t.text_label);
-    ui.painter().text(rect.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, body, t.font(13.0), t.text_dim);
+    ui.painter().text(rect.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, title, Tokens::role(ui, TypeRole::Heading), t.text_label);
+    ui.painter().text(rect.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, body, Tokens::role(ui, TypeRole::Body), t.text_dim);
     super::chips::show(app, ui, chips);
 }
 
@@ -551,7 +575,7 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &Person, r: Rect, ed
             .tooltip(crate::i18n::tr_format!("{} — show their photos", person.name)),
     );
     // the name under the picture: a click edits it in place
-    let shown = fit(ui.painter(), &person.name, t.semibold(13.0), edge);
+    let shown = fit(ui.painter(), &person.name, Tokens::role(ui, TypeRole::BodyStrong), edge);
     let name_resp = super::detail::host::target(
         ui,
         ("person-card-name", &person.name),
@@ -575,20 +599,20 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &Person, r: Rect, ed
         p.image(tex.id(), super::layout_overlay::fit(face, tex.size), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     // how many photos they are in, on the picture
-    let g = p.layout_no_wrap(badge_count(person.count), t.font(11.5), Color32::WHITE);
+    let g = p.layout_no_wrap(badge_count(person.count), Tokens::role(ui, TypeRole::Caption), t.photo_mark);
     let pill = Rect::from_min_size(
         pos2((face.right() - g.size().x - 14.0).max(face.left() + 2.0), face.bottom() - g.size().y - 11.0),
         g.size() + vec2(10.0, 6.0),
     );
-    p.rect_filled(pill, 4.0, Color32::from_black_alpha(175));
-    p.galley(pill.min + vec2(5.0, 3.0), g, Color32::WHITE);
+    p.rect_filled(pill, 4.0, t.shade(175));
+    p.galley(pill.min + vec2(5.0, 3.0), g, t.photo_mark);
     if selected {
         super::grid::selection_ring(p, &t, face, lightcraft_engine::SelectionState::Active);
     } else if resp.hovered() {
         p.rect_stroke(face, 3.0, Stroke::new(1.0, t.text_dim), StrokeKind::Outside);
     }
     // a long name must not run past the card
-    p.text(pos2(r.left() + 2.0, face.bottom() + 14.0), Align2::LEFT_CENTER, &shown, t.semibold(13.0), t.text);
+    p.text(pos2(r.left() + 2.0, face.bottom() + 14.0), Align2::LEFT_CENTER, &shown, Tokens::role(ui, TypeRole::BodyStrong), t.text);
     let (mut rename, mut editing) = (false, app.ui.card_name.as_ref().is_some_and(|e| e.from == person.name));
     for r in [&resp, &name_resp] {
         super::detail::host::context_menu(ui, r, crate::i18n::tr("Person"), |ui| {

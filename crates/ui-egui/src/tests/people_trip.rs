@@ -141,10 +141,10 @@ fn a_photo_opened_from_the_unnamed_faces_leads_back_to_them_as_they_were() {
         h.step();
     }
     // an order of the list on the screen that sorting it again would not give
-    let Some((rev, indexed, when, list)) = h.app.caches.unnamed.clone() else { panic!("no list") };
+    let Some((asked, list)) = h.app.caches.unnamed.clone() else { panic!("no list") };
     let mut list = (*list).clone();
     list.faces.reverse();
-    h.app.caches.unnamed = Some((rev, indexed, when, std::sync::Arc::new(list)));
+    h.app.caches.unnamed = Some((asked, std::sync::Arc::new(list)));
     h.step();
     h.step();
     let drawn = |h: &mut Headless| h.request("ui.widgets", json!({"filter": "unnamed-face:"}), T)["result"].clone();

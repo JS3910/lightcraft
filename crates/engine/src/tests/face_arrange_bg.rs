@@ -52,14 +52,14 @@ fn suggestion(r: &Value, photo: PhotoId, index: u64) -> Option<String> {
 /// How many results were taken in so far: read it before the call that starts the run, so that a result taken in by that very
 /// call (or by a `faces.pump` before the next one) is not waited for.
 fn taken(s: &Session) -> u64 {
-    s.faces.arrange.taken
+    s.faces.arrange.ended
 }
 
 /// Call `faces.pump` until the count of results taken in is not `was` any more, and say what it is now.
 fn take_in(s: &mut Session, was: u64) -> u64 {
     let until = Instant::now() + Duration::from_secs(60);
     while Instant::now() < until {
-        let now = s.execute("faces.pump", &json!({})).unwrap()["arranged"].as_u64().unwrap();
+        let now = s.execute("faces.pump", &json!({})).unwrap()["ordersDone"].as_u64().unwrap();
         if now != was {
             return now;
         }

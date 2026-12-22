@@ -253,7 +253,7 @@ fn the_stacks_follow_the_scope_and_a_stack_left_with_one_face_is_a_single_face()
     let album = s.execute("album.create", &json!({"name": "Only a"})).unwrap()["id"].as_u64().unwrap();
     s.execute("album.addPhotos", &json!({"id": album, "ids": [a.0]})).unwrap();
     s.execute("library.source", &json!({"kind": "album", "id": album})).unwrap();
-    let r = s.execute("faces.unnamed", &json!({"scope": "visible"})).unwrap();
+    let r = s.execute("faces.unnamed", &json!({"scope": "view"})).unwrap();
     let with_a: Vec<Vec<Key>> = stacks(&r);
     assert_eq!(with_a.len(), 1, "{with_a:?}");
     let mut two = with_a[0].clone();
@@ -264,7 +264,7 @@ fn the_stacks_follow_the_scope_and_a_stack_left_with_one_face_is_a_single_face()
     let album_b = s.execute("album.create", &json!({"name": "Only b"})).unwrap()["id"].as_u64().unwrap();
     s.execute("album.addPhotos", &json!({"id": album_b, "ids": [b.0]})).unwrap();
     s.execute("library.source", &json!({"kind": "album", "id": album_b})).unwrap();
-    let r = s.execute("faces.unnamed", &json!({"scope": "visible"})).unwrap();
+    let r = s.execute("faces.unnamed", &json!({"scope": "view"})).unwrap();
     assert!(entries(&r).iter().any(|e| e == &vec![(b.0, 0)]), "a stack of one is a single face: {:?}", entries(&r));
     assert!(r["faces"].as_array().unwrap().iter().filter(|f| f["stack"].is_object()).all(|f| f["stack"]["count"].as_u64() >= Some(2)));
     let _ = std::fs::remove_dir_all(&d);
@@ -376,7 +376,7 @@ fn after_another_scope_a_stack_the_old_run_found_shows_only_the_faces_in_scope_a
     s.execute("album.addPhotos", &json!({"id": album, "ids": [b.0]})).unwrap();
     s.execute("library.source", &json!({"kind": "album", "id": album})).unwrap();
     // asked at once, the answer is what the run for the whole library found, as far as it holds for the faces in scope
-    let r = s.execute("faces.unnamed", &json!({"scope": "visible", "wait": false})).unwrap();
+    let r = s.execute("faces.unnamed", &json!({"scope": "view", "wait": false})).unwrap();
     assert_eq!(r["ordering"], true, "{r}");
     assert!(entries(&r).contains(&vec![(b.0, 0)]), "the one face of the trio in scope is a face: {:?}", entries(&r));
     assert!(r["faces"].as_array().unwrap().iter().all(|f| f["stack"]["count"].as_u64().is_none_or(|n| n >= 2)), "no stack of one: {r}");

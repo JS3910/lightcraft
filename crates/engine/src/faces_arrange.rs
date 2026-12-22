@@ -514,8 +514,8 @@ pub(crate) struct Jobs {
     state: Option<State>,
     running: Option<Running>,
     last: Option<Last>,
-    /// How many runs were taken in (a frontend compares it to know when to ask again).
-    pub taken: u64,
+    /// How many runs have ended, so a frontend knows when to ask again.
+    pub ended: u64,
     /// The signature of a run that was cancelled or failed: it is not started again until something changes.
     stopped: Option<u64>,
     /// What the last result's run cost, in person scores (a face against a person is one).
@@ -550,7 +550,7 @@ pub(crate) enum Fail {
 impl Jobs {
     /// Another library was opened: whatever ran is stopped and forgotten.
     pub fn reset(&mut self) {
-        *self = Jobs { taken: self.taken.wrapping_add(1), ..Jobs::default() };
+        *self = Jobs { ended: self.ended.wrapping_add(1), ..Jobs::default() };
     }
 
     /// Nothing is kept: no run, no result, no state, nothing stopped (what opening another library leaves).
@@ -594,7 +594,7 @@ impl Jobs {
         };
         let sig = running.sig;
         self.running = None;
-        self.taken = self.taken.wrapping_add(1);
+        self.ended = self.ended.wrapping_add(1);
         match got {
             Ok(Done { state, output: Some(output) }) => {
                 self.state = Some(state);

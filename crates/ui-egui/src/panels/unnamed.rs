@@ -18,6 +18,7 @@ use super::face_tile::{self, Entry, FaceKey, FaceTile, Gallery, Hover, Listing, 
 use crate::LightcraftApp;
 use crate::theme::Tokens;
 use crate::widgets::register;
+use craft::theme::TypeRole;
 
 /// One face of a stack: which photo and region, and its own box.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +71,7 @@ impl UnnamedFace {
 /// What `faces.unnamed` said.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Unnamed {
-    /// Unnamed faces in the People view's photos (more than are listed when the list was cut).
+    /// Unnamed faces in the photos the view shows (more than are listed when the list was cut).
     pub total: usize,
     pub faces: Vec<UnnamedFace>,
     /// Some of the faces that suggest nothing were put next to the ones they look like.
@@ -90,6 +91,12 @@ pub struct Unnamed {
 }
 
 impl Unnamed {
+    /// A list that is only a status: its order is not complete (still being worked out, or stopped) and no list was on screen
+    /// to keep places in, so the section says so instead of showing tiles that would jump when the order comes in.
+    pub fn is_waiting(&self) -> bool {
+        !self.complete && self.faces.is_empty() && self.total > 0
+    }
+
     /// How many faces the list shows: those in stacks count too.
     pub fn face_count(&self) -> usize {
         self.faces.iter().map(UnnamedFace::count).sum()
@@ -154,10 +161,80 @@ pub fn parse(v: &Value) -> Unnamed {
     }
 }
 
-/// A list that is only a status: its order is not complete (still being worked out, or stopped) and no list was on screen to
-/// keep places in, so the section says so instead of showing tiles that would jump when the order comes in.
-pub fn waiting(list: &Unnamed) -> bool {
-    !list.complete && list.faces.is_empty() && list.total > 0
+/// While the scan runs, the list is asked for again at most this often (seconds): every answer starts putting the faces in
+/// order again.
+const SCAN_REFRESH: f64 = 10.0;
+
+/// What there was to know when the list was asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Asked {
+    /// The catalog's revision, and the part of it that was not the scan adding the faces it found.
+    revision: u64,
+    edits: u64,
+    /// How many faces the scan has learned, and whether it is still at it.
+    indexed: u64,
+    scanning: bool,
+    /// How many times the engine finished putting the faces in order.
+    pub(crate) orders_done: u64,
+    /// How many of the orders that come in next are shown at once, even while the scan holds the list back: two after an
+    /// edit (or when there was no list yet), since the first may be a run that was going before the edit and the next
+    /// the one that includes it; one less for each that came in.
+    after_edit: u8,
+    at: f64,
+}
+
+impl Asked {
+    pub fn now(app: &LightcraftApp, at: f64) -> Asked {
+        let revision = app.session.catalog.revision;
+        Asked {
+            revision,
+            edits: revision.wrapping_sub(app.caches.faces_scan_revisions),
+            indexed: app.caches.faces_indexed,
+            scanning: app.caches.faces_pending > 0,
+            orders_done: app.caches.faces_orders_done,
+            after_edit: 0,
+            at,
+        }
+    }
+
+    /// What [`Asked::after_edit`] is for this ask (made `self`), given the one before it and whether an order is on its way.
+    fn shown_at_once(&self, before: Option<&Asked>, ordering: bool) -> u8 {
+        match before {
+            _ if !ordering => 0,
+            Some(then) if then.edits == self.edits => {
+                if then.orders_done != self.orders_done {
+                    then.after_edit.saturating_sub(1)
+                } else {
+                    0
+                }
+            }
+            _ => 2,
+        }
+    }
+
+    /// Out of date whatever happens next (the photos of the view changed without an edit): the list is asked for again, and what is
+    /// on the screen is still what the new one keeps its tiles against. (Another source or filter drops the list altogether:
+    /// [`super::people::follow_view`].)
+    pub fn expire(&mut self) {
+        self.edits = u64::MAX;
+    }
+
+    /// Whether `list`, asked for then, is to be asked for again `now`: at once after an edit, and when the order came in.
+    /// A status ([`Unnamed::is_waiting`]) waits for the order alone: there are no tiles for what the scan finds to join.
+    /// What the scan finds waits for [`SCAN_REFRESH`], unless there are no faces on screen yet; an order that comes in
+    /// meanwhile waits with it, since asking would start the next one and the scan would have one going all the time.
+    fn is_out_of_date(&self, list: &Unnamed, now: &Asked) -> bool {
+        let scan_found = self.revision != now.revision || self.indexed != now.indexed;
+        if self.edits != now.edits || (self.after_edit > 0 && self.orders_done != now.orders_done) {
+            true
+        } else if list.is_waiting() {
+            self.orders_done != now.orders_done
+        } else if scan_found && now.scanning && !list.faces.is_empty() {
+            now.at - self.at >= SCAN_REFRESH
+        } else {
+            scan_found || self.orders_done != now.orders_done
+        }
+    }
 }
 
 /// The subtitle for a non-empty list: it names only the order the list is really in (stacks first when the switch is on and
@@ -250,12 +327,6 @@ pub fn member_tile(app: &mut LightcraftApp, ui: &mut egui::Ui, (entry, face): (u
     let m = owner.stack.get(face)?;
     face_cell(app, ui, list, Shape { owner, key: (m.photo, m.index), view: m.view, prefix: "unnamed-member", count: 0 }, r, ppp)
 }
-
-/// While the scan runs and learns more faces, the list is asked for again after this many seconds at most (arranging it
-/// works out a suggestion for every new face and the look-alike order of those without one). This holds when a result
-/// came in meanwhile too: asking again at once would start the next run at once, and the scan would have a run going
-/// all the time.
-const SCAN_REFRESH: f64 = 10.0;
 
 /// Where the list lies on the screen, as last drawn: how many tiles are wholly above the window and how many are at
 /// least partly in it.
@@ -547,8 +618,8 @@ pub fn keep_places_gone(
     (Unnamed { faces, ..new }, gone)
 }
 
-/// The list to show when the engine answered `asked` while `old` was the list on screen (none: no list yet; a [`waiting`]
-/// list, and a list with no faces in it (there are no tiles to keep in place), count as none):
+/// The list to show when the engine answered `asked` while `old` was the list on screen (none: no list yet; a status
+/// ([`Unnamed::is_waiting`]), and a list with no faces in it (there are no tiles to keep in place), count as none):
 /// - a list on screen keeps the tiles in view in their places ([`keep_places`]), whether the answer is the final order or
 ///   the best order there is while the rest is worked out;
 /// - with no list on screen the answer is shown when its order is final (sorted afresh), and while it is not, only as a
@@ -561,7 +632,7 @@ fn place(old: Option<&Unnamed>, shown: Option<Shown>, asked: Unnamed) -> Unnamed
 /// [`place`], keeping the stacks `held` names as they are and remembering in `left` the entries that leave their places
 /// ([`keep_places_with`]).
 fn place_held(old: Option<&Unnamed>, shown: Option<Shown>, mut asked: Unnamed, held: &dyn Fn(&UnnamedFace) -> bool, left: &mut Vec<Left>) -> Unnamed {
-    match old.filter(|old| !waiting(old) && !old.faces.is_empty()) {
+    match old.filter(|old| !old.is_waiting() && !old.faces.is_empty()) {
         Some(old) => match shown {
             Some(shown) => keep_places_with(old, asked, shown, held, left),
             None => asked,
@@ -584,7 +655,7 @@ fn place_settled(
     rows: Rows,
     resort: &mut Option<Resort>,
 ) -> Unnamed {
-    match (old.filter(|old| !waiting(old) && !old.faces.is_empty()), shown) {
+    match (old.filter(|old| !old.is_waiting() && !old.faces.is_empty()), shown) {
         (Some(old), Some(shown)) => {
             let order = asked.clone();
             let (placed, gone) = keep_places_gone(old, asked, shown, held, left);
@@ -621,27 +692,25 @@ fn keep_open_order(old: &Unnamed, list: &mut Unnamed, open: &std::collections::H
 ///
 /// What a new list puts on the screen is [`keep_places`]; a list is sorted afresh (nothing kept) when there is none, which
 /// is when the People view is opened and when the source or a filter changes ([`super::people::follow_view`] drops it
-/// then). With no list on screen and an order that is not complete yet, there are no tiles, only a status ([`waiting`]):
+/// then). With no list on screen and an order that is not complete yet, there are no tiles, only a status ([`Unnamed::is_waiting`]):
 /// tiles shown now would jump when the order comes in.
 pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
-    let (rev, indexed, arranged) = (app.session.catalog.revision, app.caches.faces_indexed, app.caches.faces_arranged);
+    let mut asked_now = Asked::now(app, now);
     let restart = std::mem::take(&mut app.caches.unnamed_restart);
     if !restart
-        && let Some((r, i, at, list)) = &app.caches.unnamed
-        && *r == rev
-        // (a result that came in is a reason to ask again, unless a list is on screen and the scan found faces meanwhile: then
-        // the throttle holds. A status asks at once: there is nothing on screen to hold, and the count of faces the scan
-        // learned is not what the list waits for)
-        && if waiting(list) || *i == indexed { app.caches.unnamed_arranged == arranged } else { now - *at < SCAN_REFRESH }
+        && let Some((then, list)) = &app.caches.unnamed
+        && !then.is_out_of_date(list, &asked_now)
     {
         return list.clone();
     }
     let v = app
         .session
-        .execute("faces.unnamed", &json!({"scope": "visible", "wait": false, "restart": restart, "stacksFirst": app.ui.unnamed_stacks_first}))
+        .execute("faces.unnamed", &json!({"scope": "view", "wait": false, "restart": restart, "stacksFirst": app.ui.unnamed_stacks_first}))
         .unwrap_or(Value::Null);
-    let old = app.caches.unnamed.as_ref().map(|(_, _, _, old)| old.as_ref());
+    let old = app.caches.unnamed.as_ref().map(|(_, old)| old.as_ref());
     let asked = parse(&v);
+    // only while an order is on its way is there one to be shown at once
+    asked_now.after_edit = asked_now.shown_at_once(app.caches.unnamed.as_ref().map(|(then, _)| then), asked.ordering);
     if asked.ordering {
         // A run is going to finish a little later. Nothing else would look at its result soon: the scan's pump looks every
         // second or so when it has nothing else to do, and the window asks for a frame every few seconds. So the next frame
@@ -665,7 +734,6 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
     }
     let list = Arc::new(list);
     app.caches.unnamed_left = left;
-    app.caches.unnamed_arranged = arranged;
     // what was selected, rejected in place or being named and has since been named (or removed, or left the view with its
     // photo) is no longer so
     let present: std::collections::HashSet<(u64, usize)> = list.all_keys().collect();
@@ -674,16 +742,16 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
     if app.ui.name_edit.as_ref().is_some_and(|e| !present.contains(&(e.photo, e.index))) {
         app.ui.name_edit = None;
     }
-    app.caches.unnamed = Some((rev, indexed, now, list.clone()));
+    app.caches.unnamed = Some((asked_now, list.clone()));
     list
 }
 
 /// What the section says under its heading: a status while the faces are being put in order and there is no list to show,
 /// else why there are no faces, else how the list is ordered and how to use it.
 pub(crate) fn subtitle(list: &Unnamed, pending: u64) -> String {
-    if waiting(list) && list.stopped {
+    if list.is_waiting() && list.stopped {
         crate::i18n::tr("Comparing the faces stopped before it finished.").to_string()
-    } else if waiting(list) {
+    } else if list.is_waiting() {
         crate::i18n::tr("Comparing the faces to suggest names and find look-alikes…").to_string()
     } else if !list.ready && list.faces.is_empty() {
         crate::i18n::tr("Turn on face recognition in Settings to find the faces in your photos.").to_string()
@@ -701,7 +769,7 @@ pub(crate) fn subtitle(list: &Unnamed, pending: u64) -> String {
 /// What the heading counts: the faces, or "n of N" when the list was cut. While the order is worked out there are no tiles to
 /// count and "0 of 40000" would read as an error, so it is the total alone.
 fn count_text(list: &Unnamed) -> String {
-    if !waiting(list) && list.total > list.face_count() {
+    if !list.is_waiting() && list.total > list.face_count() {
         crate::i18n::tr_format!("{shown} of {total}", shown = list.face_count(), total = list.total)
     } else {
         list.total.to_string()
@@ -716,33 +784,45 @@ fn bar_tip(bar: f32) -> String {
     )
 }
 
+/// How wide the Stacks first switch is, with the gap after it.
+const STACKS_FIRST_W: f32 = 140.0;
+
 /// The heading of the section, at `at`, and what it says about where the faces come from.
 pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, at: egui::Pos2, right: f32) {
     let t = Tokens::get(ui.ctx());
     let real = !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx());
+    let waiting = list.is_waiting();
     let count = count_text(list);
     let p = ui.painter();
-    p.text(at, Align2::LEFT_CENTER, crate::i18n::tr("Unnamed faces"), t.semibold(15.0), t.text);
-    p.text(pos2(right, at.y), Align2::RIGHT_CENTER, count, t.font(13.0), t.text_dim);
+    p.text(at, Align2::LEFT_CENTER, crate::i18n::tr("Unnamed faces"), Tokens::role(ui, TypeRole::Heading), t.text);
+    p.text(pos2(right, at.y), Align2::RIGHT_CENTER, count, Tokens::role(ui, TypeRole::Body), t.text_dim);
     let sub = subtitle(list, app.caches.faces_pending);
-    let sub_at = p.text(pos2(at.x, at.y + 24.0), Align2::LEFT_CENTER, sub, t.font(12.0), t.text_dim);
-    if waiting(list) {
-        register(ui, "unnamed:status", sub_at);
+    let select_all = (!list.faces.is_empty() && !waiting).then(|| Rect::from_min_size(pos2(right - 130.0, at.y + 12.0), vec2(130.0, 22.0)));
+    // nothing starts a run that stopped again by itself until a face or a name changes: Compare again offers it, left of the Stacks
+    // first switch and Select all, or under the status when there are no tiles
+    let restart = (list.stopped && list.ready).then(|| match select_all {
+        Some(_) => Rect::from_min_size(pos2(right - 430.0, at.y + 12.0), vec2(150.0, 22.0)),
+        None => Rect::from_min_size(pos2(at.x, at.y + 38.0), vec2(150.0, 22.0)),
+    });
+    let font = Tokens::role(ui, TypeRole::Body);
+    // the line ends before the controls beside it
+    let controls = select_all.map(|r| restart.map_or(r.left() - STACKS_FIRST_W, |r| r.left()));
+    let status_right = controls.map_or(right, |x| x - craft::ui::runtime::env::Env::of(ui).tokens.space.gap.inline).max(at.x);
+    let status = super::people::fit(p, &sub, font.clone(), status_right - at.x);
+    let clip = Rect::from_min_max(pos2(at.x, p.clip_rect().top()), pos2(status_right, p.clip_rect().bottom()));
+    let line = p.with_clip_rect(clip).text(pos2(at.x, at.y + 24.0), Align2::LEFT_CENTER, &status, font, t.text_dim);
+    if real {
+        // the line is painted: this puts what it says in the accessibility tree
+        let response = ui.interact(line.intersect(clip), ui.scope_id().with("unnamed-status"), egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &sub));
+        register(ui, if waiting { "unnamed:status" } else { "unnamed:subtitle" }, response.rect);
+        // the whole line when it was cut, and what the bar for stacking is now, so that it can be reported and the constants tuned
+        let tip: Vec<String> = (status != sub).then(|| sub.clone()).into_iter().chain(list.stack_bar.map(bar_tip)).collect();
+        if !tip.is_empty() {
+            response.on_hover_text(tip.join("\n"));
+        }
     }
-    // what the bar for stacking is now, so that it can be reported and the constants tuned
-    if let Some(bar) = list.stack_bar {
-        register(ui, "unnamed:subtitle", sub_at);
-        let tip = ui.interact(sub_at, egui::Id::unique("unnamed:subtitle"), egui::Sense::hover());
-        tip.on_hover_text(bar_tip(bar));
-    }
-    if list.stopped && list.ready {
-        // nothing starts the run again by itself until a face or a name changes: offer it
-        let r = if list.faces.is_empty() {
-            Rect::from_min_size(pos2(at.x, at.y + 38.0), vec2(150.0, 22.0))
-        } else {
-            // (left of the Stacks first switch and Select all)
-            Rect::from_min_size(pos2(right - 430.0, at.y + 12.0), vec2(150.0, 22.0))
-        };
+    if let Some(r) = restart {
         let b = ui.put(r, egui::Button::new(crate::i18n::tr("Compare again")));
         register(ui, "unnamed:restart", b.rect);
         if b.clicked() {
@@ -758,8 +838,7 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
         if real && b.clicked() {
             let _ = app.run("app.settings", json!({"tab": "faces"}));
         }
-    } else if !list.faces.is_empty() {
-        let r = Rect::from_min_size(pos2(right - 130.0, at.y + 12.0), vec2(130.0, 22.0));
+    } else if let Some(r) = select_all {
         // (a stack is its faces: they are all selected with it)
         let all_faces = || list.all_keys();
         let all = all_faces().next().is_some() && face_tile::selection(app, &Gallery::Unnamed).len() == all_faces().count();
@@ -779,7 +858,7 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
         }
         // every stack before any single face: a deliberate re-sort (`people.stacksFirst`)
         let mut on = app.ui.unnamed_stacks_first;
-        let r = Rect::from_min_size(pos2(right - 270.0, at.y + 12.0), vec2(130.0, 22.0));
+        let r = Rect::from_min_size(pos2(right - 130.0 - STACKS_FIRST_W, at.y + 12.0), vec2(STACKS_FIRST_W, 22.0));
         let s = ui.put(r, egui::Checkbox::new(&mut on, crate::i18n::tr("Stacks first")));
         register(ui, "unnamed:stacksFirst", s.rect);
         if s.changed() {
@@ -853,7 +932,7 @@ pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, list: &Unnamed, face
 /// The Delete key in the People view: reject the selected unnamed faces. Whether there were any.
 pub(crate) fn reject_selected(app: &mut LightcraftApp, ctx: &egui::Context) -> bool {
     let Some(face) = app.ui.unnamed_selected.iter().min().copied().filter(|_| app.ui.face_gallery == Some(Gallery::Unnamed)) else { return false };
-    let Some((_, _, _, list)) = app.caches.unnamed.clone() else { return false };
+    let Some((_, list)) = app.caches.unnamed.clone() else { return false };
     reject(app, ctx, &list, face, face_tile::By::Key);
     true
 }
@@ -986,6 +1065,49 @@ mod tests {
     }
 
     #[test]
+    fn the_list_is_asked_for_again_at_once_after_an_edit_and_now_and_then_while_the_scan_finds_faces() {
+        let list = Unnamed { total: 1, faces: vec![face(1, 0, None)], ready: true, ordering: true, complete: true, ..Default::default() };
+        let then = Asked { revision: 5, edits: 5, indexed: 10, scanning: true, orders_done: 1, after_edit: 0, at: 100.0 };
+        let soon = Asked { at: 100.1, ..then };
+        assert!(!then.is_out_of_date(&list, &soon), "nothing changed");
+        assert!(then.is_out_of_date(&list, &Asked { orders_done: 2, ..soon }), "the order came in");
+        // the scan added a face to the catalog and learned it
+        let found = Asked { revision: 6, indexed: 11, ..soon };
+        assert!(!then.is_out_of_date(&list, &found));
+        assert!(!then.is_out_of_date(&list, &Asked { orders_done: 2, ..found }), "an order that came in meanwhile waits too");
+        assert!(then.is_out_of_date(&list, &Asked { at: then.at + SCAN_REFRESH, ..found }));
+        assert!(then.is_out_of_date(&list, &Asked { scanning: false, ..found }), "the scan is done");
+        // someone named a face meanwhile
+        let edited = Asked { revision: 7, edits: 6, ..found };
+        assert_eq!(edited.shown_at_once(Some(&then), true), 2);
+        assert_eq!(edited.shown_at_once(Some(&then), false), 0, "no order is on its way");
+        let named = Asked { after_edit: 2, ..edited };
+        let scanned = Asked { revision: 8, indexed: 12, ..edited };
+        assert!(!named.is_out_of_date(&list, &scanned), "the scan alone still waits");
+        // a run was going when the face was named: its order comes in, and the ask for it starts the run that has the name
+        let later = Asked { orders_done: 2, ..scanned };
+        assert!(named.is_out_of_date(&list, &later), "the order that came in is shown at once");
+        let again = Asked { at: 100.5, ..later };
+        let second = Asked { after_edit: again.shown_at_once(Some(&named), true), ..again };
+        assert_eq!(second.after_edit, 1);
+        let last = Asked { revision: 9, indexed: 13, orders_done: 3, ..scanned };
+        assert!(second.is_out_of_date(&list, &last), "so is the one that has the name");
+        assert_eq!(last.shown_at_once(Some(&second), true), 0, "and then the scan waits again");
+        assert!(!then.is_out_of_date(&list, &Asked { orders_done: 2, ..found }), "an ask that was not an edit waits");
+        assert!(then.is_out_of_date(&list, &Asked { revision: 7, edits: 6, ..found }));
+        // the view shows other photos now, without an edit
+        let mut expired = then;
+        expired.expire();
+        assert!(expired.is_out_of_date(&list, &soon));
+        assert_eq!(soon.shown_at_once(Some(&expired), true), 2, "and its order is shown when it is ready");
+        // a status waits for the order alone; a view with no faces shows what the scan finds as it comes
+        let first = Unnamed { faces: Vec::new(), complete: false, ..list };
+        assert!(first.is_waiting() && !then.is_out_of_date(&first, &found));
+        assert!(then.is_out_of_date(&first, &Asked { orders_done: 2, ..found }));
+        assert!(then.is_out_of_date(&Unnamed::default(), &found));
+    }
+
+    #[test]
     fn the_engines_answer_becomes_a_list_and_odd_entries_are_left_out() {
         let v = json!({
             "total": 9, "ordered": true, "lookAlike": true, "ready": true,
@@ -1037,23 +1159,23 @@ mod tests {
     #[test]
     fn with_no_list_on_screen_an_order_that_is_not_final_is_a_status_and_never_tiles() {
         let now = place(None, None, ordering(&[3, 1, 2]));
-        assert!(waiting(&now) && now.faces.is_empty() && now.total == 3, "{now:?}");
+        assert!(now.is_waiting() && now.faces.is_empty() && now.total == 3, "{now:?}");
         assert_eq!(subtitle(&now, 0), "Comparing the faces to suggest names and find look-alikes…");
         // still waiting for the next answer: a status list is not a list on screen
         let now = place(Some(&now), Some(Shown { above: 0, on_screen: 0 }), ordering(&[3, 1, 2]));
-        assert!(waiting(&now), "{now:?}");
+        assert!(now.is_waiting(), "{now:?}");
         // the final order: tiles, sorted afresh
         let now = place(Some(&now), None, list(&[3, 1, 2]));
-        assert!(!waiting(&now) && order(&now) == [3, 1, 2], "{now:?}");
+        assert!(!now.is_waiting() && order(&now) == [3, 1, 2], "{now:?}");
         // nothing to show is not a status
-        assert!(!waiting(&place(None, None, Unnamed { ordering: true, complete: false, ..list(&[]) })));
+        assert!(!place(None, None, Unnamed { ordering: true, complete: false, ..list(&[]) }).is_waiting());
     }
 
     #[test]
     fn a_stopped_order_with_no_list_on_screen_is_a_status_that_says_so() {
         let stopped = Unnamed { stopped: true, ordering: false, ..ordering(&[3, 1, 2]) };
         let now = place(None, None, stopped);
-        assert!(waiting(&now) && now.faces.is_empty(), "{now:?}");
+        assert!(now.is_waiting() && now.faces.is_empty(), "{now:?}");
         assert_eq!(subtitle(&now, 0), "Comparing the faces stopped before it finished.");
     }
 
@@ -1062,7 +1184,7 @@ mod tests {
         // the scan had found nothing when the view opened; the first faces it finds arrive with an order still being worked out
         let empty = list(&[]);
         let now = place(Some(&empty), Some(Shown { above: 0, on_screen: 0 }), ordering(&[3, 1, 2]));
-        assert!(waiting(&now) && now.faces.is_empty(), "no tiles in a half-done order that would then be pinned there: {now:?}");
+        assert!(now.is_waiting() && now.faces.is_empty(), "no tiles in a half-done order that would then be pinned there: {now:?}");
         let now = place(Some(&empty), Some(Shown::default()), list(&[3, 1, 2]));
         assert_eq!(order(&now), [3, 1, 2], "the complete order is shown as it is");
     }
@@ -1072,7 +1194,7 @@ mod tests {
         let old = list(&[1, 2, 3, 4, 5, 6]);
         // 3 is named meanwhile; the order of the rest is still the old one: 3's tile goes, the tiles after it move up
         let now = place(Some(&old), Some(Shown { above: 1, on_screen: 3 }), ordering(&[1, 2, 4, 5, 6]));
-        assert!(now.ordering && !waiting(&now), "{now:?}");
+        assert!(now.ordering && !now.is_waiting(), "{now:?}");
         assert_eq!(order(&now), [1, 2, 4, 5, 6]);
         // the final order arrives while 2 4 5 are in view
         let done = place(Some(&now), Some(Shown { above: 1, on_screen: 3 }), list(&[6, 5, 4, 2, 1]));
