@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### People, filter and name box fixes
+- Tab in the name box on a photo's only face saves the name and closes the box. It opened again with the old name, and
+  Enter then put that back.
+- A screenshot drawn off screen (`ui.screenshot` with `headless`) no longer closes an open name box.
+- The filter bar's People menu lists the people in the photos of the album, folder or other source shown, not everyone in
+  the library: choosing someone who is in none of them emptied the grid.
+- Save as Smart Album from a smart album's view keeps the album's own people beside the ones chosen in the filter bar.
+- `library.filter` with `people` replaces a person who was filtered alone, and an empty list clears them.
+- The names under the open photo follow Rotate and Flip Horizontal.
+- Choosing another filter while a slider is dragged no longer moves on to another photo when the drag ends.
+- A saved order of the people cards that this version does not know no longer resets every other setting.
+
 ### A person's More is found in the background and remembered
 - Opening a person's page in a large library no longer leaves **More** saying "Finding faces" for minutes: the unnamed
   faces are compared with the person's faces on a thread of their own, on all cores but one, and the work goes on when
