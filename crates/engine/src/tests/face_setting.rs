@@ -194,7 +194,7 @@ fn however_low_the_known_share_comes_out_one_in_a_hundred_strangers_may_get_a_na
     // all but ten of the unnamed faces look like nobody at all, far less than a stranger of a named one's family does: the known
     // share comes out too low, and going by it alone would suggest hardly anything
     let mut rng = Rng(11);
-    for (id, index, _) in lib.loose[10..].to_vec() {
+    for &(id, index, _) in &lib.loose[10..] {
         let rect = lib.s.catalog.photo(id).unwrap().meta.regions[index].rect;
         lib.s.faces.index.insert(id.0, &rect, rng.unit());
     }
