@@ -366,8 +366,11 @@ pub struct Interaction {
     /// photo shows was fitted by Constrain Crop, and the final commit starts again from the original
     /// crop, so Auto Sync carries the edit and not the active photo's fitted crop.
     pub crop_edited: bool,
-    /// The view and catalog revision when the drag began: what [`cmd::library::move_on_if_left`] needs when it ends.
+    /// The view and catalog revision when the drag began, or when another filter or source was last chosen during it
+    /// ([`Session::drag_view`]): what [`cmd::library::move_on_if_left`] needs when it ends.
     pub(crate) view: cmd::library::ViewBefore,
+    /// What `view` was asked for ([`Session::view_question`]).
+    view_question: String,
     /// What an edit committed to this photo during the interaction left (its settings and its
     /// timestamp: Reset Edits, say), when there was one. It is newer than `original`, which stays
     /// untouched — the interaction is still told apart by it — so ending or cancelling the
@@ -2719,6 +2722,23 @@ impl Session {
         ))
     }
 
+    /// The view the selection moves on from when the open drag ends: the one the drag began in. After another filter or
+    /// source was chosen during the drag it is the view as it is now, so a photo which that choice left out stays active,
+    /// as it does without a drag, and a photo that a later edit takes out moves on in the new view.
+    pub(crate) fn drag_view(&mut self) -> Option<cmd::library::ViewBefore> {
+        let question = self.view_question();
+        let i = self.interaction.as_ref()?;
+        if i.view_question == question {
+            return Some(i.view.clone());
+        }
+        let photo = i.photo;
+        let view = (photo, self.visible_shared().1, self.catalog.revision);
+        if let Some(i) = self.interaction.as_mut() {
+            (i.view, i.view_question) = (view.clone(), question);
+        }
+        Some(view)
+    }
+
     pub fn begin_interaction(&mut self, label: &str) -> Result<()> {
         if self.interaction.is_some() {
             self.end_interaction()?;
@@ -2750,6 +2770,7 @@ impl Session {
             crop_edited: false,
             superseded: None,
             view,
+            view_question: self.view_question(),
         });
         Ok(())
     }
@@ -2765,7 +2786,7 @@ impl Session {
     /// photo out of the view during the drag moves on now ([`cmd::library::move_on_if_left`]), as it would have after
     /// a command.
     pub fn end_interaction(&mut self) -> Result<()> {
-        let watch = self.interaction.as_ref().map(|i| i.view.clone());
+        let watch = self.drag_view();
         let was_active = self.active();
         self.commit_interaction()?;
         if self.depth == 0 && cmd::library::move_on_if_left(self, watch) {

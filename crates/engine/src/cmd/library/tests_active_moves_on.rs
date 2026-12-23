@@ -153,6 +153,36 @@ fn a_slider_drag_that_takes_the_photo_out_of_the_view_moves_on_when_it_ends() {
 }
 
 #[test]
+fn a_filter_chosen_during_a_drag_leaves_its_photo_active_until_an_edit_takes_it_out_of_the_new_view() {
+    let drag = |s: &mut Session| {
+        open(s, 4);
+        s.begin_interaction("Exposure").unwrap();
+        s.execute("develop.set", &json!({"control": "light.exposure", "value": 0.4})).unwrap();
+    };
+    // the filter leaves the photo out, as it may without a drag: the end of the drag does not move on
+    for command in [true, false] {
+        let mut s = tagged();
+        drag(&mut s);
+        s.execute("library.filter", &json!({"rating": 5})).unwrap();
+        if command {
+            s.execute("develop.endInteraction", &json!({})).unwrap();
+        } else {
+            s.end_interaction().unwrap();
+        }
+        assert!(!s.visible_cloned().contains(&PhotoId(4)));
+        assert_eq!(s.selection, Selection::single(PhotoId(4)), "ended by a command: {command}");
+    }
+    // the photo is in the new view until an edit takes it out: the drag moves on from its place there
+    let mut s = tagged();
+    s.execute("photo.setMeta", &json!({"ids": [5], "removeKeywords": ["cat"]})).unwrap();
+    drag(&mut s);
+    s.execute("library.filter", &json!({"keyword": "cat"})).unwrap();
+    s.execute("photo.setMeta", &json!({"removeKeywords": ["cat"]})).unwrap();
+    s.end_interaction().unwrap();
+    assert_eq!(s.selection, Selection::single(PhotoId(6)));
+}
+
+#[test]
 fn a_selection_hands_on_to_the_nearest_survivor_after_the_photo_or_else_before_it() {
     let mut s = tagged();
     s.execute("library.filter", &json!({"person": "Ann"})).unwrap();
