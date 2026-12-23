@@ -11,8 +11,11 @@
 //! [`MIN_BAR`] while there are fewer than [`MIN_PAIRS`] such pairs).
 //!
 //! **No chaining.** A face joins a stack only when it reaches the bar against *every* face in it, so A like B and B like C
-//! with A not like C never end up together. Wherever the search for look-alikes misses a pair, the faces are left apart: the
-//! mistakes this makes are stacks that are smaller than they could be, never a face that does not belong.
+//! with A not like C never end up together.
+//!
+//! **Every pair is compared.** No face is left out of a stack because a shortcut did not look at it. That is billions of
+//! comparisons in a library of hundreds of thousands of faces, so the search goes through memory in blocks (`Work::alikes`) and a
+//! later run compares only the faces that are new to it. The cost is measured in `docs/faces.md`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -42,16 +45,22 @@ pub(crate) const BAR_PERCENTILE: f64 = 0.999;
 /// Fewest pairs of faces of different people a percentile is taken of; with fewer the bar is [`MIN_BAR`].
 pub(crate) const MIN_PAIRS: u64 = 1000;
 
-/// Faces looked at between two looks at the cancel flag.
-const CHUNK: usize = 256;
+/// Most faces whose look-alikes are looked for at a time: they and a [`TILE`] fit in a processor's own cache (128 KB at 128 numbers a
+/// face, 512 KB at 512).
+const BLOCK: usize = 256;
 
-/// Most faces a stack is looked for among by comparing every pair (the number of comparisons); above it the faces are put in
-/// cells first and each is compared with the faces of its two nearest cells only.
-pub(crate) const BRUTE_LIMIT: usize = 4_000_000;
+/// Faces compared with a whole block before the next ones are fetched from memory.
+const TILE: usize = 64;
 
-/// How many faces each face keeps as its look-alikes (a person in thousands of photos is one stack; this bounds what a
-/// hostile library of identical embeddings costs).
-const MAX_ALIKE: usize = 4096;
+/// Faces a thread compares with a block between two looks at the cancel flag.
+const SLICE: usize = 1024;
+
+/// About how many look-alikes one search keeps (12 bytes each while it runs, then 8): a block of a person in tens of thousands of
+/// photos has more, and is searched in smaller parts.
+const MAX_PAIRS: usize = 4_000_000;
+
+/// Comparisons not worth handing out to other threads.
+const SERIAL: usize = 20_000;
 
 /// Most faces a stack holds: a face joins only after a comparison with every face already in it, so this bounds what one join costs.
 pub(crate) const MAX_STACK: usize = 4500;
@@ -206,6 +215,13 @@ pub(crate) struct StackState {
     pub last_new: usize,
 }
 
+/// Why a search of [`Work::alikes`] gave nothing.
+enum Stop {
+    Cancelled,
+    /// More than [`MAX_PAIRS`] pairs: ask about fewer faces at a time.
+    TooMany,
+}
+
 /// The work of one [`stack`] call.
 struct Work<'a> {
     faces: &'a [&'a Face],
@@ -214,22 +230,22 @@ struct Work<'a> {
     compared: AtomicUsize,
 }
 
-impl Work<'_> {
-    fn sim(&self, a: usize, b: usize) -> f32 {
-        self.compared.fetch_add(1, Ordering::Relaxed);
-        match (self.faces.get(a), self.faces.get(b)) {
-            (Some(x), Some(y)) => matching::cosine(&x.embedding, &y.embedding).unwrap_or(-1.0),
-            _ => -1.0,
-        }
-    }
-
-    /// Whether `c` reaches the bar against every one of `members`.
-    fn fits(&self, members: &[usize], c: usize) -> bool {
-        members.iter().all(|m| self.sim(*m, c) >= self.bar)
-    }
-
+impl<'a> Work<'a> {
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn embedding(&self, f: usize) -> &'a [f32] {
+        self.faces.get(f).map_or(&[], |x| &x.embedding[..])
+    }
+
+    /// Whether `c` reaches the bar against every one of `members`. The last to join are looked at first: they are the least like the
+    /// face the stack began with, so a face that does not fit is found out soonest.
+    fn fits(&self, members: &[usize], c: usize) -> bool {
+        let e = self.embedding(c);
+        let odd = members.iter().rev().position(|m| !matching::cosine(self.embedding(*m), e).is_some_and(|s| s >= self.bar));
+        self.compared.fetch_add(odd.map_or(members.len(), |i| i + 1), Ordering::Relaxed);
+        odd.is_none()
     }
 
     /// The mean of the faces' embeddings, as a unit vector (`None` when they are not of one length).
@@ -249,123 +265,175 @@ impl Work<'_> {
         (norm.is_finite() && norm > 1e-9).then(|| sum.into_iter().map(|x| x / norm).collect())
     }
 
-    /// The stack among `stacks` (with their centroids) that `f` fits, the one whose centre it is closest to. A face that
-    /// reaches the bar against every face of a stack reaches it against the stack's centre too (the centre is their mean), so the
-    /// centre tells which stacks are worth comparing face by face.
-    fn home(&self, f: usize, stacks: &[Vec<usize>], centres: &[Option<Vec<f32>>]) -> Option<usize> {
-        let e = &self.faces.get(f)?.embedding;
-        let mut best: Option<(usize, f32)> = None;
-        for (s, c) in centres.iter().enumerate() {
-            let Some(c) = c else { continue };
-            self.compared.fetch_add(1, Ordering::Relaxed);
-            let Some(near) = matching::cosine(e, c).filter(|n| *n >= self.bar) else { continue };
-            if best.is_none_or(|(_, b)| near > b) && stacks.get(s).is_some_and(|m| self.fits(m, f)) {
-                best = Some((s, near));
+    /// For each of `from` the places in `among` that reach the bar against it, the most alike first (ties: the lower place), by
+    /// comparing every one with every other. The faces are taken in tiles small enough to stay in the processor's cache while the
+    /// whole of `from` goes past them: what limits a plain loop here is fetching the faces from memory, not comparing them.
+    fn alikes(&self, from: &[usize], among: &[&[f32]]) -> Result<Vec<Vec<(f32, u32)>>, Stop> {
+        let from: Vec<&[f32]> = from.iter().map(|f| self.embedding(*f)).collect();
+        let found = AtomicUsize::new(0);
+        let slice = |(n, slice): (usize, &[&[f32]])| {
+            if self.cancelled() {
+                return Err(Stop::Cancelled);
             }
-        }
-        best.map(|(s, _)| s)
-    }
-}
-
-/// Which faces look like which: for every one of `from`, the faces of `among` it reaches the bar against, the most alike first.
-/// By comparing every pair when that is a few million comparisons, else through cells (each face against the faces of its
-/// two nearest centres). `None` when cancelled.
-fn alikes(w: &Work, from: &[usize], among: &[usize], brute_limit: usize) -> Option<Vec<Vec<usize>>> {
-    let cells = (from.len().saturating_mul(among.len()) > brute_limit).then(|| Cells::new(w, among)).flatten();
-    let mut out: Vec<Vec<usize>> = Vec::with_capacity(from.len());
-    for chunk in from.chunks(CHUNK) {
-        if w.cancelled() {
-            return None;
-        }
-        let part: Vec<Vec<usize>> = chunk
-            .par_iter()
-            .map(|&f| {
-                let near: Vec<usize> = match &cells {
-                    Some(c) => c.around(w, f),
-                    None => among.to_vec(),
-                };
-                let mut scored: Vec<(f32, usize)> =
-                    near.into_iter().filter(|g| *g != f).map(|g| (w.sim(f, g), g)).filter(|(c, _)| *c >= w.bar).collect();
-                scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-                scored.truncate(MAX_ALIKE);
-                scored.into_iter().map(|(_, g)| g).collect()
-            })
-            .collect();
-        out.extend(part);
-    }
-    Some(out)
-}
-
-/// The faces `among` put in cells around centres chosen from among them, each face in the cells of its two nearest centres.
-struct Cells {
-    centres: Vec<usize>,
-    members: Vec<Vec<usize>>,
-}
-
-impl Cells {
-    fn new(w: &Work, among: &[usize]) -> Option<Cells> {
-        let k = (among.len() as f64).sqrt().ceil() as usize;
-        let centres: Vec<usize> = (0..k.max(1)).filter_map(|i| among.get(i * among.len() / k.max(1)).copied()).collect();
-        let mut members: Vec<Vec<usize>> = vec![Vec::new(); centres.len()];
-        for chunk in among.chunks(CHUNK) {
-            if w.cancelled() {
-                return None;
+            if from.len() > 1 && found.load(Ordering::Relaxed) > MAX_PAIRS {
+                return Err(Stop::TooMany);
             }
-            let near: Vec<(usize, [usize; 2])> = chunk.par_iter().map(|&f| (f, Self::nearest(w, &centres, f))).collect();
-            for (f, two) in near {
-                for c in two.into_iter().take(2) {
-                    if let Some(m) = members.get_mut(c) {
-                        m.push(f);
+            let mut pairs: Vec<(u32, u32, f32)> = Vec::new();
+            for (t, tile) in slice.chunks(TILE).enumerate() {
+                let first = n * SLICE + t * TILE;
+                for (f, a) in from.iter().enumerate() {
+                    for (g, b) in tile.iter().enumerate() {
+                        if let Some(c) = matching::cosine(a, b).filter(|c| *c >= self.bar) {
+                            pairs.push((f as u32, (first + g) as u32, c));
+                        }
                     }
                 }
             }
-        }
-        Some(Cells { centres, members })
-    }
-
-    /// The indexes of the two centres nearest to `f` (the same one twice when there is one centre).
-    fn nearest(w: &Work, centres: &[usize], f: usize) -> [usize; 2] {
-        let mut best: [(usize, f32); 2] = [(0, f32::NEG_INFINITY); 2];
-        for (c, centre) in centres.iter().enumerate() {
-            let s = w.sim(f, *centre);
-            if s > best[0].1 {
-                best = [(c, s), best[0]];
-            } else if s > best[1].1 {
-                best[1] = (c, s);
+            found.fetch_add(pairs.len(), Ordering::Relaxed);
+            self.compared.fetch_add(from.len() * slice.len(), Ordering::Relaxed);
+            Ok(pairs)
+        };
+        let parts: Vec<Vec<(u32, u32, f32)>> = among.par_chunks(SLICE).enumerate().map(slice).collect::<Result<_, Stop>>()?;
+        let mut out: Vec<Vec<(f32, u32)>> = vec![Vec::new(); from.len()];
+        for (f, g, c) in parts.into_iter().flatten() {
+            if let Some(near) = out.get_mut(f as usize) {
+                near.push((c, g));
             }
         }
-        [best[0].0, best[1].0]
+        out.par_iter_mut().for_each(|near| near.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1))));
+        Ok(out)
     }
 
-    /// The faces in the two cells `f` is nearest to.
-    fn around(&self, w: &Work, f: usize) -> Vec<usize> {
-        let two = Self::nearest(w, &self.centres, f);
-        let mut out: Vec<usize> = Vec::new();
-        for c in two {
-            if let Some(m) = self.members.get(c) {
-                out.extend(m);
+    /// [`Work::alikes`] of the first faces of `from`: as many as there are lists in the answer, at most `size`, which shrinks while
+    /// the faces have very many look-alikes and grows back to [`BLOCK`]. `None` when cancelled.
+    fn next_alikes(&self, size: &mut usize, from: &[usize], among: &[&[f32]]) -> Option<Vec<Vec<(f32, u32)>>> {
+        loop {
+            match self.alikes(from.get(..*size).unwrap_or(from), among) {
+                Ok(lists) => {
+                    *size = (*size * 2).min(BLOCK);
+                    return Some(lists);
+                }
+                Err(Stop::TooMany) => *size = (*size / 8).max(1),
+                Err(Stop::Cancelled) => return None,
             }
         }
-        out.sort_unstable();
-        out.dedup();
-        out
+    }
+
+    /// Put each of `fresh` in the stack it fits, the one whose centre it is closest to, and return those that fit none. A face that
+    /// reaches the bar against every face of a stack reaches it against the stack's centre too (the centre is their mean), so the
+    /// centre tells which stacks are worth comparing face by face. `None` when cancelled.
+    fn join(&self, stacks: &mut [Vec<usize>], fresh: &[usize]) -> Option<Vec<usize>> {
+        let open: Vec<(usize, Vec<f32>)> =
+            stacks.iter().enumerate().filter(|(_, m)| m.len() < MAX_STACK).filter_map(|(s, m)| Some((s, self.centroid(m)?))).collect();
+        let centres: Vec<&[f32]> = open.iter().map(|(_, c)| &c[..]).collect();
+        let before: Vec<usize> = stacks.iter().map(Vec::len).collect();
+        let (mut left, mut rest, mut size) = (Vec::new(), fresh, BLOCK);
+        while !rest.is_empty() {
+            let near = self.next_alikes(&mut size, rest, &centres)?;
+            let (block, after) = rest.split_at_checked(near.len())?;
+            let homes: Vec<Option<usize>> = block
+                .par_iter()
+                .zip(near)
+                .map(|(f, near)| {
+                    let mut near = near.iter().filter_map(|(_, c)| open.get(*c as usize)).map(|(s, _)| *s);
+                    near.find(|s| !self.cancelled() && stacks.get(*s).and_then(|m| m.get(..*before.get(*s)?)).is_some_and(|m| self.fits(m, *f)))
+                })
+                .collect();
+            for (f, home) in block.iter().zip(homes) {
+                // (two new faces that fit the stack may not fit each other)
+                let stack = home.and_then(|s| Some((*before.get(s)?, stacks.get_mut(s)?)));
+                match stack {
+                    Some((old, m)) if m.len() < MAX_STACK && m.get(old..).is_some_and(|new| self.fits(new, *f)) => m.push(*f),
+                    _ => left.push(*f),
+                }
+            }
+            rest = after;
+        }
+        Some(left)
+    }
+
+    /// The stack that begins with `first`: each of `near` in turn joins when it reaches the bar against every face in it so far.
+    /// `None` when cancelled.
+    fn grow(&self, first: usize, near: &[usize]) -> Option<Vec<usize>> {
+        let mut members = vec![first];
+        for batch in near.chunks(BLOCK) {
+            if self.cancelled() {
+                return None;
+            }
+            let old = members.len();
+            // (all of a batch against the faces that are there, on every thread when that is much, then against those that join before them)
+            let fit: Vec<usize> = if old * batch.len() < SERIAL {
+                batch.iter().copied().filter(|g| self.fits(&members, *g)).collect()
+            } else {
+                batch.par_iter().copied().filter(|g| self.fits(&members, *g)).collect()
+            };
+            for g in fit {
+                if members.len() >= MAX_STACK {
+                    return Some(members);
+                }
+                if members.get(old..).is_some_and(|new| self.fits(new, g)) {
+                    members.push(g);
+                }
+            }
+        }
+        Some(members)
+    }
+
+    /// The stacks among the faces that have none: each of `left` in turn takes the faces of `pool` (which holds `left`) that are
+    /// like it and like each other. Every one is compared with every face of `pool` that has no stack by then, but for the ones of
+    /// `left` before it: they looked at it already, and one that found a look-alike without a stack made a stack with it. `None`
+    /// when cancelled; `waiting` is told how many of `left` are still to be looked at.
+    fn gather(&self, mut left: Vec<usize>, mut pool: Vec<usize>, waiting: &dyn Fn(usize)) -> Option<Vec<Vec<usize>>> {
+        let mut settled = vec![false; self.faces.len()];
+        let mut stacked = vec![false; self.faces.len()];
+        let is = |flags: &[bool], f: usize| flags.get(f).copied().unwrap_or(true);
+        let set = |flags: &mut [bool], f: usize| {
+            if let Some(x) = flags.get_mut(f) {
+                *x = true;
+            }
+        };
+        let (mut stacks, mut size) = (Vec::new(), BLOCK);
+        while !left.is_empty() {
+            waiting(left.len());
+            let among: Vec<&[f32]> = pool.iter().map(|g| self.embedding(*g)).collect();
+            let lists = self.next_alikes(&mut size, &left, &among)?;
+            for (f, near) in left.iter().zip(lists) {
+                set(&mut settled, *f);
+                if is(&stacked, *f) {
+                    continue;
+                }
+                let near: Vec<usize> =
+                    near.into_iter().filter_map(|(_, g)| pool.get(g as usize).copied()).filter(|g| g != f && !is(&stacked, *g)).collect();
+                if near.is_empty() {
+                    continue;
+                }
+                let members = self.grow(*f, &near)?;
+                if members.len() >= 2 {
+                    members.iter().for_each(|m| set(&mut stacked, *m));
+                    stacks.push(members);
+                }
+            }
+            left.retain(|f| !is(&settled, *f) && !is(&stacked, *f));
+            pool.retain(|g| !is(&settled, *g) && !is(&stacked, *g));
+        }
+        Some(stacks)
     }
 }
 
-/// Stacks of `faces` (the faces without a suggestion, in photo and region order) that are within `bar` of each other, every
+/// Stacks of `faces` (faces that may share a stack, in photo and region order) that are within `bar` of each other, every
 /// face of a stack with every other. Each stack has at least two faces, its most typical face first; the biggest stacks
-/// come first. `None` when `cancel` was set (`state` is then as it was).
+/// come first. `None` when `cancel` was set (`state` is then as it was). `progress` is told how many of the faces are done.
 ///
-/// What the last call found is reused: a stack whose faces are all still there stays as it is (a face that left dissolves its
-/// stack, and the faces are looked at again), a new face joins the stack it fits or looks for look-alikes among the faces
-/// without a stack, and the faces looked at before are not compared with each other again. A changed `bar` starts afresh.
-/// `brute_limit`: see [`alikes`].
-pub(crate) fn stack(state: &mut StackState, faces: &[&Face], bar: f32, cancel: &AtomicBool, brute_limit: usize) -> Option<Vec<Vec<usize>>> {
+/// Every pair of faces is compared, but what the last call found is reused: a stack whose faces are all still there stays as it is
+/// (a face that left dissolves its stack, and the faces are looked at again), a new face joins the stack it fits or looks for
+/// look-alikes among the faces without a stack, and the faces looked at before are not compared with each other again. A changed
+/// `bar` starts afresh.
+pub(crate) fn stack(state: &mut StackState, faces: &[&Face], bar: f32, cancel: &AtomicBool, progress: &dyn Fn(usize)) -> Option<Vec<Vec<usize>>> {
     let w = Work { faces, bar, cancel, compared: AtomicUsize::new(0) };
     let cold = state.bar != bar.to_bits();
-    let at: HashMap<(Key, u64), usize> = faces.iter().enumerate().map(|(i, f)| ((f.key(), f.stamp), i)).collect();
     let mut stacks: Vec<Vec<usize>> = Vec::new();
     if !cold {
+        let at: HashMap<(Key, u64), usize> = faces.iter().enumerate().map(|(i, f)| ((f.key(), f.stamp), i)).collect();
         for old in &state.stacks {
             let members: Vec<usize> = old.iter().filter_map(|m| at.get(m).copied()).collect();
             if members.len() == old.len() {
@@ -373,57 +441,26 @@ pub(crate) fn stack(state: &mut StackState, faces: &[&Face], bar: f32, cancel: &
             }
         }
     }
-    let mut stacked: HashSet<usize> = stacks.iter().flatten().copied().collect();
+    let stacked: HashSet<usize> = stacks.iter().flatten().copied().collect();
     let free: Vec<usize> = (0..faces.len()).filter(|i| !stacked.contains(i)).collect();
     let fresh: Vec<usize> =
         free.iter().copied().filter(|i| cold || faces.get(*i).is_none_or(|f| !state.seen.contains(&(f.key(), f.stamp)))).collect();
     let new_count = fresh.len();
     // new faces join the stacks they fit
-    let centres: Vec<Option<Vec<f32>>> = stacks.iter().map(|m| w.centroid(m)).collect();
-    let mut homes: Vec<Option<usize>> = Vec::with_capacity(fresh.len());
-    for chunk in fresh.chunks(CHUNK) {
-        if w.cancelled() {
-            return None;
-        }
-        let part: Vec<Option<usize>> = chunk.par_iter().map(|&f| w.home(f, &stacks, &centres)).collect();
-        homes.extend(part);
-    }
-    let mut left: Vec<usize> = Vec::new();
-    for (&f, home) in fresh.iter().zip(homes) {
-        // (two new faces that fit the stack may not fit each other)
-        match home.and_then(|s| stacks.get_mut(s)) {
-            Some(members) if members.len() < MAX_STACK && w.fits(members, f) => {
-                members.push(f);
-                stacked.insert(f);
-            }
-            _ => left.push(f),
-        }
-    }
+    let left = if stacks.is_empty() || fresh.is_empty() { fresh } else { w.join(&mut stacks, &fresh)? };
     // the others look for look-alikes among all the faces that have no stack
-    let pool: Vec<usize> = free.iter().copied().filter(|i| !stacked.contains(i)).collect();
-    let alike = alikes(&w, &left, &pool, brute_limit)?;
-    for (f, near) in left.iter().zip(alike) {
-        if stacked.contains(f) {
-            continue;
-        }
-        let mut members = vec![*f];
-        for g in near.into_iter().filter(|g| !stacked.contains(g)) {
-            if members.len() < MAX_STACK && w.fits(&members, g) {
-                members.push(g);
-            }
-        }
-        if members.len() >= 2 {
-            stacked.extend(members.iter().copied());
-            stacks.push(members);
-        }
-    }
+    let stacked: HashSet<usize> = stacks.iter().flatten().copied().collect();
+    let pool: Vec<usize> = free.into_iter().filter(|i| !stacked.contains(i)).collect();
+    stacks.extend(w.gather(left, pool, &|waiting| progress(faces.len().saturating_sub(waiting)))?);
     if w.cancelled() {
         return None;
     }
+    progress(faces.len());
     for members in &mut stacks {
         order_typical_first(&w, members);
     }
     stacks.sort_by(|a, b| b.len().cmp(&a.len()).then(a.first().cmp(&b.first())));
+    let stacked: HashSet<usize> = stacks.iter().flatten().copied().collect();
     state.bar = bar.to_bits();
     state.stacks = stacks.iter().map(|m| m.iter().filter_map(|i| faces.get(*i).map(|f| (f.key(), f.stamp))).collect()).collect();
     state.seen = (0..faces.len()).filter(|i| !stacked.contains(i)).filter_map(|i| faces.get(i).map(|f| (f.key(), f.stamp))).collect();
