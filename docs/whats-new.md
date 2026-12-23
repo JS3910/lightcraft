@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Stacks of unnamed faces miss no look-alikes in a large library
+- With more than about 2,000 unnamed faces, LightCraft compared each face only with some of the others, so near-identical
+  faces could end up in different stacks or in none. Every pair is compared now. How alike faces must be to stack, and that each
+  face of a stack must be that alike to every other, is unchanged. The first comparison of a very large library takes longer, in the
+  background; the **Comparing unnamed faces** row shows how far it is and can cancel it. New faces are compared without comparing the
+  old ones again.
+
 ### A person's More is found in the background and remembered
 - Opening a person's page in a large library no longer leaves **More** saying "Finding faces" for minutes: the unnamed
   faces are compared with the person's faces on a thread of their own, on all cores but one, and the work goes on when

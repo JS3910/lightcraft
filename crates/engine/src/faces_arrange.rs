@@ -467,8 +467,9 @@ fn suggest(scores: &Scores, settings: Settings) -> Suggestions {
 }
 
 /// Step 4: faces that are virtually certain to be one person are one stack. The faces without a suggestion are stacked among
-/// themselves, and so are the faces suggested one name, under the same bar and the same no-chaining rule. `None` when cancelled.
-fn stacks(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &AtomicBool) -> Option<Stacks> {
+/// themselves, and so are the faces suggested one name, under the same bar and the same no-chaining rule. `progress` is told how
+/// many faces are done. `None` when cancelled.
+fn stacks(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &AtomicBool, progress: &dyn Fn(usize)) -> Option<Stacks> {
     let mut plain: Vec<usize> = Vec::new();
     let mut named: std::collections::BTreeMap<&str, Vec<usize>> = std::collections::BTreeMap::new();
     for (i, suggestion) in suggestions.by_face.iter().enumerate() {
@@ -479,9 +480,11 @@ fn stacks(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &
     }
     let bar = state.calibration.bar(&input.people, cancel)?;
     let mut out = Stacks { groups: Vec::new(), bar, new: 0, compared: 0 };
+    let mut before = 0;
     let mut pool = |kept: &mut crate::faces_stack::StackState, places: &[usize]| -> Option<()> {
         let faces: Vec<&Face> = places.iter().filter_map(|i| input.faces.get(*i)).collect();
-        let found = crate::faces_stack::stack(kept, &faces, bar, cancel, crate::faces_stack::BRUTE_LIMIT)?;
+        let found = crate::faces_stack::stack(kept, &faces, bar, cancel, &|done| progress(before + done))?;
+        before += faces.len();
         out.groups.extend(found.into_iter().map(|s| s.into_iter().filter_map(|i| places.get(i).copied()).collect::<Vec<_>>()));
         out.new += kept.last_new;
         out.compared += kept.last_compared;
@@ -521,10 +524,12 @@ fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, stac
 /// A run: score the faces, suggest names, make stacks and put the rest in look-alike order. `None` when `cancel` was set. Run
 /// it inside the rayon pool it should use.
 pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Output> {
-    let scores = score(state, input, cancel, progress)?;
+    // (the faces are gone through twice, to score them and to stack them: each is half of the way)
+    let all = input.faces.len();
+    let scores = score(state, input, cancel, &|done, _| progress(done / 2, all))?;
     let settings = settings(input, &scores);
     let suggestions = suggest(&scores, settings);
-    let stacks = stacks(state, input, &suggestions, cancel)?;
+    let stacks = stacks(state, input, &suggestions, cancel, &|done| progress((all + done) / 2, all))?;
     let chain = look_alikes(state, input, &suggestions, &stacks, cancel)?;
     let named = input.faces.iter().zip(&suggestions.by_face).filter_map(|(face, suggestion)| {
         let c = (*suggestion)?;
@@ -1303,6 +1308,27 @@ mod tests {
         let read_off = scorer.update(strict, &w.people(), &w.faces(), &AtomicBool::new(false), &|_, _| {}).expect("not cancelled");
         same(&read_off, &w.reference(strict), 11, 1);
         assert_eq!(scorer.last_scored, 0);
+    }
+
+    #[test]
+    fn a_run_reports_the_stacking_too_and_never_goes_back() {
+        let mut rng = Rng(5);
+        let mut w = World::default();
+        let ann = rng.unit(16);
+        w.named.push(Named { name: "Ann".into(), id: 1, embedding: ann.clone() });
+        // a pool of faces suggested Ann and one of faces nobody is suggested for
+        for id in 2..42 {
+            let embedding = if id % 2 == 0 { ann.clone() } else { rng.unit(16) };
+            w.loose.push(Loose { id, rect: 0, embedding, rejected: Vec::new() });
+        }
+        let input = Input { settings: settings(), people: w.people(), faces: w.faces() };
+        let told = std::sync::Mutex::new(Vec::new());
+        let note = |done: usize, all: usize| told.lock().unwrap().push((done, all));
+        arrange(&mut State::default(), &input, &AtomicBool::new(false), &note).expect("not cancelled");
+        let told = told.into_inner().unwrap();
+        assert!(told.windows(2).all(|w| w[0].0 <= w[1].0), "{told:?}");
+        assert!(told.iter().any(|(done, all)| done * 2 > *all && done < all), "the stacking is told between its pools: {told:?}");
+        assert_eq!(told.last(), Some(&(40, 40)));
     }
 
     #[test]

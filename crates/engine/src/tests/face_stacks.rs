@@ -621,3 +621,53 @@ fn a_stack_lists_its_faces_compactly_each_with_the_box_to_show_it_by_as_a_single
     assert!(num(6) < num(2) && num(8) > num(4), "its view is the bigger box: {one}");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Two look-alikes among 2,500 faces, each far closer to other faces than to its look-alike's surroundings: a search that compares a
+/// face only with the faces around it, as large libraries once had, never puts the two side by side.
+#[test]
+fn two_look_alikes_in_a_large_library_stack_wherever_the_other_faces_are() {
+    let d = temp("stacks-every-pair");
+    let (mut s, _) = setup(&d, 64);
+    s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
+    let photo = s.catalog.photos().map(|p| p.id).min().unwrap();
+    let small = |i: usize| {
+        let (x0, y0) = ((i % 50) as f64 * 0.02, (i / 50) as f64 * 0.02);
+        let mut r = region(0.0, None);
+        r.rect = lightcraft_geom::Rect { x0, y0, x1: x0 + 0.015, y1: y0 + 0.015 };
+        r
+    };
+    set_regions(&mut s, photo, (0..2500).map(small).collect());
+    // a direction in the plane of the two look-alikes, `degrees` from the first (the second is 37 degrees from it: 0.8 alike)
+    let plane = |degrees: f32| (degrees.to_radians().cos(), degrees.to_radians().sin());
+    let (first, second) = (7usize, 2333usize);
+    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+    for i in 0..2500usize {
+        let v = match i {
+            _ if i == first => unit64(&[(0, 1.0)]),
+            _ if i == second => unit64(&[(0, 0.8), (1, 0.6)]),
+            // two faces on the far side of each, 0.66 alike it and 0.38 alike the other
+            0 | 50 | 100 | 150 => {
+                let (x, y) = plane(if i < 100 { -20.0 } else { 56.9 });
+                unit64(&[(0, 0.7 * x), (1, 0.7 * y), (2 + i / 50, 0.714)])
+            }
+            // and faces like nobody
+            _ => {
+                let mut parts = Vec::new();
+                for at in 10..64 {
+                    rng ^= rng >> 12;
+                    rng ^= rng << 25;
+                    rng ^= rng >> 27;
+                    parts.push((at, (rng.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1u64 << 24) as f32 - 0.5));
+                }
+                unit64(&parts)
+            }
+        };
+        s.faces.index.insert(photo.0, &small(i).rect, v);
+    }
+    let r = settle(&mut s);
+    assert_eq!(r["stackBar"], json!(0.75), "{}", r["stackBar"]);
+    let mut with_first = stacks(&r).into_iter().find(|st| st.contains(&(photo.0, first as u64))).unwrap_or_default();
+    with_first.sort_unstable();
+    assert_eq!(with_first, vec![(photo.0, first as u64), (photo.0, second as u64)], "{} stacks", r["stacks"]);
+    let _ = std::fs::remove_dir_all(&d);
+}

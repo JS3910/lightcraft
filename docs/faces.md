@@ -537,15 +537,16 @@ stack again for the name they are suggested next, or for none (which has no cros
 - *Faces nothing can be said of.* A face without an embedding, one of another length than its neighbours (another model) or one
   with a non-finite number is never stacked.
 - *Where it runs.* In the same background run that scores the faces (the **Comparing unnamed faces** row, cancellable,
-  checked between chunks of 256 faces), after the scoring. Until the run is done every face is a tile of its own; a caller that
+  checked between chunks of 256 faces), after the scoring; the row's progress is half scoring and half stacking. Until the run is done every face is a tile of its own; a caller that
   waits gets the stacks. What a run found is kept for the next: a stack whose faces are all still there stays as it is, a new
   face joins the stack it fits or is compared with the faces that have no stack, faces already compared with each other are not
-  compared again, a stack that lost a face is looked at again, and another bar starts afresh. A face the search through cells
-  (below) missed stays out of a stack, never in a wrong one.
-- *Not O(n²).* Comparing every pair of 30,000 faces would be 450 million comparisons of 512 numbers. Up to 4 million
-  comparisons the run compares every new face with every face without a stack; above that the faces are put in cells (about
-  the square root of their number, each face in the cells of its two nearest centres) and a face is compared with the faces of
-  its own cells only. Cells can miss a pair that is alike; that only makes stacks smaller, never wrong.
+  compared again, a stack that lost a face is looked at again, and another bar starts afresh.
+- *Every pair is compared,* however large the library is, so look-alikes are never missed. Each face in turn is compared with every
+  face that has no stack yet, but for the ones before it: they looked at it already. The run takes 256 faces at a time past 64
+  others at a time, which stay in the processor's cache meanwhile, because a plain loop over hundreds of thousands of faces waits
+  for memory most of the time. Libraries with more than about 2,000 unnamed faces used to compare each face only with the faces in
+  the two groups nearest to it, which left near-identical faces in different stacks or in none. What it costs is measured in *What
+  the stacks cost*.
 
 **The order is worked out in the background.** The window asks for the list without waiting (`faces.unnamed` with
 `wait: false`), so a click never waits for the scoring. The answer is the best order there is now: every face that is still
