@@ -105,6 +105,15 @@ fn the_sort_menu_puts_the_cards_by_name_and_back_and_is_saved() {
 }
 
 #[test]
+fn a_saved_order_this_build_does_not_know_costs_no_other_setting() {
+    use crate::state::PeopleSort;
+    let mut saved = serde_json::to_value(crate::UiState { thumb_size: 210.0, people_sort: PeopleSort::Name, ..Default::default() }).unwrap();
+    saved["peopleSort"] = json!("age");
+    let read: crate::UiState = serde_json::from_value(saved).unwrap();
+    assert_eq!((read.people_sort, read.thumb_size), (PeopleSort::Photos, 210.0));
+}
+
+#[test]
 fn choosing_an_album_keeps_the_people_view_and_narrows_the_cards() {
     let services = Services { png: None, write_shared: Some(std::sync::Arc::new(|_: &str, _: &[u8]| Ok(()))), ..Default::default() };
     let mut h = Headless::new(LightcraftApp::new(lightcraft_engine::Session::with_demo(), services), [1400.0, 900.0], 1.0);

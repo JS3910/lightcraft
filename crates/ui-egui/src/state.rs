@@ -674,7 +674,9 @@ pub struct UiState {
     pub unnamed_open: std::collections::HashSet<(u64, usize)>,
     /// The Unnamed faces' Stacks first switch (`people.stacksFirst`): every stack before any single face. Saved.
     pub unnamed_stacks_first: bool,
-    /// How the Named People cards are sorted (`people.sort`). Saved.
+    /// How the Named People cards are sorted (`people.sort`). Saved. Read leniently: an order this build doesn't know is
+    /// the default, never the other settings lost.
+    #[serde(deserialize_with = "settings::lenient")]
     pub people_sort: PeopleSort,
     /// The gallery the selection is in (`face_tile::Gallery`): a selection lives in one at a time.
     #[serde(skip)]
