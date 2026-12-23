@@ -61,6 +61,7 @@ const MAX_PAIRS: usize = 4_000_000;
 
 /// Comparisons not worth handing out to other threads.
 const SERIAL: usize = 20_000;
+
 /// Most faces a stack holds: a face joins only after a comparison with every face already in it, so this bounds what one join costs.
 pub(crate) const MAX_STACK: usize = 4500;
 

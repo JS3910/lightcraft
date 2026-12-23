@@ -537,11 +537,11 @@ stack again for the name they are suggested next, or for none (which has no cros
 - *Faces nothing can be said of.* A face without an embedding, one of another length than its neighbours (another model) or one
   with a non-finite number is never stacked.
 - *Where it runs.* In the same background run that scores the faces (the **Comparing unnamed faces** row, cancellable,
-  checked between chunks of 256 faces), after the scoring; the row's progress is half scoring and half stacking. Until the run is done every face is a tile of its own; a caller that
-  waits gets the stacks. What a run found is kept for the next: a stack whose faces are all still there stays as it is, a new
-  face joins the stack it fits or is compared with the faces that have no stack, faces already compared with each other are not
+  checked between chunks of 256 faces), after the scoring; the row's progress is half scoring and half stacking. Until the run
+  is done every face is a tile of its own; a caller that waits gets the stacks. What a run found is kept for the next: a stack
+  whose faces are all still there stays as it is, a new face joins the stack it fits or is compared with the faces that have no stack, faces already compared with each other are not
   compared again, a stack that lost a face is looked at again, and another bar starts afresh.
-- *Every pair is compared,* however large the library is, so look-alikes are never missed. Each face in turn is compared with every
+- *Every pair is compared,* however large the library is, so no pair of look-alikes goes unseen. Each face in turn is compared with every
   face that has no stack yet, but for the ones before it: they looked at it already. The run takes 256 faces at a time past 64
   others at a time, which stay in the processor's cache meanwhile, because a plain loop over hundreds of thousands of faces waits
   for memory most of the time. Libraries with more than about 2,000 unnamed faces used to compare each face only with the faces in
@@ -717,11 +717,23 @@ for all of it. The times have not been measured since this replaced the earlier 
 
 **What the stacks cost.** The stacking is part of the run above, after the scoring, and only on that thread; the window's
 thread does nothing more than list the stacks the last run found (the calling-thread columns are what they are without stacks, give or take 10 ms: see below).
-- *The first arrangement* compares the faces without a suggestion with each other: up to 4 million comparisons when every pair
-  is compared, else through cells (about 11 million comparisons for 15,000 faces without a suggestion, 31 million for 30,000, of
-  512 numbers each). It adds 0.1 to 0.2 s at 10,000 unnamed faces and 0.5 s (8 threads) to 1.5 s (4 threads) at 30,000, to the
-  time the Unnamed section shows its status; the faces without a suggestion were also put next to their look-alikes before, in
-  a pass over at most 1,500 of them, which now only the faces in no stack take part in.
+- *The first arrangement* compares every pair of the faces that may share a stack. Measured with `every_pair_cost` (release build,
+  an i9-14900K, one run each, made-up faces of people with one to hundreds of shoots, all in one pool, the bar at 0.75; the
+  stacking alone, without the scoring; memory is the peak of the whole test process, the faces themselves included):
+
+  | Faces | Numbers a face | Threads | Tiles | Every face | 1,000 faces more | Memory |
+  |---|---|---|---|---|---|---|
+  | 60,000 | 128 | 16 | 34,945 | 0.8 s | 0.06 s | 66 MB |
+  | 240,000 | 128 | 16 | 138,893 | 11.2 s | 0.24 s | 226 MB |
+  | 240,000 | 128 | 8 | 138,893 | 15.7 s | 0.32 s | 225 MB |
+  | 240,000 | 128 | 4 | 138,893 | 25.7 s | 0.34 s | 225 MB |
+  | 240,000, of them 30,000 near-identical ones of one person | 128 | 16 | 121,297 | 8.7 s | 0.22 s | 219 MB |
+  | 240,000, of them 30,000 of one person about as alike as the bar | 128 | 16 | 122,173 | 9.5 s | 0.22 s | 222 MB |
+  | 240,000 | 512 | 16 | 139,350 | 35.8 s | 0.50 s | 616 MB |
+
+  A cancelled run ended within 15 ms at every moment tried. The time grows with the square of the tiles. The shortcut this replaced
+  took 26 s for 240,000 faces of 128 numbers and 3.2 s for 60,000 (16 threads, made-up faces with somewhat fewer single ones, where
+  comparing every pair took 9.6 s and 0.8 s) and left 6,743 and 750 tiles more than there had to be.
 - *A change* costs what it changed: a naming that changes no bar compares nothing again (the stacks and the faces already
   compared are kept), the scan finding 600 faces (300 without a suggestion) compares them with the faces that have no stack,
   0.2 to 0.3 s in the background at 30,000 unnamed faces. A change of the bar starts the stacking afresh (the cost of the first
@@ -754,7 +766,10 @@ too, under her name): `face_unnamed_stacks_cost`, the same command with that nam
 complete in the background, in release builds, one run each on the same loaded machine (so the last digit means little). In
 brackets, the same harness with `LC_COST_SUGGESTED_NOISE=0.5`: the faces that suggest a person are alike enough to be suggested
 her but not to stack (a few still do), which is what the run costs without stacks with a suggested name. "Stacks in the list"
-counts every stack of the answer, then the ones among them that carry a suggested name and the faces in those.
+counts every stack of the answer, then the ones among them that carry a suggested name and the faces in those. **These are from
+before every pair was compared.** Run again with it, the first arrangement took 0.50, 2.7 and 4.3 s with 8 threads and 0.87, 6.8 and
+9.5 s with 4 (13, 112 and 444 million comparisons), the scan's 2 % more 0.10, 0.23 and 0.33 s and 0.12, 0.30 and 0.51 s; a naming
+and the calling thread cost what the tables say.
 
 8 threads:
 
