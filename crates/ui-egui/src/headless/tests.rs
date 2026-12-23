@@ -7092,14 +7092,15 @@ fn the_loupe_toolbar_says_who_is_in_the_photo() {
     // renaming, then un-naming
     h.app.session.execute("faces.setName", &json!({"id": id.0, "index": 1, "name": "sasha"})).unwrap();
     h.step();
-    assert_eq!(h.app.ui.face_summary, "Johan, sasha");
+    // (the same person as the other face, so spelled as they are)
+    assert_eq!(h.app.ui.face_summary, "Johan, Sasha");
     h.app.session.execute("faces.setName", &json!({"id": id.0, "index": 0, "name": ""})).unwrap();
     h.step();
-    assert_eq!(h.app.ui.face_summary, "Johan, sasha, 1 unnamed");
+    assert_eq!(h.app.ui.face_summary, "Johan, Sasha, 1 unnamed");
     // removing a face
     h.app.session.execute("photo.removeRegion", &json!({"id": id.0, "index": 2})).unwrap();
     h.step();
-    assert_eq!(h.app.ui.face_summary, "sasha, 1 unnamed");
+    assert_eq!(h.app.ui.face_summary, "Sasha, 1 unnamed");
     h.app.session.execute("photo.removeRegion", &json!({"id": id.0, "index": 1})).unwrap();
     h.step();
     assert_eq!(h.app.ui.face_summary, "1 unnamed person");

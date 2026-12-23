@@ -710,8 +710,8 @@ fn people_from_named_face_regions() {
     let rated = Filter { rating: 1, ..Default::default() };
     assert_eq!(
         names(rated.clone()),
-        vec![("JANE DOE".to_string(), 1), ("John Roe".to_string(), 1)],
-        "only the rated photo's people, counted within it, spelled as first seen there"
+        vec![("Jane Doe".to_string(), 1), ("John Roe".to_string(), 1)],
+        "only the rated photo's people, counted within it, spelled as everywhere"
     );
     assert_eq!(
         names(Filter { person: Some("Sam".into()), ..rated }),
