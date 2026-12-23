@@ -1,6 +1,7 @@
 //! The loupe toolbar's line that says who is in the photo: the names of the named faces, then how many
 //! are not named. Read from the photo's face regions on every frame, so it follows every edit at once.
 
+use lightcraft_develop::DevelopSettings;
 use lightcraft_meta::{Region, RegionKind};
 
 /// Who the face regions of a photo are: the distinct names, left to right, and how many faces have none.
@@ -11,13 +12,17 @@ pub struct Who {
 }
 
 /// Count the face regions (other regions are not faces). A name is trimmed; two spellings that differ only in
-/// case are one person (as the People view groups them) and the first, left to right, is shown.
-pub fn who(regions: &[Region]) -> Who {
+/// case are one person (as the People view groups them) and the first, left to right, is shown. Left to right is as
+/// the photo is shown: regions are stored on the unturned photo, and `shown` says how the user turned it and whether it
+/// is flipped (the face boxes are placed the same way).
+pub fn who(regions: &[Region], shown: &DevelopSettings) -> Who {
     let mut faces: Vec<(f64, &Region)> = regions
         .iter()
         .filter(|r| r.kind == RegionKind::Face)
         .map(|r| {
-            let centre = (r.rect.x0 + r.rect.x1) / 2.0;
+            let rect = shown.orientation.map_norm_rect(r.rect);
+            let centre = (rect.x0 + rect.x1) / 2.0;
+            let centre = if shown.crop.flip_h { 1.0 - centre } else { centre };
             (if centre.is_finite() { centre } else { 0.0 }, r)
         })
         .collect();
@@ -57,7 +62,7 @@ pub fn text(who: &Who) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lightcraft_geom::Rect;
+    use lightcraft_geom::{Orientation, Rect};
 
     fn face(x: f64, name: Option<&str>) -> Region {
         Region {
@@ -70,7 +75,27 @@ mod tests {
     }
 
     fn say(regions: &[Region]) -> Option<String> {
-        text(&who(regions))
+        text(&who(regions, &DevelopSettings::default()))
+    }
+
+    /// The names in the order listed, for a photo turned this way and `flipped` horizontally or not.
+    fn turned(regions: &[Region], orientation: Orientation, flipped: bool) -> Vec<String> {
+        let mut shown = DevelopSettings { orientation, ..Default::default() };
+        shown.crop.flip_h = flipped;
+        who(regions, &shown).names
+    }
+
+    #[test]
+    fn a_turned_or_flipped_photo_lists_the_names_as_it_is_shown() {
+        let mut low = face(0.6, Some("Sasha"));
+        (low.rect.y0, low.rect.y1) = (0.6, 0.8);
+        let r = [face(0.1, Some("Johan")), low];
+        assert_eq!(turned(&r, Orientation::Rotate180, false), ["Sasha", "Johan"]);
+        assert_eq!(turned(&r, Orientation::Normal, true), ["Sasha", "Johan"]);
+        assert_eq!(turned(&r, Orientation::Rotate180, true), ["Johan", "Sasha"], "a half turn and a flip undo each other");
+        // a quarter turn clockwise puts what was at the bottom on the left
+        assert_eq!(turned(&r, Orientation::Rotate90, false), ["Sasha", "Johan"]);
+        assert_eq!(turned(&r, Orientation::Rotate270, false), ["Johan", "Sasha"]);
     }
 
     #[test]

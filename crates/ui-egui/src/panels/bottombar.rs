@@ -287,7 +287,8 @@ fn settings_transfer_sdk(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens,
 /// The loupe's line saying who is in the photo, left-aligned in the free room `from..to` right of the face-boxes
 /// button (it takes no room from anything else and goes before anything would overlap), shortened with an ellipsis to fit (the tooltip has it whole). A click does what the button does.
 fn face_summary(app: &mut LightcraftApp, ui: &mut egui::Ui, full: Rect, from: f32, to: f32) {
-    let who = app.session.active().and_then(|id| app.session.catalog.photo(id)).map(|p| crate::panels::face_summary::who(&p.meta.regions));
+    let who =
+        app.session.active().and_then(|id| app.session.catalog.photo(id)).map(|p| crate::panels::face_summary::who(&p.meta.regions, &p.develop));
     let text = who.as_ref().and_then(crate::panels::face_summary::text).unwrap_or_default();
     app.ui.face_summary.clone_from(&text);
     let room = to - from;

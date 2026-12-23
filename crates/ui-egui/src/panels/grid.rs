@@ -1018,7 +1018,7 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, view: 
 /// Who is in the photo, as the loupe's toolbar says it ("Johan, Sasha, 1 unnamed"), and the number
 /// of its face boxes; `None` for a photo without any.
 fn cell_people(photo: &lightcraft_catalog::Photo) -> Option<crate::thumb::People> {
-    let names = super::face_summary::text(&super::face_summary::who(&photo.meta.regions))?;
+    let names = super::face_summary::text(&super::face_summary::who(&photo.meta.regions, &photo.develop))?;
     let count = photo.meta.regions.iter().filter(|r| r.kind == lightcraft_meta::RegionKind::Face).count();
     Some(crate::thumb::People { names, count })
 }
