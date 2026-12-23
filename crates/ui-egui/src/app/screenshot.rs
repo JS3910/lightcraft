@@ -300,9 +300,13 @@ impl LightcraftApp {
         let viewport = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
         viewport.minimized = minimized;
         viewport.occluded = occluded;
+        // An open name box is drawn here too, and notes the pass it was drawn in to tell when its face is gone. This
+        // context counts its own passes, so the boxes (a face's, a person card's) keep what they noted in the window.
+        let name_boxes = (self.ui.name_edit.clone(), self.ui.card_name.clone());
         self.drawing_offscreen = true;
         view.run(raw, |ui| self.draw_window(ui));
         self.drawing_offscreen = false;
+        (self.ui.name_edit, self.ui.card_name) = name_boxes;
         let img = capture.then(|| {
             let mut tex = self.renderer.cpu_textures();
             if let (Some((t, ..)), Some(px)) = (&self.merge.preview, &self.merge.preview_pixels) {

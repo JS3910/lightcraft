@@ -865,7 +865,8 @@ fn open_name_edit(
     }
 }
 
-/// The face Tab (or Shift-Tab) leads to from face `index`: the next or previous face of the photo, going round.
+/// The face Tab (or Shift-Tab) leads to from face `index`: the next or previous face of the photo, going round. `None` when
+/// the photo has no other face: the box then closes, and does not open again on the name as it was before the save.
 fn neighbour_face(photo: &lightcraft_catalog::Photo, index: usize, step: crate::name_box::Step) -> Option<usize> {
     let faces: Vec<usize> =
         photo.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == lightcraft_meta::RegionKind::Face).map(|(i, _)| i).collect();
@@ -874,7 +875,7 @@ fn neighbour_face(photo: &lightcraft_catalog::Photo, index: usize, step: crate::
         crate::name_box::Step::Next => at.checked_add(1).filter(|n| *n < faces.len()).unwrap_or(0),
         crate::name_box::Step::Previous => at.checked_sub(1).unwrap_or(faces.len().saturating_sub(1)),
     };
-    faces.get(to).copied()
+    faces.get(to).copied().filter(|to| *to != index)
 }
 
 /// The face the open name box is on.

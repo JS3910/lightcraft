@@ -338,6 +338,30 @@ fn opening_the_box_starts_no_embedding() {
     let _ = id;
 }
 
+#[test]
+fn tab_on_a_photos_only_face_saves_and_closes_the_box() {
+    let (mut h, id) = loupe([Some("Zed"), None, None]);
+    set_regions(&mut h, id, vec![region(0.1, Some("Zed"))]);
+    step(&mut h);
+    open(&mut h, 0);
+    type_text(&mut h, "Qux");
+    key(&mut h, "tab");
+    assert_eq!(names(&h, id), [n("Qux")]);
+    assert!(h.app.ui.name_edit.is_none(), "there is no other face to move to");
+}
+
+#[test]
+fn a_screenshot_drawn_off_screen_leaves_the_open_box_alone() {
+    let (mut h, _) = loupe([None, None, None]);
+    open(&mut h, 0);
+    type_text(&mut h, "Cy");
+    // (what `ui.screenshot` with `headless` draws in a window; this host has no window and takes its own picture)
+    let main = h.view.ctx.clone();
+    assert!(h.app.headless_screenshot(&main, true).is_some());
+    step(&mut h);
+    assert_eq!(shown(&h), "Cy", "the box is still open on what was typed");
+}
+
 // ---------------------------------------------------------------- accept and reject icons on a suggested label
 
 /// Whether the widget `id` is on screen.
