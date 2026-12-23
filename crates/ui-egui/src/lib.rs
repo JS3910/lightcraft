@@ -816,6 +816,8 @@ pub struct Caches {
     pub last_move: f64,
     /// Name suggestions for the photo in the loupe: (photo, catalog revision, faces indexed, suggestions by region).
     pub face_hints: Option<(u64, u64, u64, std::sync::Arc<panels::faces::Hints>)>,
+    /// The setting the suggestions are shown at, as `faces.pump` last said.
+    pub faces_suggesting: serde_json::Value,
     /// The open person page: (name, catalog revision, faces indexed, when it was asked for, the page).
     pub person_page: Option<(String, u64, u64, f64, std::sync::Arc<panels::person::PersonPage>)>,
     /// The unnamed faces: what there was to know when they were asked for, and the list.

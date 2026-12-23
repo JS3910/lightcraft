@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Name suggestions as generous as pays off in your library
+- How sure LightCraft has to be before it suggests a name now follows from your own library, where it was one fixed number
+  for everyone. A right suggestion saves far more work than a wrong one costs, so suggestions are as loose as pays off: looser
+  while many unnamed faces are of people you have named, stricter when mostly strangers are left. There is nothing to set, and
+  the loupe, the Unnamed faces, their stacks and the name box all follow it.
+- It needs at least 200 named faces of 10 people, each named in two photos or more; until then nothing changes.
+- `faces.suggestionSetting` reports the setting, how many of the unnamed faces probably belong to someone named, and how many
+  right and wrong names to expect.
+
 ### A person's More is found in the background and remembered
 - Opening a person's page in a large library no longer leaves **More** saying "Finding faces" for minutes: the unnamed
   faces are compared with the person's faces on a thread of their own, on all cores but one, and the work goes on when

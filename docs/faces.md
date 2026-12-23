@@ -280,7 +280,8 @@ suggest names for the ones you have not:
   name makes a new person without a question. The box is one component (`crates/ui-egui/src/widgets/name_box.rs`) the
   People view reuses.
 - **Nothing is ever named for you.** A suggestion is only a label until you confirm it, and a suggestion appears only when
-  the match is strong *and* clearly ahead of the next person: it is better to leave a face unnamed than to name it wrongly.
+  the match is strong *and* clearly ahead of the next person. How strong and how far ahead follows from your own library (see
+  *How strict the suggestions are*).
   Naming a face also makes it one of the faces the others are compared with, so the suggestions improve as you go.
 - Faces come from the names other apps wrote into your photos (read from XMP), from Photo ▸ Metadata ▸ Detect Faces, or both. A face is
   aligned using the detector's five landmarks (eyes, nose, mouth corners) when it finds the same face, and cut out by its box
@@ -294,6 +295,49 @@ suggest names for the ones you have not:
   file's `<model id>@<sha256>` tag changes, the old cache is moved aside to `face-embeddings-<model id>.<hash>[.n].bin`
   rather than overwritten (nothing reads or prunes those archives yet; each is about the size of the cache it was, which can grow beyond 1 GiB). They are not part of
   the catalog and not written to XMP.
+
+### How strict the suggestions are
+
+A face is suggested the person it looks most like when that person's score (the mean similarity to their two closest named
+faces) reaches the **bar** and is at least the **margin** ahead of the next person's. Faces of different people are far more
+alike in some libraries than in others, and a right suggestion saves much more work than a wrong one costs, so both numbers are
+worked out from the library: **suggestions are as loose as pays off, each extra right name costing at most 10 extra wrong ones**.
+There is nothing to set. The loupe, the Unnamed faces, their stacks and the name box all go by the same setting
+(`crates/engine/src/faces_setting.rs`):
+
+1. **What a setting does is measured on the named faces.** Each is hidden in turn and compared with every named face of the
+   *other* photos (shots of one burst are not left out, unlike in `faces.evaluate`). With its own person among them it stands
+   for an unnamed face of someone known, and gets the right name, a wrong one or none. With every face of its own person left out
+   it stands for a **stranger**, and any name is wrong. A face whose person is named in one photo only cannot be found again at
+   any setting, so it counts as a stranger only. This gives three rates for every pair of bar and margin: bars from 0.15 under the
+   model's own to 0.35 over it, margins from 0 to 0.2, both in steps of 0.005.
+2. **The known share**, the part of the unnamed faces that belongs to someone named, is estimated from how many unnamed faces
+   get a suggestion: at any setting that is the share of what known faces get plus the rest of what strangers get. The share is
+   the one that fits best (least squares) at 36 settings at once: margins 0.02 to 0.12 and bars from 0.10 under the model's own to
+   0.15 over it.
+3. **The setting** is the one with the most right names less a tenth of the wrong ones among the unnamed faces, as the rates and
+   the share predict them; of equally good ones the loosest.
+4. **It is never stricter than the setting at which 1 in 100 strangers gets a name** (of the settings that name at most that many,
+   the one with the most right names). The known share can come out far too low, for example when most of the people in a library
+   have not been named yet, and going by it alone would then suggest nearly nobody.
+
+So suggestions are loose while many unnamed faces are of people you have named, and get stricter when mostly strangers are left.
+In the libraries this was studied on, 5,120 named faces in photographs gave a bar of 0.555 and a margin of 0.080 by the exchange (share 8.5 %), one step stricter than
+the limit of point 4, which makes it 0.550; 13,171 in generated pictures gave 0.640 and 0.060 (share 7.5 %), well looser than the
+limit. Both are with SFace, whose own setting is 0.55 and 0.06.
+
+- **Too little to measure.** With fewer than **200 named faces** of people named in at least two photos, fewer than **10 such
+  people**, or fewer than **25 unnamed faces**, the model's own bar and a margin of 0.06 apply; also when known faces get names no more
+  often than strangers do. On random parts of the photographs' named faces, 200 were enough to estimate the share to within 1 to
+  4 points; with 100 it was off by 2 to 10.
+- **The counting setting** is what the model's own bar and margin are called where something must not move with the library. More on
+  a person's page goes by the model's own bar too.
+- **The whole library counts**, whatever the People view shows: a folder does not change the setting.
+- **When.** It is worked out in the run that puts the Unnamed faces in order, and again when named faces, rejected names, embeddings
+  or the library's photos change. The loupe never starts it: until the People view (or a command) has had a run made in this
+  session, it goes by the model's own setting. Another recognition model has a setting of its own.
+- **`faces.suggestionSetting`** reports the bar and margin, the known share, how many right and wrong names are expected, what the
+  hidden faces showed, and whether all this was worked out or is the model's own, and why.
 
 ### The background scan
 
@@ -553,7 +597,7 @@ unnamed keeps the order and the suggestion already worked out for it (a face who
 suggestion), faces not scored yet go with the faces that have no suggestion, and a face you just named is gone at once, so its
 tile leaves and the tiles after it move up one place. The answer says `ordering: true` until the thread (the **Comparing unnamed
 faces** row in the activity stack, which can be cancelled) is done; `faces.pump` takes the result in and
-counts it (`arranged`), and the window asks again when that count moves, and not on every frame. The window calls `faces.pump`
+counts it (`ordersDone`), and the window asks again when that count moves, and not on every frame. The window calls `faces.pump`
 on every frame that is drawn, but the pump itself looks only every 50 ms while the scan has work or an order is being worked
 out and about every second otherwise; asking for an order that is not complete wakes it at once and asks for a frame every
 50 ms until the order is in, so a result is taken in within a few frames, with the mouse still. The
@@ -620,8 +664,10 @@ faces, so it never runs on the window's thread, and a change pays only for what 
 
 - *On the window's thread*, when the window asks (`faces.unnamed` with `wait: false`: once per catalog revision, once per
   result taken in, and at most every ten seconds while the scan learns faces, a result taken in then included): listing the unnamed faces, looking up what was
-  already worked out for each, sorting, and building the answer. That is linear in the faces (a fingerprint of each one's box,
-  rejections and the start of its embedding, and of the named faces once), never faces times named faces. Nothing is scored there.
+  already worked out for each, sorting, and building the answer. That is linear in the faces listed, never faces times named
+  faces. The run needs the faces of the whole library (for the setting), also when the view shows one folder: they are kept photo
+  by photo with their fingerprints (each one's box, rejections and the start of its embedding), so an ask passes over the photos and
+  looks only at those that changed (`crates/engine/src/faces_library.rs`). Nothing is scored there.
 - *On a thread of its own* (the **Comparing unnamed faces** row in the activity stack: one run at a time, checking its
   cancel flag between chunks of 256 faces, leaving one of rayon's threads to the window): the scoring and the look-alike
   chain. `faces.pump` takes its result in. A run whose inputs changed while it ran is finished (what it kept is where the next
@@ -678,15 +724,31 @@ Reading the tables:
   status meanwhile. After that a naming, which was the same seconds again with every click, is 40 to 125 ms until the order
   is complete; scoring one person against every face is a few milliseconds of that, the rest being the two listings of the
   faces. The scan finding faces costs the new faces' scores and the look-alike pass again: 0.09 to 0.22 s, in the background.
-- What the calling thread waits for does not grow with the named faces, only with the unnamed faces: the listing, the
-  fingerprints, the named faces grouped once, the sort and the answer for the 3,000 faces listed. It is 16 to 62 ms for 10,000
+- What the calling thread waits for does not grow with the named faces, only with the unnamed faces: the listing, the sort and the
+  answer for the 3,000 faces listed. When this was measured, with the fingerprints worked out on every ask, it was 16 to 62 ms for 10,000
   to 60,000 unnamed faces (under four frames) whether it is the first ask, asked again unchanged or asked after a naming (the
   same list work each time, which is why the three figures match). A view of several hundred thousand unnamed faces is where it
-  would be felt, and where the next step would be keeping the fingerprints between calls.
+  would be felt. The fingerprints have been kept between calls since.
 - **More** on a person's page is out of scope here: it is the person's unnamed look-alikes against every face of theirs,
   on a thread of its own (see "What More costs").
 - A first arrangement of 30,000 faces against 6,000 named takes 1.7 s with 8 threads and 3.8 s with 4: the longest the Unnamed
-  section shows its status; narrowing the source or the filters (the People view follows the grid) keeps it small.
+  section shows its status in a library of that size. Narrowing the source or the filters does not shorten it: the library's faces
+  are all scored for the setting (see "What working out the setting costs").
+
+
+**What working out the setting costs.** Measured on made-up faces in a large library's numbers (16,000 named faces of 180 people and
+227,000 unnamed ones, 512 numbers each; release build, 32 threads; `face_setting_cost` in
+`crates/engine/src/tests/face_unnamed_cost.rs`):
+
+| Step | First run | After one naming | Nothing changed |
+|---|---|---|---|
+| Listing the library's faces (calling thread) | 124 ms | 8 ms | none |
+| Every unnamed face against the named ones (which the suggestions need too) | 26 s | 0.15 s | 0.09 s |
+| Every named face hidden in turn, against the others | 2.0 s | 15 ms | 9 ms |
+| Counting every bar and margin, the known share and the choice | 3 ms | 3 ms | 3 ms |
+
+The first run is once a session, in the background. Because the setting comes from the whole library, that run scores every unnamed
+face of the library, also when the view shows one folder; only the stacks and the look-alike order are of the view alone.
 
 
 **What More costs.** Opening a person's page scores every unnamed face against every face of theirs
@@ -959,7 +1021,7 @@ reuses the pictures of its step instead of rendering every face again.
 
 All of this is reachable from the control channel, the CLI and MCP: `faces.models.list`, `faces.models.inspect {path}`,
 `faces.models.install {path, acknowledged: true, activate?}`, `faces.models.download {id, acknowledged: true}` (then `faces.models.downloads`, which also installs what has arrived, and `faces.models.downloadCancel {id}`), `faces.models.remove {id}`, `faces.models.select {id}`,
-`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}`, `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "view"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "view"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?, budgetMs?, moreOnly?}` (a person's faces and the unnamed faces that look like them; with a matching budget of 1–20 ms in `budgetMs`, suggestions arrive as faces are compared: poll until `complete`, `matching` counts the progress, and `moreOnly` leaves out the confirmed list the caller already holds; `scope: "view"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "view"` only those in the People view's photos, first the stacks without a suggestion of at least 20 faces (always in the list), then the most confident suggestions, then the smaller stacks without a suggestion (one entry each: `stack: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}`, its faces the most typical first, each as one short array (its box and the box to show it by), shown by the first; `total` still counts faces, `stacks` the stacks and `stackBar` the bar two faces had to reach to stack, null until a run has finished; a stack of faces that share a suggestion is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet; with suggested names; `wait: false` answers at once with the best order there is and says in `ordering` whether a better one is on its way), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
+`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}`, `faces.suggestionSetting {wait?}` (the bar and margin suggestions are shown at, the known share and what is expected of them, and whether they were worked out from the library or are the model's own; has a run made when it is needed and waits for it, unless `wait` is `false`), `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "view"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "view"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?, budgetMs?, moreOnly?}` (a person's faces and the unnamed faces that look like them; with a matching budget of 1–20 ms in `budgetMs`, suggestions arrive as faces are compared: poll until `complete`, `matching` counts the progress, and `moreOnly` leaves out the confirmed list the caller already holds; `scope: "view"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "view"` only those in the People view's photos, first the stacks without a suggestion of at least 20 faces (always in the list), then the most confident suggestions, then the smaller stacks without a suggestion (one entry each: `stack: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}`, its faces the most typical first, each as one short array (its box and the box to show it by), shown by the first; `total` still counts faces, `stacks` the stacks and `stackBar` the bar two faces had to reach to stack, null until a run has finished; a stack of faces that share a suggestion is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet; with suggested names; `wait: false` answers at once with the best order there is and says in `ordering` whether a better one is on its way), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
 
 ## Find Blemishes
 

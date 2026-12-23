@@ -10,8 +10,8 @@
 //! against everybody from scratch gives (the tests compare, after every random change, with exactly that).
 //!
 //! A run ([`arrange`]) is five steps, each with a result of its own that the next ones read: [`score`] (the best people
-//! of each face), [`settings`] (how strict to be), [`suggest`] (a name for each face, or none), [`stacks`] and
-//! [`look_alikes`] (the order of the rest).
+//! of each face), [`shown_setting`] (how strict to be, [`crate::faces_setting`]), [`suggest`] (a name for each face, or
+//! none), [`stacks`] and [`look_alikes`] (the order of the rest).
 //!
 //! Nothing here touches the session, so [`arrange`] runs on a thread of its own ([`crate::cmd`]'s `faces.unnamed`).
 
@@ -22,6 +22,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use lightcraft_faces::matching;
 use rayon::prelude::*;
+
+use crate::faces_library::LibraryFaces;
+use crate::faces_setting::{Hidden, Sample, Shown, work_out};
 
 /// A face as the runs know it: its photo, its own box (as bits) and which of the faces of that photo with the very same box
 /// it is (0 for nearly every face; an XMP import can carry two regions with one box, and they may differ in what they reject).
@@ -73,20 +76,32 @@ pub(crate) struct Person {
     /// The name as first seen, which is what a suggestion shows.
     pub shown: String,
     pub faces: Vec<Arc<[f32]>>,
+    /// Which face each of `faces` is.
+    at: Vec<Key>,
     sum: u64,
 }
 
 impl Person {
     pub fn new(key: String, shown: String) -> Person {
-        Person { key, shown, faces: Vec::new(), sum: 0 }
+        Person { key, shown, faces: Vec::new(), at: Vec::new(), sum: 0 }
     }
 
-    /// One more face of theirs. `at` says which face it is: who it is named, in which photo and region, where (so that
-    /// the same faces in any order make the same person, and a rename that only changes capitalization makes a
-    /// different one).
-    pub fn add(&mut self, at: u64, embedding: Arc<[f32]>) {
-        self.sum = self.sum.wrapping_add(fingerprint(&(at, head_bits(&embedding))));
+    /// One more face of theirs: how it spells their name, and which face it is. (The same faces in any order make the same
+    /// person, and a rename that only changes capitalization makes a different one.)
+    pub fn add(&mut self, name: &str, at: Key, embedding: Arc<[f32]>) {
+        self.sum = self.sum.wrapping_add(Person::face_print(name, &at, &embedding));
         self.faces.push(embedding);
+        self.at.push(at);
+    }
+
+    /// The fingerprint of a named face.
+    pub fn face_print(name: &str, at: &Key, embedding: &[f32]) -> u64 {
+        fingerprint(&(name, at, head_bits(embedding)))
+    }
+
+    /// The photo each of their faces is in.
+    pub fn photos(&self) -> impl Iterator<Item = u64> {
+        self.at.iter().map(|at| at.0)
     }
 
     /// What the scores against this person depend on.
@@ -95,7 +110,9 @@ impl Person {
     }
 }
 
-/// An unnamed face with an embedding.
+/// A face with an embedding that is scored against the people: an unnamed one, or a named one that is hidden
+/// ([`Face::hidden`]).
+#[derive(Clone)]
 pub(crate) struct Face {
     pub photo: u64,
     /// The face's own box, as bits.
@@ -107,13 +124,20 @@ pub(crate) struct Face {
     pub embedding: Arc<[f32]>,
     /// The names it rejected, trimmed and lower-cased.
     rejected: Vec<String>,
+    /// It is compared with the faces of other photos only.
+    hidden: bool,
 }
 
 impl Face {
     pub fn new(photo: u64, bits: [u64; 4], ord: u32, embedding: Arc<[f32]>, rejected: &[String]) -> Face {
         let rejected: Vec<String> = rejected.iter().map(|r| r.trim().to_lowercase()).collect();
         let stamp = fingerprint(&(bits, &rejected, head_bits(&embedding)));
-        Face { photo, rect: bits, ord, stamp, embedding, rejected }
+        Face { photo, rect: bits, ord, stamp, embedding, rejected, hidden: false }
+    }
+
+    /// A named face as if nobody had named it. Itself and the other faces of its photo are not what it is compared with.
+    fn hidden(at: Key, embedding: Arc<[f32]>) -> Face {
+        Face { hidden: true, ..Face::new(at.0, at.1, at.2, embedding, &[]) }
     }
 
     pub fn key(&self) -> Key {
@@ -126,7 +150,7 @@ impl Face {
 }
 
 /// What the scores depend on besides the people and the faces.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Settings {
     /// The model the embeddings were made with (another model, another scores).
     pub model: u64,
@@ -169,9 +193,9 @@ impl Entry {
         }
     }
 
-    /// Whether the two best people are known for certain.
-    fn usable(&self) -> bool {
-        self.bound.is_none() || self.top.len() >= 2
+    /// Whether the `sure` best people are known for certain.
+    fn usable(&self, sure: usize) -> bool {
+        self.bound.is_none() || self.top.len() >= sure
     }
 }
 
@@ -180,12 +204,20 @@ struct Crowd<'a> {
     pid: u32,
     key: &'a str,
     faces: Vec<&'a [f32]>,
+    at: &'a [Key],
 }
 
 impl Crowd<'_> {
     fn score(&self, face: &Face) -> Option<f32> {
         if face.rejects(self.key) {
             return None;
+        }
+        if face.hidden {
+            let mut nearest = matching::Nearest::of(&face.embedding, &[], matching::TOP_FACES);
+            for (e, _) in self.faces.iter().zip(self.at).filter(|(_, at)| at.0 != face.photo) {
+                nearest.see(&face.embedding, e);
+            }
+            return nearest.score();
         }
         matching::person_score(&face.embedding, &self.faces, matching::TOP_FACES)
     }
@@ -207,8 +239,8 @@ fn full(face: &Face, crowd: &[Crowd], scratch: &mut Vec<(u32, f32)>) -> Entry {
 }
 
 /// `old` (what was kept for the same face) after the scores against the `changed` people were worked out again. `None`
-/// when what is left no longer settles the two best people: the face is scored against everybody then.
-fn delta(old: &Entry, face: &Face, changed: &[u32], crowd: &HashMap<u32, &Crowd>) -> Option<Entry> {
+/// when what is left no longer settles the `sure` best people: the face is scored against everybody then.
+fn delta(old: &Entry, face: &Face, changed: &[u32], crowd: &HashMap<u32, &Crowd>, sure: usize) -> Option<Entry> {
     let mut e = old.clone();
     e.top.retain(|(p, _)| !changed.contains(p));
     for pid in changed {
@@ -219,7 +251,7 @@ fn delta(old: &Entry, face: &Face, changed: &[u32], crowd: &HashMap<u32, &Crowd>
         }
     }
     e.trim();
-    e.usable().then_some(e)
+    e.usable(sure).then_some(e)
 }
 
 /// A person a face may be, and how much it looks like them.
@@ -238,10 +270,12 @@ pub(crate) struct Best {
 }
 
 impl Best {
-    /// The two best of `e` (of people who tie, the first by name). `at` says where each person is in `people`.
-    fn of(e: &Entry, at: &HashMap<u32, usize>, people: &[Person]) -> Best {
+    /// The two best of `e` without the person `but` (of people who tie, the first by name). `at` says where each person is in
+    /// `people`.
+    fn of(e: &Entry, at: &HashMap<u32, usize>, people: &[Person], but: Option<usize>) -> Best {
         let name = |c: &Candidate| people.get(c.person).map(|p| p.shown.as_str());
-        let mut ranked: Vec<Candidate> = e.top.iter().filter_map(|(p, score)| Some(Candidate { person: *at.get(p)?, score: *score })).collect();
+        let candidate = |(p, score): &(u32, f32)| Some(Candidate { person: *at.get(p)?, score: *score });
+        let mut ranked: Vec<Candidate> = e.top.iter().filter_map(candidate).filter(|c| Some(c.person) != but).collect();
         ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| name(a).cmp(&name(b))));
         let mut ranked = ranked.into_iter();
         Best { first: ranked.next(), second: ranked.next() }
@@ -251,6 +285,12 @@ impl Best {
     pub fn suggestion(&self, settings: Settings) -> Option<Candidate> {
         self.first.filter(|first| matching::passes(first.score, self.second.map(|c| c.score), settings.threshold, settings.margin))
     }
+}
+
+/// How the thread of a run is stopped, and who is told how far it is.
+struct Watch<'a> {
+    cancel: &'a AtomicBool,
+    progress: &'a (dyn Fn(usize, usize) + Sync),
 }
 
 /// What is worked out about the unnamed faces and kept for the next time: the scores of every face against every person.
@@ -267,15 +307,8 @@ pub(crate) struct Scorer {
 }
 
 impl Scorer {
-    /// The two people each of `faces` looks most like among `people`, in the faces' order. Only what changed since the last
-    /// call is worked out: the scores of the faces against the people whose named faces changed, and the faces that are new or
-    /// whose own stamp changed against everybody. Another `model` is another set of scores, so every face is scored against
-    /// everybody again. The bars (threshold, margin) have no part in this: they only decide whether the best person is
-    /// suggested ([`Best::suggestion`]). `None` when `cancel` was set (looked at between chunks of faces); the scorer is then
-    /// as it was.
-    ///
-    /// Faces not in `faces` are forgotten, so what is kept is bounded by what is asked about. `progress(done, total)` is
-    /// told as it goes. Run it inside the rayon pool it should use.
+    /// The two people each of `faces` looks most like among `people`, in the faces' order ([`Scorer::look`]). The bars
+    /// (threshold, margin) have no part in this: they only decide whether the best person is suggested ([`Best::suggestion`]).
     pub fn best(
         &mut self,
         model: u64,
@@ -284,6 +317,40 @@ impl Scorer {
         cancel: &AtomicBool,
         progress: &(dyn Fn(usize, usize) + Sync),
     ) -> Option<Vec<Best>> {
+        self.look(model, people, faces, 2, Watch { cancel, progress }, &|_, e, at| Best::of(e, at, people, None))
+    }
+
+    /// Every named face of `people` hidden in turn: who it looks most like among the named faces of other photos, and who with
+    /// its own person left out. A scorer of its own keeps these scores, by the same rules as those of the unnamed faces.
+    pub fn hidden(&mut self, model: u64, people: &[Person], cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Vec<Hidden>> {
+        let named = || people.iter().enumerate().flat_map(|(i, p)| p.faces.iter().zip(&p.at).map(move |(e, at)| (i, e, at)));
+        let own: Vec<usize> = named().map(|(i, _, _)| i).collect();
+        let faces: Vec<Face> = named().map(|(_, e, at)| Face::hidden(*at, e.clone())).collect();
+        // (the best two without its own person: three are to be certain)
+        self.look(model, people, &faces, 3, Watch { cancel, progress }, &|i, e, at| {
+            let person = own.get(i).copied().unwrap_or(usize::MAX);
+            Hidden { person, known: Best::of(e, at, people, None), stranger: Best::of(e, at, people, Some(person)) }
+        })
+    }
+
+    /// What `read` says of the best people of each of `faces` among `people`, in the faces' order; at least the `sure` best are
+    /// known for certain (at most [`KEPT`]). `read` is given the face's place, its entry and where each person is in `people`.
+    /// Only what changed since the last call is worked out: the scores of the faces against the people whose named faces
+    /// changed, and the faces that are new or whose own stamp changed against everybody. Another `model` is another set of
+    /// scores, so every face is scored against everybody again. `None` when `cancel` was set (looked at between chunks of
+    /// faces); the scorer is then as it was.
+    ///
+    /// Faces not in `faces` are forgotten, so what is kept is bounded by what is asked about. `progress(done, total)` is
+    /// told as it goes. Run it inside the rayon pool it should use.
+    fn look<T: Send>(
+        &mut self,
+        model: u64,
+        people: &[Person],
+        faces: &[Face],
+        sure: usize,
+        Watch { cancel, progress }: Watch,
+        read: &(dyn Fn(usize, &Entry, &HashMap<u32, usize>) -> T + Sync),
+    ) -> Option<Vec<T>> {
         let fresh = self.model != model;
         let (mut pids, mut next_pid) = if fresh { (HashMap::new(), 0) } else { (self.pids.clone(), self.next_pid) };
         let known: HashMap<u32, u64> = if fresh { HashMap::new() } else { self.people.clone() };
@@ -295,7 +362,7 @@ impl Scorer {
                 next_pid
             });
             now.insert(pid, p.fingerprint());
-            crowd.push(Crowd { pid, key: p.key.trim(), faces: p.faces.iter().map(|e| &e[..]).collect() });
+            crowd.push(Crowd { pid, key: p.key.trim(), faces: p.faces.iter().map(|e| &e[..]).collect(), at: &p.at });
         }
         let mut changed: Vec<u32> = now.iter().filter(|(pid, fp)| known.get(pid) != Some(fp)).map(|(pid, _)| *pid).collect();
         changed.extend(known.keys().filter(|pid| !now.contains_key(pid)));
@@ -305,7 +372,7 @@ impl Scorer {
         let old = std::mem::take(&mut self.entries);
         let mut scored = 0usize;
         let mut entries: HashMap<Key, Entry> = HashMap::with_capacity(faces.len());
-        let mut out: Vec<Best> = Vec::with_capacity(faces.len());
+        let mut out: Vec<T> = Vec::with_capacity(faces.len());
         for (n, chunk) in faces.chunks(CHUNK).enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 // nothing was changed but the entries taken out above: put them back
@@ -313,27 +380,28 @@ impl Scorer {
                 return None;
             }
             progress(n * CHUNK, faces.len());
-            let done: Vec<(Entry, Best, usize)> = chunk
+            let done: Vec<(Entry, T, usize)> = chunk
                 .par_iter()
-                .map_init(Vec::new, |scratch, face| {
+                .enumerate()
+                .map_init(Vec::new, |scratch, (i, face)| {
                     let kept = old.get(&face.key()).filter(|e| !fresh && e.stamp == face.stamp && !e.stale);
                     let (entry, work) = match kept {
                         Some(e) if changed.is_empty() => (e.clone(), 0),
-                        Some(e) => match delta(e, face, &changed, &by_pid) {
+                        Some(e) => match delta(e, face, &changed, &by_pid, sure) {
                             Some(d) => (d, changed.len()),
                             None => (full(face, &crowd, scratch), changed.len() + crowd.len()),
                         },
                         None => (full(face, &crowd, scratch), crowd.len()),
                     };
-                    let best = Best::of(&entry, &at, people);
+                    let said = read(n * CHUNK + i, &entry, &at);
                     let mut entry = entry;
                     entry.shrink();
-                    (entry, best, work)
+                    (entry, said, work)
                 })
                 .collect();
-            for (face, (entry, best, work)) in chunk.iter().zip(done) {
+            for (face, (entry, said, work)) in chunk.iter().zip(done) {
                 entries.insert(face.key(), entry);
-                out.push(best);
+                out.push(said);
                 scored += work;
             }
         }
@@ -383,6 +451,8 @@ fn nearest_chain(embeddings: &[&[f32]], cancel: &AtomicBool) -> Option<Vec<usize
 #[derive(Default)]
 pub(crate) struct State {
     pub scorer: Scorer,
+    /// The scores of the named faces, each hidden in turn, for the setting.
+    pub hidden: Scorer,
     /// The highest similarity between two people, for the stacking bar.
     pub calibration: crate::faces_stack::Calibration,
     /// The stacks of the faces without a suggestion, as the last run left them.
@@ -394,16 +464,53 @@ pub(crate) struct State {
     chain: Vec<Key>,
 }
 
-/// What a run is asked to arrange.
+/// What a run is asked: the library's faces, and which of them to put in order.
+pub(crate) struct Ask {
+    /// The model and its own bar and margin.
+    settings: Settings,
+    library: Arc<LibraryFaces>,
+    /// The photos whose unnamed faces are put in order, in the order of their ids (none given: all of them).
+    photos: Option<Vec<u64>>,
+    sig: u64,
+}
+
+impl Ask {
+    pub fn new(settings: Settings, library: Arc<LibraryFaces>, photos: Option<Vec<u64>>) -> Ask {
+        let sig = fingerprint(&(Ask::setting_sig(settings, &library), &photos));
+        Ask { settings, library, photos, sig }
+    }
+
+    /// A fingerprint of what is asked: two runs with the same one give the same order.
+    pub fn sig(&self) -> u64 {
+        self.sig
+    }
+
+    /// The same without the photos: two runs with the same one work out the same setting.
+    fn setting_sig(settings: Settings, library: &LibraryFaces) -> u64 {
+        fingerprint(&(settings.model, settings.threshold.to_bits(), settings.margin.to_bits(), library.print))
+    }
+
+    /// Every face laid out for the run (on its thread: this is linear in the library's faces).
+    pub fn input(&self) -> Input {
+        let faces: Vec<Face> = self.library.unnamed().cloned().collect();
+        let shown = |f: &Face| self.photos.as_ref().is_none_or(|p| p.binary_search(&f.photo).is_ok());
+        let view = faces.iter().enumerate().filter(|(_, f)| shown(f)).map(|(i, _)| i).collect();
+        Input { settings: self.settings, people: self.library.people(), faces, view }
+    }
+}
+
+/// What a run works on.
 pub(crate) struct Input {
+    /// The model and its own bar and margin: the *counting* setting.
     pub settings: Settings,
     pub people: Vec<Person>,
-    /// The embedded unnamed faces, in photo and region order.
+    /// The library's embedded unnamed faces, in photo and region order.
     pub faces: Vec<Face>,
+    /// The places in `faces` of those to put in order. The rest only counts for the setting.
+    pub view: Vec<usize>,
 }
 
 /// What a run worked out.
-#[derive(Default)]
 pub(crate) struct Output {
     /// A face to the stamp it was scored at, its suggested name and the score.
     pub suggestions: HashMap<Key, (u64, String, f32)>,
@@ -416,8 +523,12 @@ pub(crate) struct Output {
     /// How many faces the stacking looked for look-alikes of, and how many comparisons it made (the rest was kept from the run before).
     pub stack_new: usize,
     pub stack_compared: usize,
-    /// How many person scores the run worked out (a face against a person is one).
+    /// The setting the suggestions were made at, and how much there was to work it out from.
+    pub shown: Shown,
+    pub sample: Sample,
+    /// How many person scores the run worked out (a face against a person is one), and how many for the hidden named faces.
     pub scored: usize,
+    pub hidden_scored: usize,
     /// The look-alike order of the last run was still the right one, so it was not worked out again.
     pub chain_reused: bool,
 }
@@ -456,9 +567,18 @@ fn score(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn 
     Some(Scores { best })
 }
 
-/// Step 2: the bar and margin a suggestion has to pass.
-fn settings(input: &Input, _scores: &Scores) -> Settings {
-    input.settings
+/// Step 2: the bar and margin a suggestion has to pass, worked out from the named faces and all unnamed ones (or the model's
+/// own, when there is too little to go by). `None` when cancelled.
+fn shown_setting(state: &mut State, input: &Input, scores: &Scores, cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Shown> {
+    let hidden = match Sample::of(&input.people, input.faces.len()).enough() {
+        Ok(()) => state.hidden.hidden(input.settings.model, &input.people, cancel, progress)?,
+        // (what was kept is not needed until there is enough again)
+        Err(_) => {
+            state.hidden = Scorer::default();
+            Vec::new()
+        }
+    };
+    Some(work_out(input.settings, &input.people, &hidden, &scores.best))
 }
 
 /// Step 3: a name for each face whose best person passes.
@@ -471,8 +591,8 @@ fn suggest(scores: &Scores, settings: Settings) -> Suggestions {
 fn stacks(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &AtomicBool) -> Option<Stacks> {
     let mut plain: Vec<usize> = Vec::new();
     let mut named: std::collections::BTreeMap<&str, Vec<usize>> = std::collections::BTreeMap::new();
-    for (i, suggestion) in suggestions.by_face.iter().enumerate() {
-        match suggestion.and_then(|c| input.people.get(c.person)) {
+    for &i in &input.view {
+        match suggestions.by_face.get(i).copied().flatten().and_then(|c| input.people.get(c.person)) {
             Some(person) => named.entry(&person.shown).or_default().push(i),
             None => plain.push(i),
         }
@@ -500,12 +620,10 @@ fn stacks(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &
 fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, stacks: &Stacks, cancel: &AtomicBool) -> Option<LookAlikes> {
     let stacked: std::collections::HashSet<usize> = stacks.groups.iter().flatten().copied().collect();
     let left: Vec<&Face> = input
-        .faces
+        .view
         .iter()
-        .zip(&suggestions.by_face)
-        .enumerate()
-        .filter(|(i, (_, suggestion))| suggestion.is_none() && !stacked.contains(i))
-        .map(|(_, (face, _))| face)
+        .filter(|i| suggestions.by_face.get(**i).is_some_and(Option::is_none) && !stacked.contains(i))
+        .filter_map(|i| input.faces.get(*i))
         .take(MAX_ARRANGED)
         .collect();
     let chain_of = fingerprint(&left.iter().map(|f| (f.key(), f.stamp)).collect::<Vec<_>>());
@@ -521,13 +639,16 @@ fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, stac
 /// A run: score the faces, suggest names, make stacks and put the rest in look-alike order. `None` when `cancel` was set. Run
 /// it inside the rayon pool it should use.
 pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Output> {
-    let scores = score(state, input, cancel, progress)?;
-    let settings = settings(input, &scores);
-    let suggestions = suggest(&scores, settings);
+    let sample = Sample::of(&input.people, input.faces.len());
+    let unnamed = input.faces.len();
+    let hidden: usize = if sample.enough().is_ok() { input.people.iter().map(|p| p.faces.len()).sum() } else { 0 };
+    let scores = score(state, input, cancel, &|done, _| progress(done, unnamed + hidden))?;
+    let shown = shown_setting(state, input, &scores, cancel, &|done, _| progress(unnamed + done, unnamed + hidden))?;
+    let suggestions = suggest(&scores, shown.settings);
     let stacks = stacks(state, input, &suggestions, cancel)?;
     let chain = look_alikes(state, input, &suggestions, &stacks, cancel)?;
-    let named = input.faces.iter().zip(&suggestions.by_face).filter_map(|(face, suggestion)| {
-        let c = (*suggestion)?;
+    let named = input.view.iter().filter_map(|i| {
+        let (face, c) = (input.faces.get(*i)?, suggestions.by_face.get(*i).copied().flatten()?);
         Some((face.key(), (face.stamp, input.people.get(c.person)?.shown.clone(), c.score)))
     });
     let with_stamp = |i: &usize| input.faces.get(*i).map(|f| (f.key(), f.stamp));
@@ -538,23 +659,20 @@ pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, pro
         bar: stacks.bar,
         stack_new: stacks.new,
         stack_compared: stacks.compared,
+        shown,
+        sample,
         scored: state.scorer.last_scored,
+        hidden_scored: if hidden > 0 { state.hidden.last_scored } else { 0 },
         chain_reused: chain.reused,
     })
 }
 
-/// A fingerprint of what a run is asked: the model and bars, the people with their faces, and the faces with their stamps.
-/// Two runs with the same one give the same order.
-pub(crate) fn signature(settings: Settings, people: &[Person], faces: &[Face]) -> u64 {
-    let who = people.iter().fold(0u64, |sum, p| sum.wrapping_add(fingerprint(&(&p.key, p.fingerprint()))));
-    let which: Vec<(Key, u64)> = faces.iter().map(|f| (f.key(), f.stamp)).collect();
-    fingerprint(&(settings.model, settings.threshold.to_bits(), settings.margin.to_bits(), who, people.len(), which))
-}
-
-/// What the last finished run worked out, and for which [`signature`].
+/// What the last finished run worked out, and for which [`Ask`].
 #[derive(Default)]
 struct Last {
     sig: u64,
+    /// The setting, how much there was to work it out from, and what it was worked out for ([`Ask::setting_sig`]).
+    setting: Option<(u64, Shown, Sample)>,
     suggestions: HashMap<Key, (u64, String, f32)>,
     chain: HashMap<Key, usize>,
     /// For each stacked face: where the last run put it.
@@ -581,13 +699,14 @@ impl Last {
             .enumerate()
             .flat_map(|(stack, m)| m.iter().enumerate().map(move |(place, (k, stamp))| (*k, StackSlot { stack, stamp: *stamp, place })))
             .collect();
-        Last { sig, suggestions, chain, stack_of }
+        Last { sig, setting: None, suggestions, chain, stack_of }
     }
 }
 
 /// A run on its thread: what it is for, how to stop it, and where its result comes.
 struct Running {
     sig: u64,
+    setting_sig: u64,
     cancel: Arc<AtomicBool>,
     rx: std::sync::mpsc::Receiver<Done>,
 }
@@ -608,6 +727,10 @@ struct Done {
 /// The runs that put the Unnamed faces in order, one at a time, and what the last one worked out.
 #[derive(Default)]
 pub(crate) struct Jobs {
+    /// The library's faces at the last ask.
+    library: Option<Arc<LibraryFaces>>,
+    /// The photos the last run put in order ([`Ask`]).
+    view: Option<Option<Vec<u64>>>,
     /// What the next run starts from; away with the run while it runs.
     state: Option<State>,
     running: Option<Running>,
@@ -618,6 +741,8 @@ pub(crate) struct Jobs {
     stopped: Option<u64>,
     /// What the last result's run cost, in person scores (a face against a person is one).
     pub last_scored: usize,
+    /// What scoring the hidden named faces cost it.
+    pub hidden_scored: usize,
     /// The last result's run took the look-alike order of the run before it instead of working it out again.
     pub chain_reused: bool,
     /// What the last result's stacking cost: the faces it looked for look-alikes of, and the comparisons of two faces it made.
@@ -661,6 +786,30 @@ impl Jobs {
         self.running.is_some()
     }
 
+    /// The library's faces as they are now.
+    pub fn list(&mut self, catalog: &lightcraft_catalog::Catalog, index: &crate::faces_index::Index) -> Arc<LibraryFaces> {
+        let library = LibraryFaces::list(self.library.as_ref(), catalog, index);
+        self.library = Some(library.clone());
+        library
+    }
+
+    /// The setting the last finished run worked out for this model, however the library has changed since.
+    pub fn shown(&self, model: u64) -> Option<(Shown, Sample)> {
+        let (_, shown, sample) = self.last.as_ref()?.setting?;
+        (shown.settings.model == model).then_some((shown, sample))
+    }
+
+    /// Whether [`Jobs::shown`] is the setting for the library as it is.
+    pub fn is_setting_current(&self, settings: Settings, library: &LibraryFaces) -> bool {
+        self.last.as_ref().and_then(|l| l.setting).is_some_and(|(sig, _, _)| sig == Ask::setting_sig(settings, library))
+    }
+
+    /// The photos the last run put in order: a run that is only for the setting keeps to them, so that the order on the screen
+    /// stays the last one. No photos when there was no run.
+    pub fn view(&self) -> Option<Vec<u64>> {
+        self.view.clone().unwrap_or(Some(Vec::new()))
+    }
+
     /// Whether the last result is for `sig`.
     pub fn is_current(&self, sig: u64) -> bool {
         self.last.as_ref().is_some_and(|l| l.sig == sig)
@@ -690,7 +839,7 @@ impl Jobs {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(()),
             }
         };
-        let sig = running.sig;
+        let (sig, setting_sig) = (running.sig, running.setting_sig);
         self.running = None;
         self.ended = self.ended.wrapping_add(1);
         match got {
@@ -698,8 +847,10 @@ impl Jobs {
                 self.state = Some(state);
                 self.stopped = None;
                 (self.last_scored, self.chain_reused) = (output.scored, output.chain_reused);
+                self.hidden_scored = output.hidden_scored;
                 (self.stack_new, self.stack_compared, self.bar) = (output.stack_new, output.stack_compared, output.bar);
-                self.last = Some(Last::new(sig, output.suggestions, &output.chain, &output.stacks));
+                let setting = Some((setting_sig, output.shown, output.sample));
+                self.last = Some(Last { setting, ..Last::new(sig, output.suggestions, &output.chain, &output.stacks) });
             }
             Ok(Done { state, output: None }) => {
                 self.state = Some(state);
@@ -719,8 +870,9 @@ impl Jobs {
     ///
     /// When no thread can be started nothing is kept of the attempt (no row, what the last run kept is still there) and the run is
     /// marked as stopped for these inputs, so that it is not tried again on every ask; [`Jobs::forget_stop`] allows it.
-    pub fn start(&mut self, activity: &crate::activity::Activity, input: Input, all_threads: bool) -> bool {
-        let sig = signature(input.settings, &input.people, &input.faces);
+    pub fn start(&mut self, activity: &crate::activity::Activity, ask: Ask, all_threads: bool) -> bool {
+        let (sig, setting_sig) = (ask.sig(), Ask::setting_sig(ask.settings, &ask.library));
+        self.view = Some(ask.photos.clone());
         #[cfg(test)]
         if self.fail == Some(Fail::Spawn) {
             self.stopped = Some(sig);
@@ -756,6 +908,7 @@ impl Jobs {
             let threads = rayon::current_num_threads();
             let threads = if all_threads { threads } else { threads.saturating_sub(1).max(1) };
             let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| format!("face-order-{i}")).build().ok();
+            let input = ask.input();
             let output = match &pool {
                 Some(pool) => pool.install(|| arrange(&mut state, &input, &flag, &progress)),
                 None => arrange(&mut state, &input, &flag, &progress),
@@ -766,7 +919,7 @@ impl Jobs {
         };
         match std::thread::Builder::new().name("face-order".into()).spawn(job) {
             Ok(_) => {
-                self.running = Some(Running { sig, cancel, rx });
+                self.running = Some(Running { sig, setting_sig, cancel, rx });
                 true
             }
             Err(e) => {
@@ -1057,12 +1210,11 @@ mod tests {
             let mut out: Vec<Person> = Vec::new();
             for n in &self.named {
                 let key = n.name.to_lowercase();
-                let at = fingerprint(&(&n.name, n.id));
                 match out.iter_mut().find(|p| p.key == key) {
-                    Some(p) => p.add(at, n.embedding.clone()),
+                    Some(p) => p.add(&n.name, (n.id, [0; 4], 0), n.embedding.clone()),
                     None => {
                         let mut p = Person::new(key, n.name.clone());
-                        p.add(at, n.embedding.clone());
+                        p.add(&n.name, (n.id, [0; 4], 0), n.embedding.clone());
                         out.push(p);
                     }
                 }
@@ -1143,6 +1295,11 @@ mod tests {
         }
     }
 
+    fn everything(settings: Settings, people: Vec<Person>, faces: Vec<Face>) -> Input {
+        let view = (0..faces.len()).collect();
+        Input { settings, people, faces, view }
+    }
+
     fn settings() -> Settings {
         Settings { model: 1, threshold: 0.2, margin: 0.05 }
     }
@@ -1167,7 +1324,7 @@ mod tests {
     /// input and what scoring everyone against every face gives: the same suggestions, scores (to the last bit), look-alike
     /// order and face order. How many faces have a suggestion.
     fn same_as_from_scratch(state: &mut State, w: &World, settings: Settings, seed: u64, step: usize) -> usize {
-        let input = Input { settings, people: w.people(), faces: w.faces() };
+        let input = everything(settings, w.people(), w.faces());
         let quiet = AtomicBool::new(false);
         let got = arrange(state, &input, &quiet, &|_, _| {}).expect("not cancelled");
         let want = arrange(&mut State::default(), &input, &quiet, &|_, _| {}).expect("not cancelled");
@@ -1313,14 +1470,14 @@ mod tests {
         bob[1] = 1.0;
         let (ann, bob): (Arc<[f32]>, Arc<[f32]>) = (ann.into(), bob.into());
         let mut a = Person::new("ann".into(), "Ann".into());
-        a.add(1, ann.clone());
+        a.add("Ann", (1, [0; 4], 0), ann.clone());
         let mut b = Person::new("bob".into(), "Bob".into());
-        b.add(2, bob);
+        b.add("Bob", (2, [0; 4], 0), bob);
         let people = vec![a, b];
         // one photo, one box, two regions: the second has rejected Ann
         let faces = vec![Face::new(9, [1, 2, 3, 4], 0, ann.clone(), &[]), Face::new(9, [1, 2, 3, 4], 1, ann, &["Ann".to_string()])];
         assert_ne!(faces[0].key(), faces[1].key());
-        let input = Input { settings: settings(), people, faces };
+        let input = everything(settings(), people, faces);
         let mut state = State::default();
         let quiet = AtomicBool::new(false);
         let out = arrange(&mut state, &input, &quiet, &|_, _| {}).expect("not cancelled");

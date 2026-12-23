@@ -209,7 +209,7 @@ fn face_calibration_cost() {
                 .map(|(i, fs)| {
                     let mut p = Person::new(format!("person {i}"), format!("Person {i}"));
                     for (k, e) in fs.iter().enumerate() {
-                        p.add((i * 1000 + k) as u64, e.clone());
+                        p.add("", ((i * 1000 + k) as u64, [0; 4], 0), e.clone());
                     }
                     p
                 })
@@ -240,4 +240,75 @@ fn face_calibration_cost() {
             rayon::current_num_threads()
         );
     }
+}
+
+/// What working out how strict the suggestions are costs in the largest libraries: 16,000 named faces of 180 people and 227,000
+/// unnamed ones, two to a photo. The parts of a run it needs, on the threads rayon has: the unnamed faces against the named ones
+/// (which the order needs too), the named faces each hidden in turn, and the setting from the two; the first time, then after one
+/// naming, then unchanged. And what the calling thread waits for: listing the library's faces.
+#[test]
+#[ignore = "timing harness: run it in a release build and read the printed times"]
+fn face_setting_cost() {
+    use std::sync::atomic::AtomicBool;
+
+    use lightcraft_catalog::{Op, Photo, Source};
+
+    use crate::faces_arrange::{Ask, Settings, State};
+    use crate::faces_setting::work_out;
+
+    let (named, unnamed, people) = (16_000usize, 227_000usize, 180usize);
+    let d = temp("setting-cost");
+    let (mut s, _) = setup(&d, DIM as u64);
+    s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let centres: Vec<Vec<f32>> = (0..people * 3).map(|_| unit((0..DIM).map(|_| rng.next()).collect())).collect();
+    let mut faces = (0..named + unnamed).map(|i| {
+        // (a tenth of the unnamed faces are of the named people)
+        let who = if i < named || i % 10 == 0 { i % people } else { people + i % (people * 2) };
+        let v = unit(centres[who].iter().map(|x| x + 0.5 * rng.next() * 0.2).collect());
+        (region_at(i % 2, (i < named).then(|| format!("Person {who}"))), v)
+    });
+    let mut last = None;
+    while let Some((first, a)) = faces.next() {
+        let id = s.catalog.alloc_photo_id();
+        let mut photo = Photo::new(id, Source::File { path: format!("{}.jpg", id.0) }, "a.jpg", "JPEG", 100, 100, "2026-10-24T00:00:00");
+        s.faces.index.insert(id.0, &first.rect, a);
+        photo.meta.regions.push(first);
+        if let Some((second, b)) = faces.next() {
+            s.faces.index.insert(id.0, &second.rect, b);
+            photo.meta.regions.push(second);
+        }
+        s.catalog.apply(Op::AddPhoto { photo: Box::new(photo) }).unwrap();
+        last = Some(id);
+    }
+    let (mut state, quiet) = (State::default(), AtomicBool::new(false));
+    println!("{named} named faces of {people} people, {unnamed} unnamed, {} threads:", rayon::current_num_threads());
+    let mut run = |s: &mut Session, what: &str| {
+        let started = Instant::now();
+        let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
+        let listing = started.elapsed();
+        let ask = Ask::new(Settings { model: 1, threshold: 0.55, margin: 0.06 }, library, Some(Vec::new()));
+        let started = Instant::now();
+        let input = ask.input();
+        let laid_out = started.elapsed();
+        let started = Instant::now();
+        let best = state.scorer.best(1, &input.people, &input.faces, &quiet, &|_, _| {}).expect("not cancelled");
+        let scoring = started.elapsed();
+        let started = Instant::now();
+        let hidden = state.hidden.hidden(1, &input.people, &quiet, &|_, _| {}).expect("not cancelled");
+        let hiding = started.elapsed();
+        let started = Instant::now();
+        let shown = work_out(input.settings, &input.people, &hidden, &best);
+        let setting = started.elapsed();
+        println!(
+            "    {what}: listing {listing:.2?} on the calling thread; laid out {laid_out:.2?}, unnamed faces {scoring:.2?}, hidden faces {hiding:.2?}, setting {setting:.2?} ({:.3}, {:.3}, {:?})",
+            shown.settings.threshold, shown.settings.margin, shown.measured
+        );
+    };
+    run(&mut s, "first");
+    let last = last.expect("a photo");
+    s.execute("faces.setName", &json!({"id": last.0, "index": 0, "name": "Person 0"})).unwrap();
+    run(&mut s, "after one naming");
+    run(&mut s, "unchanged");
+    let _ = std::fs::remove_dir_all(&d);
 }
