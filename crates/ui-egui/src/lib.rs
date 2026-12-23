@@ -842,6 +842,8 @@ pub struct Caches {
     /// The most photos the face scan has had left at once since it last finished (the progress bar's whole).
     pub faces_peak: u64,
     person_names: Option<(u64, caches::NamedPeople)>,
+    /// Whom the filter bar's People menu offers, by library revision and the view's generation.
+    people_in_view: Option<((u64, u64), std::sync::Arc<Vec<String>>)>,
     person_folder_counts: Option<caches::PersonFolderCounts>,
     /// The grid's date runs, layout and indexes (by the visible list's generation).
     pub grid: panels::grid::GridCache,

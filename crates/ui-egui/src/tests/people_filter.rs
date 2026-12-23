@@ -107,6 +107,35 @@ fn unnamed_faces_in_the_people_menu_keeps_the_photos_with_someone_left_to_name()
     assert_eq!(shown(&mut h).len(), 5, "Anyone clears it with the people");
 }
 
+fn offered(h: &Headless) -> Vec<String> {
+    h.app.widgets.iter().filter_map(|(w, _)| w.strip_prefix("filter:person-")).map(str::to_string).collect()
+}
+
+#[test]
+fn the_people_menu_lists_whom_the_view_can_be_narrowed_to() {
+    let mut h = app();
+    let album = h.app.session.execute("album.create", &json!({"name": "Two", "addSelected": false})).unwrap()["id"].clone();
+    h.app.session.execute("album.addPhotos", &json!({"id": album, "ids": [1, 4]})).unwrap();
+    ask(&mut h, "engine.execute", json!({"command": "library.source", "params": {"kind": "album", "id": album}}));
+    click(&mut h, "dropdown:filter-people");
+    assert_eq!(offered(&h), ["Ann", "Cid"], "Bob is in no photo of the album");
+    click(&mut h, "filter:person-Ann");
+    assert_eq!(offered(&h), ["Ann", "Cid"], "the people ticked do not narrow the list");
+    // someone ticked stays listed, to untick, where they are in no photo
+    ask(&mut h, "engine.execute", json!({"command": "library.filter", "params": {"people": ["Bob"]}}));
+    assert_eq!(offered(&h), ["Bob", "Ann", "Cid"]);
+    // the other filters count too, and photos in Recently Deleted have people as well
+    ask(&mut h, "engine.execute", json!({"command": "library.filter", "params": {"people": []}}));
+    ask(&mut h, "engine.execute", json!({"command": "library.source", "params": {"kind": "all"}}));
+    assert_eq!(offered(&h), ["Ann", "Bob", "Cid"]);
+    ask(&mut h, "engine.execute", json!({"command": "library.filter", "params": {"text": "p3"}}));
+    assert_eq!(offered(&h), ["Bob"]);
+    ask(&mut h, "engine.execute", json!({"command": "library.filter", "params": {"text": ""}}));
+    h.app.session.commit("delete", Op::SetDeleted { id: PhotoId(4), deleted: true }).unwrap();
+    ask(&mut h, "engine.execute", json!({"command": "library.source", "params": {"kind": "recentlyDeleted"}}));
+    assert_eq!(offered(&h), ["Cid"]);
+}
+
 fn make_folder(h: &mut Headless, name: &str, parent: Option<u64>, names: &[&str]) -> u64 {
     let id = h.app.session.execute("people.createFolder", &json!({"name": name, "parent": parent, "names": names})).unwrap()["id"].as_u64().unwrap();
     h.step();

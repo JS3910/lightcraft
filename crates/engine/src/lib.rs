@@ -3123,6 +3123,16 @@ impl Session {
         self.catalog.photo(id).is_some_and(|p| f.matches(p, &self.catalog))
     }
 
+    /// The people named on faces in the photos of the source shown that the filter bar's other filters let through, by
+    /// name: whom the filter bar can narrow the view to. Missing Photos, which has no filter of its own, counts as the
+    /// whole library.
+    pub fn people_in_view(&self) -> Vec<String> {
+        lightcraft_catalog::rules::set_now(Some((self.clock)()));
+        let mut names: Vec<String> = self.catalog.people_shown(&self.view_filter(self.source, &self.filter)).into_iter().map(|p| p.name).collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names
+    }
+
     /// Whether the People view lists only the people of the source shown (an album, a folder, Picks…). All Photos,
     /// Missing Photos (no filter of its own) and Recently Deleted (photos out of the library, while a person's faces
     /// are the library's) list everyone.

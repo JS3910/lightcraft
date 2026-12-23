@@ -709,10 +709,21 @@ impl Caches {
     pub fn person_names(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<Vec<String>> {
         self.named_people(cat).names.clone()
     }
-    /// Everyone named on a face in the library with how many photos they are in, by name (the sidebar's People and the
-    /// filter bar's People menu).
+    /// Everyone named on a face in the library with how many photos they are in, by name (the sidebar's People).
     pub fn people_by_name(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<Vec<(String, usize)>> {
         self.named_people(cat).by_name.clone()
+    }
+    /// [`lightcraft_engine::Session::people_in_view`], kept until the library or what the view shows changes.
+    pub fn people_in_view(&mut self, session: &mut lightcraft_engine::Session) -> std::sync::Arc<Vec<String>> {
+        let key = (session.catalog.revision, session.visible_shared().0);
+        match &self.people_in_view {
+            Some((k, names)) if *k == key => names.clone(),
+            _ => {
+                let names = std::sync::Arc::new(session.people_in_view());
+                self.people_in_view = Some((key, names.clone()));
+                names
+            }
+        }
     }
     /// How many photos each folder of people stands for: those with anyone in it or in a folder inside it, each once.
     pub(crate) fn person_folder_counts(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<std::collections::HashMap<u64, usize>> {

@@ -237,11 +237,10 @@ pub(crate) fn toggle_person(app: &mut LightcraftApp, name: &str) {
     filter_people(app, names, all);
 }
 
-/// The People dropdown: everyone named in the library, to tick one or more of (the menu stays open for it), and with
-/// several ticked whether a photo needs any or all of them. Unnamed Faces keeps the photos with a face nobody is named
-/// on, alone or together with the people ticked.
+/// The People dropdown: everyone named in the photos of the source shown that the other filters let through, to tick one
+/// or more of (the menu stays open for it), and with several ticked whether a photo needs any or all of them. Unnamed
+/// Faces keeps the photos with a face nobody is named on, alone or together with the people ticked.
 fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
-    let people = app.caches.people_by_name(&app.session.catalog);
     let f = &app.session.filter;
     let chosen: Vec<String> = f.people_shown().into_iter().map(str::to_string).collect();
     let (all, several, unnamed) = (f.people_all, f.people.len() > 1, f.unnamed_faces);
@@ -283,10 +282,16 @@ fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             action = Some(Box::new(move |app| filter(app, json!({"unnamedFaces": !unnamed}))));
         }
         craft::ui::display::Divider::horizontal().show(ui);
-        if people.is_empty() {
-            MenuItem::heading(crate::i18n::tr("No named people yet")).show(ui);
+        // (looked up only while the menu is open)
+        let people = app.caches.people_in_view(&mut app.session);
+        // someone ticked who is in none of these photos is listed too, to untick
+        let elsewhere = chosen.iter().filter(|c| !people.iter().any(|name| name.to_lowercase() == c.trim().to_lowercase()));
+        let listed: Vec<&String> = elsewhere.chain(people.iter()).collect();
+        if listed.is_empty() {
+            let nobody = app.caches.people_by_name(&app.session.catalog).is_empty();
+            MenuItem::heading(crate::i18n::tr(if nobody { "No named people yet" } else { "No people in these photos" })).show(ui);
         }
-        for (name, _) in people.iter() {
+        for name in listed {
             // (a name is the user's: shown as written, never read for a mnemonic marker)
             let ticked = app.session.filter.names_person(name);
             let item = MenuItem::new(name.replace('&', "&&")).check(ticked).keep_open(true);

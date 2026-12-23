@@ -1123,9 +1123,19 @@ impl Catalog {
     /// a person never ends in an empty grid. Only the library's photos: a file only browsed in a
     /// folder, or a deleted photo, holds no one (a person's page looks at the library).
     pub fn people_in(&self, filter: &Filter) -> Vec<Person> {
+        self.people_where(filter, true)
+    }
+
+    /// [`Self::people_in`] with the photos outside the library that `filter` shows (a Local folder, Recently Deleted):
+    /// everyone the grid can be narrowed to.
+    pub fn people_shown(&self, filter: &Filter) -> Vec<Person> {
+        self.people_where(filter, false)
+    }
+
+    fn people_where(&self, filter: &Filter, library_only: bool) -> Vec<Person> {
         let filter = Filter { person: None, people: Vec::new(), people_all: false, ..filter.clone() };
         let prepared = filter.prepare(self);
-        Self::people_of(self.photos().filter(|p| p.in_library() && filter.matches_in(p, self, &prepared)))
+        Self::people_of(self.photos().filter(|p| (p.in_library() || !library_only) && filter.matches_in(p, self, &prepared)))
     }
 
     /// [`Self::people`] among exactly the photos `ids` (ones the catalog does not have, deleted ones and ones only
