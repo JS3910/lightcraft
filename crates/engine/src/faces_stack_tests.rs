@@ -20,7 +20,7 @@ fn face(id: u64, e: Arc<[f32]>) -> Face {
 fn person(name: &str, faces: &[Arc<[f32]>]) -> Person {
     let mut p = Person::new(name.to_lowercase(), name.to_string());
     for (i, e) in faces.iter().enumerate() {
-        p.add(i as u64 + 1, e.clone());
+        p.add(name, (i as u64 + 1, [0; 4], 0), e.clone());
     }
     p
 }

@@ -11,6 +11,15 @@
 - **Older versions cannot open a library upgraded to catalog format 30.** On desktop, the library as it was is kept
   beside the upgraded one.
 
+### Name suggestions as generous as pays off in your library
+- How sure LightCraft has to be before it suggests a name now follows from your own library, where it was one fixed number
+  for everyone. A right suggestion saves far more work than a wrong one costs, so suggestions are as loose as pays off: looser
+  while many unnamed faces are of people you have named, stricter when mostly strangers are left. There is nothing to set, and
+  the loupe, the Unnamed faces, their stacks and the name box all follow it.
+- It needs at least 200 named faces of 10 people, each named in two photos or more; until then nothing changes.
+- `faces.suggestionSetting` reports the setting, how many of the unnamed faces probably belong to someone named, and how many
+  right and wrong names to expect.
+
 ### Stacks of unnamed faces miss no look-alikes in a large library
 - With more than about 2,000 unnamed faces, LightCraft compared each face only with some of the others, so near-identical
   faces could end up in different stacks or in none. Every pair is compared now. How alike faces must be to stack, and that each

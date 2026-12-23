@@ -47,6 +47,9 @@ pub(crate) mod faces_arrange;
 #[cfg(not(target_arch = "wasm32"))]
 mod faces_index;
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod faces_library;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod faces_setting;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod faces_stack;
 #[cfg(not(target_arch = "wasm32"))]

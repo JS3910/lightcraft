@@ -747,6 +747,11 @@ pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
     app.caches.faces_pending = v["pendingPhotos"].as_u64().unwrap_or(0);
     app.caches.faces_orders_done = v["ordersDone"].as_u64().unwrap_or(0);
     app.caches.faces_ordering = v["ordering"] == true;
+    // the loupe's suggestions were made at the setting before
+    if v["suggesting"] != app.caches.faces_suggesting {
+        app.caches.faces_suggesting = v["suggesting"].clone();
+        app.caches.face_hints = None;
+    }
     // the inactive answer has no count; the engine's stays where it was, so keep ours (0 would read as an edit)
     if let Some(n) = v["scanRevisions"].as_u64() {
         app.caches.faces_scan_revisions = n;
