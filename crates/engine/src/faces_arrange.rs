@@ -9,6 +9,10 @@
 //! scored against everybody. Whatever the changes, the suggestion, score and order of every face is what scoring it
 //! against everybody from scratch gives (the tests compare, after every random change, with exactly that).
 //!
+//! A run ([`arrange`]) is five steps, each with a result of its own that the next ones read: [`score`] (the best people
+//! of each face), [`settings`] (how strict to be), [`suggest`] (a name for each face, or none), [`stacks`] and
+//! [`look_alikes`] (the order of the rest).
+//!
 //! Nothing here touches the session, so [`arrange`] runs on a thread of its own ([`crate::cmd`]'s `faces.unnamed`).
 
 use std::collections::HashMap;
@@ -218,15 +222,35 @@ fn delta(old: &Entry, face: &Face, changed: &[u32], crowd: &HashMap<u32, &Crowd>
     e.usable().then_some(e)
 }
 
-/// The name the best person gives, when the bars say so: what [`matching::suggest`] says of the two best.
-fn resolve(e: &Entry, names: &HashMap<u32, &str>, settings: Settings) -> Option<(String, f32)> {
-    let mut ranked: Vec<(f32, &str)> = e.top.iter().filter_map(|(p, score)| Some((*score, *names.get(p)?))).collect();
-    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
-    // (only two are looked at, so only two names are copied however many people tie)
-    let two: Vec<matching::Ranked> =
-        ranked.into_iter().take(2).map(|(score, name)| matching::Ranked { name: name.to_string(), score, faces: 0 }).collect();
-    let x = matching::suggest(&two, settings.threshold, settings.margin)?;
-    Some((x.name, x.score))
+/// A person a face may be, and how much it looks like them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Candidate {
+    /// Their place in [`Input::people`].
+    pub person: usize,
+    pub score: f32,
+}
+
+/// What a face's suggestion is decided from: the person it looks most like, and the next one.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Best {
+    pub first: Option<Candidate>,
+    pub second: Option<Candidate>,
+}
+
+impl Best {
+    /// The two best of `e` (of people who tie, the first by name). `at` says where each person is in `people`.
+    fn of(e: &Entry, at: &HashMap<u32, usize>, people: &[Person]) -> Best {
+        let name = |c: &Candidate| people.get(c.person).map(|p| p.shown.as_str());
+        let mut ranked: Vec<Candidate> = e.top.iter().filter_map(|(p, score)| Some(Candidate { person: *at.get(p)?, score: *score })).collect();
+        ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| name(a).cmp(&name(b))));
+        let mut ranked = ranked.into_iter();
+        Best { first: ranked.next(), second: ranked.next() }
+    }
+
+    /// The best person when the bars say so: what [`matching::suggest`] says of the two.
+    pub fn suggestion(&self, settings: Settings) -> Option<Candidate> {
+        self.first.filter(|first| matching::passes(first.score, self.second.map(|c| c.score), settings.threshold, settings.margin))
+    }
 }
 
 /// What is worked out about the unnamed faces and kept for the next time: the scores of every face against every person.
@@ -238,32 +262,29 @@ pub(crate) struct Scorer {
     /// Each person's fingerprint when the entries were worked out.
     people: HashMap<u32, u64>,
     entries: HashMap<Key, Entry>,
-    /// How many person scores the last [`Scorer::update`] worked out (a face against a person is one).
+    /// How many person scores the last [`Scorer::best`] worked out (a face against a person is one).
     pub last_scored: usize,
 }
 
 impl Scorer {
-    /// What a changed model or bar does: another model is another set of scores, so every face is scored against everybody
-    /// again. The bars (threshold, margin) only decide which of the kept best people is suggested, never what a person
-    /// scores, so a changed bar scores nobody again and the suggestions are read off the kept scores afresh (the result is
-    /// what scoring everyone again gives; the tests compare).
-    ///
-    /// The name (and score) each of `faces` is suggested from `people`, in the faces' order; none when nobody passes the
-    /// bars. Only what changed since the last call is worked out: the scores of the faces against the people whose named
-    /// faces changed, and the faces that are new or whose own stamp changed against everybody. `None` when `cancel`
-    /// was set (looked at between chunks of faces); the scorer is then as it was.
+    /// The two people each of `faces` looks most like among `people`, in the faces' order. Only what changed since the last
+    /// call is worked out: the scores of the faces against the people whose named faces changed, and the faces that are new or
+    /// whose own stamp changed against everybody. Another `model` is another set of scores, so every face is scored against
+    /// everybody again. The bars (threshold, margin) have no part in this: they only decide whether the best person is
+    /// suggested ([`Best::suggestion`]). `None` when `cancel` was set (looked at between chunks of faces); the scorer is then
+    /// as it was.
     ///
     /// Faces not in `faces` are forgotten, so what is kept is bounded by what is asked about. `progress(done, total)` is
     /// told as it goes. Run it inside the rayon pool it should use.
-    pub fn update(
+    pub fn best(
         &mut self,
-        settings: Settings,
+        model: u64,
         people: &[Person],
         faces: &[Face],
         cancel: &AtomicBool,
         progress: &(dyn Fn(usize, usize) + Sync),
-    ) -> Option<Vec<Option<(String, f32)>>> {
-        let fresh = self.model != settings.model;
+    ) -> Option<Vec<Best>> {
+        let fresh = self.model != model;
         let (mut pids, mut next_pid) = if fresh { (HashMap::new(), 0) } else { (self.pids.clone(), self.next_pid) };
         let known: HashMap<u32, u64> = if fresh { HashMap::new() } else { self.people.clone() };
         let mut now: HashMap<u32, u64> = HashMap::new();
@@ -280,11 +301,11 @@ impl Scorer {
         changed.extend(known.keys().filter(|pid| !now.contains_key(pid)));
         changed.sort_unstable();
         let by_pid: HashMap<u32, &Crowd> = crowd.iter().map(|c| (c.pid, c)).collect();
-        let names: HashMap<u32, &str> = crowd.iter().zip(people).map(|(c, p)| (c.pid, p.shown.as_str())).collect();
+        let at: HashMap<u32, usize> = crowd.iter().enumerate().map(|(i, c)| (c.pid, i)).collect();
         let old = std::mem::take(&mut self.entries);
         let mut scored = 0usize;
         let mut entries: HashMap<Key, Entry> = HashMap::with_capacity(faces.len());
-        let mut out: Vec<Option<(String, f32)>> = Vec::with_capacity(faces.len());
+        let mut out: Vec<Best> = Vec::with_capacity(faces.len());
         for (n, chunk) in faces.chunks(CHUNK).enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 // nothing was changed but the entries taken out above: put them back
@@ -292,7 +313,7 @@ impl Scorer {
                 return None;
             }
             progress(n * CHUNK, faces.len());
-            let done: Vec<(Entry, Option<(String, f32)>, usize)> = chunk
+            let done: Vec<(Entry, Best, usize)> = chunk
                 .par_iter()
                 .map_init(Vec::new, |scratch, face| {
                     let kept = old.get(&face.key()).filter(|e| !fresh && e.stamp == face.stamp && !e.stale);
@@ -304,22 +325,22 @@ impl Scorer {
                         },
                         None => (full(face, &crowd, scratch), crowd.len()),
                     };
-                    let suggestion = resolve(&entry, &names, settings);
+                    let best = Best::of(&entry, &at, people);
                     let mut entry = entry;
                     entry.shrink();
-                    (entry, suggestion, work)
+                    (entry, best, work)
                 })
                 .collect();
-            for (face, (entry, suggestion, work)) in chunk.iter().zip(done) {
+            for (face, (entry, best, work)) in chunk.iter().zip(done) {
                 entries.insert(face.key(), entry);
-                out.push(suggestion);
+                out.push(best);
                 scored += work;
             }
         }
         progress(faces.len(), faces.len());
         self.last_scored = scored;
         pids.retain(|_, pid| now.contains_key(pid));
-        (self.model, self.pids, self.next_pid, self.people, self.entries) = (settings.model, pids, next_pid, now, entries);
+        (self.model, self.pids, self.next_pid, self.people, self.entries) = (model, pids, next_pid, now, entries);
         Some(out)
     }
 }
@@ -401,48 +422,125 @@ pub(crate) struct Output {
     pub chain_reused: bool,
 }
 
-/// Score the faces and put those without a suggestion in look-alike order. `None` when `cancel` was set. Run it inside the
-/// rayon pool it should use.
-pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Output> {
-    let scored = state.scorer.update(input.settings, &input.people, &input.faces, cancel, progress)?;
-    let mut suggestions = HashMap::new();
-    let mut plain: Vec<&Face> = Vec::new();
-    let mut named: std::collections::BTreeMap<String, Vec<&Face>> = std::collections::BTreeMap::new();
-    for (face, suggestion) in input.faces.iter().zip(scored) {
-        match suggestion {
-            Some((name, score)) => {
-                named.entry(name.clone()).or_default().push(face);
-                suggestions.insert(face.key(), (face.stamp, name, score));
-            }
-            None => plain.push(face),
+/// The first step's result: the two people each face looks most like, in the order of [`Input::faces`].
+pub(crate) struct Scores {
+    pub best: Vec<Best>,
+}
+
+/// The third step's result: who each face is suggested to be, in the order of [`Input::faces`].
+pub(crate) struct Suggestions {
+    pub by_face: Vec<Option<Candidate>>,
+}
+
+/// The fourth step's result. Faces are given by their place in [`Input::faces`].
+pub(crate) struct Stacks {
+    /// The faces of each stack, the most typical first.
+    pub groups: Vec<Vec<usize>>,
+    /// The bar the stacks were made at.
+    pub bar: f32,
+    /// How many faces were looked at, and how many comparisons of two faces that took.
+    pub new: usize,
+    pub compared: usize,
+}
+
+/// The last step's result: the faces without a suggestion and in no stack, look-alikes next to each other.
+pub(crate) struct LookAlikes {
+    pub order: Vec<Key>,
+    /// It is the order of the run before.
+    pub reused: bool,
+}
+
+/// Step 1: score the faces against the people. This is the part that costs most.
+fn score(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Scores> {
+    let best = state.scorer.best(input.settings.model, &input.people, &input.faces, cancel, progress)?;
+    Some(Scores { best })
+}
+
+/// Step 2: the bar and margin a suggestion has to pass.
+fn settings(input: &Input, _scores: &Scores) -> Settings {
+    input.settings
+}
+
+/// Step 3: a name for each face whose best person passes.
+fn suggest(scores: &Scores, settings: Settings) -> Suggestions {
+    Suggestions { by_face: scores.best.iter().map(|b| b.suggestion(settings)).collect() }
+}
+
+/// Step 4: faces that are virtually certain to be one person are one stack. The faces without a suggestion are stacked among
+/// themselves, and so are the faces suggested one name, under the same bar and the same no-chaining rule. `None` when cancelled.
+fn stacks(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &AtomicBool) -> Option<Stacks> {
+    let mut plain: Vec<usize> = Vec::new();
+    let mut named: std::collections::BTreeMap<&str, Vec<usize>> = std::collections::BTreeMap::new();
+    for (i, suggestion) in suggestions.by_face.iter().enumerate() {
+        match suggestion.and_then(|c| input.people.get(c.person)) {
+            Some(person) => named.entry(&person.shown).or_default().push(i),
+            None => plain.push(i),
         }
     }
-    // faces that are virtually certain to be one person are one stack; the others are put next to their look-alikes
     let bar = state.calibration.bar(&input.people, cancel)?;
-    let found = crate::faces_stack::stack(&mut state.stacks, &plain, bar, cancel, crate::faces_stack::BRUTE_LIMIT)?;
-    let stacked: std::collections::HashSet<usize> = found.iter().flatten().copied().collect();
-    let mut stacks: Vec<Vec<(Key, u64)>> =
-        found.iter().map(|s| s.iter().filter_map(|i| plain.get(*i).map(|f| (f.key(), f.stamp))).collect()).collect();
-    let (mut stack_new, mut stack_compared) = (state.stacks.last_new, state.stacks.last_compared);
-    // the faces suggested one name are stacked among themselves, under the same bar and the same no-chaining rule
-    for (name, faces) in &named {
-        let kept = state.named_stacks.entry(name.clone()).or_default();
-        let found = crate::faces_stack::stack(kept, faces, bar, cancel, crate::faces_stack::BRUTE_LIMIT)?;
-        stack_new += kept.last_new;
-        stack_compared += kept.last_compared;
-        stacks.extend(found.iter().map(|s| s.iter().filter_map(|i| faces.get(*i).map(|f| (f.key(), f.stamp))).collect::<Vec<_>>()));
+    let mut out = Stacks { groups: Vec::new(), bar, new: 0, compared: 0 };
+    let mut pool = |kept: &mut crate::faces_stack::StackState, places: &[usize]| -> Option<()> {
+        let faces: Vec<&Face> = places.iter().filter_map(|i| input.faces.get(*i)).collect();
+        let found = crate::faces_stack::stack(kept, &faces, bar, cancel, crate::faces_stack::BRUTE_LIMIT)?;
+        out.groups.extend(found.into_iter().map(|s| s.into_iter().filter_map(|i| places.get(i).copied()).collect::<Vec<_>>()));
+        out.new += kept.last_new;
+        out.compared += kept.last_compared;
+        Some(())
+    };
+    pool(&mut state.stacks, &plain)?;
+    for (name, places) in &named {
+        pool(state.named_stacks.entry((*name).to_string()).or_default(), places)?;
     }
-    state.named_stacks.retain(|name, _| named.contains_key(name));
-    let mut plain: Vec<&Face> = plain.into_iter().enumerate().filter(|(i, _)| !stacked.contains(i)).map(|(_, f)| f).collect();
-    plain.truncate(MAX_ARRANGED);
-    let chain_of = fingerprint(&plain.iter().map(|f| (f.key(), f.stamp)).collect::<Vec<_>>());
-    let chain_reused = state.chain_of == chain_of && state.chain.len() == plain.len();
-    if !chain_reused {
-        let order = nearest_chain(&plain.iter().map(|f| &f.embedding[..]).collect::<Vec<_>>(), cancel)?;
-        state.chain = order.into_iter().filter_map(|i| plain.get(i).map(|f| f.key())).collect();
+    state.named_stacks.retain(|name, _| named.contains_key(name.as_str()));
+    Some(out)
+}
+
+/// Step 5: put the faces without a suggestion and in no stack (the first [`MAX_ARRANGED`]) next to their look-alikes. `None`
+/// when cancelled.
+fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, stacks: &Stacks, cancel: &AtomicBool) -> Option<LookAlikes> {
+    let stacked: std::collections::HashSet<usize> = stacks.groups.iter().flatten().copied().collect();
+    let left: Vec<&Face> = input
+        .faces
+        .iter()
+        .zip(&suggestions.by_face)
+        .enumerate()
+        .filter(|(i, (_, suggestion))| suggestion.is_none() && !stacked.contains(i))
+        .map(|(_, (face, _))| face)
+        .take(MAX_ARRANGED)
+        .collect();
+    let chain_of = fingerprint(&left.iter().map(|f| (f.key(), f.stamp)).collect::<Vec<_>>());
+    let reused = state.chain_of == chain_of && state.chain.len() == left.len();
+    if !reused {
+        let order = nearest_chain(&left.iter().map(|f| &f.embedding[..]).collect::<Vec<_>>(), cancel)?;
+        state.chain = order.into_iter().filter_map(|i| left.get(i).map(|f| f.key())).collect();
         state.chain_of = chain_of;
     }
-    Some(Output { suggestions, chain: state.chain.clone(), stacks, bar, stack_new, stack_compared, scored: state.scorer.last_scored, chain_reused })
+    Some(LookAlikes { order: state.chain.clone(), reused })
+}
+
+/// A run: score the faces, suggest names, make stacks and put the rest in look-alike order. `None` when `cancel` was set. Run
+/// it inside the rayon pool it should use.
+pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Output> {
+    let scores = score(state, input, cancel, progress)?;
+    let settings = settings(input, &scores);
+    let suggestions = suggest(&scores, settings);
+    let stacks = stacks(state, input, &suggestions, cancel)?;
+    let chain = look_alikes(state, input, &suggestions, &stacks, cancel)?;
+    let named = input.faces.iter().zip(&suggestions.by_face).filter_map(|(face, suggestion)| {
+        let c = (*suggestion)?;
+        Some((face.key(), (face.stamp, input.people.get(c.person)?.shown.clone(), c.score)))
+    });
+    let with_stamp = |i: &usize| input.faces.get(*i).map(|f| (f.key(), f.stamp));
+    Some(Output {
+        suggestions: named.collect(),
+        chain: chain.order,
+        stacks: stacks.groups.iter().map(|s| s.iter().filter_map(with_stamp).collect()).collect(),
+        bar: stacks.bar,
+        stack_new: stacks.new,
+        stack_compared: stacks.compared,
+        scored: state.scorer.last_scored,
+        chain_reused: chain.reused,
+    })
 }
 
 /// A fingerprint of what a run is asked: the model and bars, the people with their faces, and the faces with their stamps.
@@ -881,11 +979,24 @@ pub(crate) struct Arrangement {
     pub suggestions: HashMap<(u64, usize), (String, f32)>,
 }
 
-/// The faces nobody has scored against everybody, as a set: for the tests.
+/// What the tests look at.
 #[cfg(test)]
 impl Scorer {
     fn kept(&self) -> std::collections::HashSet<Key> {
         self.entries.keys().copied().collect()
+    }
+
+    /// The name (and score) each face is suggested at `settings`.
+    fn update(
+        &mut self,
+        settings: Settings,
+        people: &[Person],
+        faces: &[Face],
+        cancel: &AtomicBool,
+        progress: &(dyn Fn(usize, usize) + Sync),
+    ) -> Option<Vec<Option<(String, f32)>>> {
+        let best = self.best(settings.model, people, faces, cancel, progress)?;
+        Some(best.iter().map(|b| b.suggestion(settings).and_then(|c| Some((people.get(c.person)?.shown.clone(), c.score)))).collect())
     }
 }
 

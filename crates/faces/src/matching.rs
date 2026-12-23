@@ -142,12 +142,18 @@ impl Nearest {
     }
 }
 
-/// The best person if they pass both bars: a score of at least `threshold`, and at least `margin` ahead of the
+/// Whether a best person who scores `best` is suggested when the next one scores `next`: a score of at least `threshold`,
+/// and at least `margin` ahead of the next person (when there is one).
+pub fn passes(best: f32, next: Option<f32>, threshold: f32, margin: f32) -> bool {
+    !(best.is_nan() || best < threshold || next.is_some_and(|n| best - n < margin))
+}
+
+/// The best person if they pass both bars ([`passes`]): a score of at least `threshold`, and at least `margin` ahead of the
 /// next person (when there is one).
 pub fn suggest(ranked: &[Ranked], threshold: f32, margin: f32) -> Option<Suggestion> {
     let best = ranked.first()?;
     let next = ranked.get(1);
-    if best.score.is_nan() || best.score < threshold || next.is_some_and(|n| best.score - n.score < margin) {
+    if !passes(best.score, next.map(|n| n.score), threshold, margin) {
         return None;
     }
     Some(Suggestion { name: best.name.clone(), score: best.score, runner_up: next.map(|n| (n.name.clone(), n.score)) })
