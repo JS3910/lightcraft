@@ -119,27 +119,64 @@ pub fn carry_rejections(old: &[Region], new: &mut [Region]) {
     if old.iter().all(|o| o.rejected.is_empty()) {
         return;
     }
-    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
-    for (i, o) in old.iter().enumerate() {
-        for (j, n) in new.iter().enumerate().filter(|(_, n)| n.kind == o.kind) {
-            let alike = overlap(&o.rect, &n.rect);
-            if alike >= 0.5 {
-                pairs.push((alike, i, j));
+    // Taking the most alike pair of all, again and again, is the same as pairing any two boxes that are each other's
+    // most alike among those left: no pair more alike has either of them. So the pairs are found by going from a box to
+    // the one it is most like, and on from there, until two point at each other. Every step is one look through a list,
+    // and no list of pairs is kept: thousands of boxes on one place have millions of them.
+    let (mut old_left, mut new_left) = (vec![true; old.len()], vec![true; new.len()]);
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    // boxes of `old` and `new` in turn, each the most alike to the one before it
+    let mut path: Vec<usize> = Vec::new();
+    for start in 0..old.len() {
+        if old_left[start] {
+            path.push(start);
+        }
+        while let Some(&at) = path.last() {
+            let of_old = path.len() % 2 == 1;
+            let next = if of_old {
+                most_alike(new, &new_left, &old[at].kind, |n| overlap(&old[at].rect, n))
+            } else {
+                most_alike(old, &old_left, &new[at].kind, |o| overlap(o, &new[at].rect))
+            };
+            let before = path.len().checked_sub(2).map(|i| path[i]);
+            match next {
+                Some(next) if before == Some(next) => {
+                    let (i, j) = if of_old { (at, next) } else { (next, at) };
+                    (old_left[i], new_left[j]) = (false, false);
+                    pairs.push((i, j));
+                    path.truncate(path.len() - 2);
+                }
+                Some(next) => path.push(next),
+                None => {
+                    // like nothing that is left, now or later
+                    if of_old {
+                        old_left[at] = false;
+                    } else {
+                        new_left[at] = false;
+                    }
+                    path.pop();
+                }
             }
         }
     }
-    // (stable: equally alike pairs keep the order of the lists)
-    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let (mut old_paired, mut new_paired) = (vec![false; old.len()], vec![false; new.len()]);
-    for (_, i, j) in pairs {
-        if old_paired[i] || new_paired[j] {
-            continue;
-        }
-        (old_paired[i], new_paired[j]) = (true, true);
+    for (i, j) in pairs {
         if new[j].rejected.is_empty() {
             new[j].rejected = old[i].rejected.clone();
         }
     }
+}
+
+/// The box among those of `regions` that are `left` and of this `kind` that `alike` rates highest, the first of equals.
+/// `None` when none is at least half alike.
+fn most_alike(regions: &[Region], left: &[bool], kind: &RegionKind, alike: impl Fn(&Rect) -> f64) -> Option<usize> {
+    let mut best: Option<(f64, usize)> = None;
+    for (i, region) in regions.iter().enumerate().filter(|(i, r)| left[*i] && r.kind == *kind) {
+        let alike = alike(&region.rect);
+        if alike >= 0.5 && best.is_none_or(|(most, _)| alike > most) {
+            best = Some((alike, i));
+        }
+    }
+    best.map(|(_, i)| i)
 }
 
 /// Intersection over union of two boxes (0 when they do not meet, or either is not a box).
@@ -616,6 +653,93 @@ mod tests {
         carry_rejections(&old, &mut joined);
         assert!(joined[0].rejected.is_empty() && joined[1].rejected.is_empty());
         assert_eq!(joined[2].rejected, ["Ann"]);
+    }
+
+    #[test]
+    fn a_rejection_stays_on_its_own_among_identical_boxes_and_beside_an_overlapping_one() {
+        let mut old = vec![face_at(0.1, &[]); 5];
+        old[2].rejected = vec!["Ann".into()];
+        old.insert(3, face_at(0.15, &["Bob"]));
+        let mut same: Vec<Region> = old.iter().map(|r| Region { rejected: Vec::new(), ..r.clone() }).collect();
+        let mut moved = same.clone();
+        carry_rejections(&old, &mut same);
+        assert_eq!(same, old);
+        // the neighbour read first: it is still itself, and the identical boxes keep their order
+        let neighbour = moved.remove(3);
+        moved.insert(0, neighbour);
+        carry_rejections(&old, &mut moved);
+        assert_eq!(moved[0].rejected, ["Bob"]);
+        assert_eq!(moved.iter().position(|r| r.rejected == ["Ann"]), Some(3), "the third of the identical boxes");
+        assert_eq!(moved.iter().filter(|r| r.rejected.is_empty()).count(), 4);
+    }
+
+    /// What [`carry_rejections`] has to equal: every pair that is alike, the most alike first (equals in list order).
+    fn carry_by_all_pairs(old: &[Region], new: &mut [Region]) {
+        let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+        for (i, o) in old.iter().enumerate() {
+            for (j, n) in new.iter().enumerate().filter(|(_, n)| n.kind == o.kind) {
+                pairs.push((overlap(&o.rect, &n.rect), i, j));
+            }
+        }
+        pairs.retain(|p| p.0 >= 0.5);
+        pairs.sort_by(|a, b| b.0.total_cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        let (mut old_paired, mut new_paired) = (vec![false; old.len()], vec![false; new.len()]);
+        for (_, i, j) in pairs {
+            if !old_paired[i] && !new_paired[j] {
+                (old_paired[i], new_paired[j]) = (true, true);
+                if new[j].rejected.is_empty() {
+                    new[j].rejected = old[i].rejected.clone();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejections_are_carried_as_pairing_every_two_boxes_would() {
+        let mut seed = 7u64;
+        let mut below = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let mut carried = 0;
+        for round in 0..2000 {
+            // few places and sizes, so many boxes are identical or equally alike, and some are no box at all
+            let mut boxes = |who: &str| -> Vec<Region> {
+                let steps = 2 + below(12);
+                (0..below(14))
+                    .map(|i| {
+                        let (x0, y0) = (below(steps) as f64 * 0.02, below(3) as f64 * 0.03);
+                        let w = if below(30) == 0 { f64::NAN } else { below(4) as f64 * 0.05 + 0.1 };
+                        Region {
+                            rect: Rect { x0, y0, x1: x0 + w, y1: y0 + 0.2 },
+                            kind: if below(5) == 0 { RegionKind::Pet } else { RegionKind::Face },
+                            name: None,
+                            description: None,
+                            rejected: if below(3) == 0 { vec![format!("{who}{i}")] } else { Vec::new() },
+                        }
+                    })
+                    .collect()
+            };
+            let (old, new) = (boxes("old"), boxes("new"));
+            let (mut got, mut want) = (new.clone(), new.clone());
+            carry_rejections(&old, &mut got);
+            carry_by_all_pairs(&old, &mut want);
+            let rejected = |all: &[Region]| all.iter().map(|r| r.rejected.clone()).collect::<Vec<_>>();
+            assert_eq!(rejected(&got), rejected(&want), "round {round}: {old:?} to {new:?}");
+            carried += usize::from(rejected(&got) != rejected(&new));
+        }
+        assert!(carried > 500, "the rounds carry something: {carried}");
+    }
+
+    #[test]
+    fn ten_thousand_identical_boxes_keep_their_rejections_in_order() {
+        let mut old = vec![face_at(0.1, &[]); 10_000];
+        for i in [0, 4_321, 9_999] {
+            old[i].rejected = vec![format!("Ann {i}")];
+        }
+        let mut new = vec![face_at(0.1, &[]); 10_000];
+        carry_rejections(&old, &mut new);
+        assert!(new == old);
     }
 
     #[test]
