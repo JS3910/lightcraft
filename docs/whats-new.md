@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### People have an id
+- A person is no longer only a name on faces: the library keeps a list of people, each with an id, and every named face
+  belongs to one of them. Nothing looks different. A person whose last face is removed is remembered, and is the same
+  person when the name is used again.
+- A person's name now has one spelling on all their faces, and a rename also reaches faces in Recently Deleted.
+- Every command that takes a person's name also takes their `personId`, and answers that name a person include it.
+- **Older versions cannot open a library upgraded to catalog format 30.** On desktop, the library as it was is kept
+  beside the upgraded one.
+
 ### A person's More is found in the background and remembered
 - Opening a person's page in a large library no longer leaves **More** saying "Finding faces" for minutes: the unnamed
   faces are compared with the person's faces on a thread of their own, on all cores but one, and the work goes on when

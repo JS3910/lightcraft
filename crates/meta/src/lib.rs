@@ -87,6 +87,10 @@ pub fn merge_xmp(existing: &str, fresh: &str, rules: MergeRules) -> Result<Strin
 
 use serde::{Deserialize, Serialize};
 
+/// A person of the library. Only the catalog gives these out and knows whose they are (its people table).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PersonId(pub u64);
+
 /// A named region of interest on a photo (MWG Region Guidelines, `mwg-rs:Regions`): most often a face,
 /// drawn by Lightroom, digiKam, Picasa or similar tools. Read-only for now — LightCraft does not write
 /// regions yet (see `docs/xmp-interop.md`).
@@ -98,6 +102,10 @@ pub struct Region {
     pub kind: RegionKind,
     /// `mwg-rs:Name` (e.g. the person's name).
     pub name: Option<String>,
+    /// Who `name` is in the library. Catalog only: the catalog sets it from the name whenever a region is stored, so code
+    /// that names a face only sets `name`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<PersonId>,
     pub description: Option<String>,
     /// Names the user said are not this face's (compared like people: trimmed, ignoring capitalization), so they are
     /// never suggested for it again. Catalog only: never written to a sidecar or a file, carried over a metadata
@@ -110,7 +118,7 @@ pub struct Region {
 /// (`Region { rect, name, ..Default::default() }`), so that a new catalogue-only field touches one place.
 impl Default for Region {
     fn default() -> Self {
-        Region { rect: Rect::default(), kind: RegionKind::Face, name: None, description: None, rejected: Vec::new() }
+        Region { rect: Rect::default(), kind: RegionKind::Face, name: None, person: None, description: None, rejected: Vec::new() }
     }
 }
 
@@ -150,6 +158,17 @@ pub fn carry_rejections(old: &[Region], new: &mut [Region]) {
         (old_paired[i], new_paired[j]) = (true, true);
         if new[j].rejected.is_empty() {
             new[j].rejected = old[i].rejected.clone();
+        }
+    }
+}
+
+/// Names just read from a file (`new`) that `old`, the photo's regions in the catalog, has already are that same person,
+/// spelled as the library spells them. A file knows no ids, so without this every read would look like a change.
+pub fn carry_people(old: &[Region], new: &mut [Region]) {
+    let key = |r: &Region| r.name.as_deref().map(|n| n.trim().to_lowercase());
+    for n in new.iter_mut().filter(|n| n.person.is_none() && n.name.is_some()) {
+        if let Some(o) = old.iter().find(|o| o.person.is_some() && o.kind == n.kind && key(o) == key(n)) {
+            (n.name, n.person) = (o.name.clone(), o.person);
         }
     }
 }
@@ -586,6 +605,7 @@ mod tests {
             rect: Rect { x0: x, y0: 0.2, x1: x + 0.2, y1: 0.5 },
             kind: RegionKind::Face,
             name: None,
+            person: None,
             description: None,
             rejected: rejected.iter().map(|s| s.to_string()).collect(),
         }

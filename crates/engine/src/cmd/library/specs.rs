@@ -239,10 +239,10 @@ pub fn specs() -> Vec<CommandSpec> {
             "Filter",
             [],
             None,
-            "partial Filter: {text?: search (keyword:Travel includes a keyword and all descendants, -keyword:Travel excludes them, kw: and -kw: are shorter forms, quote names with spaces), rating?, ratingOp?: atLeast|exactly|atMost, flag?: pick|reject|none|null, flags?: [pick|reject|none] (any of them; [] = no constraint), label?, labels?: [red|yellow|green|blue|purple] (any of them; [] = no constraint), unlabeled?: bool (the photos without a label, one more choice of `labels`), kind?, merged?: hdr|panorama|hdrPanorama|any, edited?, virtualCopy?: bool (true: only virtual copies, false: only originals), date?, libraryFolder?: a path from library.folders, keyword?, person?, camera?, filmStock?, filmCamera?, filmLens? (case-insensitive substrings of the film notes), missing?: gps|keywords|title|caption|camera|lens|creator|copyright|rating|flag|label|null, people?: [names] (several people: photos with any of them; [] = no constraint), peopleAll?: bool (photos with all of `people`), unnamedFaces?: bool (only photos with a face nobody is named on), lora?: {name, min?, max?}|null (a LoRA an image generator used, by its whole name, at any strength or one in the range)}",
+            "partial Filter: {text?: search (keyword:Travel includes a keyword and all descendants, -keyword:Travel excludes them, kw: and -kw: are shorter forms, quote names with spaces), rating?, ratingOp?: atLeast|exactly|atMost, flag?: pick|reject|none|null, flags?: [pick|reject|none] (any of them; [] = no constraint), label?, labels?: [red|yellow|green|blue|purple] (any of them; [] = no constraint), unlabeled?: bool (the photos without a label, one more choice of `labels`), kind?, merged?: hdr|panorama|hdrPanorama|any, edited?, virtualCopy?: bool (true: only virtual copies, false: only originals), date?, libraryFolder?: a path from library.folders, keyword?, person?: name, personId?: that person's id instead, camera?, filmStock?, filmCamera?, filmLens? (case-insensitive substrings of the film notes), missing?: gps|keywords|title|caption|camera|lens|creator|copyright|rating|flag|label|null, people?: [names] (several people: photos with any of them; [] = no constraint), personIds?: [their ids] instead, peopleAll?: bool (photos with all of `people`), unnamedFaces?: bool (only photos with a face nobody is named on), lora?: {name, min?, max?}|null (a LoRA an image generator used, by its whole name, at any strength or one in the range)}",
             always,
             |s, p| {
-                let mut f = crate::cmd::filters::command_filter("library.filter", p, Some(&s.filter))?;
+                let mut f = crate::cmd::filters::command_filter(&s.catalog, "library.filter", p, Some(&s.filter))?;
                 // a blank folder is no folder: no hidden "filters active" state
                 f.library_folder = f.library_folder.filter(|d| !d.trim().is_empty());
                 f.tidy_people();
@@ -874,7 +874,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Remove Face Box",
             [],
             None,
-            "{id?, index} — remove one face / pet region (by its position in the photo's regions) from the photo in the catalog; undoable. The XMP sidecar is never rewritten for this, even with auto-write on, so reading the metadata from the file brings the region back",
+            "{id?, index} → {removed: name | null, personId: id | null} — remove one face / pet region (by its position in the photo's regions) from the photo in the catalog; undoable. The XMP sidecar is never rewritten for this, even with auto-write on, so reading the metadata from the file brings the region back",
             always,
             |s, p| {
                 let id =
@@ -889,9 +889,10 @@ pub fn specs() -> Vec<CommandSpec> {
                     return Err(bad("photo.removeRegion", "no such region"));
                 }
                 let gone = meta.regions.remove(index);
+                let person = gone.person;
                 s.commit("Remove Face Box", Op::SetMeta { id, meta: Box::new(meta) })?;
                 s.skip_auto_write = true;
-                Ok(json!({"removed": gone.name}))
+                Ok(json!({"removed": gone.name, "personId": person}))
             }
         ),
         cmd!(
@@ -1260,7 +1261,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Smart Album…",
             [],
             None,
-            "{name, rules?: partial Filter (rating, ratingOp, flag, flags, label, labels, unlabeled, kind, edited, virtualCopy?: bool (true: only virtual copies, false: only originals), keyword, person, people, peopleAll, unnamedFaces, camera, lens, filmStock, filmCamera, filmLens (film notes; text also takes film:, filmcamera: and filmlens: tokens), dateFrom, dateTo, date, text, album, missing?: gps|keywords|title|caption|camera|lens|creator|copyright|rating|flag|label (only photos without a value for it), ruleSet: {match: all|any|none, rules: [{field, op, value} | {group: ruleSet}]} — see album.ruleFields), parent?: folderId} — without `rules`, saves the current view (source + filter)",
+            "{name, rules?: partial Filter (rating, ratingOp, flag, flags, label, labels, unlabeled, kind, edited, virtualCopy?: bool (true: only virtual copies, false: only originals), keyword, person or personId, people or personIds, peopleAll, unnamedFaces, camera, lens, filmStock, filmCamera, filmLens (film notes; text also takes film:, filmcamera: and filmlens: tokens), dateFrom, dateTo, date, text, album, missing?: gps|keywords|title|caption|camera|lens|creator|copyright|rating|flag|label (only photos without a value for it), ruleSet: {match: all|any|none, rules: [{field, op, value} | {group: ruleSet}]} — see album.ruleFields; a `person` rule's value is a name, or a number: the person's id), parent?: folderId} — without `rules`, saves the current view (source + filter)",
             always,
             |s, p| {
                 let name = str_param(p, "name").unwrap_or("Smart Album").trim().to_string();

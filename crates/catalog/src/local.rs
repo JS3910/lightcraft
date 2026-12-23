@@ -379,7 +379,8 @@ impl Op {
             | Op::SetKeyword { .. }
             | Op::SetBrowsed { .. }
             | Op::SetFolderRecord { .. }
-            | Op::SetPersonFolder { .. } => {}
+            | Op::SetPersonFolder { .. }
+            | Op::RenamePerson { .. } => {}
         }
     }
 }

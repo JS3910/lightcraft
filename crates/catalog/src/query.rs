@@ -1145,8 +1145,9 @@ impl Catalog {
                 let key = name.to_lowercase();
                 // the face's size in pixels of the photo
                 let area = (r.rect.x1 - r.rect.x0) * (r.rect.y1 - r.rect.y0) * p.width as f64 * p.height as f64;
-                let (person, best, spelled_in) =
-                    m.entry(key.clone()).or_insert_with(|| (Person { name: name.to_string(), count: 0, photo: p.id, face: r.rect }, area, p.id));
+                let (person, best, spelled_in) = m
+                    .entry(key.clone())
+                    .or_insert_with(|| (Person { id: r.person, name: name.to_string(), count: 0, photo: p.id, face: r.rect }, area, p.id));
                 // the spelling is the lowest photo id's, so the order the photos come in does not change it
                 if p.id < *spelled_in {
                     (person.name, *spelled_in) = (name.to_string(), p.id);
@@ -1169,6 +1170,8 @@ impl Catalog {
 /// A person named on faces in the library ([`Catalog::people`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Person {
+    /// Always there for a face the catalog holds.
+    pub id: Option<crate::PersonId>,
     pub name: String,
     /// Photos they appear in.
     pub count: usize,

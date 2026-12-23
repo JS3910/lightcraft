@@ -7,6 +7,7 @@ use lightcraft_catalog::{Catalog, Op, PersonFolder};
 use serde_json::{Value, json};
 
 use super::face_recognize::name_value;
+use super::person_ref::{by_name, id_of};
 use super::{CommandSpec, bad, cmd};
 use crate::{Result, Session};
 
@@ -71,8 +72,9 @@ fn folder_id(s: &Session, p: &Value, c: &str) -> Result<u64> {
     folder_at(s, p, "id", c)?.ok_or_else(|| bad(c, "missing `id`"))
 }
 
-/// The people in `names`, each once and as the library spells them; an error for a name nobody has.
+/// The people in `names` (or `personIds`), each once and as the library spells them; an error for a name nobody has.
 fn people_named(s: &Session, p: &Value, c: &str) -> Result<Vec<String>> {
+    let p = by_name(&s.catalog, c, p, &[("personIds", "names")])?;
     let list = match p.get("names") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(v) => v.as_array().ok_or_else(|| bad(c, "`names` must be a list of names"))?,
@@ -90,8 +92,13 @@ fn people_named(s: &Session, p: &Value, c: &str) -> Result<Vec<String>> {
 }
 
 fn list(s: &mut Session, _: &Value) -> Result<Value> {
-    let folders: Vec<Value> =
-        s.catalog.person_folders().iter().map(|(id, f)| json!({"id": id, "name": f.name, "parent": f.parent, "people": f.people})).collect();
+    let ids = |f: &PersonFolder| f.people.iter().map(|n| id_of(&s.catalog, n)).collect::<Vec<_>>();
+    let folders: Vec<Value> = s
+        .catalog
+        .person_folders()
+        .iter()
+        .map(|(id, f)| json!({"id": id, "name": f.name, "parent": f.parent, "people": f.people, "personIds": ids(f)}))
+        .collect();
     Ok(json!({"folders": folders}))
 }
 
@@ -168,7 +175,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Folders of People",
             [],
             None,
-            "{} → {folders: [{id, name, parent: folderId|null, people: [name]}]} — the folders the sidebar's People section sorts people into; `people` are those directly in the folder, and someone listed in none is at the top level. To see a folder's photos, hand its people to `library.filter {people}`",
+            "{} → {folders: [{id, name, parent: folderId|null, people: [name], personIds: [id]}]} — the folders the sidebar's People section sorts people into; `people` are those directly in the folder (`personIds` their ids, in the same order; null for a name no face ever had), and someone listed in none is at the top level. To see a folder's photos, hand its people to `library.filter {people}`",
             super::always,
             list
         ),
@@ -177,7 +184,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Create Folder of People",
             [],
             None,
-            "{name, parent?: folderId|null, names?: [name]} → {id} — a folder in the sidebar's People section, with these people moved into it; one undo step",
+            "{name, parent?: folderId|null, names?: [name], personIds?: [ids of people] instead of `names`} → {id} — a folder in the sidebar's People section, with these people moved into it; one undo step",
             super::always,
             create
         ),
@@ -205,7 +212,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Move People to Folder",
             [],
             None,
-            "{names: [name], folder?: folderId|null} → {changed} — out of the folder each is in and into this one, or to the top level; a person is in one folder at most. One undo step",
+            "{names: [name], personIds?: [ids of people] instead of `names`, folder?: folderId|null} → {changed} — out of the folder each is in and into this one, or to the top level; a person is in one folder at most. One undo step",
             super::always,
             move_to
         ),

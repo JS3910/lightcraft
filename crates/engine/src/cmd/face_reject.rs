@@ -9,6 +9,7 @@ use lightcraft_meta::{Region, RegionKind};
 use serde_json::{Value, json};
 
 use super::face_recognize::name_value;
+use super::person_ref::by_name;
 use super::{CommandSpec, bad, cmd};
 use crate::{Result, Session};
 
@@ -98,7 +99,8 @@ fn targets(p: &Value) -> Result<Vec<Target>> {
 fn reject_faces(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "faces.reject";
     let clear = clear_flag(p)?;
-    let targets = targets(p)?;
+    let p = by_name(&s.catalog, C, p, &[("personId", "name")])?;
+    let targets = targets(&p)?;
     let mut by_photo: std::collections::BTreeMap<u64, Vec<Target>> = std::collections::BTreeMap::new();
     for t in targets {
         by_photo.entry(t.photo).or_default().push(t);
@@ -213,7 +215,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Reject Name for Faces",
             [],
             None,
-            "{faces: [{photo, index, name?}], name?, clearName?: false} → {rejected, cleared, skipped, photos} — say the name is not these faces' (however many, across photos), as one undoable step: it is kept on each face in the catalog only (never in a sidecar or a file), suggestions skip it, the person's More leaves the face out, and naming the face that name later drops it. An entry's own `name` wins over the shared one; `clearName` also clears the name of a face that is called the rejected name; without it such a face is left alone (a face would carry a name it rejects), counted in `skipped`. `rejected` counts faces whose list grew (a name already rejected, in any capitalization, changes nothing), `cleared` faces that lost their name, `skipped` faces left alone because they are called the name; missing or non-face entries are skipped and the call is refused when none exists",
+            "{faces: [{photo, index, name?, personId?}], name?, personId?: the id of the person instead of `name`, clearName?: false} → {rejected, cleared, skipped, photos} — say the name is not these faces' (however many, across photos), as one undoable step: it is kept on each face in the catalog only (never in a sidecar or a file), suggestions skip it, the person's More leaves the face out, and naming the face that name later drops it. An entry's own `name` wins over the shared one; `clearName` also clears the name of a face that is called the rejected name; without it such a face is left alone (a face would carry a name it rejects), counted in `skipped`. `rejected` counts faces whose list grew (a name already rejected, in any capitalization, changes nothing), `cleared` faces that lost their name, `skipped` faces left alone because they are called the name; missing or non-face entries are skipped and the call is refused when none exists",
             super::always,
             reject_faces
         ),

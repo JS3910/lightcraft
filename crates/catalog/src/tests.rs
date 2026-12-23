@@ -1691,6 +1691,7 @@ fn metadata_that_leaves_the_keywords_keeps_the_keyword_index() {
         rect: lightcraft_meta::Rect { x0: 0.1, y0: 0.1, x1: 0.2, y1: 0.2 },
         kind: lightcraft_meta::RegionKind::Face,
         name: None,
+        person: None,
         description: None,
         rejected: Vec::new(),
     });

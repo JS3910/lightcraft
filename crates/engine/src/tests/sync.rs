@@ -1102,6 +1102,7 @@ fn synchronizing_keeps_the_names_a_face_rejected() {
         rect: lightcraft_geom::Rect { x0: 0.35, y0: 0.3, x1: 0.65, y1: 0.7 },
         kind: lightcraft_meta::RegionKind::Face,
         name: None,
+        person: None,
         description: None,
         rejected: vec!["Ann".to_string()],
     });

@@ -28,7 +28,7 @@ fn set(h: &mut Headless, id: PhotoId, regions: Vec<lightcraft_meta::Region>) {
     h.app.session.commit("setup", Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
 }
 
-/// The People view with Jane Doe (3 faces on 2 photos) and John Roe (1 face).
+/// The People view with Jane Doe (3 faces on 2 photos, one named "jane doe": her name has one spelling) and John Roe (1 face).
 fn people() -> (Headless, Vec<PhotoId>) {
     let services = Services { png: None, write_shared: Some(std::sync::Arc::new(|_: &str, _: &[u8]| Ok(()))), ..Default::default() };
     let app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), services);
@@ -93,7 +93,7 @@ fn a_new_name_renames_every_face_in_one_undo_step_and_the_page_and_filter_follow
     assert_eq!(h.app.ui.last_person.as_deref(), Some("Ada Lovelace"));
     assert_eq!(h.app.session.filter.person.as_deref(), Some("Ada Lovelace"));
     h.app.session.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("jane doe")]);
+    assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("Jane Doe")]);
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn another_persons_name_asks_first_and_combine_merges_in_one_undo_step() {
     typed(&mut h, "john roe");
     let Some(Dialog::CombinePeople { from, to }) = &h.app.ui.dialog else { panic!("{:?}", h.app.ui.dialog) };
     assert_eq!((from.as_str(), to.as_str()), ("Jane Doe", "John Roe"));
-    assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("jane doe")], "nothing changes before Combine");
+    assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("Jane Doe")], "nothing changes before Combine");
     assert_eq!(h.app.session.undo.len(), undo);
     assert_eq!(
         (crate::dialogs::person_photos(&h.app.session.catalog, "Jane Doe"), crate::dialogs::person_photos(&h.app.session.catalog, "john roe")),
@@ -125,7 +125,7 @@ fn another_persons_name_asks_first_and_combine_merges_in_one_undo_step() {
     assert_eq!(names(&h, ids[0]), vec![n("John Roe"), n("John Roe")]);
     assert_eq!(h.app.session.undo.len(), undo + 1);
     h.app.session.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("jane doe")]);
+    assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("Jane Doe")]);
     assert_eq!(names(&h, ids[1]), vec![n("Jane Doe"), n("John Roe")]);
 }
 
@@ -143,7 +143,7 @@ fn cancel_and_escape_leave_everything_as_it_was() {
             ok(&mut h, "ui.key", json!({"key": cancel}));
         }
         assert!(h.app.ui.dialog.is_none(), "{cancel}");
-        assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("jane doe")]);
+        assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("Jane Doe")]);
         assert_eq!(names(&h, ids[1]), vec![n("Jane Doe"), n("John Roe")]);
     }
 }
