@@ -797,6 +797,8 @@ impl Jobs {
     /// With `stacks_first` every stack comes before any single face instead: the biggest first, stacks of one size by the score
     /// of their suggestion, the best first, and those without one after them; then the single faces in the order above.
     ///
+    /// The boxes without a clear face come after all of that either way.
+    ///
     /// The names of the suggestions are copied for the first `limit` entries of the order only.
     pub fn arrange(&self, listed: &[Listed], limit: usize, stacks_first: bool) -> Arrangement {
         let last = self.last.as_ref();
@@ -857,8 +859,16 @@ impl Jobs {
                 [] => {}
             }
         }
+        // the boxes without a clear face go last, a stack by its most typical face
+        for slot in &mut slots {
+            if let Some(quality) = listed.get(slot.place).and_then(|f| f.quality).filter(|q| *q < crate::faces_quality::CUT) {
+                *slot = Slot { score: quality, suggested: slot.suggested, ..Slot::new(Group::Unclear, slot.place) };
+            }
+        }
         // `listed` is in photo and region order, so the place in it is that order
         slots.sort_by(Slot::order);
+        let clear = slots.iter().take_while(|s| s.group != Group::Unclear).count();
+        let unclear_faces = slots.iter().skip(clear).map(|s| stacks.get(&s.place).map_or(1, Vec::len)).sum();
         let mut suggestions = HashMap::new();
         // (every face of a stack with a suggestion carries it, not only the one that shows it)
         let suggested = slots.iter().take(limit).filter(|s| s.suggested).flat_map(|s| stacks.get(&s.place).cloned().unwrap_or_else(|| vec![s.place]));
@@ -868,10 +878,12 @@ impl Jobs {
             }
         }
         Arrangement {
-            suggested: slots.first().is_some_and(|s| s.suggested),
+            suggested: slots.first().is_some_and(|s| s.suggested && s.group != Group::Unclear),
             look_alike: slots.iter().filter(|s| s.group == Group::LookAlike && s.chain != ALONE).count() >= 2,
             stacks: slots.iter().filter(|s| stacks.contains_key(&s.place)).count(),
             bar: last.map(|_| self.bar),
+            clear,
+            unclear_faces,
             order: slots
                 .into_iter()
                 .map(|s| match stacks.remove(&s.place) {
@@ -901,6 +913,8 @@ enum Group {
     Unscored,
     /// Faces that are not embedded.
     Unembedded,
+    /// Boxes without a clear face ([`crate::faces_quality::CUT`]), whatever else is known of them, the clearest first.
+    Unclear,
 }
 
 /// How many faces a stack without a suggestion has to hold to come before everything else in the list.
@@ -956,6 +970,8 @@ pub(crate) struct Listed {
     pub ord: u32,
     /// The stamp it was embedded and scored at (none when not embedded).
     pub stamp: Option<u64>,
+    /// How clear the face is ([`crate::faces_quality::Qualities::get`]; none when it was not measured).
+    pub quality: Option<f32>,
 }
 
 impl Listed {
@@ -981,6 +997,9 @@ pub(crate) struct Arrangement {
     pub stacks: usize,
     /// The bar the stacks were made at, when a run has finished.
     pub bar: Option<f32>,
+    /// How many entries of `order` come before the boxes without a clear face, and how many faces those hold.
+    pub clear: usize,
+    pub unclear_faces: usize,
     pub suggestions: HashMap<(u64, usize), (String, f32)>,
 }
 
@@ -1156,8 +1175,11 @@ mod tests {
     fn shown_order(outcome: &Output, faces: &[Face]) -> Vec<usize> {
         let chain = outcome.chain.iter().enumerate().map(|(i, k)| (*k, i)).collect();
         let jobs = Jobs { last: Some(Last { sig: 0, suggestions: outcome.suggestions.clone(), chain, ..Last::default() }), ..Jobs::default() };
-        let listed: Vec<Listed> =
-            faces.iter().enumerate().map(|(i, f)| Listed { photo: f.photo, index: i, rect: f.rect, ord: f.ord, stamp: Some(f.stamp) }).collect();
+        let listed: Vec<Listed> = faces
+            .iter()
+            .enumerate()
+            .map(|(i, f)| Listed { photo: f.photo, index: i, rect: f.rect, ord: f.ord, stamp: Some(f.stamp), quality: None })
+            .collect();
         jobs.arrange(&listed, usize::MAX, false)
             .order
             .into_iter()
@@ -1357,7 +1379,7 @@ mod tests {
             .faces
             .iter()
             .enumerate()
-            .map(|(i, f)| Listed { photo: f.photo, index: i, rect: f.rect, ord: f.ord, stamp: Some(f.stamp) })
+            .map(|(i, f)| Listed { photo: f.photo, index: i, rect: f.rect, ord: f.ord, stamp: Some(f.stamp), quality: None })
             .collect();
         let a = jobs.arrange(&listed, usize::MAX, false);
         assert_eq!(a.order, vec![Item::Face(0), Item::Face(1)]);

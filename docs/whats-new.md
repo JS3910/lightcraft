@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Boxes without a clear face come last in the Unnamed faces
+- The backs of heads, blurs and patches of cloth that the face search also boxes now lie at the end of the Unnamed faces, under
+  the line **Boxes without a clear face, the clearest first**, also when one has a suggested name. A clear face that is
+  upside down stays where it was, one lying on its side can end up there. The order of all other faces is unchanged, and a stack
+  goes by the face it is shown by.
+- Faces scanned before get this in the background, without being scanned again: the row **Checking how clear the faces are** shows
+  how far it is and can be cancelled. Until a face was looked at it keeps its place.
+- `faces.quality` reports how clear a face is, and `faces.unnamed` marks the entries at the end with `last`.
+
 ### Stacks of unnamed faces miss no look-alikes in a large library
 - With more than about 2,000 unnamed faces, LightCraft compared each face only with some of the others, so near-identical
   faces could end up in different stacks or in none. Every pair is compared now. How alike faces must be to stack, and that each
