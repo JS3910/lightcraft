@@ -4,10 +4,13 @@
 //! A face's name is suggested from the score of every named person against it ([`matching::person_score`]: the mean of
 //! the person's two closest faces), and only the best and the second-best person matter ([`matching::suggest`]). So
 //! the [`Scorer`] keeps for each unnamed face the few best people with their scores, and a bound that every other person
-//! stays under. When some people's named faces change (a naming, an un-naming, a rename, a merge), only the scores
+//! stays under. When some people's named faces change (a naming, an un-naming, a merge), only the scores
 //! against those people are worked out again, for each face; a face whose own box, embedding or rejections changed is
 //! scored against everybody. Whatever the changes, the suggestion, score and order of every face is what scoring it
 //! against everybody from scratch gives (the tests compare, after every random change, with exactly that).
+//!
+//! People are told apart by id. Their names have no part in any of this, so a rename leaves nothing to work out; whoever
+//! shows a result looks the names up.
 //!
 //! A run ([`arrange`]) is six steps, each with a result of its own that the next ones read: [`score`] (the best people
 //! of each face), [`shown_setting`] (how strict to be, [`crate::faces_setting`]), [`faces_magnets::find`] (the named faces not
@@ -47,7 +50,7 @@ pub(crate) fn rect_bits(r: &lightcraft_geom::Rect) -> [u64; 4] {
 }
 
 /// How many of the best people are kept for each face. Two are enough to suggest; the rest make a person whose score
-/// falls (un-naming, a rename) replaceable without scoring the face against everybody again.
+/// falls (un-naming, a merge) replaceable without scoring the face against everybody again.
 pub(crate) const KEPT: usize = 4;
 
 /// Most faces put in order of likeness (the order is a pass over every pair of them).
@@ -81,10 +84,6 @@ fn head_bits(e: &[f32]) -> [u32; 16] {
 /// A person named in the library with the embeddings of their faces.
 pub(crate) struct Person {
     pub id: PersonId,
-    /// The lower-cased name.
-    pub key: String,
-    /// The name as first seen, which is what a suggestion shows.
-    pub shown: String,
     pub faces: Vec<Arc<[f32]>>,
     /// Which face each of `faces` is.
     at: Vec<Key>,
@@ -92,22 +91,20 @@ pub(crate) struct Person {
 }
 
 impl Person {
-    pub fn new(key: String, shown: String) -> Person {
-        // (0 is nobody's id)
-        Person { id: PersonId(0), key, shown, faces: Vec::new(), at: Vec::new(), sum: 0 }
+    pub fn new(id: PersonId) -> Person {
+        Person { id, faces: Vec::new(), at: Vec::new(), sum: 0 }
     }
 
-    /// One more face of theirs: how it spells their name, and which face it is. (The same faces in any order make the same
-    /// person, and a rename that only changes capitalization makes a different one.)
-    pub fn add(&mut self, name: &str, at: Key, embedding: Arc<[f32]>) {
-        self.sum = self.sum.wrapping_add(Person::face_print(name, &at, &embedding));
+    /// One more face of theirs, and which face it is. (The same faces in any order make the same person.)
+    pub fn add(&mut self, at: Key, embedding: Arc<[f32]>) {
+        self.sum = self.sum.wrapping_add(Person::face_print(self.id, &at, &embedding));
         self.faces.push(embedding);
         self.at.push(at);
     }
 
-    /// The fingerprint of a named face.
-    pub fn face_print(name: &str, at: &Key, embedding: &[f32]) -> u64 {
-        fingerprint(&(name, at, head_bits(embedding)))
+    /// The fingerprint of a face of person `id`.
+    pub fn face_print(id: PersonId, at: &Key, embedding: &[f32]) -> u64 {
+        fingerprint(&(id, at, head_bits(embedding)))
     }
 
     /// The photo each of their faces is in.
@@ -132,7 +129,7 @@ impl Person {
 
     /// What the scores against this person depend on.
     pub fn fingerprint(&self) -> u64 {
-        fingerprint(&(self.sum, &self.shown, self.faces.len()))
+        fingerprint(&(self.sum, self.faces.len()))
     }
 }
 
@@ -150,18 +147,17 @@ pub(crate) struct Face {
     /// What it looks like: another value for another embedding, whatever it rejects.
     pub look: u64,
     pub embedding: Arc<[f32]>,
-    /// The names it rejected, trimmed and lower-cased.
-    rejected: Vec<String>,
+    /// The people it rejected.
+    rejected: Vec<PersonId>,
     /// It is compared with the faces of other photos only.
     hidden: bool,
 }
 
 impl Face {
-    pub fn new(photo: u64, bits: [u64; 4], ord: u32, embedding: Arc<[f32]>, rejected: &[String]) -> Face {
-        let rejected: Vec<String> = rejected.iter().map(|r| r.trim().to_lowercase()).collect();
-        let stamp = fingerprint(&(bits, &rejected, head_bits(&embedding)));
+    pub fn new(photo: u64, bits: [u64; 4], ord: u32, embedding: Arc<[f32]>, rejected: &[PersonId]) -> Face {
+        let stamp = fingerprint(&(bits, rejected, head_bits(&embedding)));
         let look = fingerprint(&head_bits(&embedding));
-        Face { photo, rect: bits, ord, stamp, look, embedding, rejected, hidden: false }
+        Face { photo, rect: bits, ord, stamp, look, embedding, rejected: rejected.to_vec(), hidden: false }
     }
 
     /// A named face as if nobody had named it. Itself and the other faces of its photo are not what it is compared with.
@@ -173,8 +169,8 @@ impl Face {
         (self.photo, self.rect, self.ord)
     }
 
-    fn rejects(&self, key: &str) -> bool {
-        self.rejected.iter().any(|r| r == key)
+    fn rejects(&self, person: PersonId) -> bool {
+        self.rejected.contains(&person)
     }
 }
 
@@ -228,10 +224,10 @@ impl Entry {
     }
 }
 
-/// A person as a face is scored against: their faces, and the key a rejection names.
+/// A person as a face is scored against.
 struct Crowd<'a> {
     pid: u32,
-    key: &'a str,
+    id: PersonId,
     faces: Vec<&'a [f32]>,
     at: Vec<Key>,
 }
@@ -239,11 +235,11 @@ struct Crowd<'a> {
 impl<'a> Crowd<'a> {
     fn new(pid: u32, person: &'a Person, left_out: &HashSet<Key>) -> Crowd<'a> {
         let (at, faces) = person.without(left_out);
-        Crowd { pid, key: person.key.trim(), faces, at }
+        Crowd { pid, id: person.id, faces, at }
     }
 
     fn score(&self, face: &Face) -> Option<f32> {
-        if face.rejects(self.key) {
+        if face.rejects(self.id) {
             return None;
         }
         if face.hidden {
@@ -304,13 +300,13 @@ pub(crate) struct Best {
 }
 
 impl Best {
-    /// The two best of `e` without the person `but` (of people who tie, the first by name). `at` says where each person is in
+    /// The two best of `e` without the person `but` (of people who tie, the one with the lowest id). `at` says where each person is in
     /// `people`.
     fn of(e: &Entry, at: &HashMap<u32, usize>, people: &[Person], but: Option<usize>) -> Best {
-        let name = |c: &Candidate| people.get(c.person).map(|p| p.shown.as_str());
+        let id = |c: &Candidate| people.get(c.person).map(|p| p.id);
         let candidate = |(p, score): &(u32, f32)| Some(Candidate { person: *at.get(p)?, score: *score });
         let mut ranked: Vec<Candidate> = e.top.iter().filter_map(candidate).filter(|c| Some(c.person) != but).collect();
-        ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| name(a).cmp(&name(b))));
+        ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| id(a).cmp(&id(b))));
         let mut ranked = ranked.into_iter();
         Best { first: ranked.next(), second: ranked.next() }
     }
@@ -331,9 +327,9 @@ pub(crate) struct Together<'a> {
     people: &'a [Person],
     /// Everybody, in the order of `people`, without the faces that are left out.
     crowd: Vec<Crowd<'a>>,
-    /// The place in `people` of each person the scorer knows, and of each name a face can reject.
+    /// The place in `people` of each person the scorer knows, and of each person a face can reject.
     at: HashMap<u32, usize>,
-    named: HashMap<&'a str, Vec<usize>>,
+    place: HashMap<PersonId, usize>,
     /// The people who have any of the faces that are left out: what was kept is too high for them.
     fewer: HashSet<usize>,
 }
@@ -343,15 +339,12 @@ impl<'a> Together<'a> {
     /// cannot while two faces are left of each).
     pub fn new(scorer: &'a Scorer, people: &'a [Person], left_out: &HashSet<Key>) -> Together<'a> {
         // (0 is nobody's number)
-        let pid = |p: &Person| scorer.pids.get(&p.key).copied().unwrap_or_default();
+        let pid = |p: &Person| scorer.pids.get(&p.id).copied().unwrap_or_default();
         let crowd: Vec<Crowd> = people.iter().map(|p| Crowd::new(pid(p), p, left_out)).collect();
-        let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (i, c) in crowd.iter().enumerate() {
-            named.entry(c.key).or_default().push(i);
-        }
+        let place = crowd.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
         let at = crowd.iter().enumerate().map(|(i, c)| (c.pid, i)).collect();
         let fewer = people.iter().enumerate().filter(|(_, p)| p.has_any(left_out)).map(|(i, _)| i).collect();
-        Together { scorer, people, crowd, at, named, fewer }
+        Together { scorer, people, crowd, at, place, fewer }
     }
 
     /// What was kept of `face`: its best people, and what nobody else's score is above (`None`: nobody else has one).
@@ -391,7 +384,7 @@ impl<'a> Together<'a> {
                 let d = differs.entry(place).or_default();
                 *d = (d.0 + score - rest, d.1 + 1 - counts);
             }
-            let rejected: HashSet<usize> = face.rejected.iter().filter_map(|r| self.named.get(r.as_str())).flatten().copied().collect();
+            let rejected: HashSet<usize> = face.rejected.iter().filter_map(|r| self.place.get(r)).copied().collect();
             for place in rejected {
                 let d = differs.entry(place).or_default();
                 *d = (d.0 - rest, d.1 - counts);
@@ -406,7 +399,7 @@ impl<'a> Together<'a> {
             .collect();
         most.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
-        let name = |c: &Candidate| self.people.get(c.person).map(|p| p.shown.as_str());
+        let id = |c: &Candidate| self.people.get(c.person).map(|p| p.id);
         let mut best = Best::default();
         for (who, most) in most {
             let score = |c: Option<Candidate>| c.map_or(f64::NEG_INFINITY, |c| f64::from(c.score));
@@ -420,7 +413,7 @@ impl<'a> Together<'a> {
                 None => (0..self.crowd.len()).into_par_iter().filter(|p| !differs.contains_key(p)).filter_map(|p| self.score(faces, p)).collect(),
             };
             let mut ranked: Vec<Candidate> = [best.first, best.second].into_iter().flatten().chain(scored).collect();
-            ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| name(a).cmp(&name(b))));
+            ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| id(a).cmp(&id(b))));
             let mut ranked = ranked.into_iter();
             best = Best { first: ranked.next(), second: ranked.next() };
         }
@@ -438,7 +431,8 @@ struct Watch<'a> {
 #[derive(Default)]
 pub(crate) struct Scorer {
     model: u64,
-    pids: HashMap<String, u32>,
+    /// The number each person has in the entries (half the size of an id).
+    pids: HashMap<PersonId, u32>,
     next_pid: u32,
     /// Each person's fingerprint when the entries were worked out.
     people: HashMap<u32, u64>,
@@ -468,7 +462,7 @@ impl Scorer {
         let mut crowd: Vec<Crowd> = Vec::with_capacity(people.len());
         let (mut at, mut changed) = (HashMap::new(), HashSet::new());
         for (i, p) in people.iter().enumerate() {
-            let Some(pid) = self.pids.get(&p.key) else { continue };
+            let Some(pid) = self.pids.get(&p.id) else { continue };
             crowd.push(Crowd::new(*pid, p, left_out));
             at.insert(*pid, i);
             if fewer.contains(&i) {
@@ -524,7 +518,7 @@ impl Scorer {
         let mut now: HashMap<u32, u64> = HashMap::new();
         let mut crowd: Vec<Crowd> = Vec::with_capacity(people.len());
         for p in people {
-            let pid = *pids.entry(p.key.clone()).or_insert_with(|| {
+            let pid = *pids.entry(p.id).or_insert_with(|| {
                 next_pid += 1;
                 next_pid
             });
@@ -622,7 +616,7 @@ pub(crate) struct State {
     pub hidden: Scorer,
     /// The highest similarity between two people, for the stacking bar.
     pub calibration: crate::faces_stack::Calibration,
-    /// The near-identical faces, as the last run left them (before any left for the name it rejected).
+    /// The near-identical faces, as the last run left them (before any left for the person it rejected).
     pub stacks: crate::faces_stack::StackState,
     /// A fingerprint of the faces in look-alike order, and their order: reused while those are the same faces.
     chain_of: u64,
@@ -677,8 +671,8 @@ pub(crate) struct Input {
 
 /// What a run worked out.
 pub(crate) struct Output {
-    /// A face to the stamp it was scored at, its suggested name and the score (its stack's, when it is in one).
-    pub suggestions: HashMap<Key, (u64, String, f32)>,
+    /// A face to the stamp it was scored at, who it is suggested to be and the score (its stack's, when it is in one).
+    pub suggestions: HashMap<Key, (u64, PersonId, f32)>,
     /// The faces without a suggestion and in no stack (the first [`MAX_ARRANGED`]) in look-alike order.
     pub chain: Vec<Key>,
     /// The stacks, the biggest first: each face with the stamp it was stacked at, the most typical first.
@@ -817,8 +811,8 @@ fn split_by_rejection(input: &Input, stack: &[usize], name: &dyn Fn(&[usize]) ->
         let (mut stay, mut leave) = (left.clone(), Vec::new());
         let suggestion = loop {
             let Some(c) = name(&stay) else { break None };
-            let key = input.people.get(c.person).map_or("", |p| p.key.trim());
-            let (reject, keep): (Vec<usize>, Vec<usize>) = stay.iter().partition(|i| input.faces.get(**i).is_some_and(|f| f.rejects(key)));
+            let Some(person) = input.people.get(c.person).map(|p| p.id) else { break None };
+            let (reject, keep): (Vec<usize>, Vec<usize>) = stay.iter().partition(|i| input.faces.get(**i).is_some_and(|f| f.rejects(person)));
             if reject.is_empty() {
                 break Some(c);
             }
@@ -897,7 +891,7 @@ pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, pro
     let chain = look_alikes(state, input, &suggestions, cancel)?;
     let named = input.view.iter().filter_map(|i| {
         let (face, c) = (input.faces.get(*i)?, suggestions.by_face.get(*i).copied().flatten()?);
-        Some((face.key(), (face.stamp, input.people.get(c.person)?.shown.clone(), c.score)))
+        Some((face.key(), (face.stamp, input.people.get(c.person)?.id, c.score)))
     });
     let with_stamp = |i: &usize| input.faces.get(*i).map(|f| (f.key(), f.stamp));
     let gather = to_gather(input, &scores, &magnets, &stacks, &suggestions);
@@ -926,7 +920,7 @@ struct Last {
     setting: Option<(u64, Shown, Sample)>,
     /// The magnet faces, for the same.
     magnets: Found,
-    suggestions: HashMap<Key, (u64, String, f32)>,
+    suggestions: HashMap<Key, (u64, PersonId, f32)>,
     chain: HashMap<Key, usize>,
     /// For each stacked face: where the last run put it.
     stack_of: HashMap<Key, StackSlot>,
@@ -945,7 +939,7 @@ struct StackSlot {
 impl Last {
     /// What a finished run worked out: its suggestions, its look-alike order and its stacks (each as the faces in it with the stamp
     /// they were stacked at, the most typical first).
-    fn new(sig: u64, suggestions: HashMap<Key, (u64, String, f32)>, chain: &[Key], stacks: &[Vec<(Key, u64)>]) -> Last {
+    fn new(sig: u64, suggestions: HashMap<Key, (u64, PersonId, f32)>, chain: &[Key], stacks: &[Vec<(Key, u64)>]) -> Last {
         let chain = chain.iter().enumerate().map(|(i, k)| (*k, i)).collect();
         let stack_of = stacks
             .iter()
@@ -1076,12 +1070,12 @@ impl Jobs {
         }
     }
 
-    /// What the last run suggests for the stack that the face `key` is in (its name and score, or nothing). `None` when it put the
+    /// What the last run suggests for the stack that the face `key` is in (who, and the score, or nothing). `None` when it put the
     /// face, as it is now (`stamp`), in no stack: the face goes by itself then.
-    pub fn stack_suggestion(&self, key: &Key, stamp: u64) -> Option<Option<(&str, f32)>> {
+    pub fn stack_suggestion(&self, key: &Key, stamp: u64) -> Option<Option<(PersonId, f32)>> {
         let last = self.last.as_ref()?;
         last.stack_of.get(key).filter(|s| s.stamp == stamp)?;
-        Some(last.suggestions.get(key).filter(|(was, _, _)| *was == stamp).map(|(_, name, score)| (name.as_str(), *score)))
+        Some(last.suggestions.get(key).filter(|(was, _, _)| *was == stamp).map(|(_, person, score)| (*person, *score)))
     }
 
     /// The photos the last run put in order: a run that is only for the setting keeps to them, so that the order on the screen
@@ -1260,7 +1254,7 @@ impl Jobs {
     ///
     /// The boxes without a clear face come after all of that either way.
     ///
-    /// The names of the suggestions are copied for the first `limit` entries of the order only.
+    /// The suggestions are given for the first `limit` entries of the order only.
     pub fn arrange(&self, listed: &[Listed], limit: usize, stacks_first: bool) -> Arrangement {
         let last = self.last.as_ref();
         let people = self.suggested_people(listed);
@@ -1336,8 +1330,8 @@ impl Jobs {
         // (every face of a stack with a suggestion carries it, not only the one that shows it)
         let suggested = slots.iter().take(limit).filter(|s| s.suggested).flat_map(|s| stacks.get(&s.place).cloned().unwrap_or_else(|| vec![s.place]));
         for face in suggested.filter_map(|place| listed.get(place)) {
-            if let Some((_, name, score)) = last.and_then(|l| l.suggestions.get(&face.key())) {
-                suggestions.insert((face.photo, face.index), (name.clone(), *score));
+            if let Some((_, person, score)) = last.and_then(|l| l.suggestions.get(&face.key())) {
+                suggestions.insert((face.photo, face.index), (*person, *score));
             }
         }
         Arrangement {
@@ -1461,7 +1455,7 @@ pub(crate) struct Arrangement {
     /// How many entries of `order` come before the boxes without a clear face, and how many faces those hold.
     pub clear: usize,
     pub unclear_faces: usize,
-    pub suggestions: HashMap<(u64, usize), (String, f32)>,
+    pub suggestions: HashMap<(u64, usize), (PersonId, f32)>,
 }
 
 /// What the tests look at.
@@ -1471,7 +1465,7 @@ impl Scorer {
         self.entries.keys().copied().collect()
     }
 
-    /// The name (and score) each face is suggested at `settings`.
+    /// Who (and with what score) each face is suggested at `settings`.
     fn update(
         &mut self,
         settings: Settings,
@@ -1479,9 +1473,9 @@ impl Scorer {
         faces: &[Face],
         cancel: &AtomicBool,
         progress: &(dyn Fn(usize, usize) + Sync),
-    ) -> Option<Vec<Option<(String, f32)>>> {
+    ) -> Option<Vec<Option<(PersonId, f32)>>> {
         let best = self.best(settings.model, people, faces, cancel, progress)?;
-        Some(best.iter().map(|b| b.suggestion(settings).and_then(|c| Some((people.get(c.person)?.shown.clone(), c.score)))).collect())
+        Some(best.iter().map(|b| b.suggestion(settings).and_then(|c| Some((people.get(c.person)?.id, c.score)))).collect())
     }
 }
 
@@ -1511,10 +1505,19 @@ mod tests {
         }
     }
 
-    const NAMES: [&str; 9] = ["Ann", "Bob", "Cy", "Di", "Eve", "Flo", "Gus", "Hal", "Ida"];
+    /// The people there are: their ids are 1 to this.
+    const PEOPLE: usize = 9;
+    const ANN: PersonId = PersonId(1);
+    const CY: PersonId = PersonId(3);
+    const DI: PersonId = PersonId(4);
+    const EVE: PersonId = PersonId(5);
+
+    fn somebody(rng: &mut Rng) -> PersonId {
+        PersonId(rng.below(PEOPLE) as u64 + 1)
+    }
 
     struct Named {
-        name: String,
+        person: PersonId,
         id: u64,
         embedding: Arc<[f32]>,
     }
@@ -1523,7 +1526,7 @@ mod tests {
         id: u64,
         rect: u64,
         embedding: Arc<[f32]>,
-        rejected: Vec<String>,
+        rejected: Vec<PersonId>,
     }
 
     #[derive(Default)]
@@ -1533,20 +1536,15 @@ mod tests {
         next: u64,
     }
 
-    fn cased(rng: &mut Rng, name: &str) -> String {
-        if rng.below(2) == 0 { name.to_uppercase() } else { name.to_lowercase() }
-    }
-
     impl World {
         fn people(&self) -> Vec<Person> {
             let mut out: Vec<Person> = Vec::new();
             for n in &self.named {
-                let key = n.name.to_lowercase();
-                match out.iter_mut().find(|p| p.key == key) {
-                    Some(p) => p.add(&n.name, (n.id, [0; 4], 0), n.embedding.clone()),
+                match out.iter_mut().find(|p| p.id == n.person) {
+                    Some(p) => p.add((n.id, [0; 4], 0), n.embedding.clone()),
                     None => {
-                        let mut p = Person::new(key, n.name.clone());
-                        p.add(&n.name, (n.id, [0; 4], 0), n.embedding.clone());
+                        let mut p = Person::new(n.person);
+                        p.add((n.id, [0; 4], 0), n.embedding.clone());
                         out.push(p);
                     }
                 }
@@ -1559,15 +1557,14 @@ mod tests {
         }
 
         /// What scoring every face against everybody from scratch gives, as the suggestion code did before there was a scorer.
-        fn reference(&self, settings: Settings) -> Vec<Option<(String, f32)>> {
-            let gallery: Vec<(&str, &[f32])> = self.named.iter().map(|n| (n.name.as_str(), &n.embedding[..])).collect();
+        fn reference(&self, settings: Settings) -> Vec<Option<(PersonId, f32)>> {
+            let gallery: Vec<(PersonId, &[f32])> = self.named.iter().map(|n| (n.person, &n.embedding[..])).collect();
             self.loose
                 .iter()
                 .map(|l| {
-                    let keys: Vec<String> = l.rejected.iter().map(|r| r.trim().to_lowercase()).collect();
-                    let kept: Vec<(&str, &[f32])> = gallery.iter().filter(|(n, _)| !keys.contains(&n.trim().to_lowercase())).copied().collect();
+                    let kept: Vec<(PersonId, &[f32])> = gallery.iter().filter(|(p, _)| !l.rejected.contains(p)).copied().collect();
                     let x = matching::suggest(&matching::rank(&l.embedding, &kept), settings.threshold, settings.margin)?;
-                    Some((x.name, x.score))
+                    Some((x.person, x.score))
                 })
                 .collect()
         }
@@ -1580,38 +1577,30 @@ mod tests {
                 // a naming
                 0 | 1 if !self.loose.is_empty() => {
                     let l = self.loose.remove(rng.below(self.loose.len()));
-                    let base = NAMES[rng.below(NAMES.len())];
-                    // the name of someone who is already named keeps their spelling, as the commands do not: any spelling
-                    let name = cased(rng, base);
-                    self.named.push(Named { name, id, embedding: l.embedding });
+                    self.named.push(Named { person: somebody(rng), id, embedding: l.embedding });
                 }
                 // an un-naming
                 2 if !self.named.is_empty() => {
                     let n = self.named.remove(rng.below(self.named.len()));
                     self.loose.push(Loose { id, rect: 1, embedding: n.embedding, rejected: Vec::new() });
                 }
-                // a rename that only changes the capitalization of one person
+                // a face named as somebody else
                 3 if !self.named.is_empty() => {
-                    let from = self.named[rng.below(self.named.len())].name.to_lowercase();
-                    let to = cased(rng, &from);
-                    for n in self.named.iter_mut().filter(|n| n.name.to_lowercase() == from) {
-                        n.name = to.clone();
-                    }
+                    let i = rng.below(self.named.len());
+                    self.named[i].person = somebody(rng);
                 }
                 // a merge of two people
                 4 if !self.named.is_empty() => {
-                    let from = self.named[rng.below(self.named.len())].name.to_lowercase();
-                    let to = NAMES[rng.below(NAMES.len())];
-                    for n in self.named.iter_mut().filter(|n| n.name.to_lowercase() == from) {
-                        n.name = to.to_string();
+                    let from = self.named[rng.below(self.named.len())].person;
+                    let to = somebody(rng);
+                    for n in self.named.iter_mut().filter(|n| n.person == from) {
+                        n.person = to;
                     }
                 }
-                // a rejected name
+                // a rejected person
                 5 | 6 if !self.loose.is_empty() => {
                     let i = rng.below(self.loose.len());
-                    let base = NAMES[rng.below(NAMES.len())];
-                    let name = cased(rng, base);
-                    self.loose[i].rejected.push(format!(" {name}"));
+                    self.loose[i].rejected.push(somebody(rng));
                 }
                 // a box moved, or removed
                 7 if !self.loose.is_empty() => {
@@ -1666,18 +1655,18 @@ mod tests {
         assert_eq!(got.suggestions, want.suggestions, "seed {seed} step {step}");
         assert_eq!(got.chain, want.chain, "seed {seed} step {step}: the look-alike order");
         assert_eq!(shown_order(&got, &input.faces), shown_order(&want, &input.faces), "seed {seed} step {step}: the order of the faces");
-        let by_face: Vec<Option<(String, f32)>> =
-            input.faces.iter().map(|f| got.suggestions.get(&f.key()).map(|(_, name, score)| (name.clone(), *score))).collect();
+        let by_face: Vec<Option<(PersonId, f32)>> =
+            input.faces.iter().map(|f| got.suggestions.get(&f.key()).map(|(_, person, score)| (*person, *score))).collect();
         same(&by_face, &w.reference(settings), seed, step);
         assert_eq!(state.scorer.kept().len(), w.loose.len(), "what is kept is what was asked about");
         got.suggestions.len()
     }
 
-    fn run(scorer: &mut Scorer, w: &World) -> Vec<Option<(String, f32)>> {
+    fn run(scorer: &mut Scorer, w: &World) -> Vec<Option<(PersonId, f32)>> {
         scorer.update(settings(), &w.people(), &w.faces(), &AtomicBool::new(false), &|_, _| {}).expect("not cancelled")
     }
 
-    fn same(a: &[Option<(String, f32)>], b: &[Option<(String, f32)>], seed: u64, step: usize) {
+    fn same(a: &[Option<(PersonId, f32)>], b: &[Option<(PersonId, f32)>], seed: u64, step: usize) {
         assert_eq!(a.len(), b.len(), "seed {seed} step {step}");
         for (i, (x, y)) in a.iter().zip(b).enumerate() {
             match (x, y) {
@@ -1698,7 +1687,7 @@ mod tests {
             for _ in 0..14 {
                 w.next += 1;
                 let id = w.next;
-                w.named.push(Named { name: NAMES[rng.below(NAMES.len())].to_string(), id, embedding: rng.unit(dim) });
+                w.named.push(Named { person: somebody(&mut rng), id, embedding: rng.unit(dim) });
             }
             for _ in 0..10 {
                 w.next += 1;
@@ -1730,7 +1719,7 @@ mod tests {
             let theirs = p.without(left_out).1;
             let scores: Vec<f64> = faces
                 .iter()
-                .filter(|f| !f.rejected.contains(&p.key))
+                .filter(|f| !f.rejected.contains(&p.id))
                 .map(|f| {
                     let mut c: Vec<f32> = theirs.iter().map(|e| f.embedding.iter().zip(*e).map(|(x, y)| x * y).sum()).collect();
                     c.sort_by(|a, b| b.total_cmp(a));
@@ -1763,17 +1752,17 @@ mod tests {
             let (mut people, mut named) = (Vec::new(), Vec::new());
             for i in 0..30u64 {
                 let who = near(&mut rng, &centre, 1.0);
-                let mut p = Person::new(format!("p{i:02}"), format!("P{i:02}"));
+                let mut p = Person::new(PersonId(i));
                 for k in 0..4 {
                     let at = (1000 + i * 10 + k, [0; 4], 0);
-                    p.add("", at, near(&mut rng, &who, 0.5));
+                    p.add(at, near(&mut rng, &who, 0.5));
                     named.push(at);
                 }
                 people.push(p);
             }
             let faces: Vec<Face> = (0..40)
                 .map(|id| {
-                    let rejected: Vec<String> = (0..rng.below(3)).map(|_| format!("P{:02}", rng.below(30))).collect();
+                    let rejected: Vec<PersonId> = (0..rng.below(3)).map(|_| PersonId(rng.below(30) as u64)).collect();
                     Face::new(id, [0; 4], 0, near(&mut rng, &centre, 1.2), &rejected)
                 })
                 .collect();
@@ -1799,7 +1788,7 @@ mod tests {
                             (Some(got), Some((person, score))) => {
                                 assert!(got.person == person && (got.score - score).abs() < 1e-5, "seed {seed}: {got:?}, {person} at {score}");
                                 suggested += 1;
-                                let pid = scorer.pids[&people[person].key];
+                                let pid = scorer.pids[&people[person].id];
                                 let kept = |f: &&Face| scorer.entries[&f.key()].top.iter().any(|(p, _)| *p == pid);
                                 not_kept += usize::from(!group.iter().all(kept));
                             }
@@ -1822,7 +1811,7 @@ mod tests {
         for i in 0..40usize {
             w.next += 1;
             let id = w.next;
-            w.named.push(Named { name: NAMES[i % NAMES.len()].to_string(), id, embedding: rng.unit(16) });
+            w.named.push(Named { person: PersonId((i % PEOPLE) as u64 + 1), id, embedding: rng.unit(16) });
         }
         for _ in 0..50 {
             w.next += 1;
@@ -1831,33 +1820,27 @@ mod tests {
         }
         let mut scorer = Scorer::default();
         run(&mut scorer, &w);
-        assert_eq!(scorer.last_scored, 50 * NAMES.len(), "the first time every face is scored against every person");
+        assert_eq!(scorer.last_scored, 50 * PEOPLE, "the first time every face is scored against every person");
         run(&mut scorer, &w);
         assert_eq!(scorer.last_scored, 0, "nothing changed, nothing is scored");
         // a naming: one person's faces changed
         let l = w.loose.remove(0);
-        w.named.push(Named { name: "Ann".into(), id: 999, embedding: l.embedding });
+        w.named.push(Named { person: ANN, id: 999, embedding: l.embedding });
         same(&run(&mut scorer, &w), &w.reference(settings()), 7, 1);
         assert_eq!(scorer.last_scored, 49, "each face that is left against Ann alone");
-        // a rename that only changes the capitalization
-        for n in w.named.iter_mut().filter(|n| n.name.to_lowercase() == "bob") {
-            n.name = "BOB".into();
-        }
-        same(&run(&mut scorer, &w), &w.reference(settings()), 7, 2);
-        assert_eq!(scorer.last_scored, 49);
         // a face whose box moved is scored against everybody, the others against nobody
         w.loose[3].rect += 1;
-        same(&run(&mut scorer, &w), &w.reference(settings()), 7, 3);
-        assert_eq!(scorer.last_scored, NAMES.len());
+        same(&run(&mut scorer, &w), &w.reference(settings()), 7, 2);
+        assert_eq!(scorer.last_scored, PEOPLE);
         // a rejection too
-        w.loose[4].rejected.push("cy".into());
-        same(&run(&mut scorer, &w), &w.reference(settings()), 7, 4);
-        assert_eq!(scorer.last_scored, NAMES.len());
+        w.loose[4].rejected.push(CY);
+        same(&run(&mut scorer, &w), &w.reference(settings()), 7, 3);
+        assert_eq!(scorer.last_scored, PEOPLE);
         // a merge of two people changes both
-        for n in w.named.iter_mut().filter(|n| n.name.to_lowercase() == "di") {
-            n.name = "Eve".into();
+        for n in w.named.iter_mut().filter(|n| n.person == DI) {
+            n.person = EVE;
         }
-        same(&run(&mut scorer, &w), &w.reference(settings()), 7, 5);
+        same(&run(&mut scorer, &w), &w.reference(settings()), 7, 4);
         assert_eq!(scorer.last_scored, 49 * 2);
     }
 
@@ -1868,7 +1851,7 @@ mod tests {
         for i in 0..12usize {
             w.next += 1;
             let id = w.next;
-            w.named.push(Named { name: NAMES[i % 5].to_string(), id, embedding: rng.unit(8) });
+            w.named.push(Named { person: PersonId((i % 5) as u64 + 1), id, embedding: rng.unit(8) });
             w.next += 1;
             let id = w.next;
             w.loose.push(Loose { id, rect: 0, embedding: rng.unit(8), rejected: Vec::new() });
@@ -1895,7 +1878,7 @@ mod tests {
         let mut rng = Rng(5);
         let mut w = World::default();
         let ann = rng.unit(16);
-        w.named.push(Named { name: "Ann".into(), id: 1, embedding: ann.clone() });
+        w.named.push(Named { person: ANN, id: 1, embedding: ann.clone() });
         // (more faces than are looked at in one go)
         for id in 2..602 {
             let embedding = if id % 2 == 0 { ann.clone() } else { rng.unit(16) };
@@ -1918,19 +1901,19 @@ mod tests {
         let mut bob = vec![0.0f32; 8];
         bob[1] = 1.0;
         let (ann, bob): (Arc<[f32]>, Arc<[f32]>) = (ann.into(), bob.into());
-        let mut a = Person::new("ann".into(), "Ann".into());
-        a.add("Ann", (1, [0; 4], 0), ann.clone());
-        let mut b = Person::new("bob".into(), "Bob".into());
-        b.add("Bob", (2, [0; 4], 0), bob);
+        let mut a = Person::new(ANN);
+        a.add((1, [0; 4], 0), ann.clone());
+        let mut b = Person::new(PersonId(2));
+        b.add((2, [0; 4], 0), bob);
         let people = vec![a, b];
         // one photo, one box, two regions: the second has rejected Ann
-        let faces = vec![Face::new(9, [1, 2, 3, 4], 0, ann.clone(), &[]), Face::new(9, [1, 2, 3, 4], 1, ann, &["Ann".to_string()])];
+        let faces = vec![Face::new(9, [1, 2, 3, 4], 0, ann.clone(), &[]), Face::new(9, [1, 2, 3, 4], 1, ann, &[ANN])];
         assert_ne!(faces[0].key(), faces[1].key());
         let input = everything(settings(), people, faces);
         let mut state = State::default();
         let quiet = AtomicBool::new(false);
         let out = arrange(&mut state, &input, &quiet, &|_, _| {}).expect("not cancelled");
-        assert_eq!(out.suggestions.get(&input.faces[0].key()).map(|s| s.1.as_str()), Some("Ann"));
+        assert_eq!(out.suggestions.get(&input.faces[0].key()).map(|s| s.1), Some(ANN));
         assert!(!out.suggestions.contains_key(&input.faces[1].key()), "the one that rejected Ann is not suggested her");
         let jobs = Jobs { last: Some(Last { sig: 0, suggestions: out.suggestions.clone(), ..Last::default() }), ..Jobs::default() };
         let listed: Vec<Listed> = input
@@ -1941,7 +1924,7 @@ mod tests {
             .collect();
         let a = jobs.arrange(&listed, usize::MAX, false);
         assert_eq!(a.order, vec![Item::Face(0), Item::Face(1)]);
-        assert_eq!(a.suggestions.get(&(9, 0)).map(|s| s.0.as_str()), Some("Ann"));
+        assert_eq!(a.suggestions.get(&(9, 0)).map(|s| s.0), Some(ANN));
         assert!(!a.suggestions.contains_key(&(9, 1)));
         // and neither is scored again on the next run
         arrange(&mut state, &input, &quiet, &|_, _| {}).expect("not cancelled");
@@ -1956,7 +1939,7 @@ mod tests {
         for i in 0..40 {
             w.next += 1;
             let id = w.next;
-            w.named.push(Named { name: format!("p{i}"), id, embedding: same.clone() });
+            w.named.push(Named { person: PersonId(i), id, embedding: same.clone() });
         }
         for _ in 0..5 {
             w.next += 1;
@@ -1974,7 +1957,7 @@ mod tests {
         assert!(scorer.last_scored >= 5 * 40, "{}", scorer.last_scored);
     }
 
-    fn same_as(got: &[Option<(String, f32)>], w: &World) {
+    fn same_as(got: &[Option<(PersonId, f32)>], w: &World) {
         same(got, &w.reference(settings()), 3, 0);
     }
 

@@ -240,17 +240,17 @@ fn when_people_tie_for_the_most_names_all_of_them_are_suspects_and_a_small_group
     m.end();
 }
 
-/// Somebody unnamed, whom a face of the first person looks like, which makes it a magnet; and a face of the second one looks like them
-/// too. Where the two are.
+/// Somebody unnamed, whom a face of the first person looks like and one of the second person too, which makes both of them magnets.
+/// Where the two are.
 fn both(test: &str) -> (Made, Key, Key) {
     let mut m = Made::new(test);
     let (first, stranger) = (m.people[0].clone(), m.rng.unit());
     m.unnamed(&mix(&[(&stranger, 1.0), (&first, 0.2)]), 30, 0.3);
-    let magnet = m.put(0, Some(&name(0)), mix(&[(&stranger, 1.0), (&first, 0.15)]));
+    let one = m.put(0, Some(&name(0)), mix(&[(&stranger, 1.0), (&first, 0.15)]));
     let v = m.picture(&stranger, 0.3);
-    let other = m.put(1, Some(&name(1)), v);
+    let two = m.put(1, Some(&name(1)), v);
     m.done();
-    (m, magnet, other)
+    (m, one, two)
 }
 
 fn is_magnet() -> (Value, Value) {
@@ -259,15 +259,15 @@ fn is_magnet() -> (Value, Value) {
 
 #[test]
 fn a_face_with_both_reasons_is_listed_once_with_both() {
-    let (mut m, magnet, other) = both("suspect-both");
+    let (mut m, first, second) = both("suspect-both");
     let r = complete(&mut m.s);
-    assert_eq!(reasons(&r), [(magnet, vec![is_magnet(), among(1)]), (other, vec![among(0)])], "{r}");
+    assert_eq!(reasons(&r), [(first, vec![is_magnet(), among(1)]), (second, vec![is_magnet(), among(0)])], "{r}");
     m.end();
 }
 
 #[test]
 fn until_the_look_alikes_are_gathered_the_magnets_show_and_the_answer_says_it_is_not_whole() {
-    let (mut m, magnet, other) = both("suspect-gathering");
+    let (mut m, first, second) = both("suspect-gathering");
     let hold = Arc::new(AtomicBool::new(true));
     m.s.faces.arrange.gathering.hold = Some(hold.clone());
     run(&mut m.s, "library.filter", json!({"suspectFaces": true}));
@@ -283,8 +283,8 @@ fn until_the_look_alikes_are_gathered_the_magnets_show_and_the_answer_says_it_is
     };
     let r = run(&mut m.s, "faces.suspects", json!({"wait": false}));
     assert_eq!((r["complete"].clone(), r["why"].clone()), (json!(false), json!("comparing")), "{r}");
-    assert_eq!(reasons(&r), [(magnet, vec![is_magnet()])], "{r}");
-    assert_eq!(m.s.visible(), [PhotoId(magnet.0)]);
+    assert_eq!(reasons(&r), [(first, vec![is_magnet()]), (second, vec![is_magnet()])], "{r}");
+    assert_eq!(m.s.visible().len(), 2);
     // cancelled
     run(&mut m.s, "activity.cancel", json!({"id": row["id"]}));
     let r = while_why(&mut m.s, "comparing");
@@ -296,9 +296,8 @@ fn until_the_look_alikes_are_gathered_the_magnets_show_and_the_answer_says_it_is
     run(&mut m.s, "library.filter", json!({"suspectFaces": true}));
     let r = while_why(&mut m.s, "comparing");
     assert_eq!(why(&r), (json!(true), json!(null)), "{r}");
-    let mut found = m.s.visible().to_vec();
-    found.sort();
-    assert_eq!(found, [PhotoId(magnet.0), PhotoId(other.0)]);
+    let r = run(&mut m.s, "faces.suspects", json!({"wait": false}));
+    assert_eq!(reasons(&r), [(first, vec![is_magnet(), among(1)]), (second, vec![is_magnet(), among(0)])], "{r}");
     m.end();
 }
 

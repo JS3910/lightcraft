@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lightcraft_catalog::person_folders::person_key;
 use lightcraft_catalog::{Catalog, Op, PersonFolder, PersonId, PersonRef};
 use serde_json::{Value, json};
 
@@ -78,11 +77,11 @@ fn people_named(s: &Session, p: &Value, c: &str) -> Result<Vec<PersonRef>> {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(v) => v.as_array().ok_or_else(|| bad(c, "`names` must be a list of names"))?,
     };
-    let known: BTreeSet<String> = s.catalog.people().into_iter().map(|k| person_key(&k.name)).collect();
+    let known: BTreeSet<PersonId> = s.catalog.people().into_iter().filter_map(|p| p.id).collect();
     let mut out: Vec<PersonRef> = Vec::new();
     for v in list {
         let name = v.as_str().ok_or_else(|| bad(c, "`names` must be a list of names"))?;
-        let found = s.catalog.person_named(name).filter(|_| known.contains(&person_key(name)));
+        let found = s.catalog.person_named(name).filter(|id| known.contains(id));
         let found = found.ok_or_else(|| bad(c, format!("no person named {name}")))?.into();
         if !out.contains(&found) {
             out.push(found);
