@@ -92,7 +92,7 @@ fn album_json(a: &Album, all: &[Album], counts: &HashMap<AlbumId, usize>, cat: &
     });
     if let Some(rules) = &a.smart {
         v["smart"] = json!(true);
-        v["rules"] = serde_json::to_value(rules).unwrap_or_default();
+        v["rules"] = super::person_ref::filter_answer(cat, rules);
         v["rulesText"] = json!(rules.describe_with(cat));
         // rules that no longer check (an album they test was deleted…), as `rule 1: …`
         v["problems"] = json!(cat.smart_album_problems(a.id).iter().map(ToString::to_string).collect::<Vec<_>>());
@@ -343,7 +343,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "keywords": s.catalog.keywords(),
             }))
         }),
-        cmd!(read "library.state", "Library State", [], None, "{}", always, |s, _| {
+        cmd!(read "library.state", "Library State", [], None, "{} — the people in `filter` are there by name (`person`, `people`) and by id (`personId`, `personIds`)", always, |s, _| {
             let label = match (s.source, s.library_folder.as_deref()) {
                 (LibrarySource::LibraryFolder, Some(path)) => lightcraft_catalog::folders::folder_label(path),
                 _ => s.source.label(&s.catalog),
@@ -354,7 +354,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "source": s.source,
                 "libraryFolder": s.library_folder.as_ref().filter(|_| s.source == LibrarySource::LibraryFolder),
                 "sourceLabel": label,
-                "filter": s.filter,
+                "filter": super::person_ref::filter_answer(&s.catalog, &s.filter),
                 "sort": s.sort,
                 "selection": s.selection,
                 "visibleCount": n,

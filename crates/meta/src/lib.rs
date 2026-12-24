@@ -91,7 +91,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PersonId(pub u64);
 
-/// Someone the catalog refers to: a person a face is not ([`Region::rejected`]), a member of a folder of people. The catalog
+/// Someone the catalog refers to: a person a face is not ([`Region::rejected`]), a member of a folder of people, someone a
+/// smart album or a filter asks for (a filter outside the catalog keeps a name nobody has). The catalog
 /// holds the id. A name is how code that has no id says who is meant, and what catalogs from before the people table hold:
 /// the catalog puts the id in its place whenever it stores one, and makes the person when nobody has the name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

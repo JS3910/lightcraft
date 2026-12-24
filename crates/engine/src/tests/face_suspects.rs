@@ -9,6 +9,7 @@ use lightcraft_catalog::{AlbumId, PhotoId};
 use serde_json::{Value, json};
 
 use super::face_magnets::{Cast, cast};
+use super::people_ids::{reopen, saved_library};
 use crate::Session;
 
 fn run(s: &mut Session, command: &str, p: Value) -> Value {
@@ -164,4 +165,29 @@ fn nothing_of_it_is_saved() {
     assert_eq!(without.to_snapshot(), snapshot);
     assert_eq!(without, c.s.catalog);
     let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// Beside a person, who is saved another way than they are held: the filter a command answers with can be sent back as it is,
+/// and a preset and a smart album still ask for suspect faces when the library is opened again.
+#[test]
+fn the_filter_survives_an_answer_sent_back_a_preset_and_a_reopened_library() {
+    let (mut s, d, _, _) = saved_library("suspect-kept");
+    let rules = json!({"rules": [{"field": "suspectFaces", "op": "gt", "value": 0}, {"field": "person", "op": "is", "value": "Ann"}]});
+    run(&mut s, "library.filter", json!({"suspectFaces": true, "person": "Ann", "ruleSet": rules}));
+    let made = s.filter.clone();
+    let answered = run(&mut s, "library.state", json!({}))["filter"].clone();
+    run(&mut s, "library.filter", json!({"suspectFaces": false, "person": null, "ruleSet": null}));
+    assert!(!s.filter.tests_suspect_faces());
+    run(&mut s, "library.filter", answered);
+    assert_eq!(s.filter, made);
+    run(&mut s, "filter.savePreset", json!({"name": "Check"}));
+    run(&mut s, "album.createSmart", json!({"name": "Check"}));
+    let mut s = reopen(s, &d);
+    let album = s.catalog.albums().find(|a| a.is_smart()).unwrap().smart.as_deref().unwrap().clone();
+    assert!(album.suspect_faces && album.rule_set == made.rule_set, "{album:?}");
+    let answer = run(&mut s, "filter.applyPreset", json!({"name": "Check"}));
+    assert_eq!(s.filter, made);
+    assert_eq!(why(&answer).0, json!(false), "recognition is off here, and it says so: {answer}");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&d);
 }

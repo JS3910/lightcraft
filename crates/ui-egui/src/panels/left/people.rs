@@ -181,7 +181,7 @@ fn flatten(
     }
     for (name, count) in tree.people.get(&parent).into_iter().flatten() {
         let key = format!("person:{name}");
-        if !in_chosen && app.session.filter.names_person(name) {
+        if !in_chosen && app.session.filter.names_person(&app.session.catalog, name) {
             out.chosen.push(key.clone());
         }
         out.rows.push(SideRow::new(key.clone(), "scan", name.clone()).count(Some(*count)).depth(depth));
@@ -195,8 +195,8 @@ fn folder_key(id: u64) -> String {
 
 /// Whether the filter is for anyone of exactly these people.
 fn is_shown(app: &LightcraftApp, people: &[String]) -> bool {
-    let f = &app.session.filter;
-    !people.is_empty() && !f.people_all && f.people_shown().len() == people.len() && people.iter().all(|n| f.names_person(n))
+    let (f, cat) = (&app.session.filter, &app.session.catalog);
+    !people.is_empty() && !f.people_all && f.people_shown(cat).len() == people.len() && people.iter().all(|n| f.names_person(cat, n))
 }
 
 /// A click on a row: its people alone, or everyone again when they were that already; with `add` (Ctrl/Cmd) they join the
@@ -250,9 +250,10 @@ fn choose_range(app: &mut LightcraftApp, add: bool, order: &[String], stands: &H
     people.retain(|n| seen.insert(person_key(n)));
     browse_all_photos(app, true);
     if add {
-        let mut names: Vec<String> = app.session.filter.people_shown().into_iter().map(str::to_string).collect();
-        names.extend(people.into_iter().filter(|n| !app.session.filter.names_person(n)));
-        let all = app.session.filter.people_all;
+        let (f, cat) = (&app.session.filter, &app.session.catalog);
+        let mut names = f.people_shown(cat);
+        names.extend(people.into_iter().filter(|n| !f.names_person(cat, n)));
+        let all = f.people_all;
         filter_people(app, names, all);
     } else {
         filter_people(app, people, false);
@@ -264,9 +265,9 @@ fn add_or_remove(app: &mut LightcraftApp, people: &[String]) {
     if let [name] = people {
         return toggle_person(app, name);
     }
-    let f = &app.session.filter;
-    let (all_there, all) = (people.iter().all(|n| f.names_person(n)), f.people_all);
-    let mut names: Vec<String> = f.people_shown().into_iter().map(str::to_string).collect();
+    let (f, cat) = (&app.session.filter, &app.session.catalog);
+    let (all_there, all) = (people.iter().all(|n| f.names_person(cat, n)), f.people_all);
+    let mut names = f.people_shown(cat);
     if all_there {
         let leaving: Vec<String> = people.iter().map(|n| person_key(n)).collect();
         names.retain(|n| !leaving.contains(&person_key(n)));
@@ -277,7 +278,7 @@ fn add_or_remove(app: &mut LightcraftApp, people: &[String]) {
 }
 
 fn filter_item(app: &mut LightcraftApp, ui: &mut egui::Ui, widget: &str, people: &[String]) {
-    let filtered = !people.is_empty() && people.iter().all(|n| app.session.filter.names_person(n));
+    let filtered = !people.is_empty() && people.iter().all(|n| app.session.filter.names_person(&app.session.catalog, n));
     let label = if filtered { crate::i18n::tr("Remove from Filter") } else { crate::i18n::tr("Add to Filter") };
     if entry("person", label).widget(widget).enabled(!people.is_empty()).show(ui) {
         browse_all_photos(app, !filtered);

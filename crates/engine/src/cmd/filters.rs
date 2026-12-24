@@ -1,7 +1,7 @@
 //! Filter presets: the filter bar's settings saved under a name ("Five stars", "Unedited raws")
 //! and applied in one step. Saved with the library.
 
-use lightcraft_catalog::Filter;
+use lightcraft_catalog::{Filter, PersonId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -52,8 +52,8 @@ pub(super) fn merged_filter_value(base: &Filter, patch: &Value) -> Value {
     value
 }
 
-/// Check the filter supplied by the caller, optionally overlaying it on stored settings. People in it can be given by id
-/// ([`super::person_ref`]).
+/// Check the filter supplied by the caller, optionally overlaying it on stored settings. People in it can be given by name
+/// or by id ([`super::person_ref`]); a name somebody has is that person from here on, whatever they are called later.
 pub(super) fn command_filter(cat: &lightcraft_catalog::Catalog, command: &str, request: &Value, base: Option<&Filter>) -> Result<Filter> {
     let request = &*super::person_ref::filter_by_name(cat, command, request)?;
     let value = base.map_or_else(|| request.clone(), |base| merged_filter_value(base, request));
@@ -70,12 +70,83 @@ pub(super) fn command_filter(cat: &lightcraft_catalog::Catalog, command: &str, r
     if let Some(rules) = f.rule_set.as_mut() {
         rules.upgrade();
     }
-    super::person_ref::rules_by_name(cat, command, &mut f)?;
+    if let Some(rules) = f.rule_set.as_mut().filter(|_| request.pointer("/ruleSet/rules").is_some()) {
+        super::person_ref::rules_by_name(cat, command, rules)?;
+    }
+    cat.link_filter(&mut f);
     Ok(f)
 }
 
+/// The presets as the library's preferences hold them. They lie outside the catalog, and can be read beside another one (a
+/// backup put back, preferences copied from another library), where an id would be somebody else: so people are there by
+/// name, as they always were, and [`load`] finds who has the name.
+pub(crate) fn to_save(s: &Session) -> Vec<FilterPreset> {
+    s.filter_presets.iter().map(|p| FilterPreset { name: p.name.clone(), filter: p.filter.by_name(&s.catalog) }).collect()
+}
+
+/// The presets of the library's preferences, with the people of its catalog.
+pub(crate) fn load(cat: &lightcraft_catalog::Catalog, mut presets: Vec<FilterPreset>) -> Vec<FilterPreset> {
+    presets.iter_mut().for_each(|p| cat.link_filter(&mut p.filter));
+    presets
+}
+
+/// The names [`to_save`] has now: others than at the last save mean that a rename, a combine or their undo changed what the
+/// preferences should hold.
+pub(crate) fn names_to_save(s: &Session) -> Vec<String> {
+    s.filter_presets.iter().flat_map(|p| p.filter.people_meant()).map(|who| s.catalog.name_of(&who)).collect()
+}
+
+/// What a combine of two people changed in the filters outside the catalog, each before and after it. The undo step carries
+/// it, and puts back only what is still as the step left it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PeopleSwap {
+    filters: Vec<(Holder, Filter, Filter)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Holder {
+    /// The view's filter, or the one put aside: Enable Filters moves one to the other.
+    View,
+    Preset(String),
+}
+
+impl PeopleSwap {
+    /// What putting `to` in the place of `from` everywhere changes; `None` when nothing means `from`.
+    pub(crate) fn new(s: &Session, from: PersonId, to: PersonId) -> Option<Self> {
+        let view = std::iter::once(&s.filter).chain(&s.shelved_filter).map(|f| (Holder::View, f));
+        let presets = s.filter_presets.iter().map(|p| (Holder::Preset(p.name.clone()), &p.filter));
+        let filters: Vec<_> = view.chain(presets).filter_map(|(holder, f)| Some((holder, f.clone(), f.with_person_replaced(from, to)?))).collect();
+        (!filters.is_empty()).then_some(PeopleSwap { filters })
+    }
+
+    /// Makes the change; what takes it back.
+    pub(crate) fn apply(self, s: &mut Session) -> Self {
+        let mut back = Vec::new();
+        for (holder, from, to) in self.filters {
+            let held = match &holder {
+                Holder::View => std::iter::once(&mut s.filter).chain(&mut s.shelved_filter).find(|f| **f == from),
+                Holder::Preset(name) => s.filter_presets.iter_mut().find(|p| p.name == *name).map(|p| &mut p.filter).filter(|f| **f == from),
+            };
+            if let Some(f) = held {
+                *f = to.clone();
+            }
+            back.push((holder, to, from));
+        }
+        PeopleSwap { filters: back }
+    }
+}
+
+/// Every name of someone in the filters outside the catalog becomes that person: a name nobody had when the filter was made
+/// can be somebody's by now, and is to follow them.
+pub(crate) fn link_people(s: &mut Session) {
+    let presets = s.filter_presets.iter_mut().map(|p| &mut p.filter);
+    for f in std::iter::once(&mut s.filter).chain(&mut s.shelved_filter).chain(presets) {
+        s.catalog.link_filter(f);
+    }
+}
+
 fn list(s: &Session) -> Value {
-    json!(s.filter_presets)
+    s.filter_presets.iter().map(|p| json!({"name": p.name, "filter": super::person_ref::filter_answer(&s.catalog, &p.filter)})).collect()
 }
 
 fn save(s: &mut Session, p: &Value) -> Result<Value> {
@@ -85,7 +156,7 @@ fn save(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, "the filter is empty: set some filters first"));
     }
     let preset = FilterPreset { name: name.clone(), filter: s.filter.clone() };
-    s.prepare_filter_save(&preset.filter)?;
+    s.prepare_filter_save(&preset.filter.by_name(&s.catalog))?;
     match s.filter_presets.iter_mut().find(|f| f.name.eq_ignore_ascii_case(&name)) {
         Some(f) => *f = preset,
         None => s.filter_presets.push(preset),
@@ -118,13 +189,13 @@ fn delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(read "filter.presets", "Filter Presets", [], None, "{} → [{name, filter}]", always, |s, _| Ok(list(s))),
+        cmd!(read "filter.presets", "Filter Presets", [], None, "{} → [{name, filter}] — a person in a filter is `person`, the name they have now, and `personId`", always, |s, _| Ok(list(s))),
         cmd!(
             "filter.savePreset",
             "Save Filter Preset",
             [],
             None,
-            "{name} — the current filter (library.filter), saved with the library",
+            "{name} — the current filter (library.filter), saved with the library. It follows the people in it when they are renamed or combined",
             always,
             save
         ),

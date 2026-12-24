@@ -133,7 +133,7 @@ fn named_person_show_photos_filters_the_engine_then_opens_grid() {
     let mut f = Frames::new();
     f.settle();
     f.click("person:photos", PointerButton::Primary);
-    assert_eq!(f.app.session.filter.person.as_deref(), Some(CANONICAL));
+    assert_eq!(f.app.session.filter.people_shown(&f.app.session.catalog), [CANONICAL]);
     assert_eq!(f.app.ui.view, ViewMode::PhotoGrid);
     let mut visible = f.app.session.visible_cloned();
     visible.sort();
@@ -175,7 +175,7 @@ fn named_person_long_primary_release_keeps_sdk_activation_through_tooltip() {
             assert!(matches!(f.app.ui.dialog, Some(Dialog::RenamePerson { .. })));
         } else {
             assert_eq!(f.app.ui.view, ViewMode::PhotoGrid);
-            assert_eq!(f.app.session.filter.person.as_deref(), Some(CANONICAL));
+            assert_eq!(f.app.session.filter.people_shown(&f.app.session.catalog), [CANONICAL]);
         }
     }
 }
@@ -242,7 +242,9 @@ fn named_person_empty_engine_name_falls_back_to_requested_identity() {
         if id == "person:rename" {
             assert!(matches!(&f.app.ui.dialog, Some(Dialog::RenamePerson { from, to, .. }) if from == REQUESTED && to == REQUESTED));
         } else {
-            assert_eq!(f.app.session.filter.person.as_deref(), Some(REQUESTED));
+            // the filter means the person, and shows the name as they have it
+            assert!(f.app.session.filter.names_person(&f.app.session.catalog, REQUESTED));
+            assert_eq!(f.app.session.filter.people_shown(&f.app.session.catalog), [CANONICAL]);
         }
     }
 }

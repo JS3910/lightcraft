@@ -300,6 +300,8 @@ pub struct UndoEntry {
     /// The session's sort the step changed along with the catalog ([`SortSwap`]): a drag in another sort
     /// switches the view to Custom Order, and undoing it brings the sort shown before back (issue #6373).
     pub(crate) sort: Option<SortSwap>,
+    /// The filters outside the catalog that a combine of two people changed along with it.
+    pub(crate) people: Option<cmd::filters::PeopleSwap>,
     /// The file bytes changed in a verified lossless DNG conversion, but its sensor data was kept.
     pub(crate) preserve_faces: Option<Arc<ConversionHashes>>,
 }
@@ -1337,6 +1339,7 @@ impl Session {
             stem_shares: rename::StemShares::new(),
             album_selection,
             sort: None,
+            people: None,
             preserve_faces,
         });
         self.commits = self.commits.wrapping_add(1);
@@ -1673,7 +1676,7 @@ impl Session {
 
     /// Fold the last `n` undo steps into one, labelled `label` (commands that commit step by step because each op
     /// depends on the state the previous one left). They stay apart when one of them moved a folder, was applied in
-    /// part or switched the sort ([`UndoEntry::sort`]: a merged step has no one sort to put back), or when the files
+    /// part, combined two people or switched the sort ([`UndoEntry::sort`]: a merged step has no one sort to put back), or when the files
     /// they moved can't each be moved back by one move as undoing them one by one would ([`Session::merged_stem_shares`]).
     pub fn merge_undo(&mut self, n: usize, label: &str) {
         if n < 2 || n > self.undo.len() {
@@ -1682,7 +1685,12 @@ impl Session {
         let Some(entries) = self.undo.get(self.undo.len() - n..) else { return };
         // Folder moves, partially applied file steps, lossless conversions and sort switches stay on their own.
         if entries.iter().any(|e| {
-            e.folder.is_some() || !e.retry_inverse.is_empty() || !e.retry_sidecars.is_empty() || e.preserve_faces.is_some() || e.sort.is_some()
+            e.folder.is_some()
+                || !e.retry_inverse.is_empty()
+                || !e.retry_sidecars.is_empty()
+                || e.preserve_faces.is_some()
+                || e.sort.is_some()
+                || e.people.is_some()
         }) {
             return;
         }
@@ -1698,6 +1706,7 @@ impl Session {
             stem_shares,
             album_selection: None,
             sort: None,
+            people: None,
             preserve_faces: None,
         });
     }
@@ -1871,6 +1880,7 @@ impl Session {
         };
         let album_selection = self.follow_album_change(album_order, e.album_selection);
         let sort = self.put_back_sort(e.sort);
+        let people = e.people.take().map(|swap| swap.apply(self));
         self.show_undone(&e.op);
         self.reconcile_view();
         self.forget_stale_subject_requests();
@@ -1884,6 +1894,7 @@ impl Session {
             stem_shares: std::mem::take(&mut e.stem_shares),
             album_selection,
             sort,
+            people,
             preserve_faces: e.preserve_faces.clone(),
         });
         Ok(e.label)
@@ -1913,6 +1924,7 @@ impl Session {
             stem_shares: e.stem_shares.clone(),
             album_selection: None,
             sort: None,
+            people: None,
             preserve_faces: e.preserve_faces.clone(),
         })
     }
@@ -1980,6 +1992,7 @@ impl Session {
         };
         let album_selection = self.follow_album_change(album_order, e.album_selection);
         let sort = self.put_back_sort(e.sort);
+        let people = e.people.take().map(|swap| swap.apply(self));
         // (a drag still open takes the redone edit as its start, as a committed one: its end must not put the
         // white balance from before the redo back)
         self.follow_edit_in_interaction(&e.op);
@@ -1996,6 +2009,7 @@ impl Session {
             stem_shares: std::mem::take(&mut e.stem_shares),
             album_selection,
             sort,
+            people,
             preserve_faces: e.preserve_faces.clone(),
         });
         Ok(e.label)
@@ -3266,7 +3280,7 @@ impl Session {
     /// that only the person filter had left out is not among them). Worked out again when the grid's photos change.
     pub fn people_view_photos_for_more(&mut self, person: &str) -> Vec<PhotoId> {
         let key = person.trim().to_lowercase();
-        let filter = self.filter.without_person(person);
+        let filter = self.filter.without_person(&self.catalog, person);
         if filter == self.filter {
             return self.people_view_photos();
         }

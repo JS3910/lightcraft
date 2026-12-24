@@ -10,6 +10,7 @@
 use lightcraft_catalog::{Op, Photo};
 use serde_json::{Value, json};
 
+use super::filters::PeopleSwap;
 use super::person_ref::{by_name, id_of};
 use super::{CommandSpec, bad, cmd};
 use crate::{Result, Session};
@@ -125,6 +126,9 @@ fn set_name(s: &mut Session, p: &Value) -> Result<Value> {
 /// over to the person who has the name, also when that person has no faces at the moment, with the rejections and the folder.
 /// Either way the faces in deleted photos follow, so nothing brings the old name back; the counts are of the library's photos,
 /// `photos` also of those where a face rejected the person.
+///
+/// Filters, smart albums and filter presets that ask for the person ask for the one the faces went to from then on, in the
+/// same undo step ([`PeopleSwap`] for what lies outside the catalog).
 fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "faces.renamePerson";
     let p = &*by_name(&s.catalog, C, p, &[("fromId", "from"), ("toId", "to")])?;
@@ -194,12 +198,24 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
         None => ops.push(Op::RenamePerson { id: person, name: to.clone() }),
         Some(goes_to) => ops.extend(super::person_folders::combine_ops(&s.catalog, person, goes_to, other)),
     }
+    super::filters::link_people(s);
+    let mut swap = None;
+    if let Some(goes_to) = goes_to {
+        let changed = |a: &lightcraft_catalog::Album| {
+            let rules = Box::new(a.smart.as_ref()?.with_person_replaced(person, goes_to)?);
+            Some(Op::SetAlbumRules { id: a.id, rules })
+        };
+        ops.extend(s.catalog.albums().filter_map(changed));
+        swap = PeopleSwap::new(s, person, goes_to);
+    }
     s.prepare_people_save(&ops)?;
     s.commit(if other { "Merge People" } else { "Rename Person" }, Op::Batch { ops })?;
     s.skip_auto_write = true;
-    s.filter.rename_person(&from, &to);
-    if let Some(f) = s.shelved_filter.as_mut() {
-        f.rename_person(&from, &to);
+    if let Some(swap) = swap {
+        let back = swap.apply(s);
+        if let Some(step) = s.undo.last_mut() {
+            step.people = Some(back);
+        }
     }
     Ok(json!({"faces": faces, "photos": photos, "from": from, "to": to, "personId": id_of(&s.catalog, &to), "merged": other}))
 }

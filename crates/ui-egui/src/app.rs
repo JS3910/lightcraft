@@ -311,8 +311,18 @@ impl LightcraftApp {
             && trip.person.as_deref().is_some_and(same)
         {
             trip.person = Some(to.to_string());
-            if trip.set.as_deref().is_some_and(same) {
-                trip.set = Some(to.to_string());
+            if trip.set.is_some() {
+                // (two people became one: the filter is for the one who stays)
+                trip.set = self.session.filter.person.clone();
+            }
+        }
+        if let Some(before) = self.ui.people_trip.as_mut().and_then(|t| t.before.as_mut()) {
+            let theirs = match before {
+                lightcraft_catalog::PersonRef::Id(id) => self.session.catalog.person_name(*id).is_none(),
+                lightcraft_catalog::PersonRef::Name(name) => same(name),
+            };
+            if theirs {
+                *before = to.into();
             }
         }
         if let Some((Some(name), photo)) = self.ui.person_from.clone()

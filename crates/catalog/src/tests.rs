@@ -695,7 +695,7 @@ fn people_from_named_face_regions() {
     assert!(q(Filter { person: Some("Jane Doe".into()), ..Default::default() }).contains(&a));
     // several people: any of them, or all of them in one photo
     let of = |names: &[&str], all: bool| {
-        let mut got = q(Filter { people: names.iter().map(|n| n.to_string()).collect(), people_all: all, ..Default::default() });
+        let mut got = q(Filter { people: names.iter().map(|n| PersonRef::from(*n)).collect(), people_all: all, ..Default::default() });
         got.sort();
         got
     };
@@ -780,22 +780,36 @@ fn photos_with_an_unnamed_face_are_found() {
 
 /// However the people were chosen, one person is one `person`; several are each there once.
 #[test]
-fn the_people_of_a_filter_are_tidied_and_follow_a_rename() {
-    let people = |names: &[&str], all: bool| {
-        let mut f = Filter { people: names.iter().map(|n| n.to_string()).collect(), people_all: all, ..Default::default() };
-        f.tidy_people();
-        f
-    };
-    assert_eq!(people(&[" Ann ", "ann", ""], true), Filter { person: Some("Ann".into()), ..Default::default() });
-    let mut f = people(&["Ann", "Bob", "Cid"], true);
-    f.rename_person("bob", "Ann");
-    assert_eq!((f.people_shown(), f.people_all), (vec!["Ann", "Cid"], true), "two people who became one are there once");
-    f.rename_person("Cid", "Ann");
-    assert_eq!(f, Filter { person: Some("Ann".into()), ..Default::default() });
-    // looking for more photos of someone: whoever else has to be there still has to
-    assert_eq!(people(&["Ann", "Bob"], true).without_person("ANN"), Filter { person: Some("Bob".into()), ..Default::default() });
-    assert_eq!(people(&["Ann", "Bob"], false).without_person("Ann"), Filter::default());
-    assert_eq!(people(&["Ann", "Bob"], false).without_person("Cid"), people(&["Ann", "Bob"], false));
+fn the_people_of_a_filter_are_tidied_also_when_two_become_one() {
+    use lightcraft_meta::Region;
+    let mut c = Catalog::new();
+    let id = c.alloc_photo_id();
+    let mut p = Photo::new(id, Source::Demo { scene: 1 }, "a.jpg", "JPEG", 60, 40, "");
+    p.meta.regions = ["Ann", "Bob", "Cid"].map(|n| Region { name: Some(n.into()), ..Default::default() }).into();
+    c.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    let ann = c.person_named("Ann").unwrap();
+    // by name, and as the persons who have the names
+    for linked in [false, true] {
+        let people = |names: &[&str], all: bool| {
+            let mut f = Filter { people: names.iter().map(|n| PersonRef::from(*n)).collect(), people_all: all, ..Default::default() };
+            if linked {
+                c.link_filter(&mut f);
+            }
+            f.tidy_people();
+            f
+        };
+        let one = people(&[" Ann ", "ann", ""], true);
+        assert_eq!((one.people_shown(&c), one.people.len(), one.people_all), (vec!["Ann".to_string()], 0, false));
+        // looking for more photos of someone: whoever else has to be there still has to
+        assert_eq!(people(&["Ann", "Bob"], true).without_person(&c, "ANN"), people(&["Bob"], false));
+        assert_eq!(people(&["Ann", "Bob"], false).without_person(&c, "Ann"), Filter::default());
+        assert_eq!(people(&["Ann", "Bob"], false).without_person(&c, "Cid"), people(&["Ann", "Bob"], false));
+        if linked {
+            let f = people(&["Ann", "Bob", "Cid"], true).with_person_replaced(c.person_named("Bob").unwrap(), ann).unwrap();
+            assert_eq!((f.people_shown(&c), f.people_all), (vec!["Ann".to_string(), "Cid".to_string()], true));
+            assert_eq!(f.with_person_replaced(c.person_named("Cid").unwrap(), ann), Some(people(&["Ann"], false)));
+        }
+    }
 }
 
 /// A name spelled two ways is shown as the lowest photo id spells it, whatever order the photos come in
