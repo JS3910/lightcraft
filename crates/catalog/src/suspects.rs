@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lightcraft_meta::{Region, RegionKind};
+use lightcraft_meta::{PersonId, Region, RegionKind};
 
 use crate::{Catalog, Photo, PhotoId};
 
@@ -33,6 +33,15 @@ pub enum SuspectReason {
         /// Its similarity to the mean of the person's other faces.
         likeness: f32,
     },
+    /// It lies among faces of someone else: gathered with all faces of the library that look like one person, at least as many
+    /// of the named ones are theirs as are of the person this one is named as.
+    AmongOthers {
+        /// Whose faces it lies among.
+        person: PersonId,
+        /// How many named faces there are theirs, and how many are of the person this one is named as (itself too).
+        theirs: usize,
+        own: usize,
+    },
 }
 
 impl SuspectReason {
@@ -40,13 +49,31 @@ impl SuspectReason {
     pub fn id(&self) -> &'static str {
         match self {
             SuspectReason::AttractsStrangers { .. } => "attractsStrangers",
+            SuspectReason::AmongOthers { .. } => "amongOthers",
         }
     }
 
-    /// The reason in two or three words, as the mark on the photo says it (English; the app translates it).
+    /// Whom the reason names: `{name}` stands for them in [`SuspectReason::short`] and [`SuspectReason::text`].
+    pub fn person(&self) -> Option<PersonId> {
+        match self {
+            SuspectReason::AttractsStrangers { .. } => None,
+            SuspectReason::AmongOthers { person, .. } => Some(*person),
+        }
+    }
+
+    /// `words` (the short form or the sentence, maybe translated) with the name the person has now.
+    pub fn with_name(&self, words: &str, catalog: &Catalog) -> String {
+        match self.person().and_then(|id| catalog.person_name(id)) {
+            Some(name) => words.replace("{name}", name),
+            None => words.to_string(),
+        }
+    }
+
+    /// The reason in a few words, as the mark on the photo says it (English; the app translates it).
     pub fn short(&self) -> &'static str {
         match self {
             SuspectReason::AttractsStrangers { .. } => "Attracts strangers",
+            SuspectReason::AmongOthers { .. } => "Among faces of {name}",
         }
     }
 
@@ -55,6 +82,9 @@ impl SuspectReason {
         match self {
             SuspectReason::AttractsStrangers { .. } => {
                 "It is unlike this person's other faces, and strangers are suggested their name because of it. The name may be wrong, or the box badly placed."
+            }
+            SuspectReason::AmongOthers { .. } => {
+                "It lies among faces of {name}: in this group of look-alikes, at least as many faces have that name as have this one. The name may be wrong, or the box badly placed."
             }
         }
     }

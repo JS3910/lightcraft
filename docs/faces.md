@@ -451,8 +451,17 @@ face that probably has the wrong name or a badly placed box, alone or together w
 faces. It finds some mistakes, not all, it cannot tell a wrong name from a bad box, and a face it shows can be right. Nothing
 else in the app counts or mentions these faces.
 
-- **What makes a face a suspect** (`SuspectReason` in `crates/catalog/src/suspects.rs`; a face can have several reasons): so far one
-  thing, that it attracts strangers (*Magnet faces*, above).
+- **What makes a face a suspect** (`SuspectReason` in `crates/catalog/src/suspects.rs`). Two things do, and a face with both is listed
+  once and shows both:
+  - It **attracts strangers** (*Magnet faces*, above).
+  - It lies **among faces of someone else**. All faces of the library, named and unnamed, are gathered as if nobody had named them, by the rule
+    and the joining bar of the *Suggested people* (below) but without their three checks, which would take out what is looked for here. In
+    a group of 20 faces or more with named faces of two people or more, all named faces but those of the person with the most are
+    suspects. When people tie for the most, the faces of all of them are. The reason names the person the face lies among (of a tie,
+    another one of them), as they are called now, also after a rename.
+- **What the second one needs:** as many named faces as the joining bar takes (200, of 10 people who are each in two photos or more), and
+  a bar to be found. Without one it finds nothing, and the faces that attract strangers are all the filter shows. Unnamed faces
+  are not needed: a library where everybody is named is looked through too.
 - **On the photo,** while the view asks for suspects and the face boxes are shown, a suspect's box has a second, dashed frame, and its
   label has the reason on a line under the name. The tooltip has the reason in a sentence, and so has the box's accessible name.
 - **After a correction.** Clearing the name, or removing or changing the box, takes the face off at once. A face named as somebody
@@ -460,7 +469,10 @@ else in the app counts or mentions these faces.
   asks for suspects.
 - **When the answer is not whole** the line above the grid says why, and so do `suspectFaces.why` and `message` in the commands'
   answers: face recognition is off, it is still going through the photos, the faces are being compared, or the comparing was
-  cancelled (choosing the filter again starts it). Until the faces were compared once the filter shows no photos, no rule about
+  cancelled (choosing the filter again starts it). Two runs in the background make the answer: the one that puts the Unnamed faces in
+  order finds the faces that attract strangers, and the gathering of suggested people after it (the row **Looking for people to
+  suggest**) finds the others. Until both are done the first ones show and the line says that more may come; cancelling either one
+  counts as stopped. Until the faces were compared once the filter shows no photos, no rule about
   suspect faces holds (not "is 0" either), and the sidebar shows no number beside a smart album that asks for them.
 - **Nothing is stored in the library.** What a run found is kept until the library is closed.
 - **`faces.suspects`** lists the faces with their reasons.
@@ -620,7 +632,8 @@ plays no part. This is how the groups come about, each step in a module of its o
 - *The joining bar* (`crates/engine/src/faces_joining.rs`) comes from the library. All its faces, the named ones among the unnamed as if
   nobody had named them, are gathered at each of a row of bars. In the groups of 20 faces or more, the named faces tell how many are
   of someone else than the group's main person. The bar is the lowest one at which that is at most 1 in 100 of them, there and at
-  every higher bar. It is worked out from the whole library, whatever the view shows.
+  every higher bar. It is worked out from the whole library, whatever the view shows. The groups at that bar also tell which named faces
+  lie among somebody else's: *Suspected Face Mistakes* reads them off, so nothing is gathered twice.
 - *Three checks* (`crates/engine/src/faces_checks.rs`) of each group of 20 or more, in this order. A face stays only while more than half of
   its pairs with the rest of the group reach the joining bar; this is repeated until none leaves. A group is held back when the
   faces' own suggestions name two or more people, each for at least 2 faces and for at least 5 % of the faces that have one. A face

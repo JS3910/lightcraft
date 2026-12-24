@@ -1,10 +1,11 @@
 //! Suspect faces: `faces.suspects`, and the table the filters, the search and the smart albums read them from
-//! ([`lightcraft_catalog::suspects`]). A suspect face is a named one that is probably named or boxed wrongly. For now those are
-//! the magnet faces ([`crate::faces_magnets`]).
+//! ([`lightcraft_catalog::suspects`]). A suspect face is a named one that is probably named or boxed wrongly: a magnet face
+//! ([`crate::faces_magnets`]), or one that lies among somebody else's faces ([`crate::faces_joining::Disagrees`]).
 //!
-//! They come out of the run that compares the unnamed faces ([`crate::faces_arrange::Jobs`]), and are only looked for while
-//! somebody asks: the view shown, a smart album, or a command. [`refresh`] starts the run when it is needed and leaves its result
-//! in the catalog, with what is still missing from it, so that an answer can say so.
+//! The first come out of the run that compares the unnamed faces ([`crate::faces_arrange::Jobs`]), the others out of the gathering that
+//! follows it ([`crate::faces_suggested::Jobs`]). They are only looked for while somebody asks: the view shown, a smart album, or a
+//! command. [`refresh`] starts the runs when they are needed and leaves what they found in the catalog, with what is still missing from
+//! it, so that an answer can say so.
 
 use lightcraft_catalog::{Filter, SuspectsGap};
 use serde_json::{Value, json};
@@ -33,19 +34,28 @@ mod imp {
     use std::time::{Duration, Instant};
 
     use lightcraft_catalog::suspects::FaceKey;
-    use lightcraft_catalog::{PhotoId, SuspectReason, SuspectsGap};
+    use lightcraft_catalog::{Catalog, PhotoId, SuspectReason, SuspectsGap};
     use serde_json::{Value, json};
 
+    use super::super::bad;
     use super::super::face_recognize::{collect, counting_setting, current_with, enabled_cached, have_run, last_run, pending, rect_json};
     use super::super::person_ref::id_of;
-    use crate::faces_arrange::Ask;
+    use crate::faces_arrange::{Ask, Key};
+    use crate::faces_joining::MIN_COUNTED;
+    use crate::faces_library::LibraryFaces;
     use crate::{Result, Session};
 
     const C: &str = "faces.suspects";
     /// While the scan goes on adding faces, the faces are compared again for the suspects this often at most.
     const WHILE_SCANNING: Duration = Duration::from_secs(10);
 
-    /// Bring the catalog's table up to date with the last run, and start one in the background when that was not for the library as
+    /// Whether there is nothing to compare: nobody unnamed whom a face could attract, and too few named faces to say of any group that it
+    /// is one person.
+    fn is_nothing(library: &LibraryFaces) -> bool {
+        !library.has_unnamed() && library.named_count() < MIN_COUNTED
+    }
+
+    /// Bring the catalog's table up to date with the last runs, and start them in the background when those were not for the library as
     /// it is. `again`: somebody asks anew, so a run that was cancelled is made after all. Cheap when nothing changed.
     pub fn refresh(s: &mut Session, again: bool) {
         let on = s.face_models_dir.clone().is_some_and(|dir| enabled_cached(s, &dir));
@@ -58,6 +68,7 @@ mod imp {
         };
         collect(s);
         s.faces.arrange.take_in(false);
+        s.faces.arrange.gather(&s.activity, false, false);
         let scanning = is_scanning(s);
         let recent = s.faces.suspects_at.is_some_and(|t| t.elapsed() < WHILE_SCANNING);
         if scanning && recent && !again && s.catalog.suspects().gap() == Some(SuspectsGap::Scanning) {
@@ -66,13 +77,20 @@ mod imp {
         s.faces.suspects_at = Some(Instant::now());
         let counting = counting_setting(s, &embedder);
         let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
-        // (nobody unnamed, nobody to attract)
-        let nothing = !library.has_unnamed();
-        let current = nothing || s.faces.arrange.is_setting_current(counting, &library);
+        let (nothing, unnamed) = (is_nothing(&library), library.has_unnamed());
+        let compared = nothing || s.faces.arrange.is_setting_current(counting, &library);
+        let current = compared && (nothing || s.faces.arrange.disagreeing(counting, &library).1);
         let gap = if current {
             scanning.then_some(SuspectsGap::Scanning)
+        } else if compared {
+            let gathering = &mut s.faces.arrange.gathering;
+            if again {
+                gathering.restart();
+            }
+            gathering.start_for_names(&s.activity, false);
+            Some(if gathering.is_running() { SuspectsGap::Comparing } else { SuspectsGap::Stopped })
         } else {
-            let ask = Ask::new(counting, library, s.faces.arrange.view());
+            let ask = Ask::new(counting, library.clone(), s.faces.arrange.view());
             if again {
                 s.faces.arrange.forget_stop(ask.sig());
             }
@@ -84,10 +102,19 @@ mod imp {
         let magnets = s.faces.arrange.magnets(counting.model);
         let known = current || magnets.is_some();
         let mut found: HashMap<PhotoId, Vec<(FaceKey, Vec<SuspectReason>)>> = HashMap::new();
-        for m in magnets.filter(|_| !nothing).into_iter().flat_map(|f| &f.magnets) {
-            let (photo, bits, ord) = m.at;
-            let reason = SuspectReason::AttractsStrangers { suggestions: m.suggestions, used: m.used, named: m.named, likeness: m.likeness };
-            found.entry(PhotoId(photo)).or_default().push(((bits, ord), vec![reason]));
+        let mut add = |(photo, bits, ord): Key, reason: SuspectReason| {
+            let faces = found.entry(PhotoId(photo)).or_default();
+            match faces.iter_mut().find(|(key, _)| *key == (bits, ord)) {
+                Some((_, reasons)) => reasons.push(reason),
+                None => faces.push(((bits, ord), vec![reason])),
+            }
+        };
+        // (nobody unnamed, nobody to attract)
+        for m in magnets.filter(|_| unnamed).into_iter().flat_map(|f| &f.magnets) {
+            add(m.at, SuspectReason::AttractsStrangers { suggestions: m.suggestions, used: m.used, named: m.named, likeness: m.likeness });
+        }
+        for d in s.faces.arrange.disagreeing(counting, &library).0.iter().filter(|_| !nothing) {
+            add(d.at, SuspectReason::AmongOthers { person: d.among, theirs: d.theirs, own: d.own });
         }
         s.catalog.set_suspects(known.then_some(found), gap);
     }
@@ -110,9 +137,38 @@ mod imp {
         waiting
     }
 
+    /// Have both runs made for the library as it is, and wait for them. Recognition is on.
+    fn finish(s: &mut Session) -> Result<()> {
+        let embedder = current_with(s, C, false)?;
+        let counting = counting_setting(s, &embedder);
+        let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
+        if is_nothing(&library) {
+            return Ok(());
+        }
+        if !s.faces.arrange.is_setting_current(counting, &library) {
+            let ask = Ask::new(counting, library.clone(), s.faces.arrange.view());
+            have_run(s, ask, true, C)?;
+        }
+        let jobs = &mut s.faces.arrange;
+        jobs.gathering.restart();
+        jobs.gather(&s.activity, false, true);
+        jobs.gathering.start_for_names(&s.activity, true);
+        while !jobs.disagreeing(counting, &library).1 {
+            if !jobs.gathering.is_running() {
+                return Err(bad(C, "comparing the faces was cancelled or stopped before it finished"));
+            }
+            jobs.gather(&s.activity, true, true);
+            jobs.gathering.start_for_names(&s.activity, true);
+        }
+        Ok(())
+    }
+
     /// `faces.suspects`: the suspect faces of the library, each with its person and its reasons.
     pub fn suspects(s: &mut Session, p: &Value) -> Result<Value> {
         let ready = last_run(s, p, C)?.is_some();
+        if ready && p.get("wait") != Some(&Value::Bool(false)) {
+            finish(s)?;
+        }
         refresh(s, true);
         let mut faces = Vec::new();
         for photo in s.catalog.photos().filter(|p| p.in_library()) {
@@ -125,7 +181,7 @@ mod imp {
                     "index": index,
                     "rect": rect_json(&region.rect),
                     "view": rect_json(&s.face_view(photo.id, region.rect)),
-                    "reasons": reasons.iter().map(reason_json).collect::<Vec<_>>(),
+                    "reasons": reasons.iter().map(|r| reason_json(&s.catalog, r)).collect::<Vec<_>>(),
                 }));
             }
         }
@@ -135,15 +191,24 @@ mod imp {
         Ok(out)
     }
 
-    fn reason_json(reason: &SuspectReason) -> Value {
+    fn reason_json(cat: &Catalog, reason: &SuspectReason) -> Value {
+        let text = reason.with_name(reason.text(), cat);
         match reason {
             SuspectReason::AttractsStrangers { suggestions, used, named, likeness } => json!({
                 "reason": reason.id(),
-                "text": reason.text(),
+                "text": text,
                 "suggestions": suggestions,
                 "used": used,
                 "namedFaces": named,
                 "likeness": likeness,
+            }),
+            SuspectReason::AmongOthers { person, theirs, own } => json!({
+                "reason": reason.id(),
+                "text": text,
+                "person": cat.person_name(*person),
+                "personId": person.0,
+                "theirFaces": theirs,
+                "ownFaces": own,
             }),
         }
     }
@@ -240,7 +305,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Suspected Face Mistakes",
         [],
         None,
-        "{wait?: true} → {ready, complete, why, message, faces: [{person, personId, photo, index, rect, view, reasons: [{reason, text, suggestions, used, namedFaces, likeness}]}]} — the named faces of the library that are probably wrong: named as the wrong person, or with a badly placed box. It finds some mistakes, not all, and cannot tell a wrong name from a bad box; a face listed can also be right. Each has one or more `reasons`, `text` in words. `attractsStrangers`: a magnet face (`faces.magnets`, whose numbers it carries): unlike its person's other faces, and strangers are suggested that person because of it. These are the faces the filter `suspectFaces`, the search `faces:suspect` and the smart album rule `suspectFaces` go by. Nothing is stored: naming the face as someone else, or a run after any other change, takes it off when it no longer attracts strangers; clearing its name, or removing or changing its box, does at once. By default the call has the faces compared when that is needed and waits for it; with `wait: false` that goes on in the background and the answer is the last one. `complete: false`: it is not the whole answer, and `why` (`message` in words) is `recognitionOff` (`ready` is false too), `scanning` (faces are still being indexed: `faces.index`), `comparing` or `stopped` (the comparing was cancelled)",
+        "{wait?: true} → {ready, complete, why, message, faces: [{person, personId, photo, index, rect, view, reasons: [{reason, text, …}]}]} — the named faces of the library that are probably wrong: named as the wrong person, or with a badly placed box. It finds some mistakes, not all, and cannot tell a wrong name from a bad box; a face listed can also be right. Each has one or more `reasons`, `text` in words. `attractsStrangers`: a magnet face (`faces.magnets`, whose numbers it carries): unlike its person's other faces, and strangers are suggested that person because of it (`suggestions`, `used`, `namedFaces`, `likeness`). `amongOthers`: it lies among faces of someone else, `person` (`personId`), as they are called now. All faces of the library, named and unnamed, are gathered as for `faces.suggestedPeople`, by the same rule and joining bar and without its checks; in a group of 20 or more with named faces of two people or more, all named faces but those of the person with the most are suspect, and those of everybody who ties for the most too (`theirFaces` and `ownFaces`: how many named faces that person and the face's own have there). It takes as many named faces as `needs` of `faces.suggestionSetting` says, but no unnamed ones; without a joining bar it finds nothing. A face with both reasons is listed once. These are the faces the filter `suspectFaces`, the search `faces:suspect` and the smart album rule `suspectFaces` go by. Nothing is stored: naming the face as someone else, or a run after any other change, takes it off when no reason is left; clearing its name, or removing or changing its box, does at once. By default the call has the faces compared when that is needed and waits for it; with `wait: false` that goes on in the background and the answer is the last one. `complete: false`: it is not the whole answer, and `why` (`message` in words) is `recognitionOff` (`ready` is false too), `scanning` (faces are still being indexed: `faces.index`), `comparing` (the unnamed faces are being scored, `faceOrder` in `activity.list`, or the look-alikes gathered, `faceGather`; what was found so far is listed) or `stopped` (one of those was cancelled)",
         super::always,
         imp::suspects
     )]

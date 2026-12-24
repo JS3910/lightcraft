@@ -16,7 +16,8 @@
 - **Suspected Face Mistakes** in the filter bar's People menu shows the photos with a named face that probably has the wrong name or
   a badly placed box. In the search box it is `faces:suspect`, and a smart album can count such faces. The box on the photo is marked,
   with the reason under the name.
-- It finds the named faces that attract strangers. That is some of the mistakes, not all, and a face it shows can be right.
+- It finds the named faces that attract strangers, and those that lie among look-alikes most of whom, or as many, have another name. The
+  second reason names that person: **Among faces of Ann**. That is some of the mistakes, not all, and a face it shows can be right.
 - It needs face recognition, and says so when that is off or still at work. `faces.suspects` lists the faces with their reasons.
 
 ### Near-identical unnamed faces get one suggestion together

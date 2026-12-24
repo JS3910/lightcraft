@@ -20,15 +20,15 @@ const PEOPLE: usize = 12;
 const FACES: usize = 24;
 
 /// A library being made up: twelve photos with small boxes side by side.
-struct Made {
-    s: Session,
+pub(super) struct Made {
+    pub s: Session,
     dir: std::path::PathBuf,
     ids: Vec<PhotoId>,
     regions: Vec<Vec<Region>>,
     vectors: Vec<(PhotoId, Rect, Vec<f32>)>,
-    rng: Rng,
+    pub rng: Rng,
     /// The look of each named person.
-    people: Vec<Vec<f32>>,
+    pub people: Vec<Vec<f32>>,
 }
 
 impl Made {
@@ -44,7 +44,7 @@ impl Made {
     }
 
     /// With the named people, who look nothing like each other.
-    fn new(test: &str) -> Made {
+    pub fn new(test: &str) -> Made {
         let mut m = Made::empty(test);
         for i in 0..PEOPLE {
             let who = m.rng.unit();
@@ -63,12 +63,12 @@ impl Made {
     }
 
     /// A picture of someone: `blur` is how much of it is the picture's own.
-    fn picture(&mut self, who: &[f32], blur: f32) -> Vec<f32> {
+    pub fn picture(&mut self, who: &[f32], blur: f32) -> Vec<f32> {
         let own = self.rng.unit();
         mix(&[(who, 1.0), (&own, blur)])
     }
 
-    fn put(&mut self, photo: usize, name: Option<&str>, v: Vec<f32>) -> Key {
+    pub fn put(&mut self, photo: usize, name: Option<&str>, v: Vec<f32>) -> Key {
         let index = self.regions[photo].len();
         let (x0, y0) = ((index % 40) as f64 * 0.02, (index / 40) as f64 * 0.02);
         let rect = Rect { x0, y0, x1: x0 + 0.015, y1: y0 + 0.015 };
@@ -78,7 +78,7 @@ impl Made {
     }
 
     /// `n` unnamed pictures of someone, spread over the photos.
-    fn unnamed(&mut self, who: &[f32], n: usize, blur: f32) -> Vec<Key> {
+    pub fn unnamed(&mut self, who: &[f32], n: usize, blur: f32) -> Vec<Key> {
         (0..n)
             .map(|k| {
                 let v = self.picture(who, blur);
@@ -88,7 +88,7 @@ impl Made {
     }
 
     /// Put what was made in the library (again, after adding to it).
-    fn done(&mut self) {
+    pub fn done(&mut self) {
         for (id, regions) in self.ids.iter().zip(&self.regions) {
             // (a face named by a command since keeps its name)
             let mut regions = regions.clone();
@@ -115,7 +115,7 @@ impl Made {
         entries(&self.s.execute("faces.unnamed", &json!({})).unwrap()).into_iter().flatten().collect()
     }
 
-    fn end(self) {
+    pub fn end(self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

@@ -25,10 +25,11 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use lightcraft_catalog::PersonId;
 use lightcraft_faces::matching;
 use rayon::prelude::*;
 
-use crate::faces_joining::BIG;
+use crate::faces_joining::{BIG, Disagrees};
 use crate::faces_library::LibraryFaces;
 use crate::faces_magnets::{self, Found, Magnets};
 use crate::faces_setting::{Hidden, Sample, Shown, work_out};
@@ -79,6 +80,7 @@ fn head_bits(e: &[f32]) -> [u32; 16] {
 
 /// A person named in the library with the embeddings of their faces.
 pub(crate) struct Person {
+    pub id: PersonId,
     /// The lower-cased name.
     pub key: String,
     /// The name as first seen, which is what a suggestion shows.
@@ -91,7 +93,8 @@ pub(crate) struct Person {
 
 impl Person {
     pub fn new(key: String, shown: String) -> Person {
-        Person { key, shown, faces: Vec::new(), at: Vec::new(), sum: 0 }
+        // (0 is nobody's id)
+        Person { id: PersonId(0), key, shown, faces: Vec::new(), at: Vec::new(), sum: 0 }
     }
 
     /// One more face of theirs: how it spells their name, and which face it is. (The same faces in any order make the same
@@ -1064,6 +1067,15 @@ impl Jobs {
         self.last.as_ref().and_then(|l| l.setting).is_some_and(|(sig, _, _)| sig == Ask::setting_sig(settings, library))
     }
 
+    /// The named faces that lie among somebody else's, as the last gathering for this model found them, however the library has changed
+    /// since; and whether that was for the library as it is.
+    pub fn disagreeing(&self, settings: Settings, library: &LibraryFaces) -> (&[Disagrees], bool) {
+        match self.gathering.names() {
+            Some(n) if n.model == settings.model => (&n.disagreeing, n.of == Ask::setting_sig(settings, library)),
+            _ => (&[], false),
+        }
+    }
+
     /// What the last run suggests for the stack that the face `key` is in (its name and score, or nothing). `None` when it put the
     /// face, as it is now (`stamp`), in no stack: the face goes by itself then.
     pub fn stack_suggestion(&self, key: &Key, stamp: u64) -> Option<Option<(&str, f32)>> {
@@ -1119,7 +1131,7 @@ impl Jobs {
                 (self.stack_new, self.stack_compared, self.bar) = (output.stack_new, output.stack_compared, output.bar);
                 let setting = Some((setting_sig, output.shown, output.sample));
                 self.last = Some(Last { setting, magnets: output.magnets, ..Last::new(sig, output.suggestions, &output.chain, &output.stacks) });
-                self.gathering.offer(sig, input, output.gather);
+                self.gathering.offer(sig, setting_sig, input, output.gather);
             }
             Ok(Done { state, output: None, .. }) => {
                 self.state = Some(state);

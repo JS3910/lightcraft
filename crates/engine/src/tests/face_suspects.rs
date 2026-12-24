@@ -1,6 +1,7 @@
 //! Suspected Face Mistakes: the filter, search and smart album rule that find the photos with a named face that is probably wrong,
-//! and `faces.suspects`, which lists those faces and why. The library is the one of the magnet faces: Ann has one odd face, which
-//! attracts strangers.
+//! and `faces.suspects`, which lists those faces and why. One library is that of the magnet faces: Ann has one odd face, which
+//! attracts strangers, and too few faces are named to say who lies among whose look-alikes. The other is that of the suggested
+//! people, where enough are.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +10,9 @@ use lightcraft_catalog::{AlbumId, PhotoId};
 use serde_json::{Value, json};
 
 use super::face_magnets::{Cast, cast};
+use super::face_setting::{mix, name};
+use super::face_stacks::Key;
+use super::face_suggested::Made;
 use super::people_ids::{reopen, saved_library};
 use crate::Session;
 
@@ -152,6 +156,150 @@ fn a_cancelled_comparison_is_said_and_made_when_the_filter_is_chosen_again() {
     assert_eq!(why(&run(s, "library.filter", json!({"suspectFaces": true}))).1, "comparing");
     hold.store(false, Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+/// The suspects, each with its reasons: the reason, and whom it names (null for the one that names nobody).
+fn reasons(r: &Value) -> Vec<(Key, Vec<(Value, Value)>)> {
+    let of = |f: &Value| f["reasons"].as_array().unwrap().iter().map(|x| (x["reason"].clone(), x["person"].clone())).collect();
+    let mut found: Vec<_> = places(r).into_iter().zip(r["faces"].as_array().unwrap().iter().map(of)).collect();
+    found.sort_by_key(|(at, _)| *at);
+    found
+}
+
+fn among(person: usize) -> (Value, Value) {
+    (json!("amongOthers"), json!(name(person)))
+}
+
+fn complete(s: &mut Session) -> Value {
+    let r = run(s, "faces.suspects", json!({}));
+    assert_eq!((r["ready"].clone(), r["complete"].clone()), (json!(true), json!(true)), "{r}");
+    r
+}
+
+/// Keep asking for the state, as a window does, until `why` is another.
+fn while_why(s: &mut Session, waiting: &str) -> Value {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let r = run(s, "library.state", json!({}));
+        if why(&r).1 != waiting {
+            return r;
+        }
+        assert!(std::time::Instant::now() < until, "still {waiting}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Everybody is named here: the names are compared all the same.
+#[test]
+fn a_face_named_as_another_than_its_look_alikes_is_a_suspect_until_the_name_is_corrected() {
+    let mut m = Made::new("suspect-among");
+    let look = m.people[0].clone();
+    let v = m.picture(&look, 0.6);
+    let wrong = m.put(3, Some(&name(1)), v);
+    m.done();
+    let r = complete(&mut m.s);
+    assert_eq!(reasons(&r), [(wrong, vec![among(0)])], "{r}");
+    assert!(r["faces"][0]["reasons"][0]["text"].as_str().is_some_and(|t| t.contains(&name(0))), "in words: {r}");
+    let r = run(&mut m.s, "library.filter", json!({"suspectFaces": true}));
+    assert_eq!((r["count"].clone(), why(&r).0), (json!(1), json!(true)), "{r}");
+    assert_eq!(m.s.visible(), [PhotoId(wrong.0)]);
+    // renamed, before anything is compared again
+    let hold = Arc::new(AtomicBool::new(true));
+    m.s.faces.arrange.hold = Some(hold.clone());
+    run(&mut m.s, "faces.renamePerson", json!({"from": name(0), "to": "Zoe"}));
+    let r = run(&mut m.s, "faces.suspects", json!({"wait": false}));
+    assert_eq!(reasons(&r), [(wrong, vec![(json!("amongOthers"), json!("Zoe"))])], "{r}");
+    assert!(r["faces"][0]["reasons"][0]["text"].as_str().is_some_and(|t| t.contains("Zoe")), "{r}");
+    hold.store(false, Ordering::Relaxed);
+    let r = complete(&mut m.s);
+    assert_eq!(reasons(&r), [(wrong, vec![(json!("amongOthers"), json!("Zoe"))])], "{r}");
+    // corrected
+    run(&mut m.s, "faces.setName", json!({"id": wrong.0, "index": wrong.1, "name": "Zoe"}));
+    assert_eq!(reasons(&complete(&mut m.s)), []);
+    assert!(m.s.visible().is_empty());
+    m.end();
+}
+
+#[test]
+fn when_people_tie_for_the_most_names_all_of_them_are_suspects_and_a_small_group_says_nothing() {
+    let mut m = Made::new("suspect-tie");
+    let (big, small) = (m.rng.unit(), m.rng.unit());
+    m.unnamed(&big, 20, 0.5);
+    m.unnamed(&small, 10, 0.5);
+    let mut named = |look: &[f32], photo: usize, person: usize| {
+        let v = m.picture(look, 0.5);
+        m.put(photo, Some(&name(person)), v)
+    };
+    let mut tied = vec![(named(&big, 0, 2), vec![among(3)]), (named(&big, 1, 3), vec![among(2)])];
+    tied.sort_by_key(|(at, _)| *at);
+    named(&small, 2, 4);
+    named(&small, 3, 5);
+    m.done();
+    let r = complete(&mut m.s);
+    assert_eq!(reasons(&r), tied, "{r}");
+    m.end();
+}
+
+/// Somebody unnamed, whom a face of the first person looks like, which makes it a magnet; and a face of the second one looks like them
+/// too. Where the two are.
+fn both(test: &str) -> (Made, Key, Key) {
+    let mut m = Made::new(test);
+    let (first, stranger) = (m.people[0].clone(), m.rng.unit());
+    m.unnamed(&mix(&[(&stranger, 1.0), (&first, 0.2)]), 30, 0.3);
+    let magnet = m.put(0, Some(&name(0)), mix(&[(&stranger, 1.0), (&first, 0.15)]));
+    let v = m.picture(&stranger, 0.3);
+    let other = m.put(1, Some(&name(1)), v);
+    m.done();
+    (m, magnet, other)
+}
+
+fn is_magnet() -> (Value, Value) {
+    (json!("attractsStrangers"), json!(null))
+}
+
+#[test]
+fn a_face_with_both_reasons_is_listed_once_with_both() {
+    let (mut m, magnet, other) = both("suspect-both");
+    let r = complete(&mut m.s);
+    assert_eq!(reasons(&r), [(magnet, vec![is_magnet(), among(1)]), (other, vec![among(0)])], "{r}");
+    m.end();
+}
+
+#[test]
+fn until_the_look_alikes_are_gathered_the_magnets_show_and_the_answer_says_it_is_not_whole() {
+    let (mut m, magnet, other) = both("suspect-gathering");
+    let hold = Arc::new(AtomicBool::new(true));
+    m.s.faces.arrange.gathering.hold = Some(hold.clone());
+    run(&mut m.s, "library.filter", json!({"suspectFaces": true}));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let row = loop {
+        run(&mut m.s, "library.state", json!({}));
+        let rows = run(&mut m.s, "activity.list", json!({}));
+        if let Some(row) = rows["tasks"].as_array().unwrap().iter().find(|t| t["kind"] == "faceGather") {
+            break row.clone();
+        }
+        assert!(std::time::Instant::now() < until, "never gathered: {rows}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let r = run(&mut m.s, "faces.suspects", json!({"wait": false}));
+    assert_eq!((r["complete"].clone(), r["why"].clone()), (json!(false), json!("comparing")), "{r}");
+    assert_eq!(reasons(&r), [(magnet, vec![is_magnet()])], "{r}");
+    assert_eq!(m.s.visible(), [PhotoId(magnet.0)]);
+    // cancelled
+    run(&mut m.s, "activity.cancel", json!({"id": row["id"]}));
+    let r = while_why(&mut m.s, "comparing");
+    assert_eq!(why(&r), (json!(false), json!("stopped")), "{r}");
+    assert_eq!(why(&while_why(&mut m.s, "comparing")).1, "stopped", "not started again behind the user's back");
+    // chosen again
+    hold.store(false, Ordering::Relaxed);
+    run(&mut m.s, "library.filter", json!({"suspectFaces": false}));
+    run(&mut m.s, "library.filter", json!({"suspectFaces": true}));
+    let r = while_why(&mut m.s, "comparing");
+    assert_eq!(why(&r), (json!(true), json!(null)), "{r}");
+    let mut found = m.s.visible().to_vec();
+    found.sort();
+    assert_eq!(found, [PhotoId(magnet.0), PhotoId(other.0)]);
+    m.end();
 }
 
 /// What was found is no part of the library: it is neither written nor makes two catalogs differ.

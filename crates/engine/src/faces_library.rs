@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use lightcraft_catalog::{Catalog, Photo};
+use lightcraft_catalog::{Catalog, PersonId, Photo};
 use lightcraft_meta::RegionKind;
 
 use crate::faces_arrange::{Face, Key, Person, fingerprint, rect_bits};
@@ -14,6 +14,7 @@ use crate::faces_index::Index;
 
 /// A named face with an embedding.
 struct NamedFace {
+    person: Option<PersonId>,
     name: String,
     key: Key,
     embedding: Arc<[f32]>,
@@ -63,7 +64,7 @@ impl PhotoFaces {
             let print = match &r.name {
                 Some(name) => {
                     let key = (photo.id.0, bits, ord);
-                    out.named.push(NamedFace { name: name.clone(), key, embedding: e.clone() });
+                    out.named.push(NamedFace { person: r.person, name: name.clone(), key, embedding: e.clone() });
                     Person::face_print(name, &key, e)
                 }
                 None => {
@@ -127,6 +128,11 @@ impl LibraryFaces {
         self.photos.iter().any(|p| !p.unnamed.is_empty())
     }
 
+    /// How many named faces there are.
+    pub fn named_count(&self) -> usize {
+        self.photos.iter().map(|p| p.named.len()).sum()
+    }
+
     /// The unnamed faces, in photo and region order.
     pub fn unnamed(&self) -> impl Iterator<Item = &Face> {
         self.photos.iter().flat_map(|p| p.unnamed.iter().map(|(_, f)| f))
@@ -145,6 +151,7 @@ impl LibraryFaces {
                 people.len() - 1
             });
             if let Some(p) = people.get_mut(i) {
+                p.id = f.person.unwrap_or(p.id);
                 p.add(&f.name, f.key, f.embedding.clone());
             }
         }

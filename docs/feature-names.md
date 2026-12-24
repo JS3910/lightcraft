@@ -46,7 +46,7 @@ The button that measures several selected scans of film negatives together (#578
 
 ## Suspected Face Mistakes
 
-The filter that finds named faces that are probably wrong is labelled **Suspected Face Mistakes**, and the reason on a face **Attracts strangers**. Both are plain descriptive words for what they say, chosen without another product's name for a similar function. The ids are `suspectFaces`, `faces:suspect` and `faces.suspects`.
+The filter that finds named faces that are probably wrong is labelled **Suspected Face Mistakes**, and the reasons on a face **Attracts strangers** and **Among faces of** with the person's name. All are plain descriptive words for what they say, chosen without another product's name for a similar function. The ids are `suspectFaces`, `faces:suspect` and `faces.suspects`.
 
 ## Suggested people
 

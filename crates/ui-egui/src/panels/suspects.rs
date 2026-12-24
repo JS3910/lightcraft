@@ -33,7 +33,7 @@ pub(crate) fn marks(app: &LightcraftApp, photo: &Photo) -> HashMap<usize, Mark> 
     faces
         .map(|(index, reasons)| {
             let of = |text: fn(&lightcraft_catalog::SuspectReason) -> &'static str, between: &str| {
-                reasons.iter().map(|r| tr(text(r))).collect::<Vec<_>>().join(between)
+                reasons.iter().map(|r| r.with_name(tr(text(r)), &app.session.catalog)).collect::<Vec<_>>().join(between)
             };
             (index, Mark { short: of(|r| r.short(), "\n"), text: of(|r| r.text(), " ") })
         })

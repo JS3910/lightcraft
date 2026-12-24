@@ -330,6 +330,7 @@ fn face_gather_cost() {
     use std::sync::atomic::AtomicBool;
 
     use crate::faces_arrange::{Ask, Settings, State};
+    use crate::faces_joining::Library;
     use crate::faces_stack::{StackState, stack};
     use crate::faces_suggested::{Gather, Jobs};
 
@@ -362,7 +363,7 @@ fn face_gather_cost() {
             units.iter_mut().flatten().for_each(|i| *i = shown[*i]);
             let entries = units.len();
             let started = Instant::now();
-            jobs.offer(sig as u64 + 1, order, Gather { units, own, stack_bar: bar });
+            jobs.offer(sig as u64 + 1, sig as u64 + 1, order, Gather { units, own, stack_bar: bar });
             jobs.start(&s.activity, true);
             let calling = started.elapsed();
             jobs.take_in(true);
@@ -373,6 +374,13 @@ fn face_gather_cost() {
                 jobs.bar(),
                 jobs.why()
             );
+            // (a part of the time above: the names that disagree with their look-alikes')
+            let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
+            let order = Ask::new(Settings { model: 1, threshold: 0.55, margin: 0.06 }, library, None).input();
+            let library = Library { model: 1, threshold: 0.55, people: &order.people, faces: &order.faces, stack_bar: bar };
+            let started = Instant::now();
+            let found = jobs.bar().map(|bar| jobs.joining().disagreeing(&library, bar).len());
+            println!("        {:.2?} of it for the {found:?} named faces among somebody else's", started.elapsed());
         }
         drop(jobs);
         let _ = std::fs::remove_dir_all(&d);

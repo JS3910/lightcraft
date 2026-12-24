@@ -5,6 +5,10 @@
 //!
 //! The order of the Unnamed faces does not wait for this, and nothing of it is stored or changes what a face is suggested. A run
 //! whose faces changed meanwhile still finishes, since most of what it works out holds for the next one, which then follows.
+//!
+//! On the way it finds the named faces whose names disagree with their look-alikes' ([`Names`], for Suspected Face Mistakes). Those do not
+//! depend on the view, nor on there being unnamed faces: with too few of them there are no suggested people, and a run is made only
+//! for who asks for the names ([`Jobs::start_for_names`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -16,7 +20,7 @@ use crate::activity::{Activity, Cancel};
 use crate::faces_arrange::{Input as Order, Key, fingerprint};
 use crate::faces_checks::{hangs_together, names_another, names_two_people};
 use crate::faces_gather::Groups;
-use crate::faces_joining::{BIG, Joining, Library};
+use crate::faces_joining::{BIG, Disagrees, Joining, Library};
 use crate::faces_setting::{Sample, Why};
 use crate::faces_stack::typical_first;
 
@@ -35,10 +39,21 @@ pub(crate) struct Gather {
 
 /// What a run works on.
 struct Input {
-    /// The signature of the run that put the faces in order.
+    /// The signature of the run that put the faces in order, and that of the library and the setting alone.
     sig: u64,
+    library: u64,
     order: Order,
     gather: Gather,
+    /// People are to be suggested too, not only the names looked at.
+    people: bool,
+}
+
+/// The named faces that lie among somebody else's, in the whole library.
+pub(crate) struct Names {
+    /// The model, and the signature of the library and the setting, they were found for.
+    pub model: u64,
+    pub of: u64,
+    pub disagreeing: Vec<Disagrees>,
 }
 
 /// Why there are no suggested people.
@@ -123,24 +138,28 @@ fn work_out(state: &mut State, input: &Input, bar: f32, cancel: &AtomicBool, pro
 }
 
 /// A whole run. `None` when `cancel` was set.
-fn run(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn Fn(f64) + Sync)) -> Option<Found> {
+fn run(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn Fn(f64) + Sync)) -> Option<(Found, Names)> {
     let Order { settings, people, faces, .. } = &input.order;
     let library = Library { model: settings.model, threshold: settings.threshold, people, faces, stack_bar: input.gather.stack_bar };
     // (the library is most of the work, and the faces of the view the rest)
     let bar = state.joining.bar(&library, cancel, &|part| progress(part * 0.8))?;
-    let Some(bar) = bar else { return Some(Found { sig: input.sig, why: Some(WhyNone::NoBar), ..Found::default() }) };
+    let disagreeing = bar.map_or_else(Vec::new, |bar| state.joining.disagreeing(&library, bar));
+    let names = Names { model: settings.model, of: input.library, disagreeing };
+    let Some(bar) = bar.filter(|_| input.people) else {
+        return Some((Found { sig: input.sig, why: Some(WhyNone::NoBar), ..Found::default() }, names));
+    };
     let groups = work_out(state, input, bar, cancel, &|part| progress(0.8 + part * 0.2))?;
     let face = |(g, group): (usize, Vec<usize>)| {
         group.into_iter().enumerate().filter_map(move |(place, i)| faces.get(i).map(|f| (f.key(), (g, place, f.stamp))))
     };
-    Some(Found { sig: input.sig, of: groups.into_iter().enumerate().flat_map(face).collect(), bar: Some(bar), why: None })
+    Some((Found { sig: input.sig, of: groups.into_iter().enumerate().flat_map(face).collect(), bar: Some(bar), why: None }, names))
 }
 
 /// A run on its thread.
 struct Running {
     input: Arc<Input>,
     cancel: Arc<AtomicBool>,
-    rx: std::sync::mpsc::Receiver<(State, Option<Found>)>,
+    rx: std::sync::mpsc::Receiver<(State, Option<(Found, Names)>)>,
 }
 
 impl Drop for Running {
@@ -157,6 +176,7 @@ pub(crate) struct Jobs {
     state: State,
     running: Option<Running>,
     found: Option<Found>,
+    names: Option<Names>,
     /// The next run was cancelled or failed once: it waits until it is asked for ([`Jobs::restart`]) or the faces change.
     stopped: bool,
     /// How many comparisons of two faces the last run made to gather them.
@@ -168,14 +188,33 @@ pub(crate) struct Jobs {
 
 impl Jobs {
     /// A run of the Unnamed faces has finished: these are the faces to gather next.
-    pub fn offer(&mut self, sig: u64, order: Order, gather: Gather) {
-        if let Err(why) = Sample::of(&order.people, order.faces.len()).enough() {
-            // (nothing to wait for, and nothing that was kept is of use until there is enough again)
-            (self.next, self.running, self.stopped, self.state) = (None, None, false, State::default());
+    pub fn offer(&mut self, sig: u64, library: u64, order: Order, gather: Gather) {
+        let few = Sample::of(&order.people, order.faces.len()).enough().err();
+        if let Some(why) = few {
+            // (nobody to wait for)
             self.found = Some(Found { sig, why: Some(WhyNone::Few(why)), ..Found::default() });
+            if self.running.as_ref().is_some_and(|r| r.input.people) {
+                self.running = None;
+            }
+        }
+        if few.is_some_and(|why| why != Why::FewUnnamed) {
+            // (nothing that was kept is of use until there is enough again)
+            (self.next, self.running, self.stopped, self.state) = (None, None, false, State::default());
+            self.names = Some(Names { model: order.settings.model, of: library, disagreeing: Vec::new() });
             return;
         }
-        (self.next, self.stopped) = (Some(Arc::new(Input { sig, order, gather })), false);
+        (self.next, self.stopped) = (Some(Arc::new(Input { sig, library, order, gather, people: few.is_none() })), false);
+    }
+
+    /// What is kept of the library, for a harness.
+    #[cfg(test)]
+    pub fn joining(&self) -> &Joining {
+        &self.state.joining
+    }
+
+    /// What the last run found of the names (none: no run has finished).
+    pub fn names(&self) -> Option<&Names> {
+        self.names.as_ref()
     }
 
     pub fn is_running(&self) -> bool {
@@ -225,7 +264,12 @@ impl Jobs {
             Err(_) => None,
         };
         match found {
-            Some(found) => self.found = Some(found),
+            Some((found, names)) => {
+                self.names = Some(names);
+                if input.people {
+                    self.found = Some(found);
+                }
+            }
             // (unless other faces wait already, the same ones can be asked for again)
             None if self.next.is_none() => (self.next, self.stopped) = (Some(input), true),
             None => {}
@@ -236,6 +280,13 @@ impl Jobs {
     /// Start the run that waits, when none is going, with a row in the activity stack for as long as it runs. `all_threads`: use
     /// every thread rayon has (the caller waits), else one is left for the window.
     pub fn start(&mut self, activity: &Activity, all_threads: bool) {
+        if self.next.as_ref().is_some_and(|next| next.people) {
+            self.start_for_names(activity, all_threads);
+        }
+    }
+
+    /// [`Jobs::start`] for somebody who asks for the names: also when there are too few unnamed faces to suggest people from.
+    pub fn start_for_names(&mut self, activity: &Activity, all_threads: bool) {
         if self.running.is_some() || self.stopped {
             return;
         }

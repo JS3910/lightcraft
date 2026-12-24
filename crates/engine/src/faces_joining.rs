@@ -5,9 +5,13 @@
 //!
 //! The whole library counts, whatever the People view shows. A naming changes who is counted and not how alike two faces are, so
 //! it costs no comparison; new faces are compared with the others.
+//!
+//! The groups at that bar also tell which of the named faces lie among somebody else's ([`Joining::disagreeing`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
+
+use lightcraft_catalog::PersonId;
 
 use crate::faces_arrange::{Face, Key, Person};
 use crate::faces_gather::Groups;
@@ -37,6 +41,20 @@ pub(crate) struct Joining {
     pub compared: usize,
 }
 
+/// A named face that lies in a group of [`BIG`] faces or more where somebody else has at least as many named faces as its own person.
+/// So of a group with several people's names it is every named face, but for those of the one person who has the most.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Disagrees {
+    pub at: Key,
+    /// Who has the most named faces there (but for its own person), how many, and how many its own person has.
+    pub among: PersonId,
+    pub theirs: usize,
+    pub own: usize,
+}
+
+/// Which of the people each named face is of, by which face it is and what it looks like.
+type Whose = HashMap<(Key, u64), usize>;
+
 /// The library the bar is worked out from.
 pub(crate) struct Library<'a> {
     /// The model of the embeddings, and its own bar.
@@ -47,6 +65,12 @@ pub(crate) struct Library<'a> {
     pub faces: &'a [Face],
     /// The bar the stacks are made at.
     pub stack_bar: f32,
+}
+
+impl Library<'_> {
+    fn whose(&self) -> Whose {
+        self.people.iter().enumerate().flat_map(|(i, p)| p.unnamed().map(move |f| ((f.key(), f.look), i))).collect()
+    }
 }
 
 impl Joining {
@@ -77,27 +101,50 @@ impl Joining {
                 groups
             }
         };
-        let who: HashMap<(Key, u64), usize> =
-            library.people.iter().enumerate().flat_map(|(i, p)| p.unnamed().map(move |f| ((f.key(), f.look), i))).collect();
-        let bar = lowest(&groups, &who);
+        let bar = lowest(&groups, &library.whose());
         self.compared = groups.compared;
         (self.model, self.groups) = (library.model, Some(groups));
         Some(bar)
     }
+
+    /// The named faces whose names disagree with their group's, at the `bar` that [`Joining::bar`] has just given for `library`. Nothing
+    /// is compared again.
+    pub fn disagreeing(&self, library: &Library, bar: f32) -> Vec<Disagrees> {
+        let Some(groups) = &self.groups else { return Vec::new() };
+        let Some(n) = groups.bars().iter().position(|b| *b == bar) else { return Vec::new() };
+        let who = library.whose();
+        let counts = names_in_big(groups, n, &who);
+        let of = |(face, group): ((Key, u64), u32)| {
+            let (own, names) = (*who.get(&face)?, counts.get(&group)?);
+            // (of people who tie, the first)
+            let (other, theirs) = names.iter().filter(|(p, _)| **p != own).max_by_key(|(p, n)| (**n, std::cmp::Reverse(**p)))?;
+            let own = *names.get(&own)?;
+            (*theirs >= own).then_some(Disagrees { at: face.0, among: library.people.get(*other)?.id, theirs: *theirs, own })
+        };
+        let mut found: Vec<Disagrees> = groups.at(n).filter_map(of).collect();
+        found.sort_unstable_by_key(|d| d.at);
+        found
+    }
+}
+
+/// How many named faces of whom each group of [`BIG`] faces or more has, at the bar number `n`.
+fn names_in_big(groups: &Groups, n: usize, who: &Whose) -> HashMap<u32, HashMap<usize, usize>> {
+    let mut of: HashMap<u32, HashMap<usize, usize>> = HashMap::new();
+    for (face, group) in groups.at(n) {
+        if let Some(person) = who.get(&face).filter(|_| groups.size(n, group) >= BIG) {
+            *of.entry(group).or_default().entry(*person).or_default() += 1;
+        }
+    }
+    of
 }
 
 /// The lowest bar of `groups` at which at most [`MIXED`] of the named faces in big groups are of someone else (`who` says whose each
 /// is), and at every higher one too: far down, where everybody is one group, the share can come out low by chance. Bars with too few
 /// of them to tell are passed over.
-fn lowest(groups: &Groups, who: &HashMap<(Key, u64), usize>) -> Option<f32> {
+fn lowest(groups: &Groups, who: &Whose) -> Option<f32> {
     let mut found = None;
     for (n, bar) in groups.bars().iter().enumerate().rev() {
-        let mut of: HashMap<u32, HashMap<usize, usize>> = HashMap::new();
-        for (face, group) in groups.at(n) {
-            if let Some(person) = who.get(&face).filter(|_| groups.size(n, group) >= BIG) {
-                *of.entry(group).or_default().entry(*person).or_default() += 1;
-            }
-        }
+        let of = names_in_big(groups, n, who);
         let counted: usize = of.values().flat_map(HashMap::values).sum();
         let main: usize = of.values().filter_map(|people| people.values().max()).sum();
         if counted < MIN_COUNTED {
