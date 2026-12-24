@@ -100,7 +100,8 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
     let f = s.filter_presets.iter().find(|f| f.name.eq_ignore_ascii_case(name)).ok_or_else(|| bad(C, format!("no filter preset `{name}`")))?;
     s.filter = f.filter.clone();
     s.shelved_filter = None;
-    Ok(json!({"photos": s.visible().len()}))
+    let suspects = super::face_suspects::view_status(s);
+    Ok(super::face_suspects::with(json!({"photos": s.visible().len()}), suspects))
 }
 
 fn delete(s: &mut Session, p: &Value) -> Result<Value> {

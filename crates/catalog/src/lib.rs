@@ -38,6 +38,7 @@ pub mod safe_file;
 pub mod shared;
 pub mod stacks;
 pub mod store;
+pub mod suspects;
 pub mod tally;
 
 use std::collections::BTreeMap;
@@ -61,6 +62,7 @@ pub use recipe::{LoraFilter, RecipeTagger};
 pub use rules::{Match, Rule, RuleSet};
 use serde::{Deserialize, Serialize};
 pub use store::{FsStore, MemStore, Store};
+pub use suspects::{SuspectReason, Suspects, SuspectsGap};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum CatalogError {
@@ -398,6 +400,9 @@ pub struct Catalog {
     /// forgotten when an op adds or removes an album or changes rules.
     #[serde(skip)]
     plans: PlansMemo,
+    /// The named faces that are probably wrong, as the engine last found them (never saved), see [`suspects`].
+    #[serde(skip)]
+    suspects: suspects::Suspects,
 }
 
 /// What of a photo an op changed: enough to tell which tallies of the library an edit leaves as they were (a

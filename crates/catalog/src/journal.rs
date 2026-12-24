@@ -65,7 +65,8 @@
 //! written: it goes on as it is, and its log gets this build's ops until a snapshot upgrades it,
 //! except that a snapshot must upgrade it before appending what its readers cannot replay:
 //! source facts before v18, measured lens shading before v20, missing-metadata smart album
-//! filters before v21, film fields (film notes, film rules and film search tokens) before v25 and DNG origins before v27.)
+//! filters before v21, film fields (film notes, film rules and film search tokens) before v25, DNG origins before v27 and
+//! smart album filters for suspect faces before v30.)
 //!
 //! | Version | Written by | Adds |
 //! |---|---|---|
@@ -171,6 +172,9 @@ const FILM_FORMAT_VERSION: u32 = 25;
 const ALBUM_ORDER_FORMAT_VERSION: u32 = 26;
 /// The format that journals the original raw hash with its converted DNG.
 const DNG_ORIGIN_FORMAT_VERSION: u32 = 27;
+/// The first format whose readers know smart albums that ask for suspect faces (`Filter.suspect_faces`, its search token and rule);
+/// an older reader silently drops the constraint.
+const SUSPECTS_FORMAT_VERSION: u32 = 30;
 /// The catalog format this build writes (and the newest it reads). See the module docs →
 /// *Format versions*; bump it whenever an [`Op`] variant or a serialized field is added.
 pub const VERSION: u32 = 30;
@@ -1193,10 +1197,12 @@ impl Journal {
     }
 
     /// A preset can outlive a session in the same way as an album. Older
-    /// readers of the library would silently ignore a missing-field filter or a film filter.
+    /// readers of the library would silently ignore a missing-field filter, a film filter or one for suspect faces.
     pub fn needs_snapshot_for_filter(&self, filter: &crate::Filter) -> bool {
         self.behind.is_some_and(|version| {
-            (version < MISSING_FORMAT_VERSION && filter.tests_missing_metadata()) || (version < FILM_FORMAT_VERSION && names_film_field(filter))
+            (version < MISSING_FORMAT_VERSION && filter.tests_missing_metadata())
+                || (version < FILM_FORMAT_VERSION && names_film_field(filter))
+                || (version < SUSPECTS_FORMAT_VERSION && filter.tests_suspect_faces())
         })
     }
 
@@ -1247,7 +1253,7 @@ impl Journal {
         }
         if self.needs_snapshot_for(ops) {
             return Err(CatalogError::Io(format!(
-                "save a format v{VERSION} snapshot before journaling source facts, lens shading, missing-metadata filters, film fields or DNG origins"
+                "save a format v{VERSION} snapshot before journaling source facts, lens shading, missing-metadata filters, film fields, filters for suspect faces or DNG origins"
             )));
         }
         let t0 = web_time::Instant::now();

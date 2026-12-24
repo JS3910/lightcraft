@@ -78,6 +78,10 @@ pub struct Filter {
     /// to name. It narrows together with `person` and `people`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unnamed_faces: bool,
+    /// Only the photos with a named face that is probably named or boxed wrongly ([`crate::suspects`]). None while that is not
+    /// known.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub suspect_faces: bool,
     pub camera: Option<String>,
     /// Lens (case-insensitive substring).
     pub lens: Option<String>,
@@ -254,6 +258,18 @@ pub(crate) fn has_film_token(text: &str) -> bool {
         .any(|(field, _)| ["film", "filmstock", "filmcamera", "filmlens"].contains(&field.to_lowercase().as_str()))
 }
 
+/// Whether a search text asks for suspect faces (`faces:suspect`).
+fn has_suspect_token(text: &str) -> bool {
+    search_tokens(text)
+        .filter_map(|t| t.split_once(':'))
+        .any(|(field, val)| field.eq_ignore_ascii_case("faces") && is_suspect(&unquote(val).to_lowercase()))
+}
+
+/// `faces:suspect`, or as people may also type it.
+fn is_suspect(val: &str) -> bool {
+    matches!(val, "suspect" | "suspected")
+}
+
 /// `s` without the double quotes around it (a missing closing quote is allowed).
 fn unquote(s: &str) -> &str {
     s.strip_prefix('"').map_or(s, |inner| inner.strip_suffix('"').unwrap_or(inner))
@@ -315,7 +331,9 @@ fn token_matches(p: &Photo, t: &str, hay: &Hay) -> bool {
                 !val.trim().is_empty() && hay.keyword(val, quoted.starts_with('"')) != field.starts_with('-')
             }
             "person" | "who" => has_person(p, val),
-            // `faces:unnamed`: a face nobody is named on (any other value matches nothing)
+            // `faces:unnamed`: a face nobody is named on, `faces:suspect`: one probably named or boxed wrongly (any other
+            // value matches nothing)
+            "faces" if is_suspect(val) => hay.cat.suspect_face_count(p).is_some_and(|n| n > 0),
             "faces" => val == "unnamed" && p.unnamed_faces() > 0,
             "type" | "kind" => format!("{:?}", p.kind).eq_ignore_ascii_case(val),
             "edited" => (val == "true" || val == "yes") == p.is_edited(),
@@ -536,6 +554,9 @@ impl Filter {
         if self.unnamed_faces {
             v.push("unnamed faces".into());
         }
+        if self.suspect_faces {
+            v.push("suspected face mistakes".into());
+        }
         match (&self.date_from, &self.date_to) {
             (Some(a), Some(b)) => v.push(format!("captured {a} – {b}")),
             (Some(a), None) => v.push(format!("captured from {a}")),
@@ -561,6 +582,32 @@ impl Filter {
     /// Both the filter picker and the smart album editor can test for absent metadata.
     pub fn tests_missing_metadata(&self) -> bool {
         self.missing.is_some() || self.rule_set.as_ref().is_some_and(|r| r.reads("missing"))
+    }
+
+    /// Whether the filter itself asks for suspect faces (with its field, its text or its rules), so that it has no whole answer
+    /// while [`crate::Suspects::gap`] says one. The smart albums it tests may too: [`Filter::any_tested`].
+    pub fn tests_suspect_faces(&self) -> bool {
+        self.suspect_faces || self.rule_set.as_ref().is_some_and(|r| r.reads("suspectFaces")) || has_suspect_token(&self.text)
+    }
+
+    /// Whether `test` holds for this filter or for a smart album it tests, directly or through others.
+    pub fn any_tested(&self, cat: &Catalog, test: impl Fn(&Filter) -> bool) -> bool {
+        if test(self) {
+            return true;
+        }
+        let mut pending = self.albums_tested();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(smart) = cat.album(id).and_then(|album| album.smart.as_deref()) else { continue };
+            if test(smart) {
+                return true;
+            }
+            pending.extend(smart.albums_tested());
+        }
+        false
     }
 
     /// Whether matches depend on the clock (only "in the last…" rules do).
@@ -786,6 +833,9 @@ impl Filter {
             }
         }
         if self.unnamed_faces && p.unnamed_faces() == 0 {
+            return false;
+        }
+        if self.suspect_faces && cat.suspect_face_count(p).unwrap_or(0) == 0 {
             return false;
         }
         if let Some(c) = &self.camera

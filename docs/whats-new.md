@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Find named faces that are probably wrong
+- **Suspected Face Mistakes** in the filter bar's People menu shows the photos with a named face that probably has the wrong name or
+  a badly placed box. In the search box it is `faces:suspect`, and a smart album can count such faces. The box on the photo is marked,
+  with the reason under the name.
+- It finds the named faces that attract strangers. That is some of the mistakes, not all, and a face it shows can be right.
+- It needs face recognition, and says so when that is off or still at work. `faces.suspects` lists the faces with their reasons.
+
 ### One odd named face no longer attracts strangers
 - A face you named that looks unlike the rest of its person (lying down, in profile, boxed or named wrongly) could have hundreds of
   strangers suggested as that person. LightCraft now finds such faces and leaves them out of suggesting. They keep their name and

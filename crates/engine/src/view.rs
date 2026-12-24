@@ -236,7 +236,8 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
     }
     let lora = f.lora.as_ref().map(|l| (format!("LoRA: {}", l.describe()), json!({"lora": Null})));
     let unnamed = f.unnamed_faces.then(|| ("Unnamed faces".to_string(), json!({"unnamedFaces": false})));
-    for (label, clear) in lora.into_iter().chain(several_people(f)).chain(unnamed) {
+    let suspects = f.suspect_faces.then(|| ("Suspected face mistakes".to_string(), json!({"suspectFaces": false})));
+    for (label, clear) in lora.into_iter().chain(several_people(f)).chain(unnamed).chain(suspects) {
         add(label, clear);
     }
     if let Some(d) = &f.date {

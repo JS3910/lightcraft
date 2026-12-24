@@ -1694,6 +1694,8 @@ fn smart_rules_body(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, clos
     ui.add_space(gap.row);
     if view.problems.is_empty() {
         count_line(ui, t, count, smart_rules_match_text);
+        let rules = lightcraft_catalog::Filter { rule_set: Some(rules.clone()), ..Default::default() };
+        crate::panels::suspects::under_count(app, ui, &rules);
     } else {
         ui.label(egui::RichText::new(crate::i18n::tr("Fix the marked rules to save this album.")).color(t.caution));
         reserve_row(ui, egui::TextStyle::Small);
@@ -1782,6 +1784,7 @@ fn new_smart_album_body(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, 
     count_line(ui, t, count, |n| {
         crate::i18n::tr_format!("{n} photo{} now · updates automatically as photos change", if n == 1 { "" } else { "s" }, n = n)
     });
+    crate::panels::suspects::under_count(app, ui, &rules);
 }
 
 /// A framework number field over a whole number, `suffix` written after it (" d"), registered as `name`.

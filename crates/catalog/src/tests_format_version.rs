@@ -1141,6 +1141,11 @@ fn film_fields_wait_for_the_format_22_snapshot() {
     // A saved filter preset or a smart album is tried against the upgrade first when it names a film field.
     assert!(journal.needs_snapshot_for_filter(&rule("filmStock")));
     assert!(journal.needs_snapshot_for_filter(&Filter { film_lens: Some("50mm".into()), ..Default::default() }));
+    // (nor does an older reader know a filter for suspect faces, in any of its forms)
+    assert!(journal.needs_snapshot_for_filter(&rule("suspectFaces")));
+    assert!(journal.needs_snapshot_for_filter(&Filter { suspect_faces: true, ..Default::default() }));
+    assert!(journal.needs_snapshot_for_filter(&Filter { text: "beach Faces:suspect".into(), ..Default::default() }));
+    assert!(!journal.needs_snapshot_for_filter(&Filter { text: "faces:unnamed".into(), ..Default::default() }));
     assert!(!journal.needs_snapshot_for_filter(&rule("camera")));
     let plain = Op::SetMeta { id, meta: Box::new(catalog.photo(id).unwrap().meta.clone()) };
     journal.append(&[plain, Op::SetAlbumRules { id: AlbumId(1), rules: Box::new(rule("camera")) }]).unwrap();

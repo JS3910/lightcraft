@@ -102,11 +102,11 @@ fn number_value(ui: &mut egui::Ui, v: &mut Value, field: &str, salt: &str) {
         "iso" => (0.0, 409_600.0, 10.0),
         "aperture" => (0.0, 64.0, 0.05),
         "exposureBias" => (-20.0, 20.0, 0.05),
-        "keywordCount" | "personCount" | "unnamedFaces" => (0.0, 1000.0, 0.05),
+        "keywordCount" | "personCount" | "unnamedFaces" | "suspectFaces" => (0.0, 1000.0, 0.05),
         "longEdge" | "shortEdge" => (0.0, 100_000.0, 10.0),
         _ => (0.0, 100_000.0, 0.5),
     };
-    let whole = matches!(field, "rating" | "iso" | "keywordCount" | "personCount" | "unnamedFaces" | "longEdge" | "shortEdge");
+    let whole = matches!(field, "rating" | "iso" | "keywordCount" | "personCount" | "unnamedFaces" | "suspectFaces" | "longEdge" | "shortEdge");
     // the range limits dragging; a stored value outside it (a rating of 9 from an agent) is shown
     // as it is, marked by the check, not quietly clamped to something that matches
     if let Some(n) =

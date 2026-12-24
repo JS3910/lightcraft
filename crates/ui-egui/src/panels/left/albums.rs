@@ -175,6 +175,10 @@ fn flatten(
             let icon = if a.is_smart() { "sparkles" } else { "bookmark" };
             // cached: a smart album's count scans the catalog (in the background: no number until it is known)
             let n = counts.get(&a.id).copied();
+            // nor is there one before the faces it asks for were compared: 0 would be an answer
+            let gap = app.session.catalog.suspects().gap();
+            let gap = gap.filter(|_| a.smart.as_deref().is_some_and(|f| app.session.asks_for_suspects(f)));
+            let n = n.filter(|_| gap.is_none() || app.session.catalog.suspects().is_known());
             let label = if target == Some(a.id) { format!("{} +", a.name) } else { a.name.clone() };
             // a smart album whose rules no longer check (an album they test was deleted) says so
             let problems = app.caches.smart_album_problems(&app.session.catalog).get(&a.id).cloned().unwrap_or_default();
@@ -194,6 +198,9 @@ fn flatten(
                         tip.push('\n');
                         tip.push_str(&crate::i18n::problem_line(p));
                     }
+                }
+                if let Some(gap) = gap {
+                    tip.push_str(&format!("\n\n{}", crate::i18n::tr(gap.text())));
                 }
                 if let Some((title, body)) = &loop_note {
                     tip.push_str(&format!("\n\n{title}\n{body}"));

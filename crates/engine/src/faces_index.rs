@@ -1262,6 +1262,10 @@ pub(crate) struct FacesState {
     pub peak: u64,
     /// How many of the catalog's revisions were the scan adding the faces it found, not someone's edit.
     pub scan_revisions: u64,
+    /// When the suspect faces were last worked out, and whether photos were waiting for recognition in the state of the library
+    /// that goes with it (its revision, and the numbers of faces indexed, photos searched and photos that failed).
+    pub suspects_at: Option<std::time::Instant>,
+    pub waiting_seen: Option<((u64, usize, usize, usize), bool)>,
     /// Last error from saving `index` (surfaced to CLI/UI until a later save succeeds or the library changes).
     pub last_save_error: Option<String>,
 }

@@ -303,8 +303,9 @@ fn pagination_usize(value: u64) -> usize {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        cmd!(read "catalog.query", "Query Photos", [], None, "{filter?: Filter, sort?: Sort, offset?, limit?} — omit filter to list the current view; omit sort to use the current library.sort", always, |s, p| {
+        cmd!(read "catalog.query", "Query Photos", [], None, "{filter?: Filter, sort?: Sort, offset?, limit?} — omit filter to list the current view; omit sort to use the current library.sort → {total, photos, suspectFaces?: how complete the answer is when the filter asks for suspect faces, as in library.filter}", always, |s, p| {
             let mut tests_missing = false;
+            let suspects;
             let ids = if p.get("filter").is_some() || p.get("sort").is_some() {
                 let f = p.get("filter").map(|f| super::filters::command_filter(&s.catalog, "catalog.query", f, None)).transpose()?.unwrap_or_default();
                 let so = p.get("sort").map(|f| serde_json::from_value(f.clone())).transpose().map_err(|e| bad("catalog.query", e.to_string()))?.unwrap_or(s.sort);
@@ -312,8 +313,10 @@ pub fn specs() -> Vec<CommandSpec> {
                 if tests_missing && let Some(rules) = &f.rule_set && let Some(problem) = rules.check(&s.catalog).first() {
                     return Err(bad("catalog.query", problem.to_string()));
                 }
+                suspects = super::face_suspects::status(s, &f);
                 s.catalog.query(&f, &so)
             } else {
+                suspects = super::face_suspects::view_status(s);
                 s.visible_cloned()
             };
             let off = pagination_usize(p.get("offset").and_then(Value::as_u64).unwrap_or(0));
@@ -325,7 +328,7 @@ pub fn specs() -> Vec<CommandSpec> {
             if tests_missing {
                 page["missingMetadataApplied"] = json!(true);
             }
-            Ok(page)
+            Ok(super::face_suspects::with(page, suspects))
         }),
         cmd!(read "catalog.stats", "Catalog Statistics", [], None, "{}", always, |s, _| {
             let all: Vec<_> = s.catalog.photos().filter(|p| p.in_library()).collect();
@@ -345,8 +348,9 @@ pub fn specs() -> Vec<CommandSpec> {
                 (LibrarySource::LibraryFolder, Some(path)) => lightcraft_catalog::folders::folder_label(path),
                 _ => s.source.label(&s.catalog),
             };
+            let suspects = super::face_suspects::view_status(s);
             let n = s.visible().len();
-            Ok(json!({
+            let state = json!({
                 "source": s.source,
                 "libraryFolder": s.library_folder.as_ref().filter(|_| s.source == LibrarySource::LibraryFolder),
                 "sourceLabel": label,
@@ -359,7 +363,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 "undo": s.undo.last().map(|u| u.label.clone()),
                 "redo": s.redo.last().map(|u| u.label.clone()),
                 "clipboard": s.clipboard.is_some(),
-            }))
+            });
+            Ok(super::face_suspects::with(state, suspects))
         }),
         cmd!(read "photo.allMetadata", "All Metadata", [], None, "{id?} → {catalog: [{name, value}], exif: [{group, tag, name, value}], xmp: [{name, value}], note?} — the values saved in the catalog, every EXIF / TIFF / GPS tag of the file and its XMP properties; a file that can't be read gives the catalog values and a note", always, |s, p| {
             let id = photo_arg(s, p, "photo.allMetadata")?;

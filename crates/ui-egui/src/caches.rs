@@ -232,7 +232,8 @@ impl LiveCount {
         self.collect(what);
         self.asked = Some(ctx.cumulative_pass_nr());
         self.waiting = false;
-        let stamp = Stamp { revision: cat.revision, minute: key_of(minute) };
+        // (the suspect faces found are no part of the revision)
+        let stamp = Stamp { revision: cat.revision, minute: key_of((minute, cat.suspects().generation())) };
         let shown = self.done.filter(|(of, _, _)| *of == what);
         if let Some((_, at, n)) = shown
             && at == stamp
@@ -917,7 +918,7 @@ impl Caches {
     /// A count an open dialog shows (photos a filter matches, photos with a keyword…): `count` runs
     /// again only when the catalog or `what` (what is counted) changes, not every frame.
     pub(crate) fn dialog_count(&mut self, cat: &lightcraft_catalog::Catalog, what: impl std::hash::Hash, count: impl FnOnce() -> usize) -> usize {
-        let k = key_of((cat.revision, what));
+        let k = key_of((cat.revision, cat.suspects().generation(), what));
         if let Some((key, n)) = self.dialog_count
             && key == k
         {
@@ -967,6 +968,10 @@ impl Caches {
     ) -> std::sync::Arc<std::collections::HashMap<lightcraft_catalog::AlbumId, usize>> {
         let relative = cat.albums().any(|a| a.smart.as_ref().is_some_and(|f| f.depends_on_now()));
         let minute = if relative { now.get(..16).unwrap_or(now) } else { "" };
+        // other suspect faces found change the counts of the albums that ask for them, as another minute does the others
+        let suspects = cat.albums().any(|a| a.smart.as_ref().is_some_and(|f| f.tests_suspect_faces()));
+        let stamp = if suspects { format!("{minute}|{}", cat.suspects().generation()) } else { minute.to_string() };
+        let minute = stamp.as_str();
         self.collect_album_recount(library);
         // (album ids start again in every library: another one's counts would be shown on this one's albums)
         if self.album_counts.as_ref().is_some_and(|c| c.library != library) {
