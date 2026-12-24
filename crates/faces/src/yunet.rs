@@ -142,13 +142,19 @@ impl Detector {
     /// The first half of [`Self::detect`]: the photo as the network's input. It is the part that costs processor time,
     /// so several threads can each prepare their photo and hand them to [`Self::detect_prepared`] together.
     pub fn prepare(&self, rgb: &[u8], width: usize, height: usize) -> Result<Prepared, DetectError> {
+        self.prepare_share(rgb, width, height, 1.0)
+    }
+
+    /// [`Self::prepare`] with the picture fitted to `share` (above 0, at most 1) of the input's side, black beside it: the
+    /// faces in it are looked for at a smaller size.
+    pub(crate) fn prepare_share(&self, rgb: &[u8], width: usize, height: usize, share: f32) -> Result<Prepared, DetectError> {
         if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
             return Err(DetectError::Input(format!("a {width} × {height} picture cannot be searched")));
         }
         if width.checked_mul(height).and_then(|n| n.checked_mul(3)) != Some(rgb.len()) {
             return Err(DetectError::Input("the pixel data does not match the picture's size".into()));
         }
-        let scale = (self.side as f32 / width as f32).min(self.side as f32 / height as f32);
+        let scale = (self.side as f32 / width as f32).min(self.side as f32 / height as f32) * share;
         let input = self.letterbox(rgb, width, height, scale)?;
         Ok(Prepared { input, scale, width, height })
     }

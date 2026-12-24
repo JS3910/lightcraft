@@ -387,7 +387,7 @@ fn after_another_scope_a_stack_the_old_run_found_shows_only_the_faces_in_scope_a
 
 /// Ann is `e0` and Bob 50 degrees away, both named in photo `a`; photo `b` holds the unnamed faces `faces` in order (the `i`th
 /// at `x = 0.1 * (i + 1)`), each given by its non-zero components.
-fn suggested(name: &str, faces: &[&[(usize, f32)]], reject_ann: &[usize]) -> (Session, std::path::PathBuf, [PhotoId; 2]) {
+pub(super) fn suggested(name: &str, faces: &[&[(usize, f32)]], reject_ann: &[usize]) -> (Session, std::path::PathBuf, [PhotoId; 2]) {
     let d = temp(name);
     let (mut s, _) = setup(&d, 64);
     s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
@@ -414,7 +414,7 @@ fn suggested(name: &str, faces: &[&[(usize, f32)]], reject_ann: &[usize]) -> (Se
 }
 
 /// The entry of the list that holds `key`, with the suggestion it carries.
-fn entry_of(r: &Value, key: Key) -> (Vec<Key>, Option<String>) {
+pub(super) fn entry_of(r: &Value, key: Key) -> (Vec<Key>, Option<String>) {
     let at = face_at;
     let f = r["faces"]
         .as_array()
@@ -428,7 +428,7 @@ fn entry_of(r: &Value, key: Key) -> (Vec<Key>, Option<String>) {
 
 /// Two faces 10 degrees from Ann towards Bob, and two 10 degrees from Bob towards Ann: each close to the other pair (0.766, above
 /// the minimum bar), each pair suggested a different person.
-const NEAR_ANN: [(usize, f32); 2] = [(0, 0.985), (1, 0.174)];
+pub(super) const NEAR_ANN: [(usize, f32); 2] = [(0, 0.985), (1, 0.174)];
 const NEAR_BOB: [(usize, f32); 2] = [(0, 0.643), (1, 0.766)];
 
 /// What `faces.suggest` (the loupe) says of the first `count` faces of `photo`; `alone`: each by itself, at the model's own setting.
@@ -523,6 +523,7 @@ fn a_face_that_rejects_the_stacks_name_leaves_it_and_the_others_keep_it() {
     assert_eq!(together(&settle(&mut s), p, 0), (vec![0, 1, 2, 3, 4], ann));
     let _ = std::fs::remove_dir_all(&d);
 }
+
 #[test]
 fn a_face_that_rejected_a_name_is_never_in_a_stack_suggesting_it() {
     let same = |extra: f32| -> Vec<(usize, f32)> { vec![NEAR_ANN[0], NEAR_ANN[1], (20, extra)] };

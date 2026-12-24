@@ -240,6 +240,10 @@ struct Arranged {
     stacks: usize,
     /// The bar two faces had to reach to be stacked, in the last finished run (none before the first).
     bar: Option<f32>,
+    /// How many of `entries` come before the boxes without a clear face, which are last (none: all of them), and how many faces
+    /// those hold.
+    clear: Option<usize>,
+    unclear_faces: usize,
 }
 
 /// An unnamed face as `faces.unnamed` lists it.
@@ -268,6 +272,9 @@ enum Entry {
 /// still compares against every named face in the library. Scoring runs on a thread of its own; by default the call waits
 /// for the complete order, with `wait: false` it answers at once with the best order there is (`ordering` says more is coming;
 /// `complete` says the order is final; neither: the run was stopped, `stopped`, and `restart: true` starts it again).
+///
+/// The boxes without a clear face ([`crate::faces_quality`]) come after all of these, also with a suggestion and with
+/// `stacksFirst`, the clearest first; their entries say `last`.
 fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
     let limit = p.get("limit").and_then(Value::as_u64).map_or(MAX_UNNAMED, |n| usize::try_from(n).unwrap_or(MAX_UNNAMED)).clamp(1, MAX_UNNAMED);
     let mut all: Vec<UnnamedBox> = Vec::new();
@@ -305,7 +312,7 @@ fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
             .map(|(name, score)| json!({"name": name, "personId": id_of(&s.catalog, name), "score": score}));
         json!({"photo": photo, "index": index, "rect": rect_json(rect), "view": rect_json(&view), "suggestion": suggestion})
     };
-    let faces: Vec<Value> = entries
+    let mut faces: Vec<Value> = entries
         .iter()
         .map(|e| match e {
             Entry::Face(f) => face(f),
@@ -328,8 +335,12 @@ fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
             }
         })
         .collect();
+    for (place, entry) in faces.iter_mut().enumerate() {
+        entry["last"] = json!(arranged.clear.is_some_and(|clear| place >= clear));
+    }
     Ok(json!({
         "total": total,
+        "last": arranged.unclear_faces,
         "stacks": arranged.stacks,
         "stackBar": arranged.bar,
         "faces": faces,
@@ -558,6 +569,8 @@ mod imp {
         if s.faces.index.tag != tag || s.faces.index.dim != dim {
             let cache = s.library.as_ref().filter(|l| l.on_disk).map(|l| l.dir.join(format!("face-embeddings-{id}.bin")));
             s.faces.index.reset(&tag, dim, cache);
+            let kept = s.library.as_ref().filter(|l| l.on_disk).map(|l| l.dir.join(format!("face-quality-{id}.bin")));
+            s.faces.quality.reset(&tag, kept);
             // an error from saving the previous model's index says nothing about this one
             s.faces.last_save_error = None;
         }
@@ -599,7 +612,18 @@ mod imp {
         }
         let job = s.preview_job(id, EDGE, EDGE, false, &DevelopSettings::default())?;
         let preview = s.scan_preview_of(&photo);
-        Some(Prepared { tag, epoch: s.faces.epoch, id, content: crate::media::content_key(&photo), job, preview, todo, detect, detector })
+        Some(Prepared {
+            tag,
+            epoch: s.faces.epoch,
+            id,
+            content: crate::media::content_key(&photo),
+            job,
+            preview,
+            todo,
+            measure: Vec::new(),
+            detect,
+            detector,
+        })
     }
 
     /// The faces the detector found in a photo that had none become its face regions: unnamed, marked as detected (so a
@@ -670,6 +694,9 @@ mod imp {
                 }
             }
         }
+        for (rect, measured) in d.qualities {
+            s.faces.quality.insert(d.id.0, &rect, measured);
+        }
         (embedded, failed)
     }
 
@@ -680,7 +707,8 @@ mod imp {
             // A synchronous faces.index may have worked on this photo too. Only the
             // worker that took a slot in this reserve can give it back.
             if d.epoch == s.faces.epoch {
-                s.faces.in_flight.remove(&d.id);
+                let busy = if d.only_measured { &mut s.faces.backfill.in_flight } else { &mut s.faces.in_flight };
+                busy.remove(&d.id);
             }
             let (de, df) = ingest(s, d);
             (e + de, f + df)
@@ -752,6 +780,7 @@ mod imp {
                 s.faces.last_save_error = Some(msg);
             }
         }
+        save_quality(s);
         Ok(json!({
             "model": s.faces.index.tag,
             "embedded": embedded,
@@ -762,6 +791,13 @@ mod imp {
             "ms": started.elapsed().as_secs_f64() * 1000.0,
             "saveError": s.faces.save_error(),
         }))
+    }
+
+    /// Write how clear the faces are to its file. (It is measured again when it is lost, so a failure is only logged.)
+    fn save_quality(s: &mut Session) {
+        if let Err(e) = s.faces.quality.save() {
+            log::warn!("could not save how clear the faces are: {e}");
+        }
     }
 
     /// Seconds since 1970 of an ISO capture time (`2024-09-20T10:48:45…`, any zone suffix ignored): only for telling
@@ -936,7 +972,7 @@ mod imp {
         s.faces.arrange.take_in(false);
         let enabled = s.face_models_dir.clone().is_some_and(|d| enabled_cached(s, &d));
         if !enabled {
-            if s.faces.task.is_some() {
+            if s.faces.task.is_some() || s.faces.backfill.task.is_some() {
                 s.faces.reset_scan();
             }
             return Ok(inactive(s));
@@ -955,7 +991,9 @@ mod imp {
         };
         s.faces.retry_at = None;
         let (embedded, _) = collect(s);
-        if (s.faces.index.has_unsaved() || s.faces.scanned.has_unsaved()) && s.faces.saved_at.is_none_or(|t| t.elapsed() >= SAVE_EVERY) {
+        if (s.faces.index.has_unsaved() || s.faces.scanned.has_unsaved() || s.faces.quality.has_unsaved())
+            && s.faces.saved_at.is_none_or(|t| t.elapsed() >= SAVE_EVERY)
+        {
             match s.faces.index.save() {
                 Ok(()) => s.faces.last_save_error = None,
                 Err(e) => {
@@ -967,10 +1005,12 @@ mod imp {
             if let Err(e) = s.faces.scanned.save() {
                 log::warn!("could not save the list of searched photos: {e}");
             }
+            save_quality(s);
             s.faces.saved_at = Some(Instant::now());
         }
         fill_queue(s);
-        if target > 0 && s.faces.worker.is_none() && !s.faces.queue.is_empty() {
+        super::super::face_quality::list_backfill(s);
+        if target > 0 && s.faces.worker.is_none() && !(s.faces.queue.is_empty() && s.faces.backfill.queue.is_empty()) {
             s.faces.worker = Worker::start(max_workers(), s.faces.epoch);
         }
         // A prepared job can share the preview already in memory. The same worker and
@@ -994,11 +1034,14 @@ mod imp {
                 break;
             }
         }
+        // faces that only have to be measured take what the scan leaves of the machine
+        super::super::face_quality::feed_backfill(s, &embedder, target);
         s.media.availability = visible;
         let pending = s.faces.queue.len() + s.faces.in_flight.len();
         let peak = track(s, pending as u64);
-        if pending > 0
+        if pending + s.faces.backfill.pending() > 0
             && s.faces.queue.is_empty()
+            && s.faces.backfill.queue.is_empty()
             && let Some(worker) = &s.faces.worker
         {
             worker.wake_when_done(&s.activity);
@@ -1013,6 +1056,8 @@ mod imp {
             "peak": peak,
             "indexedFaces": s.faces.index.len(),
             "searchedPhotos": s.faces.scanned.len(),
+            "measuringPhotos": s.faces.backfill.pending(),
+            "qualityRevision": s.faces.quality.generation,
             "workers": target,
             "embedded": embedded,
             "scanRevisions": s.faces.scan_revisions,
@@ -1389,6 +1434,8 @@ mod imp {
             entries: None,
             stacks: 0,
             bar: None,
+            clear: None,
+            unclear_faces: 0,
         };
         let Some(dir) = s.face_models_dir.clone() else { return Ok(none) };
         if !enabled_cached(s, &dir) {
@@ -1407,7 +1454,8 @@ mod imp {
             }
             let face = here.and_then(|p| p.unnamed.binary_search_by_key(index, |(i, _)| *i).ok().and_then(|i| p.unnamed.get(i)));
             let (ord, stamp) = face.map_or((0, None), |(_, f)| (f.ord, Some(f.stamp)));
-            listed.push(Listed { photo: *photo, index: *index, rect: rect_bits(rect), ord, stamp });
+            let quality = s.faces.quality.get(*photo, rect);
+            listed.push(Listed { photo: *photo, index: *index, rect: rect_bits(rect), ord, stamp, quality });
         }
         // (with no embedded face there is nothing to score or to put next to look-alikes)
         let scoring = listed.iter().any(|l| l.stamp.is_some());
@@ -1451,6 +1499,8 @@ mod imp {
             entries: Some(entries),
             stacks: a.stacks,
             bar: a.bar,
+            clear: Some(a.clear),
+            unclear_faces: a.unclear_faces,
         })
     }
 
@@ -1582,7 +1632,17 @@ mod imp {
 
         fn finished(s: &Session, id: PhotoId, found: Option<Vec<Rect>>, results: Vec<(Rect, Option<Vec<f32>>, Rect)>) -> Done {
             let content = s.catalog.photo(id).map(|p| crate::media::content_key(p)).unwrap_or_default();
-            Done { tag: s.faces.index.tag.clone(), epoch: s.faces.epoch, id, content, results, detect_wanted: true, found }
+            Done {
+                tag: s.faces.index.tag.clone(),
+                epoch: s.faces.epoch,
+                id,
+                content,
+                results,
+                detect_wanted: true,
+                found,
+                qualities: Vec::new(),
+                only_measured: false,
+            }
         }
 
         #[test]
@@ -1959,6 +2019,8 @@ mod imp {
             entries: None,
             stacks: 0,
             bar: None,
+            clear: None,
+            unclear_faces: 0,
         })
     }
 }
@@ -1988,7 +2050,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Index Faces in the Background",
             [],
             None,
-            "{pace?: pause | light | normal | full, refillMs?: 50} → {active, inFlight, pendingPhotos, indexedFaces, searchedPhotos, workers, embedded, scanRevisions, ordersDone, ordering, suggesting: {threshold, margin, magnets}, saveError} — collects finished photos and queues work until the next call (refillMs defaults to 50 and is limited to 50–250 ms). Pace limits simultaneous decodes (none when paused, one when light, half the machine's threads when normal, four fifths when full). It also takes in the order of the unnamed faces (`ordersDone` counts the finished ones, so ask `faces.unnamed` again when it changes; `ordering` says one is being worked out); `suggesting` is the setting suggestions are shown at now (`faces.suggestionSetting`), and its `magnets` is another text when other faces are left out of suggesting (`faces.magnets`); `scanRevisions` is how many of the catalog's revisions were the scan adding faces. Inactive (only `active`, `ordersDone`, `ordering` and `saveError`) until face recognition is on in Settings with a model chosen; `saveError` is why the embeddings could not be written to the cache file, or that the cache file could not be loaded (else null)",
+            "{pace?: pause | light | normal | full, refillMs?: 50} → {active, inFlight, pendingPhotos, indexedFaces, searchedPhotos, workers, embedded, scanRevisions, ordersDone, ordering, suggesting: {threshold, margin, magnets}, measuringPhotos, qualityRevision, saveError} — collects finished photos and queues work until the next call (refillMs defaults to 50 and is limited to 50–250 ms). Pace limits simultaneous decodes (none when paused, one when light, half the machine's threads when normal, four fifths when full). It also takes in the order of the unnamed faces (`ordersDone` counts the finished ones, so ask `faces.unnamed` again when it changes; `ordering` says one is being worked out); `suggesting` is the setting suggestions are shown at now (`faces.suggestionSetting`), and its `magnets` is another text when other faces are left out of suggesting (`faces.magnets`); `scanRevisions` is how many of the catalog's revisions were the scan adding faces. When the scan has nothing left to do it also measures how clear the faces are that were embedded before that was measured, without embedding them again (`faces.quality`): `measuringPhotos` photos are left (not part of `pendingPhotos`), and `qualityRevision` moves when faces were measured, so ask `faces.unnamed` again. Inactive (only `active`, `ordersDone`, `ordering` and `saveError`) until face recognition is on in Settings with a model chosen; `saveError` is why the embeddings could not be written to the cache file, or that the cache file could not be loaded (else null)",
             super::always,
             imp::pump
         ),
@@ -2024,7 +2086,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Unnamed Faces",
             [],
             None,
-            "{limit?: 3000, scope?: \"view\", wait?: true, restart?: false, stacksFirst?: false} → {total, stacks, stackBar, stacksFirst, faces: [{photo, index, rect, view, suggestion: {name, personId, score} | null, stack?: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}}], ordered, lookAlike, ready, ordering, complete, stopped} — the faces nobody has named; with recognition running, in this order: first the stacks without a suggestion of at least 20 faces, the biggest first (they are always in the list, whatever its `limit`); then the faces the named ones recognise (at the setting `faces.suggestionSetting` reports, worked out from the whole library in the same run), the most confident suggestion first (names mixed, ties by photo then region), a stack with a suggested name among them by its score; then the smaller stacks without a suggestion, the biggest first; then the other faces without a suggestion, look-alikes next to each other (`lookAlike` says some are); then the faces not embedded yet, in photo order. With `stacksFirst: true` (the Unnamed faces' Stacks first switch; `stacksFirst` in the answer says which order is in use) every stack comes before any single face, with or without a suggestion: the biggest first, stacks of one size by the score of their suggestion, the best first, and those without one after them; then the single faces in the order above (suggested by score, then look-alikes, then the faces not embedded), so the stacks fill a list cut by `limit` first. A stack is one entry of `faces` for faces that are virtually certain to be the same person, whatever name each would be suggested by itself: its `stack.faces` are all its faces in scope, the most typical first, `stack.count` their number (at least two), and the entry's own `photo`, `index`, `rect`, `view` are its representative's (the first face); `suggestion` is the name the faces of the stack are suggested together, or null: a person's score is the mean of the scores of the stack's faces against them, and the best one has to pass the same setting as for a single face. A face that rejected that name leaves the stack and the others keep it; it stands alone, or in a stack of its own with other faces that rejected it. To act on a stack use the commands that act on faces, with all `stack.faces`: `faces.nameFaces` names every face in one undo step (the tick: the stack's `suggestion` as `name`, or a name typed), `faces.reject` with the stack's suggestion as `name` rejects it for every face in one undo step (the cross); the stack is then suggested the next name that passes, or none. The faces of a stack are listed nowhere else, and `total` counts faces, not entries; `stacks` is how many entries are stacks. Every pair of faces is compared, however large the library, and two faces stack only when each is at least as alike as the bar to every other face of the stack (the bar is the 99.9th percentile of the similarities between faces named as different people, plus 0.05, kept between 0.75 and 0.85, and 0.75 while there are fewer than 1,000 such pairs; `stackBar` is the bar in use, null until a run has finished; no chaining: A like B and B like C never puts A and C together), so naming a stack (`faces.nameFaces` with its faces, one undo step) puts no wrong name on a face; a stack with one face in scope is that face alone. Stacks are worked out in the same background run (and appear in the answer once it has finished; until then every face is its own entry), and recognition off or no model means none. Every embedded face is scored for the order, not only the ones listed, on a thread of its own (a `faceOrder` row in `activity.list`, which can be cancelled): a change (a naming, un-naming, rename, merge, rejected name, moved or removed box) scores again only the people whose named faces changed and the faces whose own box or rejections changed, with the result of scoring everything again. By default the call waits for the complete order. With `wait: false` it answers at once with the best order there is (faces keep the order and suggestions already worked out; a face whose box or rejections changed has no suggestion; faces not scored yet go with the faces that have none; a face just named is gone) and `ordering: true` says the rest is still being worked out; `faces.pump` takes the result in (its `ordersDone` count moves), and asking again then gives the order. `complete` is true when what is listed is the final order (the run was for these very faces and names, or there is nothing to score); with neither `ordering` nor `complete` the run was cancelled, died or could not be started: `stopped` is true, nothing starts it again until a face or a name changes, and `restart: true` starts it again (a cancelled run is not lost work: the order is worked out again when asked for) With `scope: \"view\"` only the faces in the photos the People view shows are listed and counted in `total` (the source chosen in the sidebar with its subfolders, every filter, the person filter, a held view, collapsed stacks with all their photos, library photos only); suggestions still compare against every named face in the library. Without a scope the whole library. `view` is the box to show the face by. Name them with `faces.nameFaces`",
+            "{limit?: 3000, scope?: \"view\", wait?: true, restart?: false, stacksFirst?: false} → {total, stacks, stackBar, stacksFirst, faces: [{photo, index, rect, view, suggestion: {name, personId, score} | null, stack?: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}, last}], last, ordered, lookAlike, ready, ordering, complete, stopped} — the faces nobody has named; with recognition running, in this order: first the stacks without a suggestion of at least 20 faces, the biggest first (they are always in the list, whatever its `limit`); then the faces the named ones recognise (at the setting `faces.suggestionSetting` reports, worked out from the whole library in the same run), the most confident suggestion first (names mixed, ties by photo then region), a stack with a suggested name among them by its score; then the smaller stacks without a suggestion, the biggest first; then the other faces without a suggestion, look-alikes next to each other (`lookAlike` says some are); then the faces not embedded yet, in photo order; and after all of these, also after those with a suggestion, the boxes with hardly a recognisable face in them, the clearest first (`last: true` on the entry; the top-level `last` counts their faces). Those are the faces whose quality is under the fixed `cut` of `faces.quality`; a stack goes by its most typical face, and a face that was not measured yet keeps its place. With `stacksFirst: true` (the Unnamed faces' Stacks first switch; `stacksFirst` in the answer says which order is in use) every stack comes before any single face, with or without a suggestion: the biggest first, stacks of one size by the score of their suggestion, the best first, and those without one after them; then the single faces in the order above (suggested by score, then look-alikes, then the faces not embedded), and the boxes with hardly a face in them still after everything else, so the stacks fill a list cut by `limit` first. A stack is one entry of `faces` for faces that are virtually certain to be the same person, whatever name each would be suggested by itself: its `stack.faces` are all its faces in scope, the most typical first, `stack.count` their number (at least two), and the entry's own `photo`, `index`, `rect`, `view` are its representative's (the first face); `suggestion` is the name the faces of the stack are suggested together, or null: a person's score is the mean of the scores of the stack's faces against them, and the best one has to pass the same setting as for a single face. A face that rejected that name leaves the stack and the others keep it; it stands alone, or in a stack of its own with other faces that rejected it. To act on a stack use the commands that act on faces, with all `stack.faces`: `faces.nameFaces` names every face in one undo step (the tick: the stack's `suggestion` as `name`, or a name typed), `faces.reject` with the stack's suggestion as `name` rejects it for every face in one undo step (the cross); the stack is then suggested the next name that passes, or none. The faces of a stack are listed nowhere else, and `total` counts faces, not entries; `stacks` is how many entries are stacks. Every pair of faces is compared, however large the library, and two faces stack only when each is at least as alike as the bar to every other face of the stack (the bar is the 99.9th percentile of the similarities between faces named as different people, plus 0.05, kept between 0.75 and 0.85, and 0.75 while there are fewer than 1,000 such pairs; `stackBar` is the bar in use, null until a run has finished; no chaining: A like B and B like C never puts A and C together), so naming a stack (`faces.nameFaces` with its faces, one undo step) puts no wrong name on a face; a stack with one face in scope is that face alone. Stacks are worked out in the same background run (and appear in the answer once it has finished; until then every face is its own entry), and recognition off or no model means none. Every embedded face is scored for the order, not only the ones listed, on a thread of its own (a `faceOrder` row in `activity.list`, which can be cancelled): a change (a naming, un-naming, rename, merge, rejected name, moved or removed box) scores again only the people whose named faces changed and the faces whose own box or rejections changed, with the result of scoring everything again. By default the call waits for the complete order. With `wait: false` it answers at once with the best order there is (faces keep the order and suggestions already worked out; a face whose box or rejections changed has no suggestion; faces not scored yet go with the faces that have none; a face just named is gone) and `ordering: true` says the rest is still being worked out; `faces.pump` takes the result in (its `ordersDone` count moves), and asking again then gives the order. `complete` is true when what is listed is the final order (the run was for these very faces and names, or there is nothing to score); with neither `ordering` nor `complete` the run was cancelled, died or could not be started: `stopped` is true, nothing starts it again until a face or a name changes, and `restart: true` starts it again (a cancelled run is not lost work: the order is worked out again when asked for) With `scope: \"view\"` only the faces in the photos the People view shows are listed and counted in `total` (the source chosen in the sidebar with its subfolders, every filter, the person filter, a held view, collapsed stacks with all their photos, library photos only); suggestions still compare against every named face in the library. Without a scope the whole library. `view` is the box to show the face by. Name them with `faces.nameFaces`",
             super::always,
             unnamed
         ),

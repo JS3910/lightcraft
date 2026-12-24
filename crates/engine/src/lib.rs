@@ -51,6 +51,8 @@ pub(crate) mod faces_library;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod faces_magnets;
 #[cfg(not(target_arch = "wasm32"))]
+mod faces_quality;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod faces_setting;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod faces_stack;
@@ -1596,7 +1598,11 @@ impl Session {
     pub fn face_scan_drained(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.faces.queue.is_empty() && !self.faces.in_flight.is_empty() && self.faces.worker.as_ref().is_some_and(faces_worker::Worker::drained)
+            let faces = &self.faces;
+            faces.queue.is_empty()
+                && faces.backfill.queue.is_empty()
+                && !(faces.in_flight.is_empty() && faces.backfill.in_flight.is_empty())
+                && faces.worker.as_ref().is_some_and(faces_worker::Worker::drained)
         }
         #[cfg(target_arch = "wasm32")]
         {

@@ -741,10 +741,15 @@ pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
     app.caches.faces_in_front = in_front;
     let Ok(v) = app.session.execute("faces.pump", &json!({"pace": pace, "refillMs": BACKGROUND_REFRESH.as_millis()})) else { return };
     let was_active = app.caches.faces_active;
-    let was_pending = app.caches.faces_pending > 0;
+    let was_pending = app.caches.faces_pending + app.caches.faces_measuring > 0;
     app.caches.faces_active = v["active"] == true;
     app.caches.faces_indexed = v["indexedFaces"].as_u64().unwrap_or(0);
     app.caches.faces_pending = v["pendingPhotos"].as_u64().unwrap_or(0);
+    app.caches.faces_measuring = v["measuringPhotos"].as_u64().unwrap_or(0);
+    // (as with the revisions below: the inactive answer does not say)
+    if let Some(n) = v["qualityRevision"].as_u64() {
+        app.caches.faces_qualities = n;
+    }
     app.caches.faces_ordering = v["ordering"] == true;
     // the loupe's suggestions were made at the setting before, or with the stacks before
     let orders_done = v["ordersDone"].as_u64().unwrap_or(0);
@@ -768,13 +773,14 @@ pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
     // it, so Settings and the activity stack agree)
     app.caches.faces_peak = v["peak"].as_u64().unwrap_or(0);
     // Repaint when the scan ends or fails so background preparation can plan its deferred view.
-    if (was_pending && app.caches.faces_pending == 0) || (was_active && !app.caches.faces_active) {
+    let working = app.caches.faces_pending + app.caches.faces_measuring > 0;
+    if (was_pending && !working) || (was_active && !app.caches.faces_active) {
         ctx.request_repaint();
     }
     // Take results sooner when something else is already drawing frames, including
     // while the last batch is still running.
     app.caches.faces_next_pump = now
-        + if app.caches.faces_pending > 0 || app.caches.faces_ordering {
+        + if working || app.caches.faces_ordering {
             0.05
         } else if app.caches.faces_active {
             1.0
@@ -786,7 +792,11 @@ pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
 
 fn schedule_scan(app: &LightcraftApp, ctx: &egui::Context) {
     if app.caches.faces_active {
-        let delay = if app.caches.faces_pending > 0 || app.caches.faces_ordering { BACKGROUND_REFRESH } else { std::time::Duration::from_secs(5) };
+        let delay = if app.caches.faces_pending + app.caches.faces_measuring > 0 || app.caches.faces_ordering {
+            BACKGROUND_REFRESH
+        } else {
+            std::time::Duration::from_secs(5)
+        };
         ctx.request_repaint_after(delay);
     }
 }

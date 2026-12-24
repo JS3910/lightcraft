@@ -33,6 +33,9 @@ const NAME_H: f32 = 26.0;
 /// The unnamed-faces heading and its hints.
 const SECTION_H: f32 = 70.0;
 
+/// The line above the boxes without a clear face.
+const LAST_H: f32 = 34.0;
+
 /// `thumb` (the thumbnail slider, 90 to 480) as a position between `low` and `high`.
 fn between(thumb: f32, low: f32, high: f32) -> f32 {
     let f = (thumb - 90.0) / (480.0 - 90.0);
@@ -309,9 +312,13 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let (tile_cols, tile_row) = (columns(width, tile), tile + super::face_tile::STRIP_H + GAP);
         // one cell per entry, and after a stack that was opened one per face of it
         let cells = super::unnamed::cells(&unnamed, &app.ui.unnamed_open);
-        let tile_rows = cells.len().div_ceil(tile_cols);
+        let rowed = super::unnamed::Rowed::new(&unnamed, &cells, tile_cols);
+        let tile_rows = rowed.rows(cells.len());
+        // the rows of the boxes without a clear face lie lower by the line above them
+        let last_row = rowed.split_row().unwrap_or(usize::MAX);
+        let row_y = |row: usize| row as f32 * tile_row + if row >= last_row { LAST_H } else { 0.0 };
         let section_top = named_h + 6.0;
-        let height = section_top + SECTION_H + tile_rows as f32 * tile_row + PAD;
+        let height = section_top + SECTION_H + row_y(tile_rows) + PAD;
         // (a row that empties at the end of the list leaves room below the last tile, never pulls the view down: the room goes as
         // the view is scrolled up)
         let height = if holding { height.max(viewport.bottom()) } else { height };
@@ -354,22 +361,36 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         if let Some(key) = app.ui.unnamed_scroll.take()
             && let Some(i) = super::unnamed::cell_of(&unnamed, &cells, key)
         {
-            let min = area.min + vec2(PAD + (i % tile_cols) as f32 * (tile + GAP), grid_top + (i / tile_cols) as f32 * tile_row);
+            let (row, col) = rowed.place(i);
+            let min = area.min + vec2(PAD + col as f32 * (tile + GAP), grid_top + row_y(row));
             ui.scroll_to_rect(Rect::from_min_size(min, vec2(tile, tile_row)), None);
         }
         // where the list lies on the screen: what a new list keeps in place
-        let rows_on = visible(grid_top, tile_rows, tile_row);
-        let above = (rows_on.start * tile_cols).min(cells.len());
-        let end = (rows_on.end * tile_cols).min(cells.len());
+        let (upper, lower) = (visible(grid_top, tile_rows, tile_row), visible(grid_top + LAST_H, tile_rows, tile_row));
+        let first = if upper.start < last_row { upper.start } else { lower.start.max(last_row) };
+        let rows_on = first..if lower.end > last_row { lower.end } else { upper.end.min(last_row) };
+        let above = rowed.first(rows_on.start).min(cells.len());
+        let end = rowed.first(rows_on.end).min(cells.len()).max(above);
         let shown_now = super::unnamed::shown_cells(&cells, above, end);
         app.caches.unnamed_shown = Some(shown_now);
-        app.caches.unnamed_grid = Some(super::unnamed::Grid::of_cells(&cells, shown_now, tile_cols));
+        app.caches.unnamed_grid = Some(super::unnamed::Grid::of_cells(&cells, shown_now, rowed));
+        // (drawn between the rows it is between, which is where a screen reader comes to it)
+        let last_header = |ui: &mut egui::Ui| {
+            let at = area.min + vec2(PAD, grid_top + row_y(last_row) - LAST_H);
+            let r = Rect::from_min_size(at, vec2(width - 2.0 * PAD, LAST_H - GAP / 2.0));
+            if ui.clip_rect().intersects(r) {
+                super::unnamed::last_header(ui, r);
+            }
+        };
+        let below = rows_on.end;
         for row in rows_on {
-            for col in 0..tile_cols {
-                let i = row * tile_cols + col;
+            if row == last_row {
+                last_header(ui);
+            }
+            for (col, i) in (rowed.first(row)..rowed.first(row + 1)).enumerate() {
                 let Some(cell) = cells.get(i).copied() else { break };
                 shown += 1;
-                let min = area.min + vec2(PAD + col as f32 * (tile + GAP), grid_top + row as f32 * tile_row);
+                let min = area.min + vec2(PAD + col as f32 * (tile + GAP), grid_top + row_y(row));
                 let r = Rect::from_min_size(min, vec2(tile, tile + super::face_tile::STRIP_H));
                 // an open stack and its faces sit on a tint
                 let (entry, member) = match cell {
@@ -394,6 +415,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                     app.ui.unnamed_scroll = Some(to);
                 }
             }
+        }
+        if below == last_row {
+            last_header(ui);
         }
         // the picture cache keeps all of them (a fixed budget would evict and re-request the same few every frame)
         app.renderer.want_variants(shown);

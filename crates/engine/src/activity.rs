@@ -100,9 +100,9 @@ struct Inner {
     next: AtomicU64,
 }
 
-/// Kinds of task that only work out something derived (the order of the Unnamed faces), so quitting while one runs loses
-/// nothing and asks no question.
-const DERIVED: [&str; 1] = ["faceOrder"];
+/// Kinds of task that only work out something derived (the order of the Unnamed faces, how clear the faces are, which goes on
+/// at the next launch), so quitting while one runs loses nothing and asks no question.
+const DERIVED: [&str; 2] = ["faceOrder", "faceQuality"];
 
 /// How a task can be cancelled.
 pub enum Cancel {
@@ -148,7 +148,7 @@ impl Unit {
 pub struct TaskInfo {
     pub id: u64,
     /// A stable id: `import`, `export`, `scan`, `previews`, `smartPreviews`, `lightroom`, `merge`, `download`,
-    /// `faces`, `facesGpu`, `faceOrder`, `faceMore`, `denoise`, `findMissing`, `applePhotos`, `cache`, `focus`, `geocode`, `move`, `sync`, `recheck`,
+    /// `faces`, `facesGpu`, `faceOrder`, `faceMore`, `faceQuality`, `denoise`, `findMissing`, `applePhotos`, `cache`, `focus`, `geocode`, `move`, `sync`, `recheck`,
     /// `reload`, `revealFiles`, `convertNegatives`, `measureRoll`, `saveMetadata`, `readMetadata`, `segment`, `lensLookup`.
     pub kind: &'static str,
     /// English; the frontend translates it.
@@ -474,12 +474,12 @@ impl Activity {
 }
 
 /// Whether a task of `kind` is work the person started and would not want cut short by the machine sleeping. The
-/// thumbnail cache tidy, the GPU check, the focus-point reading, the face scan, the checks of recent libraries and
+/// thumbnail cache tidy, the GPU check, the focus-point reading, the face scan, measuring how clear the faces are, the checks of recent libraries and
 /// of raw files and the lens-profile lookup start by themselves (and the first can hang on an offline share). A
 /// task of a kind the person also starts that began by itself (Auto Import, the background preparation of photos,
 /// the lens database fetch at start) marks itself instead ([`TaskGuard::set_automatic`]).
 fn holds_awake(kind: &str) -> bool {
-    !matches!(kind, "cache" | "facesGpu" | "focus" | "faces" | "library" | "recheck" | "lensLookup")
+    !matches!(kind, "cache" | "facesGpu" | "focus" | "faces" | "faceQuality" | "library" | "recheck" | "lensLookup")
 }
 
 /// Milliseconds, saturating.

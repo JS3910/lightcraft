@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod graph;
 pub mod hash;
 pub mod known;
+pub mod look;
 pub mod manifest;
 pub mod matching;
 pub mod net;

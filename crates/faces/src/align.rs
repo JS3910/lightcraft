@@ -28,7 +28,7 @@ pub struct FaceCrop {
 }
 
 impl Rgb<'_> {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.width > 0 && self.height > 0 && self.width.checked_mul(self.height).and_then(|n| n.checked_mul(3)) == Some(self.data.len())
     }
 
@@ -43,7 +43,7 @@ impl Rgb<'_> {
     }
 
     /// Bilinear sample at a fractional position (pixel centres at integers).
-    fn sample(&self, x: f32, y: f32) -> [f32; 3] {
+    pub(crate) fn sample(&self, x: f32, y: f32) -> [f32; 3] {
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = (x - x0, y - y0);
         let (x0, y0) = (x0 as isize, y0 as isize);

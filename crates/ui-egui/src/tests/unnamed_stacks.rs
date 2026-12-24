@@ -200,6 +200,7 @@ fn clicking_the_count_opens_the_stack_after_its_tile_on_a_tinted_background_and_
     assert_eq!(rect_of(&mut h, &picture(p0, 1)), single_before, "closing puts the tiles back where they were");
     assert_eq!(rect_of(&mut h, &picture(p1, 0)), stack_before);
 }
+
 // ---- stacks with a suggested name ----
 
 /// [`stack_up`] for faces that are all suggested `name`: the stack carries it.
