@@ -7,11 +7,11 @@
 //! Everything here is a suggestion for the user to confirm; nothing is ever named automatically. All of it is
 //! catalog-only (no sidecar is written) and naming is undoable.
 
-use lightcraft_catalog::{Op, Photo};
+use lightcraft_catalog::{Op, PersonId, Photo};
 use serde_json::{Value, json};
 
 use super::filters::PeopleSwap;
-use super::person_ref::{by_name, id_of};
+use super::person_ref::by_name;
 use super::{CommandSpec, bad, cmd};
 use crate::{Result, Session};
 
@@ -95,7 +95,7 @@ fn name_faces(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// The name a naming command gave as the library spells it, and whose it is.
-fn named_now(s: &Session, name: Option<String>) -> (Option<String>, Option<lightcraft_catalog::PersonId>) {
+fn named_now(s: &Session, name: Option<String>) -> (Option<String>, Option<PersonId>) {
     let person = name.as_deref().and_then(|n| s.catalog.person_named(n));
     (person.and_then(|id| s.catalog.person_name(id)).map(str::to_string).or(name), person)
 }
@@ -217,7 +217,7 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
             step.people = Some(back);
         }
     }
-    Ok(json!({"faces": faces, "photos": photos, "from": from, "to": to, "personId": id_of(&s.catalog, &to), "merged": other}))
+    Ok(json!({"faces": faces, "photos": photos, "from": from, "to": to, "personId": goes_to.unwrap_or(person), "merged": other}))
 }
 
 /// Most faces `faces.unnamed` lists.
@@ -246,10 +246,10 @@ struct Arranged {
     /// What is listed is the final order: the last run was for these very faces and named faces (or there is nothing to score).
     complete: bool,
     /// No run is going and the order is not complete: the run was cancelled, died or could not be started. It is not started
-    /// again by itself (until a face or a name changes); `restart: true` asks for it.
+    /// again by itself (until a face, its person or a rejection changes); `restart: true` asks for it.
     stopped: bool,
-    /// A name for some faces, when the faces already named say so with confidence: `(photo, index)` to `(name, score)`.
-    suggestions: std::collections::HashMap<(u64, usize), (String, f32)>,
+    /// Who some faces are, when the faces already named say so with confidence: `(photo, index)` to `(person, score)`.
+    suggestions: std::collections::HashMap<(u64, usize), (PersonId, f32)>,
     /// What to list, in order: a face or a stack. None: every face as it is.
     entries: Option<Vec<Entry>>,
     /// How many stacks `entries` holds.
@@ -325,7 +325,7 @@ fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
         let suggestion = arranged
             .suggestions
             .get(&(*photo, *index))
-            .map(|(name, score)| json!({"name": name, "personId": id_of(&s.catalog, name), "score": score}));
+            .map(|(person, score)| json!({"name": s.catalog.person_name(*person), "personId": person, "score": score}));
         json!({"photo": photo, "index": index, "rect": rect_json(rect), "view": rect_json(&view), "suggestion": suggestion})
     };
     let mut faces: Vec<Value> = entries
@@ -425,7 +425,7 @@ fn people(s: &mut Session, p: &Value) -> Result<Value> {
 /// Most confirmed faces `faces.person` lists.
 const MAX_CONFIRMED: usize = 5000;
 
-/// `faces.person {name, more?, scope?, varied?}`: the faces named `name` (case-insensitively) across the library, and, when
+/// `faces.person {name, more?, scope?, varied?}`: the faces of the person called `name` (in any capitalization) across the library, and, when
 /// recognition is running, the unnamed faces that look most like them, to be confirmed one by one. `total` and `inLibrary`
 /// count photos, as the person's card does, not faces. With
 /// `scope: "view"` the confirmed faces (and `total`) are those in the People view's photos, and More looks in those
@@ -435,37 +435,32 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "faces.person";
     let p = &*by_name(&s.catalog, C, p, BY_ID)?;
     let name = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad(C, "missing `name`"))?;
-    let key = name.to_lowercase();
+    let person = s.catalog.person_named(name);
     let limit = p.get("more").and_then(Value::as_u64).map_or(120, |n| usize::try_from(n).unwrap_or(120)).min(1000);
     let view = wants_view(p, C)?;
     let budget = p.get("budgetMs").and_then(Value::as_u64).map(|ms| std::time::Duration::from_millis(ms.clamp(1, 20)));
     // the photos More looks in (none given: the whole library)
-    let more_in: Option<Vec<lightcraft_catalog::PhotoId>> = view.then(|| s.people_view_photos_for_more(&key));
+    let more_in: Option<Vec<lightcraft_catalog::PhotoId>> = view.then(|| s.people_view_photos_for_more(name));
+    let nothing = Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0), rescoring: Vec::new() };
     // The UI already holds the confirmed list. Polling the matcher must not rebuild thousands
     // of JSON objects and parse them again on every animation frame.
     if p["moreOnly"] == true {
-        let similar = imp::similar(s, &key, name, limit, budget, more_in.as_deref());
+        let similar = person.map_or(nothing, |id| imp::similar(s, id, limit, budget, more_in.as_deref()));
         return Ok(
             json!({"more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending, "complete": similar.complete, "matching": {"done": similar.matching.0, "total": similar.matching.1}, "rescoring": similar.rescoring}),
         );
     }
     let scope: Option<std::collections::HashSet<lightcraft_catalog::PhotoId>> = view.then(|| s.people_view_photos().into_iter().collect());
     let varied = p.get("varied").and_then(Value::as_u64).map_or(0, |n| usize::try_from(n).unwrap_or(MAX_CONFIRMED)).min(MAX_CONFIRMED);
-    let (mut shown, mut total, mut confirmed, mut in_library) = (name.to_string(), 0usize, Vec::new(), 0usize);
-    // (the counts are of photos, as on the person's card: a photo with two faces of this name counts once)
+    let (mut total, mut confirmed, mut in_library) = (0usize, Vec::new(), 0usize);
+    // (the counts are of photos, as on the person's card: a photo with two faces of theirs counts once)
     for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
         let in_scope = scope.as_ref().is_none_or(|v| v.contains(&ph.id));
         let mut named_here = false;
-        for (index, r) in ph.meta.regions.iter().enumerate() {
-            let Some(n) = r.name.as_deref().filter(|n| r.kind == lightcraft_meta::RegionKind::Face && n.trim().to_lowercase() == key) else {
-                continue;
-            };
+        for (index, r) in ph.meta.regions.iter().enumerate().filter(|(_, r)| person.is_some() && r.person == person) {
             named_here = true;
             if !in_scope {
                 continue;
-            }
-            if confirmed.is_empty() {
-                shown = n.trim().to_string();
             }
             if confirmed.len() < MAX_CONFIRMED {
                 confirmed.push((ph.id, index, r.rect));
@@ -480,13 +475,10 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
         .into_iter()
         .map(|(photo, index, rect)| json!({"photo": photo.0, "index": index, "rect": rect_json(&rect), "view": rect_json(&s.face_view(photo, rect))}))
         .collect();
-    let similar = if in_library > 0 {
-        imp::similar(s, &key, name, limit, budget, more_in.as_deref())
-    } else {
-        Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0), rescoring: Vec::new() }
-    };
+    let similar = person.filter(|_| in_library > 0).map_or(nothing, |id| imp::similar(s, id, limit, budget, more_in.as_deref()));
+    let shown = person.and_then(|id| s.catalog.person_name(id)).unwrap_or(name);
     Ok(
-        json!({"name": shown, "personId": id_of(&s.catalog, &shown), "total": total, "inLibrary": in_library, "confirmed": confirmed, "more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending, "complete": similar.complete, "matching": {"done": similar.matching.0, "total": similar.matching.1}, "rescoring": similar.rescoring}),
+        json!({"name": shown, "personId": person, "total": total, "inLibrary": in_library, "confirmed": confirmed, "more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending, "complete": similar.complete, "matching": {"done": similar.matching.0, "total": similar.matching.1}, "rescoring": similar.rescoring}),
     )
 }
 
@@ -501,12 +493,15 @@ fn rank_face(s: &mut Session, p: &Value) -> Result<Value> {
     let photo = s.catalog.photo(id).ok_or_else(|| bad(C, "no such photo"))?;
     let region = photo.meta.regions.get(index).filter(|r| r.kind == lightcraft_meta::RegionKind::Face).ok_or_else(|| bad(C, "no such face"))?;
     let rect = region.rect;
-    let rejected = s.catalog.rejected_names(region);
-    let ranking: Vec<Value> = imp::ranking(s, id, index, &rect)
+    let rejected = region.rejected.clone();
+    let mut ranking: Vec<(Option<&str>, PersonId, f32, usize)> =
+        imp::ranking(s, id, index, &rect).into_iter().map(|(person, score, faces)| (s.catalog.person_name(person), person, score, faces)).collect();
+    // (people who tie are listed by name)
+    ranking.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    let ranking: Vec<Value> = ranking
         .into_iter()
-        .map(|(name, score, faces)| {
-            let no = rejected.iter().any(|r| r.trim().to_lowercase() == name.trim().to_lowercase());
-            json!({"name": name, "personId": id_of(&s.catalog, &name), "score": score, "faces": faces, "rejected": no})
+        .map(|(name, person, score, faces)| {
+            json!({"name": name, "personId": person, "score": score, "faces": faces, "rejected": rejected.iter().any(|r| r.id() == Some(person))})
         })
         .collect();
     Ok(json!({"photo": id.0, "index": index, "ranking": ranking}))
@@ -517,18 +512,17 @@ mod imp {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use lightcraft_catalog::{Op, Photo, PhotoId};
+    use lightcraft_catalog::{Op, PersonId, Photo, PhotoId};
     use lightcraft_develop::DevelopSettings;
     use lightcraft_faces::matching;
     use lightcraft_faces::runtime::Embedder;
     use lightcraft_geom::Rect;
-    use lightcraft_meta::{Region, RegionKind};
+    use lightcraft_meta::{PersonRef, Region, RegionKind};
     use serde_json::{Value, json};
 
     use super::super::bad;
     use super::super::face_detect::{LABEL, MARK};
     use super::super::face_models::{finish_downloads, installed_models, read_settings};
-    use super::super::person_ref::id_of;
     use super::Similar;
     use crate::faces_arrange::{Ask, Item, Listed, Settings, fingerprint, rect_bits};
     use crate::faces_library::{LibraryFaces, PhotoFaces, named_key};
@@ -864,7 +858,7 @@ mod imp {
         }
         // every named face with its embedding, the photo it is in, and when that was taken
         struct Named {
-            name: String,
+            person: PersonId,
             emb: Arc<[f32]>,
             photo: PhotoId,
             when: Option<i64>,
@@ -879,7 +873,7 @@ mod imp {
                     .regions
                     .iter()
                     .filter(|r| r.kind == RegionKind::Face)
-                    .filter_map(|r| Some(Named { name: r.name.clone()?, emb: s.faces.index.get(ph.id.0, &r.rect)?.clone(), photo: ph.id, when }))
+                    .filter_map(|r| Some(Named { person: r.person?, emb: s.faces.index.get(ph.id.0, &r.rect)?.clone(), photo: ph.id, when }))
                     .collect::<Vec<_>>()
             })
             .collect();
@@ -888,20 +882,20 @@ mod imp {
         let (mut queries, mut top1, mut unmatchable) = (0usize, 0usize, 0usize);
         for q in &named {
             let others: Vec<&Named> = named.iter().filter(|g| !near(q, g)).collect();
-            if !others.iter().any(|g| g.name.eq_ignore_ascii_case(&q.name)) {
+            if !others.iter().any(|g| g.person == q.person) {
                 unmatchable += 1;
                 continue;
             }
-            let refs: Vec<(&str, &[f32])> = others.iter().map(|g| (g.name.as_str(), &g.emb[..])).collect();
+            let refs: Vec<(PersonId, &[f32])> = others.iter().map(|g| (g.person, &g.emb[..])).collect();
             let ranked = matching::rank(&q.emb, &refs);
             queries += 1;
-            if ranked.first().is_some_and(|r| r.name.eq_ignore_ascii_case(&q.name)) {
+            if ranked.first().is_some_and(|r| r.person == q.person) {
                 top1 += 1;
             }
             for (t, suggested, correct) in sweep.iter_mut() {
                 if let Some(sg) = matching::suggest(&ranked, *t, margin) {
                     *suggested += 1;
-                    if sg.name.eq_ignore_ascii_case(&q.name) {
+                    if sg.person == q.person {
                         *correct += 1;
                     }
                 }
@@ -1084,41 +1078,40 @@ mod imp {
         }))
     }
 
-    /// `faces` ranked against `query` without the people the face rejected (compared like people are).
-    fn rank_without(query: &[f32], gallery: &[(&str, &[f32])], rejected: &[String]) -> Vec<matching::Ranked> {
+    /// The people of `gallery` ranked against `query`, without those the face rejected.
+    fn rank_without(query: &[f32], gallery: &[(PersonId, &[f32])], rejected: &[PersonRef]) -> Vec<matching::Ranked<PersonId>> {
         if rejected.is_empty() {
             return matching::rank(query, gallery);
         }
-        let keys: Vec<String> = rejected.iter().map(|r| r.trim().to_lowercase()).collect();
-        let kept: Vec<(&str, &[f32])> = gallery.iter().filter(|(n, _)| !keys.contains(&n.trim().to_lowercase())).copied().collect();
+        let kept: Vec<(PersonId, &[f32])> = gallery.iter().filter(|(p, _)| !rejected.iter().any(|r| r.id() == Some(*p))).copied().collect();
         matching::rank(query, &kept)
     }
 
-    /// Everyone named in the library, ranked against the face `index` of photo `id` (`rect`): (name, similarity, faces
+    /// Everyone named in the library, ranked against the face `index` of photo `id` (`rect`): (person, similarity, faces
     /// compared), best first. Empty while recognition is off or the face is not embedded; nothing is embedded here.
-    pub fn ranking(s: &mut Session, id: PhotoId, index: usize, rect: &Rect) -> Vec<(String, f32, usize)> {
+    pub fn ranking(s: &mut Session, id: PhotoId, index: usize, rect: &Rect) -> Vec<(PersonId, f32, usize)> {
         let Some(dir) = s.face_models_dir.clone() else { return Vec::new() };
         if !enabled_cached(s, &dir) {
             return Vec::new();
         }
         let Some(query) = s.faces.index.get(id.0, rect).cloned() else { return Vec::new() };
-        let mut gallery: Vec<(String, Arc<[f32]>)> = Vec::new();
+        let mut gallery: Vec<(PersonId, Arc<[f32]>)> = Vec::new();
         for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
             for (i, r) in ph.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Face) {
-                let Some(name) = r.name.clone() else { continue };
+                let Some(person) = r.person else { continue };
                 if (ph.id, i) == (id, index) {
                     continue;
                 }
                 if let Some(e) = s.faces.index.get(ph.id.0, &r.rect) {
-                    gallery.push((name, e.clone()));
+                    gallery.push((person, e.clone()));
                 }
             }
         }
-        let refs: Vec<(&str, &[f32])> = gallery.iter().map(|(n, e)| (n.as_str(), &e[..])).collect();
-        matching::rank(&query, &refs).into_iter().map(|r| (r.name, r.score, r.faces)).collect()
+        let refs: Vec<(PersonId, &[f32])> = gallery.iter().map(|(p, e)| (*p, &e[..])).collect();
+        matching::rank(&query, &refs).into_iter().map(|r| (r.person, r.score, r.faces)).collect()
     }
 
-    /// The unnamed faces that look most like the person whose lower-cased name is `key`, best first, at most `limit`: each
+    /// The unnamed faces that look most like `person`, best first, at most `limit`: each
     /// is scored like a suggestion (the mean of its two closest faces of theirs) and kept above four fifths of the
     /// model's suggestion bar, since a person looks at these before anything is named. Only faces already embedded can be
     /// found; `ready` says whether recognition is running at all.
@@ -1127,8 +1120,7 @@ mod imp {
     ///
     /// With a `budget` the comparing is left to More's own thread ([`crate::more_worker`]), which goes on after the answer
     /// until the pass is complete; the answer waits for it at most the budget. Without one it is all done before the answer.
-    /// `shown` is the name as the page shows it (for the activity row).
-    pub fn similar(s: &mut Session, key: &str, shown: &str, limit: usize, budget: Option<Duration>, scope: Option<&[PhotoId]>) -> Similar {
+    pub fn similar(s: &mut Session, person: PersonId, limit: usize, budget: Option<Duration>, scope: Option<&[PhotoId]>) -> Similar {
         let none = Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0), rescoring: Vec::new() };
         let Some(dir) = s.face_models_dir.clone() else { return none };
         if !enabled_cached(s, &dir) {
@@ -1139,13 +1131,16 @@ mod imp {
         let stamp = (s.catalog.revision, s.faces.index.generation);
         let more = &s.faces.more;
         let mut slot = more.lock();
-        if slot.job.as_ref().is_none_or(|job| job.name != key || job.tag != s.faces.index.tag) {
+        if slot.job.as_ref().is_none_or(|job| job.person != person || job.tag != s.faces.index.tag) {
             // the person before is written to their file (another page, or the same page of another model), beside the window
             crate::more_worker::retire(&mut slot);
             let model = s.faces.index.tag.split('@').next().unwrap_or_default();
             let kept = s.faces.index.path.as_ref().and_then(|p| p.parent()).map(|library| library.join(format!("face-more-{model}")));
-            *slot =
-                crate::more_worker::Slot::new(crate::person_suggestions::Suggestions::new(key.to_string(), s.faces.index.tag.clone()), kept, shown);
+            *slot = crate::more_worker::Slot::new(crate::person_suggestions::Suggestions::new(person, s.faces.index.tag.clone()), kept);
+        }
+        // (they may have been renamed since the last ask)
+        if let Some(name) = s.catalog.person_name(person).filter(|name| *name != slot.shown) {
+            slot.shown = name.to_string();
         }
         // other photos to look in are taken up at once, not after the running pass; the faces of the photos left are kept aside
         // with what was compared for them, for a later view
@@ -1164,10 +1159,10 @@ mod imp {
         let refresh =
             slot.job.as_mut().is_some_and(|job| job.index_edits != s.faces.index.edit_generation || job.refresh_needed(stamp, budget.is_none()));
         if refresh {
-            let (gallery, candidates) = more_faces(s, key);
+            let (gallery, candidates) = more_faces(s, person);
             if std::mem::take(&mut slot.restore)
-                && let Some(bytes) = slot.dir.as_deref().and_then(|dir| crate::more_worker::read_file(dir, key))
-                && let Some(mut kept) = crate::person_suggestions::Suggestions::decode(&bytes, key, &s.faces.index.tag, &gallery, &candidates)
+                && let Some(bytes) = slot.dir.as_deref().and_then(|dir| crate::more_worker::read_file(dir, person))
+                && let Some(mut kept) = crate::person_suggestions::Suggestions::decode(&bytes, person, &s.faces.index.tag, &gallery, &candidates)
             {
                 kept.scope = scope_sig;
                 kept.in_scope = in_scope();
@@ -1211,20 +1206,19 @@ mod imp {
         Similar { items, ready: true, pending, complete: job.current_complete(), matching: job.progress(), rescoring }
     }
 
-    /// The embedded faces named as the person whose lower-cased name is `key` (their gallery) and the unnamed embedded faces they
+    /// The embedded faces of `person` (their gallery) and the unnamed embedded faces they
     /// may be (not those that rejected them), all of the library's: the job keeps aside those out of its scope.
-    fn more_faces(s: &Session, key: &str) -> (Vec<crate::person_suggestions::Face>, Vec<crate::person_suggestions::Face>) {
+    fn more_faces(s: &Session, person: PersonId) -> (Vec<crate::person_suggestions::Face>, Vec<crate::person_suggestions::Face>) {
         let (mut gallery, mut candidates) = (Vec::new(), Vec::new());
-        let person = s.catalog.person_named(key);
         for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
             for (index, r) in ph.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Face) {
                 let Some(e) = s.faces.index.get(ph.id.0, &r.rect) else { continue };
-                let is_person = r.name.as_deref().is_some_and(|n| n.trim().to_lowercase() == key);
+                let is_person = r.person == Some(person);
                 if r.name.is_some() && !is_person {
                     continue;
                 }
                 // a face that rejected this person is not offered to them again
-                if !is_person && person.is_some_and(|id| r.rejects(id)) {
+                if !is_person && r.rejects(person) {
                     continue;
                 }
                 let face = crate::person_suggestions::Face {
@@ -1356,7 +1350,7 @@ mod imp {
                 let (index, r) = photo.meta.regions.iter().enumerate().find(|(i, _)| named_key(photo, *i) == Some(m.at))?;
                 Some(json!({
                     "person": r.name,
-                    "personId": r.name.as_deref().map(|n| id_of(&s.catalog, n)),
+                    "personId": r.person,
                     "photo": photo.id.0,
                     "index": index,
                     "rect": super::rect_json(&r.rect),
@@ -1490,9 +1484,9 @@ mod imp {
         let stopped = !complete && !ordering;
         let mut a = s.faces.arrange.arrange(&listed, limit, stacks_first);
         if !complete && !a.suggestions.is_empty() {
-            // the last order may be from before a person was renamed or their last name removed: a name nobody has is not offered
-            let names: std::collections::HashSet<String> = s.catalog.people().iter().map(|p| p.name.to_lowercase()).collect();
-            a.suggestions.retain(|_, (name, _)| names.contains(&name.to_lowercase()));
+            // the last order may be from before a person's last face was named as somebody else: who has no face is not offered
+            let there: std::collections::HashSet<PersonId> = s.catalog.people().iter().filter_map(|p| p.id).collect();
+            a.suggestions.retain(|_, (person, _)| there.contains(person));
         }
         let mut by_place: Vec<Option<super::UnnamedBox>> = all.drain(..).map(Some).collect();
         let mut take = |i: &usize| by_place.get_mut(*i).and_then(Option::take);
@@ -1561,7 +1555,7 @@ mod imp {
         }
         let pending_photos: Vec<u64> = todo.iter().skip(done).map(|id| id.0).collect();
         // each named face, and whether it is a magnet
-        let gallery: Vec<(String, Arc<[f32]>, bool)> = s
+        let gallery: Vec<(PersonId, Arc<[f32]>, bool)> = s
             .catalog
             .photos()
             .filter(|ph| ph.in_library())
@@ -1573,16 +1567,17 @@ mod imp {
                     .iter()
                     .enumerate()
                     .filter(|(_, r)| r.kind == RegionKind::Face)
-                    .filter_map(|(i, r)| Some((r.name.clone()?, s.faces.index.get(ph.id.0, &r.rect)?.clone(), magnet(i))))
+                    .filter_map(|(i, r)| Some((r.person?, s.faces.index.get(ph.id.0, &r.rect)?.clone(), magnet(i))))
                     .collect::<Vec<_>>()
             })
             .collect();
-        let refs: Vec<(&str, &[f32])> = gallery.iter().map(|(n, e, _)| (n.as_str(), &e[..])).collect();
-        let without: Vec<(&str, &[f32])> = gallery.iter().filter(|(_, _, magnet)| !magnet).map(|(n, e, _)| (n.as_str(), &e[..])).collect();
+        let refs: Vec<(PersonId, &[f32])> = gallery.iter().map(|(p, e, _)| (*p, &e[..])).collect();
+        let without: Vec<(PersonId, &[f32])> = gallery.iter().filter(|(_, _, magnet)| !magnet).map(|(p, e, _)| (*p, &e[..])).collect();
         // the faces of a stack are suggested one name together, as the last run did it; when the library changed since (or the caller
         // gives bars to try) each face goes by itself
         let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
         let stacked = !own_bars && s.faces.arrange.is_setting_current(counting, &library);
+        let name = |person: PersonId| s.catalog.person_name(person);
         let mut photos = Vec::new();
         for id in &targets {
             let Some(photo) = s.catalog.photo(*id) else { continue };
@@ -1593,28 +1588,25 @@ mod imp {
                     faces.push(json!({"index": index, "pending": true}));
                     continue;
                 };
-                let rejected = s.catalog.rejected_names(r);
-                let ranked = rank_without(q, &refs, &rejected);
+                let ranked = rank_without(q, &refs, &r.rejected);
                 let face = here.and_then(|p| p.unnamed.iter().find(|(i, _)| *i == index)).map(|(_, f)| f);
                 let together = face.and_then(|f| s.faces.arrange.stack_suggestion(&f.key(), f.stamp));
                 let mut suggestion = match together {
-                    Some(stack) => stack.map(|(name, score)| matching::Suggestion { name: name.to_string(), score, runner_up: None }),
+                    Some(stack) => stack.map(|(person, score)| matching::Suggestion { person, score, runner_up: None }),
                     None => matching::suggest(&ranked, threshold, margin),
                 };
                 if together.is_none()
                     && without.len() < refs.len()
                     && let Some(had) = suggestion.take()
                 {
-                    let now = matching::suggest(&rank_without(q, &without, &rejected), threshold, margin);
-                    let same = |a: &matching::Suggestion, b: &matching::Suggestion| a.name.to_lowercase() == b.name.to_lowercase();
-                    let name = had.name.clone();
-                    suggestion = no_handover(Some(had), now, same).map(|now| matching::Suggestion { name, ..now });
+                    let now = matching::suggest(&rank_without(q, &without, &r.rejected), threshold, margin);
+                    suggestion = no_handover(Some(had), now, |a, b| a.person == b.person);
                 }
                 faces.push(json!({
                     "index": index,
                     "stacked": together.is_some(),
-                    "suggestion": suggestion.as_ref().map(|x| json!({"name": x.name, "personId": id_of(&s.catalog, &x.name), "score": x.score, "runnerUp": x.runner_up.as_ref().map(|(n, sc)| json!({"name": n, "personId": id_of(&s.catalog, n), "score": sc}))})),
-                    "candidates": ranked.iter().take(3).map(|c| json!({"name": c.name, "personId": id_of(&s.catalog, &c.name), "score": c.score, "faces": c.faces})).collect::<Vec<_>>(),
+                    "suggestion": suggestion.as_ref().map(|x| json!({"name": name(x.person), "personId": x.person, "score": x.score, "runnerUp": x.runner_up.map(|(p, sc)| json!({"name": name(p), "personId": p, "score": sc}))})),
+                    "candidates": ranked.iter().take(3).map(|c| json!({"name": name(c.person), "personId": c.person, "score": c.score, "faces": c.faces})).collect::<Vec<_>>(),
                 }));
             }
             photos.push(json!({"id": id.0, "faces": faces}));
@@ -1920,13 +1912,14 @@ mod imp {
             put(&mut s, b, 0.1, unit(&[(0, 0.95), (1, 0.05)])); // looks just like Ann
             put(&mut s, b, 0.5, unit(&[(1, 1.0)])); // looks like Bob, not Ann
             put(&mut s, c, 0.3, unit(&[(0, 0.8), (1, 0.6)])); // somewhat like Ann
-            let r = similar(&mut s, "ann", "Ann", 10, None, None);
+            let ann = s.catalog.person_named("Ann").unwrap();
+            let r = similar(&mut s, ann, 10, None, None);
             assert!(r.ready);
             let found: Vec<(u64, u64)> = r.items.iter().map(|i| (i["photo"].as_u64().unwrap(), i["index"].as_u64().unwrap())).collect();
             assert_eq!(found, vec![(b.0, 0), (c.0, 0)], "best first; the face that looks like Bob is left out");
             assert!(r.items[0]["score"].as_f64().unwrap() > r.items[1]["score"].as_f64().unwrap());
-            assert_eq!(similar(&mut s, "ann", "Ann", 1, None, None).items.len(), 1, "capped");
-            assert!(similar(&mut s, "nobody", "Nobody", 10, None, None).items.is_empty());
+            assert_eq!(similar(&mut s, ann, 1, None, None).items.len(), 1, "capped");
+            assert!(similar(&mut s, PersonId(99), 10, None, None).items.is_empty());
             let _ = std::fs::remove_dir_all(&d);
         }
 
@@ -2000,14 +1993,18 @@ mod imp {
         Ok(serde_json::json!({"active": false}))
     }
 
-    pub fn ranking(_: &mut Session, _: lightcraft_catalog::PhotoId, _: usize, _: &lightcraft_geom::Rect) -> Vec<(String, f32, usize)> {
+    pub fn ranking(
+        _: &mut Session,
+        _: lightcraft_catalog::PhotoId,
+        _: usize,
+        _: &lightcraft_geom::Rect,
+    ) -> Vec<(lightcraft_catalog::PersonId, f32, usize)> {
         Vec::new()
     }
 
     pub fn similar(
         _: &mut Session,
-        _: &str,
-        _: &str,
+        _: lightcraft_catalog::PersonId,
         _: usize,
         _: Option<std::time::Duration>,
         _: Option<&[lightcraft_catalog::PhotoId]>,
@@ -2102,7 +2099,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Unnamed Faces",
             [],
             None,
-            "{limit?: 3000, scope?: \"view\", wait?: true, restart?: false, stacksFirst?: false} → {total, stacks, stackBar, stacksFirst, faces: [{photo, index, rect, view, suggestion: {name, personId, score} | null, stack?: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}, last}], last, ordered, lookAlike, ready, ordering, complete, stopped} — the faces nobody has named; with recognition running, in this order: first the stacks without a suggestion of at least 20 faces, the biggest first (they are always in the list, whatever its `limit`); then the faces the named ones recognise (at the setting `faces.suggestionSetting` reports, worked out from the whole library in the same run), the most confident suggestion first (names mixed, ties by photo then region), a stack with a suggested name among them by its score; then the smaller stacks without a suggestion, the biggest first; then the other faces without a suggestion, look-alikes next to each other (`lookAlike` says some are); then the faces not embedded yet, in photo order; and after all of these, also after those with a suggestion, the boxes with hardly a recognisable face in them, the clearest first (`last: true` on the entry; the top-level `last` counts their faces). Those are the faces whose quality is under the fixed `cut` of `faces.quality`; a stack goes by its most typical face, and a face that was not measured yet keeps its place. With `stacksFirst: true` (the Unnamed faces' Stacks first switch; `stacksFirst` in the answer says which order is in use) every stack comes before any single face, with or without a suggestion: the biggest first, stacks of one size by the score of their suggestion, the best first, and those without one after them; then the single faces in the order above (suggested by score, then look-alikes, then the faces not embedded), and the boxes with hardly a face in them still after everything else, so the stacks fill a list cut by `limit` first. A stack is one entry of `faces` for faces that are virtually certain to be the same person, whatever name each would be suggested by itself: its `stack.faces` are all its faces in scope, the most typical first, `stack.count` their number (at least two), and the entry's own `photo`, `index`, `rect`, `view` are its representative's (the first face); `suggestion` is the name the faces of the stack are suggested together, or null: a person's score is the mean of the scores of the stack's faces against them, and the best one has to pass the same setting as for a single face. A face that rejected that name leaves the stack and the others keep it; it stands alone, or in a stack of its own with other faces that rejected it. To act on a stack use the commands that act on faces, with all `stack.faces`: `faces.nameFaces` names every face in one undo step (the tick: the stack's `suggestion` as `name`, or a name typed), `faces.reject` with the stack's suggestion as `name` rejects it for every face in one undo step (the cross); the stack is then suggested the next name that passes, or none. The faces of a stack are listed nowhere else, and `total` counts faces, not entries; `stacks` is how many entries are stacks. Every pair of faces is compared, however large the library, and two faces stack only when each is at least as alike as the bar to every other face of the stack (the bar is the 99.9th percentile of the similarities between faces named as different people, plus 0.05, kept between 0.75 and 0.85, and 0.75 while there are fewer than 1,000 such pairs; `stackBar` is the bar in use, null until a run has finished; no chaining: A like B and B like C never puts A and C together), so naming a stack (`faces.nameFaces` with its faces, one undo step) puts no wrong name on a face; a stack with one face in scope is that face alone. Stacks are worked out in the same background run (and appear in the answer once it has finished; until then every face is its own entry), and recognition off or no model means none. Every embedded face is scored for the order, not only the ones listed, on a thread of its own (a `faceOrder` row in `activity.list`, which can be cancelled): a change (a naming, un-naming, rename, merge, rejected name, moved or removed box) scores again only the people whose named faces changed and the faces whose own box or rejections changed, with the result of scoring everything again. By default the call waits for the complete order. With `wait: false` it answers at once with the best order there is (faces keep the order and suggestions already worked out; a face whose box or rejections changed has no suggestion; faces not scored yet go with the faces that have none; a face just named is gone) and `ordering: true` says the rest is still being worked out; `faces.pump` takes the result in (its `ordersDone` count moves), and asking again then gives the order. `complete` is true when what is listed is the final order (the run was for these very faces and names, or there is nothing to score); with neither `ordering` nor `complete` the run was cancelled, died or could not be started: `stopped` is true, nothing starts it again until a face or a name changes, and `restart: true` starts it again (a cancelled run is not lost work: the order is worked out again when asked for) With `scope: \"view\"` only the faces in the photos the People view shows are listed and counted in `total` (the source chosen in the sidebar with its subfolders, every filter, the person filter, a held view, collapsed stacks with all their photos, library photos only); suggestions still compare against every named face in the library. Without a scope the whole library. `view` is the box to show the face by. Name them with `faces.nameFaces`",
+            "{limit?: 3000, scope?: \"view\", wait?: true, restart?: false, stacksFirst?: false} → {total, stacks, stackBar, stacksFirst, faces: [{photo, index, rect, view, suggestion: {name, personId, score} | null, stack?: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}, last}], last, ordered, lookAlike, ready, ordering, complete, stopped} — the faces nobody has named; with recognition running, in this order: first the stacks without a suggestion of at least 20 faces, the biggest first (they are always in the list, whatever its `limit`); then the faces the named ones recognise (at the setting `faces.suggestionSetting` reports, worked out from the whole library in the same run), the most confident suggestion first (names mixed, ties by photo then region), a stack with a suggested name among them by its score; then the smaller stacks without a suggestion, the biggest first; then the other faces without a suggestion, look-alikes next to each other (`lookAlike` says some are); then the faces not embedded yet, in photo order; and after all of these, also after those with a suggestion, the boxes with hardly a recognisable face in them, the clearest first (`last: true` on the entry; the top-level `last` counts their faces). Those are the faces whose quality is under the fixed `cut` of `faces.quality`; a stack goes by its most typical face, and a face that was not measured yet keeps its place. With `stacksFirst: true` (the Unnamed faces' Stacks first switch; `stacksFirst` in the answer says which order is in use) every stack comes before any single face, with or without a suggestion: the biggest first, stacks of one size by the score of their suggestion, the best first, and those without one after them; then the single faces in the order above (suggested by score, then look-alikes, then the faces not embedded), and the boxes with hardly a face in them still after everything else, so the stacks fill a list cut by `limit` first. A stack is one entry of `faces` for faces that are virtually certain to be the same person, whatever name each would be suggested by itself: its `stack.faces` are all its faces in scope, the most typical first, `stack.count` their number (at least two), and the entry's own `photo`, `index`, `rect`, `view` are its representative's (the first face); `suggestion` is the name the faces of the stack are suggested together, or null: a person's score is the mean of the scores of the stack's faces against them, and the best one has to pass the same setting as for a single face. A face that rejected that name leaves the stack and the others keep it; it stands alone, or in a stack of its own with other faces that rejected it. To act on a stack use the commands that act on faces, with all `stack.faces`: `faces.nameFaces` names every face in one undo step (the tick: the stack's `suggestion` as `name`, or a name typed), `faces.reject` with the stack's suggestion as `name` rejects it for every face in one undo step (the cross); the stack is then suggested the next name that passes, or none. The faces of a stack are listed nowhere else, and `total` counts faces, not entries; `stacks` is how many entries are stacks. Every pair of faces is compared, however large the library, and two faces stack only when each is at least as alike as the bar to every other face of the stack (the bar is the 99.9th percentile of the similarities between faces named as different people, plus 0.05, kept between 0.75 and 0.85, and 0.75 while there are fewer than 1,000 such pairs; `stackBar` is the bar in use, null until a run has finished; no chaining: A like B and B like C never puts A and C together), so naming a stack (`faces.nameFaces` with its faces, one undo step) puts no wrong name on a face; a stack with one face in scope is that face alone. Stacks are worked out in the same background run (and appear in the answer once it has finished; until then every face is its own entry), and recognition off or no model means none. Every embedded face is scored for the order, not only the ones listed, on a thread of its own (a `faceOrder` row in `activity.list`, which can be cancelled): a change (a naming, un-naming, merge, rejected name, moved or removed box) scores again only the people whose named faces changed and the faces whose own box or rejections changed, with the result of scoring everything again; a rename scores nothing and shows at once. By default the call waits for the complete order. With `wait: false` it answers at once with the best order there is (faces keep the order and suggestions already worked out; a face whose box or rejections changed has no suggestion; faces not scored yet go with the faces that have none; a face just named is gone) and `ordering: true` says the rest is still being worked out; `faces.pump` takes the result in (its `ordersDone` count moves), and asking again then gives the order. `complete` is true when what is listed is the final order (the run was for these very faces and names, or there is nothing to score); with neither `ordering` nor `complete` the run was cancelled, died or could not be started: `stopped` is true, nothing starts it again until a face, its person or a rejection changes, and `restart: true` starts it again (a cancelled run is not lost work: the order is worked out again when asked for) With `scope: \"view\"` only the faces in the photos the People view shows are listed and counted in `total` (the source chosen in the sidebar with its subfolders, every filter, the person filter, a held view, collapsed stacks with all their photos, library photos only); suggestions still compare against every named face in the library. Without a scope the whole library. `view` is the box to show the face by. Name them with `faces.nameFaces`",
             super::always,
             unnamed
         ),
@@ -2138,7 +2135,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Faces of a Person",
             [],
             None,
-            "{name, personId?: the id of the person instead of `name`, more?: 120, scope?: \"view\", varied?: 0, budgetMs?: 1..20, moreOnly?: false} → {name, personId, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}, rescoring: [{photo, index, rect, view, score}]} — the faces named `name` across the library (`total` and `inLibrary` count photos, as `faces.people` does, not faces: a photo with two faces of this name counts once; `inLibrary` is how many photos they are named in, in scope or not, and `confirmed` still lists every face), and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on); confirm one with `faces.setName`. With `scope: \"view\"` the confirmed faces and `total` are those in the photos the People view shows, and More looks in those photos too, except that a person filter naming this same person (trimmed, any capitalization) is ignored for More, so filtering to them still shows faces that might be them; a person filter naming anyone else still applies. More always scores against all of the person's named faces in the library, so a person with no named faces in the scope (`total` 0) still gets their possible faces from it. Without a scope the whole library. With budgetMs, the matching runs on a thread of its own until complete, asked again or not (an ask that gives it new work waits for it at most budgetMs); poll until complete; what was matched for a person is kept in the library folder for the next session; fully scored suggestions appear during matching, with checked-face progress; new scan arrivals wait for the active pass to finish; a pass that has not finished leaves out of `more` the faces it has not scored again yet and lists those that were listed before it began in `rescoring` (same shape, with the score they had), so a face that is in neither has gone; moreOnly omits name, total, inLibrary and confirmed. Without budgetMs, waits for all matches. With `varied: N` (at most 5000) the first N faces of `confirmed` (fewer when fewer have an embedding) are the ones that look as different from each other as possible: the most typical face first (closest to the average of the person's embedded faces), then each next face the one least like those already picked; faces without a usable embedding are never picked; all the other faces follow in the order they have without `varied`. Every face is listed once, and `confirmed` is still capped at 5000",
+            "{name, personId?: the id of the person instead of `name`, more?: 120, scope?: \"view\", varied?: 0, budgetMs?: 1..20, moreOnly?: false} → {name, personId, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}, rescoring: [{photo, index, rect, view, score}]} — the faces of the person called `name` (in any capitalization) across the library (`total` and `inLibrary` count photos, as `faces.people` does, not faces: a photo with two faces of theirs counts once; `inLibrary` is how many photos they are named in, in scope or not, and `confirmed` still lists every face), and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on); confirm one with `faces.setName`. With `scope: \"view\"` the confirmed faces and `total` are those in the photos the People view shows, and More looks in those photos too, except that a person filter for this same person is ignored for More, so filtering to them still shows faces that might be them; a person filter for anyone else still applies. More always scores against all of the person's named faces in the library, so a person with no named faces in the scope (`total` 0) still gets their possible faces from it. Without a scope the whole library. With budgetMs, the matching runs on a thread of its own until complete, asked again or not (an ask that gives it new work waits for it at most budgetMs); poll until complete; what was matched for a person is kept in the library folder for the next session, also through a rename; fully scored suggestions appear during matching, with checked-face progress; new scan arrivals wait for the active pass to finish; a pass that has not finished leaves out of `more` the faces it has not scored again yet and lists those that were listed before it began in `rescoring` (same shape, with the score they had), so a face that is in neither has gone; moreOnly omits name, total, inLibrary and confirmed. Without budgetMs, waits for all matches. With `varied: N` (at most 5000) the first N faces of `confirmed` (fewer when fewer have an embedding) are the ones that look as different from each other as possible: the most typical face first (closest to the average of the person's embedded faces), then each next face the one least like those already picked; faces without a usable embedding are never picked; all the other faces follow in the order they have without `varied`. Every face is listed once, and `confirmed` is still capped at 5000",
             super::always,
             person
         ),
@@ -2156,7 +2153,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Rename Person",
             [],
             None,
-            "{from, fromId?: the id of the person instead of `from`, to, toId?: the id of the person to combine with instead of `to`, merge?: bool} → {faces, photos, from, to, personId, merged} — give the person `from` (trimmed, any capitalization) the name `to`, one undo step; they keep their id, and their faces in deleted photos follow; refused when `to` is already someone else unless `merge` is true, which combines the two: the faces go to the person called `to`, whose id is `personId`, and so do the rejections of `from` and, when `to` is in no folder of people, their folder; the sidecar is not touched",
+            "{from, fromId?: the id of the person instead of `from`, to, toId?: the id of the person to combine with instead of `to`, merge?: bool} → {faces, photos, from, to, personId, merged} — give the person `from` (trimmed, any capitalization) the name `to`, one undo step; they keep their id, so no face is compared again, and their faces in deleted photos follow; refused when `to` is already someone else unless `merge` is true, which combines the two: the faces go to the person called `to`, whose id is `personId`, and so do the rejections of `from` and, when `to` is in no folder of people, their folder; the sidecar is not touched",
             super::always,
             rename_person
         ),

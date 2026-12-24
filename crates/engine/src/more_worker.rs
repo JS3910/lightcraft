@@ -6,7 +6,7 @@
 //! core but one until the pass is complete, whether the page is on the screen or not; the ask waits for it at most its budget,
 //! so a pass after a confirmation (a comparison for each unnamed face) is usually complete by the answer.
 //!
-//! The job is written to a file in the library (`face-more-<model id>/<hash of the name>.bin`, [`Suggestions::encode`]):
+//! The job is written to a file in the library (`face-more-<model id>/<the person's id>.bin`, [`Suggestions::encode`]):
 //! when a pass is complete (at most every [`SAVE_EVERY`]), when another person's page is opened, and when the session ends.
 //! A person's page opened again in a later session reads it and compares only what changed meanwhile. At most
 //! [`MOST_FILES`] people are kept; the ones written or read longest ago go first. A file is derived data: losing it costs
@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+use lightcraft_catalog::PersonId;
 
 use crate::activity::{Activity, Cancel, TaskGuard};
 use crate::person_suggestions::Suggestions;
@@ -49,8 +51,8 @@ pub(crate) struct Slot {
 
 impl Slot {
     /// A new job for a person, kept in `dir` (what the file holds there is read once their faces are known).
-    pub fn new(job: Suggestions, dir: Option<PathBuf>, shown: &str) -> Slot {
-        Slot { job: Some(job), dir, restore: true, shown: shown.to_string(), ..Slot::default() }
+    pub fn new(job: Suggestions, dir: Option<PathBuf>) -> Slot {
+        Slot { job: Some(job), dir, restore: true, ..Slot::default() }
     }
 }
 
@@ -195,7 +197,7 @@ pub(crate) fn unsaved(slot: &mut Slot) -> Option<Unsaved> {
     }
     job.dirty = false;
     slot.saved = Some(Instant::now());
-    Some(Unsaved { path: file_of(dir, &job.name), bytes: job.encode() })
+    Some(Unsaved { path: file_of(dir, job.person), bytes: job.encode() })
 }
 
 /// Another person is asked about: the job in `slot` is taken out and written to its file if it changed, on a thread of its
@@ -206,7 +208,7 @@ pub(crate) fn retire(slot: &mut Slot) {
         return;
     }
     job.dirty = false;
-    let write = move || Unsaved { path: file_of(&dir, &job.name), bytes: job.encode() }.write();
+    let write = move || Unsaved { path: file_of(&dir, job.person), bytes: job.encode() }.write();
     let slot = Arc::new(Mutex::new(Some(write)));
     let thread_slot = slot.clone();
     let spawned = std::thread::Builder::new().name("face-more-save".into()).spawn(move || {
@@ -236,15 +238,14 @@ impl Unsaved {
     }
 }
 
-/// The file for the person whose lower-cased name is `name`: named by a hash of it, as a name can hold anything.
-fn file_of(dir: &Path, name: &str) -> PathBuf {
-    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3));
-    dir.join(format!("{hash:016x}.bin"))
+/// The file for `person`.
+fn file_of(dir: &Path, person: PersonId) -> PathBuf {
+    dir.join(format!("{}.bin", person.0))
 }
 
 /// What the person's file holds, when there is one; it is marked as used, so it is among the last to go.
-pub(crate) fn read_file(dir: &Path, name: &str) -> Option<Vec<u8>> {
-    let path = file_of(dir, name);
+pub(crate) fn read_file(dir: &Path, person: PersonId) -> Option<Vec<u8>> {
+    let path = file_of(dir, person);
     let bytes = lightcraft_catalog::safe_file::read_regular(&path, MAX_FILE).ok()?;
     if let Ok(Some(f)) = lightcraft_catalog::safe_file::open_regular(&path, std::fs::OpenOptions::new().write(true)) {
         let _ = f.set_modified(std::time::SystemTime::now());

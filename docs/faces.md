@@ -483,6 +483,12 @@ id beside the name (`crates/catalog/src/people.rs`).
   of folders of people: `personIds` for `names`). An id nobody has is an error, and so are a name and an id together. The
   answers that name a person have their `personId` too.
 
+**Faces are compared by person, not by name.** Suggestions, stacks, the order of the Unnamed faces, the cards, a person's page and
+More all go by the id, and an answer looks the name up as it is written. So a rename and its undo leave nothing to compare again: the order
+stands and shows the new name at once, and a page's More, also the one kept in its file, is still complete. Only when the new name is
+that of a person remembered without faces do the faces go over to that person, which is compared as a naming is; a combine
+moves faces too.
+
 **Filters, smart albums and filter presets mean the person, not the name** (`crates/catalog/src/person_ref.rs`): after a rename
 they find the same photos and show the new name, and after a combine they are for the person who stays. The combine is one undo
 step, presets included.
@@ -839,7 +845,7 @@ faces, so it never runs on the window's thread, and a change pays only for what 
 
 **A change rescores only what it changed.** For each unnamed face the run keeps its four best people with their scores and a
 bound above everyone else's (about 150 bytes a face; a score for every person would be some 140 MB at 60,000 faces and 600
-people). Naming, un-naming, renaming (a change of capitalization alone too), merging two people, rejecting a name and moving or
+people). A rename changes none of this, and no run starts for it. Naming, un-naming, merging two people, rejecting a name and moving or
 removing a box change the named faces of some people, or one face's own box or rejections. Faces are then scored again only
 against the people whose named faces changed (one person for a naming), and a face whose own box, embedding or rejections
 changed is scored against everybody. When a change leaves a face with fewer than two best people known for certain (a person
@@ -926,7 +932,7 @@ the comparisons for the faces whose closest ones it was.
 More looks only in the People view's photos, but what was compared for the faces of other photos is not lost: those faces
 are kept aside with it (and kept up to date with the faces the person gains and loses), so another view, overlapping or not,
 compares only its faces that were never compared, and the whole library, once compared, needs nothing more in any view.
-What was worked out for a person is kept in the library folder, one file per person (`face-more-<model id>/`), written when a
+What was worked out for a person is kept in the library folder, one file per person, by id (`face-more-<model id>/<id>.bin`), written when a
 pass is complete (at most every 30 seconds), when another person's page is opened and when LightCraft closes; the 32 people
 written or opened most recently are kept. Opening their page in a later session reads it and compares only what changed
 meanwhile: faces named, unnamed, found or embedded again (a face is the same only at the same photo, region and embedding). A

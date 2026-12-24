@@ -7,24 +7,27 @@
 //! name it wrongly.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::hash::Hash;
 
 /// How many of a person's best matching faces are averaged into their score.
 pub const TOP_FACES: usize = 2;
 
+/// A person's place in a ranking. `P` is what tells people apart (an id): the same value is the same person.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Ranked {
-    pub name: String,
+pub struct Ranked<P> {
+    pub person: P,
     pub score: f32,
     /// How many of their faces the score is based on.
     pub faces: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Suggestion {
-    pub name: String,
+pub struct Suggestion<P> {
+    pub person: P,
     pub score: f32,
     /// The next best person, and how far behind.
-    pub runner_up: Option<(String, f32)>,
+    pub runner_up: Option<(P, f32)>,
 }
 
 /// Cosine similarity of two unit vectors. `None` when their lengths differ or either has a non-finite number.
@@ -50,37 +53,29 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     lanes.iter().sum::<f32>() + ra.iter().zip(rb).map(|(x, y)| x * y).sum::<f32>()
 }
 
-/// Rank the people in `gallery` (a name and one face's embedding per entry; a person appears once per face),
-/// best first. Names are compared case-insensitively and shown as first seen.
-pub fn rank(query: &[f32], gallery: &[(&str, &[f32])]) -> Vec<Ranked> {
-    let mut people: Vec<(String, String, Vec<f32>)> = Vec::new(); // (key, shown name, similarities)
-    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new(); // key -> index in `people`
-    for (name, emb) in gallery {
+/// Rank the people in `gallery` (a person and one face's embedding per entry; a person appears once per face),
+/// best first; of people who tie, the lowest `P` first.
+pub fn rank<P: Copy + Eq + Hash + Ord>(query: &[f32], gallery: &[(P, &[f32])]) -> Vec<Ranked<P>> {
+    let mut people: HashMap<P, Vec<f32>> = HashMap::new();
+    for (person, emb) in gallery {
         let Some(c) = cosine(query, emb) else { continue };
-        let key = name.to_lowercase();
-        match at.get(&key).and_then(|&i| people.get_mut(i)) {
-            Some(p) => p.2.push(c),
-            None => {
-                at.insert(key.clone(), people.len());
-                people.push((key, (*name).to_string(), vec![c]));
-            }
-        }
+        people.entry(*person).or_default().push(c);
     }
-    let mut out: Vec<Ranked> = people
+    let mut out: Vec<Ranked<P>> = people
         .into_iter()
-        .map(|(_, name, mut sims)| {
+        .map(|(person, mut sims)| {
             sims.sort_by(|a, b| b.partial_cmp(a).unwrap_or(Ordering::Equal));
             let top = sims.get(..sims.len().min(TOP_FACES)).unwrap_or(&[]);
-            Ranked { name, score: top.iter().sum::<f32>() / top.len().max(1) as f32, faces: sims.len() }
+            Ranked { person, score: top.iter().sum::<f32>() / top.len().max(1) as f32, faces: sims.len() }
         })
         .collect();
-    out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal).then_with(|| a.name.cmp(&b.name)));
+    out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal).then_with(|| a.person.cmp(&b.person)));
     out
 }
 
 /// One person's score for `query`, as [`rank`] gives it, when all of `gallery` is that person: the mean of the `top`
 /// (1 to 8) faces most like it, or of all of them when they have fewer. `None` when no face compares. Made for scoring
-/// many faces against one person: no names to group by and nothing allocated, so it can run on every core.
+/// many faces against one person: no people to group by and nothing allocated, so it can run on every core.
 pub fn person_score(query: &[f32], gallery: &[&[f32]], top: usize) -> Option<f32> {
     Nearest::of(query, gallery, top).score()
 }
@@ -150,13 +145,13 @@ pub fn passes(best: f32, next: Option<f32>, threshold: f32, margin: f32) -> bool
 
 /// The best person if they pass both bars ([`passes`]): a score of at least `threshold`, and at least `margin` ahead of the
 /// next person (when there is one).
-pub fn suggest(ranked: &[Ranked], threshold: f32, margin: f32) -> Option<Suggestion> {
+pub fn suggest<P: Copy>(ranked: &[Ranked<P>], threshold: f32, margin: f32) -> Option<Suggestion<P>> {
     let best = ranked.first()?;
     let next = ranked.get(1);
     if !passes(best.score, next.map(|n| n.score), threshold, margin) {
         return None;
     }
-    Some(Suggestion { name: best.name.clone(), score: best.score, runner_up: next.map(|n| (n.name.clone(), n.score)) })
+    Some(Suggestion { person: best.person, score: best.score, runner_up: next.map(|n| (n.person, n.score)) })
 }
 
 #[cfg(test)]
@@ -171,16 +166,16 @@ mod tests {
     #[test]
     fn people_are_ranked_by_their_closest_faces() {
         let (a1, a2, b1) = (unit(&[1.0, 0.1, 0.0]), unit(&[0.9, 0.2, 0.0]), unit(&[0.0, 1.0, 0.2]));
-        let gallery: Vec<(&str, &[f32])> = vec![("Ann", &a1), ("ann", &a2), ("Bob", &b1)];
+        let gallery: Vec<(&str, &[f32])> = vec![("Ann", &a1), ("Ann", &a2), ("Bob", &b1)];
         let ranked = rank(&unit(&[1.0, 0.0, 0.0]), &gallery);
-        assert_eq!(ranked.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), vec!["Ann", "Bob"], "case-insensitive, shown as first seen");
+        assert_eq!(ranked.iter().map(|r| r.person).collect::<Vec<_>>(), vec!["Ann", "Bob"]);
         assert_eq!(ranked[0].faces, 2);
         assert!(ranked[0].score > 0.95 && ranked[1].score < 0.2);
         // a stray, wrongly named face cannot carry a person: Cy has one far face and one good one
         let (c_good, c_bad) = (unit(&[1.0, 0.0, 0.0]), unit(&[0.0, 0.0, 1.0]));
         let g2: Vec<(&str, &[f32])> = vec![("Cy", &c_good), ("Cy", &c_bad), ("Di", &a1), ("Di", &a2)];
         let r2 = rank(&unit(&[1.0, 0.0, 0.0]), &g2);
-        assert_eq!(r2[0].name, "Di", "{r2:?}");
+        assert_eq!(r2[0].person, "Di", "{r2:?}");
     }
 
     #[test]
@@ -216,17 +211,17 @@ mod tests {
 
     #[test]
     fn a_suggestion_needs_a_strong_match_clearly_ahead() {
-        let r = |name: &str, score: f32| Ranked { name: name.into(), score, faces: 1 };
+        let r = |person: &'static str, score: f32| Ranked { person, score, faces: 1 };
         // strong and clear
         let s = suggest(&[r("Ann", 0.62), r("Bob", 0.20)], 0.45, 0.08).unwrap();
-        assert_eq!((s.name.as_str(), s.runner_up.as_ref().map(|x| x.0.as_str())), ("Ann", Some("Bob")));
+        assert_eq!((s.person, s.runner_up.map(|x| x.0)), ("Ann", Some("Bob")));
         // strong but too close to the runner-up: nobody
         assert!(suggest(&[r("Ann", 0.62), r("Bob", 0.58)], 0.45, 0.08).is_none());
         // clear but not strong enough
         assert!(suggest(&[r("Ann", 0.40), r("Bob", 0.10)], 0.45, 0.08).is_none());
         // a single person has no runner-up to be ahead of
         assert!(suggest(&[r("Ann", 0.5)], 0.45, 0.08).is_some());
-        assert!(suggest(&[], 0.45, 0.08).is_none());
+        assert!(suggest::<&str>(&[], 0.45, 0.08).is_none());
         assert!(suggest(&[r("Ann", f32::NAN)], 0.45, 0.08).is_none());
     }
 
@@ -242,6 +237,6 @@ mod tests {
         let ranked = rank(&good, &gallery);
         assert_eq!(ranked.len(), 1);
         assert!(rank(&[], &gallery).is_empty());
-        assert!(rank(&good, &[]).is_empty());
+        assert!(rank::<&str>(&good, &[]).is_empty());
     }
 }

@@ -17,10 +17,10 @@ fn face(id: u64, e: Arc<[f32]>) -> Face {
     Face::new(id, [id, 0, 0, 0], 0, e, &[])
 }
 
-fn person(name: &str, faces: &[Arc<[f32]>]) -> Person {
-    let mut p = Person::new(name.to_lowercase(), name.to_string());
+fn person(id: u64, faces: &[Arc<[f32]>]) -> Person {
+    let mut p = Person::new(PersonId(id));
     for (i, e) in faces.iter().enumerate() {
-        p.add(name, (i as u64 + 1, [0; 4], 0), e.clone());
+        p.add((i as u64 + 1, [0; 4], 0), e.clone());
     }
     p
 }
@@ -42,7 +42,7 @@ fn with_nobody_or_one_person_named_the_bar_is_the_fixed_minimum() {
     let none = AtomicBool::new(false);
     assert_eq!(c.bar(&[], &none), Some(0.75));
     // one person, however alike their own faces are: nobody to be told apart from
-    let ann = person("Ann", &[unit(&[(0, 1.0)]), unit(&[(0, 1.0), (1, 0.01)])]);
+    let ann = person(1, &[unit(&[(0, 1.0)]), unit(&[(0, 1.0), (1, 0.01)])]);
     assert_eq!(c.bar(&[ann], &none), Some(0.75));
     // the minimum is clearly stricter than the suggestion bars of the known models (0.55 and 0.40)
     const { assert!(MIN_BAR >= 0.55 + 0.15) };
@@ -55,7 +55,7 @@ fn two_crowds(like: f32, odd: bool) -> Vec<Person> {
     ann.extend((1..40).map(|_| unit(&[(0, 1.0)])));
     let mut bob: Vec<Arc<[f32]>> = vec![if odd { at(0.99, 2, 3, 1.0) } else { unit(&[(6, 1.0)]) }];
     bob.extend((1..40).map(|_| at(like, 0, 1, 1.0)));
-    vec![person("Ann", &ann), person("Bob", &bob)]
+    vec![person(1, &ann), person(2, &bob)]
 }
 
 #[test]
@@ -76,8 +76,8 @@ fn the_bar_is_the_999th_percentile_of_what_different_people_reach_plus_the_margi
 #[test]
 fn with_too_few_pairs_of_different_people_the_bar_is_the_floor_however_alike_they_are() {
     // Ann and Bob each have two faces (4 pairs), the closest of Ann's to Bob's are 0.9 alike
-    let ann = person("Ann", &[unit(&[(0, 1.0)]), at(0.2, 0, 3, 1.0)]);
-    let bob = person("Bob", &[at(0.9, 0, 1, 1.0), unit(&[(5, 1.0)])]);
+    let ann = person(1, &[unit(&[(0, 1.0)]), at(0.2, 0, 3, 1.0)]);
+    let bob = person(2, &[at(0.9, 0, 1, 1.0), unit(&[(5, 1.0)])]);
     assert_eq!(Calibration::default().bar(&[ann, bob], &AtomicBool::new(false)), Some(MIN_BAR));
 }
 
@@ -137,7 +137,7 @@ fn after_every_change_the_counts_are_what_counting_everyone_again_gives() {
         let people: Vec<Person> = (0..6)
             .filter_map(|p| {
                 let mine: Vec<Arc<[f32]>> = named.iter().filter(|(who, _)| *who == p).map(|(_, e)| e.clone()).collect();
-                (!mine.is_empty()).then(|| person(&format!("P{p}"), &mine))
+                (!mine.is_empty()).then(|| person(p as u64, &mine))
             })
             .collect();
         let got = c.bar(&people, &AtomicBool::new(false)).expect("bar");

@@ -824,6 +824,49 @@ fn a_persons_more_goes_on_without_the_page_and_is_kept_for_the_next_session() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// What was compared for a person's More belongs to the person, not to their name: after a rename the page is complete although
+/// the thread is held and compares nothing, and so it is when another page was opened meanwhile and theirs is read from its file.
+#[test]
+fn a_rename_leaves_a_persons_more_nothing_to_compare() {
+    let d = temp("more-rename");
+    let (mut s, _) = setup(&d, 64);
+    s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
+    let (a, b) = two_photos(&s);
+    set_regions(&mut s, a, vec![region(0.1, Some("Ann")), region(0.5, Some("Bob"))]);
+    set_regions(&mut s, b, vec![region(0.1, None), region(0.5, None)]);
+    for (id, x, v) in [(a, 0.1, [(0, 1.0), (9, 0.0)]), (a, 0.5, [(1, 1.0), (9, 0.0)]), (b, 0.1, [(0, 0.9), (2, 0.4)]), (b, 0.5, [(1, 0.9), (2, 0.4)])]
+    {
+        s.faces.index.insert(id.0, &region(x, None).rect, unit64(&v));
+    }
+    let library = d.join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    s.faces.index.path = Some(library.join("face-embeddings.bin"));
+    let page = |s: &mut Session, name: &str| s.execute("faces.person", &json!({"name": name, "budgetMs": 1, "more": 10})).unwrap();
+    let all = s.execute("faces.person", &json!({"name": "Ann", "more": 10})).unwrap();
+    assert_eq!(all["more"].as_array().map(Vec::len), Some(1), "{all}");
+
+    s.faces.more.set_hold(true);
+    s.execute("faces.renamePerson", &json!({"from": "Ann", "to": "Zoe"})).unwrap();
+    let renamed = page(&mut s, "Zoe");
+    assert_eq!((renamed["complete"].clone(), &renamed["more"]), (json!(true), &all["more"]), "{renamed}");
+    assert_eq!((renamed["name"].clone(), &renamed["personId"]), (json!("Zoe"), &all["personId"]));
+
+    // Bob's page is opened, and the first person's work goes to its file; then they get another name
+    s.faces.more.set_hold(false);
+    s.execute("faces.person", &json!({"name": "Bob", "more": 10})).unwrap();
+    let files = || std::fs::read_dir(&library).unwrap().flatten().filter_map(|dir| std::fs::read_dir(dir.path()).ok()).flatten().count();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while files() == 0 {
+        assert!(std::time::Instant::now() < until, "the file was never written");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    s.execute("faces.renamePerson", &json!({"from": "Zoe", "to": "Ada"})).unwrap();
+    s.faces.more.set_hold(true);
+    let again = page(&mut s, "Ada");
+    assert_eq!((again["complete"].clone(), &again["more"]), (json!(true), &all["more"]), "{again}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 pub(crate) fn unit64(parts: &[(usize, f32)]) -> Vec<f32> {
     let mut v = vec![0.0f32; 64];
     for (i, x) in parts {

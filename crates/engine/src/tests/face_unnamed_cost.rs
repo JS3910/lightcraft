@@ -207,9 +207,9 @@ fn face_calibration_cost() {
                 .iter()
                 .enumerate()
                 .map(|(i, fs)| {
-                    let mut p = Person::new(format!("person {i}"), format!("Person {i}"));
+                    let mut p = Person::new(lightcraft_catalog::PersonId(i as u64));
                     for (k, e) in fs.iter().enumerate() {
-                        p.add("", ((i * 1000 + k) as u64, [0; 4], 0), e.clone());
+                        p.add(((i * 1000 + k) as u64, [0; 4], 0), e.clone());
                     }
                     p
                 })
