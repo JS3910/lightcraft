@@ -1,6 +1,6 @@
 //! `faces.reject`: say "this is not that person" for faces. A face region keeps the names rejected for it
-//! (`Region::rejected`: the ids of the people), in the catalog only: suggestions skip them, a person's More leaves the face out, and naming the
-//! face with one of them drops it. One undo step for however many faces.
+//! (`Region::rejected`: the ids of the people), in the catalog only: suggestions skip them, a person's More leaves the
+//! face out, and naming the face with one of them drops it. One undo step for however many faces.
 
 use std::collections::BTreeSet;
 
@@ -32,18 +32,17 @@ struct Effect {
 fn reject(cat: &Catalog, region: &mut Region, name: &str, clear: bool) -> Result<Effect> {
     const C: &str = "faces.reject";
     let mut effect = Effect::default();
-    let key = person_key(name);
-    let called = region.name.as_deref().is_some_and(|n| person_key(n) == key);
+    let person = cat.person_named(name);
+    let called = person.is_some() && region.person == person;
     if called && !clear {
         // rejecting a face's own name would leave it carrying a name it rejects
         effect.skipped = true;
         return Ok(effect);
     }
-    let person = cat.person_named(name);
-    // (by name: one this call has just put there)
+    // (by name: one nobody has yet, that this call has just put there)
     let is_listed = region.rejected.iter().any(|r| match r {
         PersonRef::Id(id) => Some(*id) == person,
-        PersonRef::Name(n) => person_key(n) == key,
+        PersonRef::Name(n) => person_key(n) == person_key(name),
     });
     if !is_listed {
         if region.rejected.len() >= MAX_REJECTED {
@@ -53,7 +52,7 @@ fn reject(cat: &Catalog, region: &mut Region, name: &str, clear: bool) -> Result
         effect.listed = true;
     }
     if called {
-        region.name = None;
+        (region.name, region.person) = (None, None);
         effect.cleared = true;
     }
     Ok(effect)

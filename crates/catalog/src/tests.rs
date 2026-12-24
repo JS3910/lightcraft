@@ -787,7 +787,7 @@ fn the_people_of_a_filter_are_tidied_also_when_two_become_one() {
     let mut p = Photo::new(id, Source::Demo { scene: 1 }, "a.jpg", "JPEG", 60, 40, "");
     p.meta.regions = ["Ann", "Bob", "Cid"].map(|n| Region { name: Some(n.into()), ..Default::default() }).into();
     c.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
-    let ann = c.person_named("Ann").unwrap();
+    let [ann, cid] = ["Ann", "Cid"].map(|n| c.person_named(n).unwrap());
     // by name, and as the persons who have the names
     for linked in [false, true] {
         let people = |names: &[&str], all: bool| {
@@ -801,13 +801,13 @@ fn the_people_of_a_filter_are_tidied_also_when_two_become_one() {
         let one = people(&[" Ann ", "ann", ""], true);
         assert_eq!((one.people_shown(&c), one.people.len(), one.people_all), (vec!["Ann".to_string()], 0, false));
         // looking for more photos of someone: whoever else has to be there still has to
-        assert_eq!(people(&["Ann", "Bob"], true).without_person(&c, "ANN"), people(&["Bob"], false));
-        assert_eq!(people(&["Ann", "Bob"], false).without_person(&c, "Ann"), Filter::default());
-        assert_eq!(people(&["Ann", "Bob"], false).without_person(&c, "Cid"), people(&["Ann", "Bob"], false));
+        assert_eq!(people(&["Ann", "Bob"], true).without_person(&c, ann), people(&["Bob"], false));
+        assert_eq!(people(&["Ann", "Bob"], false).without_person(&c, ann), Filter::default());
+        assert_eq!(people(&["Ann", "Bob"], false).without_person(&c, cid), people(&["Ann", "Bob"], false));
         if linked {
             let f = people(&["Ann", "Bob", "Cid"], true).with_person_replaced(c.person_named("Bob").unwrap(), ann).unwrap();
             assert_eq!((f.people_shown(&c), f.people_all), (vec!["Ann".to_string(), "Cid".to_string()], true));
-            assert_eq!(f.with_person_replaced(c.person_named("Cid").unwrap(), ann), Some(people(&["Ann"], false)));
+            assert_eq!(f.with_person_replaced(cid, ann), Some(people(&["Ann"], false)));
         }
     }
 }

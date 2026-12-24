@@ -73,7 +73,7 @@ fn a_card_opens_a_page_with_all_its_faces_the_most_certain_first_and_a_name_ther
 
 #[test]
 fn faces_taken_out_go_back_to_the_unnamed_faces_and_the_page_stays_usable_below_the_size_of_a_card() {
-    let mut m = one_card("page-out", 21);
+    let mut m = one_card("page-out", 26);
     let h = &mut m.h;
     open_page(h);
     let all = faces(h);
@@ -84,27 +84,26 @@ fn faces_taken_out_go_back_to_the_unnamed_faces_and_the_page_stays_usable_below_
     assert_eq!((faces(h), h.app.session.undo.len()), (left.clone(), undo + 1));
     ok(h, "engine.execute", json!({"command": "edit.undo", "params": {}}));
     assert_eq!(faces(h), all, "an undo puts it back in its place");
-    // two selected ones, with the Delete key
-    for i in [4, 5] {
-        ok(h, "ui.clickWidget", json!({"id": format!("suggested-face:{}", all[i])}));
-    }
-    let undo = h.app.session.undo.len();
-    ok(h, "ui.key", json!({"key": "delete"}));
-    let left: Vec<String> = all.iter().enumerate().filter(|(i, _)| ![4, 5].contains(i)).map(|(_, f)| f.clone()).collect();
-    assert_eq!((faces(h), h.app.session.undo.len()), (left, undo + 1));
-    assert!(says(h, "19 faces"), "{:?}", h.painted_text());
+    // the selected ones, with the Delete key
+    let take_eight_out = |h: &mut Headless| {
+        for f in &all[4..12] {
+            ok(h, "ui.clickWidget", json!({"id": format!("suggested-face:{f}")}));
+        }
+        let undo = h.app.session.undo.len();
+        ok(h, "ui.key", json!({"key": "delete"}));
+        assert_eq!((faces(h), h.app.session.undo.len()), ([&all[..4], &all[12..]].concat(), undo + 1));
+        assert!(says(h, "18 faces"), "{:?}", h.painted_text());
+    };
+    take_eight_out(h);
     // too few for a card now: there is none once the page is left, and the faces are all among the Unnamed faces
     ok(h, "ui.clickWidget", json!({"id": "suggestedPage:back"}));
     m.settled();
-    assert_eq!((cards(&mut m.h).len(), unnamed_total(&m.h)), (0, 21));
-    let h = &mut m.h;
-    ok(h, "engine.execute", json!({"command": "edit.undo", "params": {}}));
+    assert_eq!((cards(&mut m.h).len(), unnamed_total(&m.h)), (0, 26));
+    ok(&mut m.h, "engine.execute", json!({"command": "edit.undo", "params": {}}));
     m.settled();
     let h = &mut m.h;
     open_page(h);
-    for f in &all[..3] {
-        ok(h, "ui.clickWidget", json!({"id": format!("suggested-face-hide:{f}")}));
-    }
+    take_eight_out(h);
     for _ in 0..20 {
         step(h);
     }
@@ -119,26 +118,26 @@ fn faces_taken_out_go_back_to_the_unnamed_faces_and_the_page_stays_usable_below_
 fn the_page_works_by_keyboard_and_says_what_it_is() {
     let mut m = Made::new("page-keys", 12);
     let someone = m.look();
-    m.faces(&someone, 22, None);
+    m.faces(&someone, 26, None);
     m.put();
     m.h.view.ctx.enable_accesskit();
     m.open();
     let h = &mut m.h;
-    tab_to(h, "Suggested person, 22 faces");
+    tab_to(h, "Suggested person, 26 faces");
     ok(h, "ui.key", json!({"key": "enter"}));
     assert!(h.app.ui.suggested_page.is_some(), "Enter on the card opens the page");
     let tree = h.view.accesskit.as_ref().expect("an accessibility tree");
     let role = |label: &str| tree.nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some(label)).map(|n| (n.role(), n.is_selected()));
     use egui::accesskit::Role;
-    assert_eq!(role("Face 1 of 22"), Some((Role::ListItem, Some(false))));
-    assert_eq!(role("Take out face 1 of 22").map(|r| r.0), Some(Role::Button));
+    assert_eq!(role("Face 1 of 26"), Some((Role::ListItem, Some(false))));
+    assert_eq!(role("Take out face 1 of 26").map(|r| r.0), Some(Role::Button));
     assert_eq!(role("Name all faces…").map(|r| r.0), Some(Role::Button));
     // out goes the second face, and the keyboard is on the cross of the one that took its place
     let all = faces(h);
-    tab_to(h, "Take out face 2 of 22");
+    tab_to(h, "Take out face 2 of 26");
     ok(h, "ui.key", json!({"key": "enter"}));
     assert_eq!(faces(h), [&all[..1], &all[2..]].concat());
-    assert_eq!(focused(h), "Take out face 2 of 21");
+    assert_eq!(focused(h), "Take out face 2 of 25");
     ok(h, "engine.execute", json!({"command": "view.back", "params": {}}));
     assert_eq!((h.app.ui.view, h.app.ui.suggested_page.is_some()), (ViewMode::People, false));
     m.end();
@@ -146,14 +145,14 @@ fn the_page_works_by_keyboard_and_says_what_it_is() {
 
 #[test]
 fn a_photo_opened_from_the_page_leads_back_to_it_and_another_filter_closes_it() {
-    let mut m = one_card("page-trip", 24);
+    let mut m = one_card("page-trip", 26);
     let h = &mut m.h;
     let card = cards(h)[0].clone();
     let (photo, index) = card.split_once(':').unwrap();
     let face = json!({"photo": photo.parse::<u64>().unwrap(), "index": index.parse::<u64>().unwrap()});
     ok(h, "engine.execute", json!({"command": "view.suggestedPerson", "params": face}));
     let all = faces(h);
-    assert_eq!(all.len(), 24, "the command opens it too");
+    assert_eq!(all.len(), 26, "the command opens it too");
     ok(h, "ui.clickWidget", json!({"id": format!("suggested-face:{}", all[1]), "count": 2}));
     assert_eq!(h.app.ui.view, ViewMode::Detail);
     assert!(says(h, "Back to the suggested person"), "{:?}", h.painted_text());

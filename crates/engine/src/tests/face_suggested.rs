@@ -322,10 +322,6 @@ fn listed(faces: &[Key]) -> Value {
     json!({"faces": faces.iter().map(|(p, i)| json!({"photo": p, "index": i})).collect::<Vec<_>>()})
 }
 
-fn undo_label(s: &Session) -> Option<String> {
-    s.undo.last().map(|e| e.label.clone())
-}
-
 #[test]
 fn faces_taken_out_go_back_to_the_unnamed_faces_in_one_undo_step_and_can_stack_and_be_named_there() {
     let mut m = Made::new("suggested-out");

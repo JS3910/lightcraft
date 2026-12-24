@@ -52,6 +52,8 @@
   person when the name is used again.
 - Rejected names and folders of people belong to the person too: a rename leaves them as they are, combining two people moves
   them to the one who stays, and a rejected name nobody has any more still holds when the name is used again.
+- Renaming someone no longer makes LightCraft compare faces again: the suggestions, the stacks and the person's **More** show the new
+  name at once and are otherwise as they were.
 - A person's name now has one spelling on all their faces, and a rename also reaches faces in Recently Deleted.
 - Person filters, smart albums and filter presets follow a person: after a rename they find the same photos and show the new
   name, and after two people are combined they are for the one who stays. One undo puts it all back. Rules on a part of a name

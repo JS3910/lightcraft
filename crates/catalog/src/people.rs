@@ -239,7 +239,7 @@ impl Catalog {
         self.people.list.iter().map(|(id, p)| (*id, p.name.as_str()))
     }
 
-    /// The names of the people a face rejected.
+    /// The names of the people a face rejected, to show them (whether a face rejected someone is [`Region::rejects`]).
     pub fn rejected_names(&self, r: &Region) -> Vec<String> {
         r.rejected.iter().filter_map(PersonRef::id).filter_map(|id| self.person_name(id)).map(str::to_string).collect()
     }

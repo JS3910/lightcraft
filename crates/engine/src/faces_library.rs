@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use lightcraft_catalog::{Catalog, Photo};
+use lightcraft_catalog::{Catalog, PersonId, Photo};
 use lightcraft_meta::RegionKind;
 
 use crate::faces_arrange::{Face, Key, Person, fingerprint, rect_bits};
@@ -14,7 +14,7 @@ use crate::faces_index::Index;
 
 /// A named face with an embedding.
 struct NamedFace {
-    name: String,
+    person: PersonId,
     key: Key,
     embedding: Arc<[f32]>,
 }
@@ -32,42 +32,45 @@ pub(crate) struct PhotoFaces {
     /// The unnamed ones, each with its region.
     pub unnamed: Vec<(usize, Face)>,
     named: Vec<NamedFace>,
-    /// Whom the faces rejected, by name: a rename changes that and leaves the photo as it was.
-    rejected: Vec<String>,
     /// Some face has no embedding yet, so the same photo may have more faces next time.
     waiting: bool,
     print: u64,
 }
 
 impl PhotoFaces {
-    fn new(photo: &Arc<Photo>, rejected: Vec<String>, catalog: &Catalog, index: &Index) -> PhotoFaces {
-        let mut out = PhotoFaces { photo: photo.clone(), unnamed: Vec::new(), named: Vec::new(), rejected, waiting: false, print: 0 };
+    fn new(photo: &Arc<Photo>, index: &Index) -> PhotoFaces {
+        let mut out = PhotoFaces { photo: photo.clone(), unnamed: Vec::new(), named: Vec::new(), waiting: false, print: 0 };
         // which of the photo's faces with one very box each is (nearly always the only one)
         let mut same_box: Vec<([u64; 4], bool, u32)> = Vec::new();
         for (i, r) in photo.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Face) {
+            // (a name of spaces only is nobody's, and the face is not listed as unnamed either)
+            if r.name.is_some() && r.person.is_none() {
+                continue;
+            }
             let Some(e) = index.get(photo.id.0, &r.rect) else {
                 out.waiting = true;
                 continue;
             };
             let bits = rect_bits(&r.rect);
-            let ord = match same_box.iter_mut().find(|(b, named, _)| *b == bits && *named == r.name.is_some()) {
+            let ord = match same_box.iter_mut().find(|(b, named, _)| *b == bits && *named == r.person.is_some()) {
                 Some((_, _, n)) => {
                     *n = n.saturating_add(1);
                     *n
                 }
                 None => {
-                    same_box.push((bits, r.name.is_some(), 0));
+                    same_box.push((bits, r.person.is_some(), 0));
                     0
                 }
             };
-            let print = match &r.name {
-                Some(name) => {
+            let print = match r.person {
+                Some(person) => {
                     let key = (photo.id.0, bits, ord);
-                    out.named.push(NamedFace { name: name.clone(), key, embedding: e.clone() });
-                    Person::face_print(name, &key, e)
+                    out.named.push(NamedFace { person, key, embedding: e.clone() });
+                    Person::face_print(person, &key, e)
                 }
                 None => {
-                    let face = Face::new(photo.id.0, bits, ord, e.clone(), &catalog.rejected_names(r)).taken_out(r.taken_out);
+                    let rejected: Vec<PersonId> = r.rejected.iter().filter_map(|who| who.id()).collect();
+                    let face = Face::new(photo.id.0, bits, ord, e.clone(), &rejected).taken_out(r.taken_out);
                     let print = fingerprint(&(face.key(), face.stamp));
                     out.unnamed.push((i, face));
                     print
@@ -90,7 +93,7 @@ pub(crate) struct LibraryFaces {
     photos: Vec<Arc<PhotoFaces>>,
     /// The catalog's revision, and the index's generation and edit generation, it was listed at.
     at: (u64, u64, u64),
-    /// The same for the same faces, whatever else changed.
+    /// The same for the same faces of the same people, whatever else changed (their names too).
     pub print: u64,
 }
 
@@ -108,10 +111,8 @@ impl LibraryFaces {
         let mut photos = Vec::with_capacity(old.len());
         for photo in catalog.photos().filter(|p| p.in_library() && p.meta.regions.iter().any(|r| r.kind == RegionKind::Face)) {
             while old.next_if(|o| o.id() < photo.id.0).is_some() {}
-            let rejected: Vec<String> = photo.meta.regions.iter().flat_map(|r| catalog.rejected_names(r)).collect();
-            let same =
-                old.next_if(|o| o.id() == photo.id.0).filter(|o| Arc::ptr_eq(&o.photo, photo) && o.rejected == rejected && !(more && o.waiting));
-            photos.push(same.cloned().unwrap_or_else(|| Arc::new(PhotoFaces::new(photo, rejected, catalog, index))));
+            let same = old.next_if(|o| o.id() == photo.id.0).filter(|o| Arc::ptr_eq(&o.photo, photo) && !(more && o.waiting));
+            photos.push(same.cloned().unwrap_or_else(|| Arc::new(PhotoFaces::new(photo, index))));
         }
         let print = photos.iter().fold(0u64, |sum, p| sum.wrapping_add(p.print));
         Arc::new(LibraryFaces { photos, at, print })
@@ -132,20 +133,19 @@ impl LibraryFaces {
         self.photos.iter().flat_map(|p| p.unnamed.iter().map(|(_, f)| f))
     }
 
-    /// Everyone named, with the embeddings of their faces. A person's fingerprint (who, in which photo, where, what spelling;
+    /// Everyone named, with the embeddings of their faces. A person's fingerprint (who, in which photo, where;
     /// not the region number, which removing another box of the photo changes without any face of theirs changing) is the same
-    /// for the same faces in any order, and changes with any naming, un-naming, rename or merge of theirs.
+    /// for the same faces in any order, and changes with any naming, un-naming or merge of theirs.
     pub fn people(&self) -> Vec<Person> {
         let mut people: Vec<Person> = Vec::new();
-        let mut at: HashMap<String, usize> = HashMap::new();
+        let mut at: HashMap<PersonId, usize> = HashMap::new();
         for f in self.photos.iter().flat_map(|p| &p.named) {
-            let key = f.name.to_lowercase();
-            let i = *at.entry(key.clone()).or_insert_with(|| {
-                people.push(Person::new(key, f.name.clone()));
+            let i = *at.entry(f.person).or_insert_with(|| {
+                people.push(Person::new(f.person));
                 people.len() - 1
             });
             if let Some(p) = people.get_mut(i) {
-                p.add(&f.name, f.key, f.embedding.clone());
+                p.add(f.key, f.embedding.clone());
             }
         }
         people

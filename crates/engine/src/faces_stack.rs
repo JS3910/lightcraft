@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use lightcraft_catalog::PersonId;
 use lightcraft_faces::matching;
 use rayon::prelude::*;
 
@@ -103,21 +104,21 @@ struct Counted {
 /// involve a person whose faces changed are taken away (as they were) and counted again (as they are).
 #[derive(Default)]
 pub(crate) struct Calibration {
-    people: HashMap<String, Counted>,
+    people: HashMap<PersonId, Counted>,
     bins: Vec<u64>,
 }
 
 impl Calibration {
     /// The bar for `people` (see [`bar_from`]). `None` when `cancel` was set (the counts are then as they were).
     pub fn bar(&mut self, people: &[Person], cancel: &AtomicBool) -> Option<f32> {
-        let prints: HashMap<&str, u64> = people.iter().map(|p| (p.key.as_str(), p.fingerprint())).collect();
-        let same = |key: &str, print: u64| self.people.get(key).is_some_and(|c| c.fingerprint == print);
+        let prints: HashMap<PersonId, u64> = people.iter().map(|p| (p.id, p.fingerprint())).collect();
+        let same = |id: PersonId, print: u64| self.people.get(&id).is_some_and(|c| c.fingerprint == print);
         // the people whose pairs are no longer true: changed, or gone; and those whose pairs are not counted yet
-        let stale: Vec<(&str, &Counted)> =
-            self.people.iter().filter(|(k, _)| !prints.get(k.as_str()).is_some_and(|p| same(k, *p))).map(|(k, c)| (k.as_str(), c)).collect();
-        let fresh: Vec<&Person> = people.iter().filter(|p| !same(&p.key, p.fingerprint())).collect();
-        let stale_keys: HashSet<&str> = stale.iter().map(|(k, _)| *k).collect();
-        let fresh_keys: HashSet<&str> = fresh.iter().map(|p| p.key.as_str()).collect();
+        let stale: Vec<(PersonId, &Counted)> =
+            self.people.iter().filter(|(id, _)| !prints.get(id).is_some_and(|p| same(**id, *p))).map(|(id, c)| (*id, c)).collect();
+        let fresh: Vec<&Person> = people.iter().filter(|p| !same(p.id, p.fingerprint())).collect();
+        let stale_ids: HashSet<PersonId> = stale.iter().map(|(id, _)| *id).collect();
+        let fresh_ids: HashSet<PersonId> = fresh.iter().map(|p| p.id).collect();
         let stopped = AtomicBool::new(false);
         let work = |old: bool| {
             let zero = || vec![0i64; BINS];
@@ -125,21 +126,21 @@ impl Calibration {
                 a.iter_mut().zip(b).for_each(|(x, y)| *x += y);
                 a
             };
-            // (a pair of two people who both changed is counted once, by the one with the lower key)
-            let each = |key: &str, faces: &[Arc<[f32]>], acc: &mut Vec<i64>| {
+            // (a pair of two people who both changed is counted once, by the one with the lower id)
+            let each = |id: PersonId, faces: &[Arc<[f32]>], acc: &mut Vec<i64>| {
                 if cancel.load(Ordering::Relaxed) {
                     stopped.store(true, Ordering::Relaxed);
                     return;
                 }
                 if old {
                     for (other, c) in &self.people {
-                        if other != key && !(stale_keys.contains(other.as_str()) && other.as_str() < key) {
+                        if *other != id && !(stale_ids.contains(other) && *other < id) {
                             count_between(acc, -1, faces, &c.faces);
                         }
                     }
                 } else {
                     for q in people {
-                        if q.key != key && !(fresh_keys.contains(q.key.as_str()) && q.key.as_str() < key) {
+                        if q.id != id && !(fresh_ids.contains(&q.id) && q.id < id) {
                             count_between(acc, 1, faces, &q.faces);
                         }
                     }
@@ -148,8 +149,8 @@ impl Calibration {
             if old {
                 stale
                     .par_iter()
-                    .fold(zero, |mut acc, (k, c)| {
-                        each(k, &c.faces, &mut acc);
+                    .fold(zero, |mut acc, (id, c)| {
+                        each(*id, &c.faces, &mut acc);
                         acc
                     })
                     .reduce(zero, add)
@@ -157,7 +158,7 @@ impl Calibration {
                 fresh
                     .par_iter()
                     .fold(zero, |mut acc, p| {
-                        each(&p.key, &p.faces, &mut acc);
+                        each(p.id, &p.faces, &mut acc);
                         acc
                     })
                     .reduce(zero, add)
@@ -173,7 +174,7 @@ impl Calibration {
         for ((bin, a), b) in self.bins.iter_mut().zip(gone).zip(new) {
             *bin = bin.saturating_add_signed(a + b);
         }
-        self.people = people.iter().map(|p| (p.key.clone(), Counted { fingerprint: p.fingerprint(), faces: p.faces.clone() })).collect();
+        self.people = people.iter().map(|p| (p.id, Counted { fingerprint: p.fingerprint(), faces: p.faces.clone() })).collect();
         Some(bar_from(&self.bins))
     }
 
