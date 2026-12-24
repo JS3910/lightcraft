@@ -141,6 +141,7 @@ pub const FIELDS: &[(&str, &str, Kind)] = &[
     ("person", "People", Kind::Keywords),
     ("personCount", "People Count", Kind::Number),
     ("unnamedFaces", "Unnamed Faces", Kind::Number),
+    ("suspectFaces", "Suspected Face Mistakes", Kind::Number),
     ("lora", "LoRA", Kind::Lora),
     // Description
     ("title", "Title", Kind::Text),
@@ -198,7 +199,7 @@ pub const FIELD_GROUPS: &[(&str, &[&str])] = &[
     ("Source", &["album", "virtualCopy", "copyName", "stacked"]),
     ("File", &["fileName", "extension", "filePath", "kind", "format", "duration", "sameContent"]),
     ("Date", &["captureDate", "importDate", "editDate"]),
-    ("Keywords & People", &["keywords", "keywordCount", "person", "personCount", "unnamedFaces", "lora"]),
+    ("Keywords & People", &["keywords", "keywordCount", "person", "personCount", "unnamedFaces", "suspectFaces", "lora"]),
     ("Description", &["title", "caption", "altText", "creator", "copyright", "copyrightStatus"]),
     ("Camera Info", &["camera", "lens", "focalLength", "aperture", "shutterSpeed", "iso", "flash", "exposureBias", "cameraSerial"]),
     ("Film", &["filmStock", "filmCamera", "filmLens"]),
@@ -1375,6 +1376,8 @@ impl Rule {
             }
             "personCount" => num_op(op, Some(p.people().len() as f64), value),
             "unnamedFaces" => num_op(op, Some(p.unnamed_faces() as f64), value),
+            // (nobody knows before the faces were compared: then no rule about their number holds)
+            "suspectFaces" => cat.suspect_face_count(p).is_some_and(|n| num_op(op, Some(n as f64), value)),
             "text" => match cat.rule_text_of(p) {
                 Some(have) => text_op_lowered(op, have, &want),
                 None => text_op_lowered(op, &rule_text(p), &want),
@@ -1456,10 +1459,10 @@ impl Rule {
                     Some(_) => COST_SMALL,
                 }),
                 "text" | "filePath" | "location" => COST_TEXT,
-                "keywords" | "person" | "personCount" | "unnamedFaces" | "lora" | "stacked" | "copyName" | "fileName" | "extension" | "format"
-                | "title" | "caption" | "altText" | "city" | "state" | "country" | "camera" | "lens" | "filmStock" | "filmCamera" | "filmLens"
-                | "creator" | "copyright" | "captureDate" | "importDate" | "editDate" | "shutterSpeed" | "aspect" | "flash" | "cameraSerial"
-                | "exposureBias" => COST_SMALL,
+                "keywords" | "person" | "personCount" | "unnamedFaces" | "suspectFaces" | "lora" | "stacked" | "copyName" | "fileName"
+                | "extension" | "format" | "title" | "caption" | "altText" | "city" | "state" | "country" | "camera" | "lens" | "filmStock"
+                | "filmCamera" | "filmLens" | "creator" | "copyright" | "captureDate" | "importDate" | "editDate" | "shutterSpeed" | "aspect"
+                | "flash" | "cameraSerial" | "exposureBias" => COST_SMALL,
                 _ => COST_SCALAR,
             },
         }

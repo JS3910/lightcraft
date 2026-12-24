@@ -385,7 +385,7 @@ struct Similar {
     rescoring: Vec<serde_json::Value>,
 }
 
-fn rect_json(r: &lightcraft_geom::Rect) -> Value {
+pub(super) fn rect_json(r: &lightcraft_geom::Rect) -> Value {
     json!({"x0": r.x0, "y0": r.y0, "x1": r.x1, "y1": r.y1})
 }
 
@@ -507,6 +507,10 @@ fn rank_face(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"photo": id.0, "index": index, "ranking": ranking}))
 }
 
+/// What `faces.suspects` shares with the commands here.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use imp::{collect, counting_setting, current_with, enabled_cached, have_run, last_run, pending};
+
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use std::sync::Arc;
@@ -542,7 +546,7 @@ mod imp {
 
     /// The chosen recognition model, loaded, with the index reset to it when it changed. `fresh` looks at the models
     /// folder again; otherwise a look made in the last second is trusted (the UI asks every frame).
-    fn current_with(s: &mut Session, cmd: &str, fresh: bool) -> Result<Arc<Embedder>> {
+    pub(in crate::cmd) fn current_with(s: &mut Session, cmd: &str, fresh: bool) -> Result<Arc<Embedder>> {
         if !fresh
             && let Some((_, e)) = &s.faces.embedder
             && s.faces.checked.is_some_and(|t| t.elapsed() < RECHECK)
@@ -711,7 +715,7 @@ mod imp {
     }
 
     /// Take in whatever the worker has finished.
-    fn collect(s: &mut Session) -> (usize, usize) {
+    pub(in crate::cmd) fn collect(s: &mut Session) -> (usize, usize) {
         let finished = s.faces.worker.as_ref().map(Worker::finished).unwrap_or_default();
         finished.into_iter().fold((0, 0), |(e, f), d| {
             // A synchronous faces.index may have worked on this photo too. Only the
@@ -736,7 +740,7 @@ mod imp {
     /// looking at; then everything else. Within the view and within the rest the order is the same: those with named faces
     /// (they are the gallery everything else is compared with), then the rest, and last the photos that only need
     /// searching. With an empty `view` that is the order for the whole library.
-    fn pending(s: &Session, first: &[PhotoId], view: &std::collections::HashSet<PhotoId>, search: bool) -> Vec<PhotoId> {
+    pub(in crate::cmd) fn pending(s: &Session, first: &[PhotoId], view: &std::collections::HashSet<PhotoId>, search: bool) -> Vec<PhotoId> {
         let mut out: Vec<(u8, PhotoId)> = Vec::new();
         for p in s.catalog.photos().filter(|p| p.in_library()) {
             let faces: Vec<_> = p.meta.regions.iter().filter(|r| r.kind == RegionKind::Face).collect();
@@ -957,7 +961,8 @@ mod imp {
 
     /// What `faces.pump` answers while the scan is not running. An order of the unnamed faces that was started before
     /// that still finishes, so the answer goes on saying how many have.
-    fn inactive(s: &Session) -> Value {
+    fn inactive(s: &mut Session) -> Value {
+        super::super::face_suspects::recognition_off(s);
         json!({"active": false, "ordersDone": s.faces.arrange.ended, "ordering": s.faces.arrange.is_running(), "saveError": s.faces.save_error()})
     }
 
@@ -1056,6 +1061,7 @@ mod imp {
         {
             worker.wake_when_done(&s.activity);
         }
+        super::super::face_suspects::pump(s);
         let counting = counting_setting(s, &embedder);
         let shown = shown_setting(s, counting);
         let magnets = s.faces.arrange.magnets(counting.model).map_or_else(|| Found::default().print(), Found::print);
@@ -1259,7 +1265,7 @@ mod imp {
 
     /// The loaded model's own bar and margin: the *counting* setting, and the one suggestions are shown at until another is
     /// worked out from the library ([`shown_setting`]).
-    fn counting_setting(s: &Session, embedder: &Embedder) -> Settings {
+    pub(in crate::cmd) fn counting_setting(s: &Session, embedder: &Embedder) -> Settings {
         let threshold = embedder.manifest().thresholds.match_cosine.unwrap_or(DEFAULT_THRESHOLD);
         Settings { model: fingerprint(&s.faces.index.tag), threshold, margin: DEFAULT_MARGIN }
     }
@@ -1271,7 +1277,7 @@ mod imp {
 
     /// Have the run that `ask` asks for. With `wait` it is started unless its result is there, and waited for. Without, it is
     /// started when no run is going and it was not stopped, and [`crate::faces_arrange::Jobs::take_in`] takes its result in.
-    fn have_run(s: &mut Session, ask: Ask, wait: bool, cmd: &str) -> Result<()> {
+    pub(in crate::cmd) fn have_run(s: &mut Session, ask: Ask, wait: bool, cmd: &str) -> Result<()> {
         let sig = ask.sig();
         if !wait {
             let jobs = &mut s.faces.arrange;
@@ -1303,7 +1309,7 @@ mod imp {
     }
 
     /// What a command that reports on the last run goes by.
-    struct LastRun {
+    pub(in crate::cmd) struct LastRun {
         counting: Settings,
         library: Arc<LibraryFaces>,
         /// There is no unnamed face, so nothing to suggest and no run.
@@ -1313,7 +1319,7 @@ mod imp {
     }
 
     /// The last run for `cmd`, which has one made when it is needed, unless its `wait` is false. `None` while recognition is off.
-    fn last_run(s: &mut Session, p: &Value, cmd: &str) -> Result<Option<LastRun>> {
+    pub(in crate::cmd) fn last_run(s: &mut Session, p: &Value, cmd: &str) -> Result<Option<LastRun>> {
         let wait = match p.get("wait") {
             None | Some(Value::Null) => true,
             Some(Value::Bool(b)) => *b,
@@ -1515,7 +1521,7 @@ mod imp {
     }
 
     /// Whether face recognition is switched on, looked up at most once a second.
-    fn enabled_cached(s: &mut Session, dir: &std::path::Path) -> bool {
+    pub(in crate::cmd) fn enabled_cached(s: &mut Session, dir: &std::path::Path) -> bool {
         if let Some((t, on)) = s.faces.enabled_seen
             && t.elapsed() < RECHECK
         {

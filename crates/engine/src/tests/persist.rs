@@ -201,6 +201,28 @@ fn a_missing_preset_cannot_be_read_without_its_condition_by_an_older_build() {
     assert!(report.upgraded_from.is_none(), "the snapshot must already be current when the preset is written");
 }
 
+/// An older build knows no suspect faces: it would show every photo for such a preset or album. So neither is written beside a
+/// library that could not be upgraded yet.
+#[test]
+fn a_filter_for_suspect_faces_waits_for_the_upgrade() {
+    let store = Flaky { snapshots_only: true, ..Default::default() };
+    let catalog = lightcraft_catalog::Catalog::new().to_snapshot();
+    store.files.set("catalog.snap", format!("{{\"format\":\"lightcraft-catalog\",\"version\":28,\"seq\":0,\"catalog\":{catalog}}}\n").into_bytes());
+    store.set_failing(true);
+    let mut s = open(&store, false);
+    let rule = json!({"ruleSet": {"rules": [{"field": "suspectFaces", "op": "gt", "value": 0}]}});
+    for filter in [json!({"suspectFaces": true}), json!({"text": "faces:suspect"}), rule] {
+        s.filter = Default::default();
+        s.execute("library.filter", &filter).unwrap();
+        assert!(s.execute("filter.savePreset", &json!({"name": "Check"})).is_err(), "{filter}");
+        assert!(s.execute("album.createSmart", &json!({"name": "Check"})).is_err(), "{filter}");
+    }
+    assert!(s.filter_presets.is_empty() && s.catalog.albums().count() == 0 && s.unsaved().is_none());
+    store.set_failing(false);
+    s.execute("filter.savePreset", &json!({"name": "Check"})).unwrap();
+    s.execute("album.createSmart", &json!({"name": "Check"})).unwrap();
+}
+
 /// People are kept by id, which the log of a library that could not be upgraded may not hold: a rejection that needs one is
 /// refused before anything changes, so that nothing after it waits unsaved in memory. By name it can be saved.
 #[test]

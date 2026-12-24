@@ -169,7 +169,7 @@ fn a_rename_and_its_undo_leave_nobody_behind() {
 }
 
 /// A library on disk with Ann on two photos and Bob on one of them; Cy is on none.
-fn saved_library(name: &str) -> (Session, std::path::PathBuf, PhotoId, PhotoId) {
+pub(super) fn saved_library(name: &str) -> (Session, std::path::PathBuf, PhotoId, PhotoId) {
     let d = temp(name);
     let mut s = Session::new().with_fs();
     s.open_library(d.join("lib"), true).unwrap();
@@ -196,7 +196,7 @@ fn preset_file(d: &std::path::Path) -> Value {
     v["filterPresets"].as_array().unwrap().iter().map(|p| p["filter"]["person"].clone()).collect()
 }
 
-fn reopen(mut s: Session, d: &std::path::Path) -> Session {
+pub(super) fn reopen(mut s: Session, d: &std::path::Path) -> Session {
     s.close_library().unwrap();
     drop(s);
     let mut s = Session::new().with_fs();

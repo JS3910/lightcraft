@@ -1,3 +1,4 @@
+use super::super::face_suspects;
 use super::filters::{covers_other_disks, merge_rules, view_rules};
 use super::gps::parse_gps;
 use super::import::{import_batch_done, import_params, list_auto_import_folder, missing_date, organization};
@@ -230,8 +231,9 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                     other => return Err(bad("library.source", format!("unknown source `{other}`"))),
                 };
+                let suspects = face_suspects::view_status(s);
                 s.keep_active_in_view();
-                Ok(json!({"count": s.visible().len()}))
+                Ok(face_suspects::with(json!({"count": s.visible().len()}), suspects))
             }
         ),
         cmd!(
@@ -239,7 +241,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Filter",
             [],
             None,
-            "partial Filter: {text?: search (keyword:Travel includes a keyword and all descendants, -keyword:Travel excludes them, kw: and -kw: are shorter forms, quote names with spaces), rating?, ratingOp?: atLeast|exactly|atMost, flag?: pick|reject|none|null, flags?: [pick|reject|none] (any of them; [] = no constraint), label?, labels?: [red|yellow|green|blue|purple] (any of them; [] = no constraint), unlabeled?: bool (the photos without a label, one more choice of `labels`), kind?, merged?: hdr|panorama|hdrPanorama|any, edited?, virtualCopy?: bool (true: only virtual copies, false: only originals), date?, libraryFolder?: a path from library.folders, keyword?, person?: name (a name nobody has starts to match when someone gets it), personId?: that person's id instead, camera?, filmStock?, filmCamera?, filmLens? (case-insensitive substrings of the film notes), missing?: gps|keywords|title|caption|camera|lens|creator|copyright|rating|flag|label|null, people?: [names] (several people: photos with any of them; [] = no constraint), personIds?: [their ids] instead, peopleAll?: bool (photos with all of `people`), unnamedFaces?: bool (only photos with a face nobody is named on), lora?: {name, min?, max?}|null (a LoRA an image generator used, by its whole name, at any strength or one in the range)}",
+            "partial Filter: {text?: search (keyword:Travel includes a keyword and all descendants, -keyword:Travel excludes them, kw: and -kw: are shorter forms, quote names with spaces), rating?, ratingOp?: atLeast|exactly|atMost, flag?: pick|reject|none|null, flags?: [pick|reject|none] (any of them; [] = no constraint), label?, labels?: [red|yellow|green|blue|purple] (any of them; [] = no constraint), unlabeled?: bool (the photos without a label, one more choice of `labels`), kind?, merged?: hdr|panorama|hdrPanorama|any, edited?, virtualCopy?: bool (true: only virtual copies, false: only originals), date?, libraryFolder?: a path from library.folders, keyword?, person?: name (a name nobody has starts to match when someone gets it), personId?: that person's id instead, camera?, filmStock?, filmCamera?, filmLens? (case-insensitive substrings of the film notes), missing?: gps|keywords|title|caption|camera|lens|creator|copyright|rating|flag|label|null, people?: [names] (several people: photos with any of them; [] = no constraint), personIds?: [their ids] instead, peopleAll?: bool (photos with all of `people`), unnamedFaces?: bool (only photos with a face nobody is named on), suspectFaces?: bool (only photos with a named face that is probably named or boxed wrongly; it finds some mistakes, not all, `faces.suspects` lists the faces and why), lora?: {name, min?, max?}|null (a LoRA an image generator used, by its whole name, at any strength or one in the range)} → {count, suspectFaces?: {complete, why, message}} — with a filter that asks for suspect faces (`suspectFaces`, `faces:suspect` in `text`, or a rule), `suspectFaces` says whether the count is the whole answer; it is not while face recognition is off (then no photo matches) or its work is not finished (`why` as in `faces.suspects`, which waits for the comparing)",
             always,
             |s, p| {
                 let mut f = crate::cmd::filters::command_filter(&s.catalog, "library.filter", p, Some(&s.filter))?;
@@ -262,7 +264,8 @@ pub fn specs() -> Vec<CommandSpec> {
                 }
                 s.filter = f;
                 s.shelved_filter = None;
-                Ok(json!({"count": s.visible().len()}))
+                let suspects = face_suspects::view_status(s);
+                Ok(face_suspects::with(json!({"count": s.visible().len()}), suspects))
             }
         ),
         cmd!(
@@ -413,7 +416,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     }
                     s.filter = f;
                 }
-                Ok(json!({"enabled": s.shelved_filter.is_none(), "count": s.visible().len()}))
+                let suspects = face_suspects::view_status(s);
+                Ok(face_suspects::with(json!({"enabled": s.shelved_filter.is_none(), "count": s.visible().len()}), suspects))
             }
         ),
         cmd!(
@@ -1260,7 +1264,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "New Smart Album…",
             [],
             None,
-            "{name, rules?: partial Filter (rating, ratingOp, flag, flags, label, labels, unlabeled, kind, edited, virtualCopy?: bool (true: only virtual copies, false: only originals), keyword, person or personId, people or personIds, peopleAll, unnamedFaces, camera, lens, filmStock, filmCamera, filmLens (film notes; text also takes film:, filmcamera: and filmlens: tokens), dateFrom, dateTo, date, text, album, missing?: gps|keywords|title|caption|camera|lens|creator|copyright|rating|flag|label (only photos without a value for it), ruleSet: {match: all|any|none, rules: [{field, op, value} | {group: ruleSet}]} — see album.ruleFields; a `person` rule's value is a name, or a number: the person's id; `person`, `people` and a `person` rule with `is` mean that person, also after a rename or a combine, while `contains` and `person:` in `text` look for the text), parent?: folderId} — without `rules`, saves the current view (source + filter)",
+            "{name, rules?: partial Filter (rating, ratingOp, flag, flags, label, labels, unlabeled, kind, edited, virtualCopy?: bool (true: only virtual copies, false: only originals), keyword, person or personId, people or personIds, peopleAll, unnamedFaces, suspectFaces, camera, lens, filmStock, filmCamera, filmLens (film notes; text also takes film:, filmcamera: and filmlens: tokens), dateFrom, dateTo, date, text, album, missing?: gps|keywords|title|caption|camera|lens|creator|copyright|rating|flag|label (only photos without a value for it), ruleSet: {match: all|any|none, rules: [{field, op, value} | {group: ruleSet}]} — see album.ruleFields; a `person` rule's value is a name, or a number: the person's id; `person`, `people` and a `person` rule with `is` mean that person, also after a rename or a combine, while `contains` and `person:` in `text` look for the text; `unnamedFaces` and `suspectFaces` rules count those faces of a photo), parent?: folderId} — without `rules`, saves the current view (source + filter) → {id, count, suspectFaces?: how complete the count is when the rules ask for suspect faces, as in library.filter}",
             always,
             |s, p| {
                 let name = str_param(p, "name").unwrap_or("Smart Album").trim().to_string();
@@ -1272,11 +1276,12 @@ pub fn specs() -> Vec<CommandSpec> {
                     None => view_rules(s),
                 };
                 s.prepare_filter_save(&rules)?;
+                let suspects = face_suspects::status(s, &rules);
                 let parent = p.get("parent").and_then(Value::as_u64).map(AlbumId);
                 let id = s.catalog.alloc_album_id();
                 let album = Album { parent, smart: Some(Box::new(rules)), ..Album::new(id, name) };
                 s.commit("New Smart Album", Op::AddAlbum { album })?;
-                Ok(json!({"id": id.0, "count": s.catalog.album_count(id)}))
+                Ok(face_suspects::with(json!({"id": id.0, "count": s.catalog.album_count(id)}), suspects))
             }
         ),
         cmd!(read "album.ruleFields", "Smart Album Rule Fields", [], None, "{} → [{field, label, kind (text|keywords|number|date|choice|bool|album: an album id|area: {south, west, north, east} in degrees, east < west wraps across ±180°|circle: {lat, lon, radius} in degrees and metres, 1 m–1000 km|lora: {name, min?, max?}, a LoRA's name and the range of its strength), group (field-menu submenu, null at the top level), ops: [{op, label}], choices? (ids), choiceLabels? ({id: label})}] for ruleSet rules, in menu order", always, |_, _| {
@@ -1357,6 +1362,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     r
                 };
                 s.prepare_filter_save(&rules)?;
+                let suspects = face_suspects::status(s, &rules);
                 let set = Op::SetAlbumRules { id, rules: Box::new(rules) };
                 // a new name goes with the rules: one step, applied (and undone) together
                 let rename = str_param(p, "name").map(str::trim).filter(|n| !n.is_empty() && s.catalog.album(id).is_some_and(|a| a.name != *n));
@@ -1364,7 +1370,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     Some(name) => s.commit("Edit Smart Album", Op::Batch { ops: vec![Op::RenameAlbum { id, name: name.to_string() }, set] })?,
                     None => s.commit("Edit Smart Album", set)?,
                 };
-                Ok(json!({"count": s.catalog.album_count(id)}))
+                Ok(face_suspects::with(json!({"count": s.catalog.album_count(id)}), suspects))
             }
         ),
         cmd!("album.rename", "Rename Album", [], None, "{id, name}", always, |s, p| {

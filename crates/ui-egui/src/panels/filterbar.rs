@@ -239,19 +239,20 @@ pub(crate) fn toggle_person(app: &mut LightcraftApp, name: &str) {
 
 /// The People dropdown: everyone named in the library, to tick one or more of (the menu stays open for it), and with
 /// several ticked whether a photo needs any or all of them. Unnamed Faces keeps the photos with a face nobody is named
-/// on, alone or together with the people ticked.
+/// on, and Suspected Face Mistakes those with a named face that is probably wrong, alone or together with the people ticked.
 fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let people = app.caches.people_by_name(&app.session.catalog);
     let f = &app.session.filter;
     let chosen = f.people_shown(&app.session.catalog);
-    let (all, several, unnamed) = (f.people_all, f.people.len() > 1, f.unnamed_faces);
+    let (all, several, unnamed, suspect) = (f.people_all, f.people.len() > 1, f.unnamed_faces, f.suspect_faces);
     let joined = chosen.join(&format!(" {} ", if all { crate::i18n::tr("and") } else { crate::i18n::tr("or") }));
     let shown = match (chosen.is_empty(), unnamed) {
         (false, _) => cut(&joined),
         (true, true) => crate::i18n::tr("Unnamed Faces").to_string(),
+        (true, false) if suspect => cut(crate::i18n::tr("Suspected Face Mistakes")),
         (true, false) => crate::i18n::tr("People").to_string(),
     };
-    let face = dropdown_face(ui, "filter-people", &shown, unnamed || !chosen.is_empty());
+    let face = dropdown_face(ui, "filter-people", &shown, unnamed || suspect || !chosen.is_empty());
     if measuring(ui) {
         return;
     }
@@ -266,9 +267,10 @@ fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             crate::widgets::register_response(widget, out.response.rect, &out.response);
             out.ran
         };
-        if row(ui, "filter:people-none".into(), MenuItem::new(crate::i18n::tr("Anyone")).radio_mark(chosen.is_empty() && !unnamed)) {
+        if row(ui, "filter:people-none".into(), MenuItem::new(crate::i18n::tr("Anyone")).radio_mark(chosen.is_empty() && !unnamed && !suspect)) {
             // everything this menu filters by
-            action = Some(Box::new(|app| filter(app, json!({"person": Value::Null, "people": [], "peopleAll": false, "unnamedFaces": false}))));
+            let none = json!({"person": Value::Null, "people": [], "peopleAll": false, "unnamedFaces": false, "suspectFaces": false});
+            action = Some(Box::new(|app| filter(app, none)));
         }
         for (widget, label, value) in [("any", "Any of Them", false), ("all", "All of Them", true)] {
             let item = MenuItem::new(crate::i18n::tr(label)).radio_mark(several && all == value).enabled(several).keep_open(true);
@@ -281,6 +283,13 @@ fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let item = MenuItem::new(crate::i18n::tr("Unnamed Faces")).check(unnamed).keep_open(true);
         if row(ui, "filter:people-unnamed".into(), item) {
             action = Some(Box::new(move |app| filter(app, json!({"unnamedFaces": !unnamed}))));
+        }
+        let tip = crate::i18n::tr(
+            "Photos with a named face that probably has the wrong name or a badly placed box. Finds some mistakes, not all. Needs face recognition.",
+        );
+        let item = MenuItem::new(crate::i18n::tr("Suspected Face Mistakes")).check(suspect).tooltip(tip.to_owned()).keep_open(true);
+        if row(ui, "filter:people-suspect".into(), item) {
+            action = Some(Box::new(move |app| filter(app, json!({"suspectFaces": !suspect}))));
         }
         craft::ui::display::Divider::horizontal().show(ui);
         if people.is_empty() {
