@@ -178,6 +178,7 @@ fn the_magnets_are_listed_with_their_person_and_why_and_keep_their_place_there()
         (json!("Ann"), json!(31), json!(31), json!(13))
     );
     assert!(m["likeness"].as_f64().unwrap() <= r["likenessLimit"].as_f64().unwrap(), "{r}");
+    assert_eq!(m["personId"], page["personId"]);
     // the person's page is as it was, More included, and shows the face
     assert_eq!(c.s.execute("faces.person", &person).unwrap(), page);
     let confirmed = page["confirmed"].as_array().unwrap();

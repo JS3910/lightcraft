@@ -127,7 +127,8 @@ fn naming_a_face_with_a_rejected_name_drops_that_rejection_in_the_same_edit() {
     s.execute("faces.reject", &json!({"faces": [{"photo": a.0, "index": 2}], "name": "Bob"})).unwrap();
     let undo = s.undo.len();
     s.execute("faces.setName", &json!({"id": a.0, "index": 2, "name": "ann"})).unwrap();
-    assert_eq!((name_of(&s, a, 2).as_deref(), rejected(&s, a, 2)), (Some("ann"), vec!["Bob".to_string()]));
+    // (spelled as the person is: another face in the photo is Ann)
+    assert_eq!((name_of(&s, a, 2).as_deref(), rejected(&s, a, 2)), (Some("Ann"), vec!["Bob".to_string()]));
     s.execute("faces.nameFaces", &json!({"faces": [{"photo": b.0, "index": 0}], "name": "Ann"})).unwrap();
     assert!(rejected(&s, b, 0).is_empty());
     assert_eq!(s.undo.len(), undo + 2);

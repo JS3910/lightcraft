@@ -10,7 +10,7 @@ pub(super) fn merge_rules(
     cat: &lightcraft_catalog::Catalog,
     owner: Option<AlbumId>,
 ) -> Result<lightcraft_catalog::Filter> {
-    let f = crate::cmd::filters::command_filter(c, patch, Some(base))?;
+    let f = crate::cmd::filters::command_filter(cat, c, patch, Some(base))?;
     // only rules this change sets are checked: one that stopped checking since (its album was
     // deleted) doesn't block editing the album's other settings
     let sets_rules = patch.get("ruleSet").is_some_and(|r| !r.is_null());

@@ -1,6 +1,6 @@
 //! Folders the people named in the library are sorted into, one inside another if wanted (the sidebar's People section).
 //!
-//! A person is only a name on faces (`Photo::people`), so a folder holds names, compared as [`crate::Filter::person`]
+//! A folder holds the names of people, compared as [`crate::Filter::person`]
 //! compares them. Someone in no folder is at the top level. A name nobody has at the moment stays in its folder: undo, or
 //! naming a face again, brings the person back to where they were.
 

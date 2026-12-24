@@ -766,6 +766,54 @@ fn folders_of_people_stamped_16_or_21_survive_the_upgrade() {
     }
 }
 
+/// A library of format 28 knows people by name only. Opening it makes one person for each distinct name, spelled as the
+/// People view shows them, and links every face, those its log names too.
+#[test]
+fn format_28_people_get_an_id_each_in_the_upgrade() {
+    use crate::tests_people::{assert_in_step, saved};
+    use lightcraft_meta::Region;
+    let face = |name: &str| Region { name: Some(name.into()), ..Default::default() };
+    let (mut base, _, _) = legacy_parts();
+    let ids: Vec<PhotoId> = base.photos().map(|p| p.id).collect();
+    let folder = crate::PersonFolder { name: "Family".into(), parent: None, people: vec!["Ann".into()] };
+    base.apply(Op::SetPersonFolder { id: 1, folder: Some(folder.clone()) }).unwrap();
+    let mut old: serde_json::Value = serde_json::from_slice(&snap_at(28, &base, "")).unwrap();
+    let names = |n: &[&str]| serde_json::to_value(n.iter().map(|n| face(n)).collect::<Vec<_>>()).unwrap();
+    old["catalog"]["photos"][ids[0].0.to_string()]["meta"]["regions"] = names(&["Ann", " ANN ", "Bo"]);
+    old["catalog"]["photos"][ids[1].0.to_string()]["meta"]["regions"] = names(&["bo", "Cy"]);
+    let old = serde_json::to_vec(&old).unwrap();
+    assert!(!String::from_utf8_lossy(&old).contains("person\""), "the old format has no ids");
+    let mut meta = base.photo(ids[1]).unwrap().meta.clone();
+    meta.regions = vec![face("ann"), face("Di")];
+    let files = MemStore::new();
+    files.set(SNAPSHOT, old.clone());
+    files.set(LOG, format!("{}\n", encode_record(3, &Op::SetMeta { id: ids[1], meta: Box::new(meta) })).into_bytes());
+
+    // while the upgrade can't be written the library works too, and what is appended finds the same people afterwards
+    let store = Refusing { files: files.clone(), refuse: |name| name == SNAPSHOT };
+    let (mut journal, mut c, _) = Journal::open(Box::new(store)).unwrap();
+    let rename = Op::RenamePerson { id: c.person_named("Di").unwrap(), name: "Dina".into() };
+    c.apply(rename.clone()).unwrap();
+    journal.append(&[rename]).unwrap();
+    drop(journal);
+
+    let (_, upgraded, report) = Journal::open(Box::new(files.clone())).unwrap();
+    assert_eq!((report.upgraded_from, report.replayed, report.failed), (Some(28), 2, 0));
+    assert!(report.repaired.is_empty(), "an old format is no damage: {:?}", report.repaired);
+    assert_eq!(saved(&upgraded), saved(&c));
+    assert_in_step(&upgraded);
+    let mut people: Vec<&str> = upgraded.known_people().map(|(_, name)| name).collect();
+    people.sort_unstable();
+    assert_eq!(people, ["Ann", "Bo", "Cy", "Dina"], "one for each name, Cy without a face");
+    let shown: Vec<(String, usize)> = upgraded.people().into_iter().map(|p| (p.name, p.count)).collect();
+    assert_eq!(shown, [("Ann".to_string(), 2), ("Bo".to_string(), 1), ("Dina".to_string(), 1)]);
+    assert_eq!(upgraded.person_folders()[&1], folder);
+    assert_eq!(snapshot_version(&files), u64::from(VERSION));
+    assert_eq!(files.get(&format!("{SNAPSHOT}.v28-4")), Some(old), "the library as it was stays beside it");
+    let (_, again, report) = Journal::open(Box::new(files)).unwrap();
+    assert_eq!((saved(&again), report.upgraded_from), (saved(&upgraded), None));
+}
+
 /// Guard for the version rule (see `journal` → *Format versions*): adding an [`Op`] variant breaks
 /// this match. When it does, bump `journal::VERSION`, add a row to the format table, and add the
 /// variant here under the new version. A version that only adds serialized fields raises
@@ -813,20 +861,21 @@ fn op_variants_are_versioned() {
             Op::SetLensChecked { .. } => 16,
             Op::SetSourceWb { .. } => 18,
             Op::SetPersonFolder { .. } => 28,
+            Op::RenamePerson { .. } => 30,
             Op::SetDngOrigin { .. } => 27,
             Op::SetSidecarReadProfile { .. } => 23,
             Op::SetAlbumPhotoOrder { .. } => 26,
         }
     }
-    /// v28: `Op::SetPersonFolder` and `Catalog.person_folders`; v27: `Photo.dng_origin`.
+    /// v30: `Op::RenamePerson`, `Catalog.people` and `Region.person`; v28: `Op::SetPersonFolder` and `Catalog.person_folders`; v27: `Photo.dng_origin`.
     /// v26: `Album.photo_order`; v25: `Meta.film_stock`, `film_camera` and `film_lens`.
     /// v24: the `Negative` toning controls; v23: `Photo.sidecar_read_profile`; v22: `HistoryStep.start`;
     /// v21 adds `Filter.missing` to saved smart albums;
     /// v20: `EmbeddedVignette.k` attenuation; v19: `Negative.measure_border`;
     /// v18: `Op::Relink.kind` and `Photo.source_relative_wb`; v17: `EmbeddedLens.source = chosen`.
     /// Earlier fields include the lens lookup stamp (v16), denoiser choice (v15), rank (v14) and Lens Blur (v13).
-    const NEWEST_FIELDS: u32 = 28;
-    let newest = since(&Op::SetPersonFolder { id: 1, folder: None });
+    const NEWEST_FIELDS: u32 = 30;
+    let newest = since(&Op::RenamePerson { id: PersonId(1), name: "Ann".into() });
     assert_eq!(newest.max(NEWEST_FIELDS), VERSION, "the newest op's or fields' version must be the current format version");
 }
 

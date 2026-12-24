@@ -2159,6 +2159,7 @@ mod region_drag_tests {
                 rect,
                 kind: lightcraft_meta::RegionKind::Face,
                 name: Some("Jane".into()),
+                person: None,
                 description: None,
                 rejected: Vec::new(),
             })
@@ -2404,6 +2405,7 @@ mod region_drag_tests {
                 rect: *rect,
                 kind: lightcraft_meta::RegionKind::Face,
                 name: None,
+                person: None,
                 description: None,
                 rejected: Vec::new(),
             })
@@ -2456,6 +2458,7 @@ mod region_drag_tests {
                     rect: *rect,
                     kind: lightcraft_meta::RegionKind::Face,
                     name: None,
+                    person: None,
                     description: None,
                     rejected: Vec::new(),
                 })
@@ -2520,6 +2523,7 @@ mod region_drag_tests {
                     rect: *rect,
                     kind: lightcraft_meta::RegionKind::Face,
                     name: Some("Jane Doe".into()),
+                    person: None,
                     description: None,
                     rejected: Vec::new(),
                 })

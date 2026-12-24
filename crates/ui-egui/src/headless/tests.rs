@@ -769,6 +769,7 @@ fn a_small_or_covered_face_box_can_be_removed() {
         rect: lightcraft_geom::Rect { x0, y0, x1, y1 },
         kind: lightcraft_meta::RegionKind::Face,
         name: Some(name.into()),
+        person: None,
         description: None,
         rejected: Vec::new(),
     };
@@ -1129,6 +1130,11 @@ fn a_persons_page_shows_their_faces_and_back_returns_to_everyone() {
     h.request("engine.execute", json!({"command": "view.person", "params": {"name": "John Roe"}}), t);
     open_people(&mut h);
     assert_eq!(h.app.ui.person_page, None, "the People button shows everyone");
+    // a person can be asked for by id too
+    let john = h.app.session.catalog.person_named("John Roe").unwrap().0;
+    h.request("engine.execute", json!({"command": "view.person", "params": {"personId": john}}), t);
+    assert_eq!(h.app.ui.person_page.as_deref(), Some("John Roe"));
+    assert_eq!(h.request("engine.execute", json!({"command": "view.person", "params": {"personId": john + 1000}}), t)["ok"], false);
     // a missing or empty name is refused
     assert_eq!(h.request("engine.execute", json!({"command": "view.person", "params": {}}), t)["ok"], false);
     assert_eq!(h.request("engine.execute", json!({"command": "view.person", "params": {"name": "  "}}), t)["ok"], false);
@@ -7086,14 +7092,15 @@ fn the_loupe_toolbar_says_who_is_in_the_photo() {
     // renaming, then un-naming
     h.app.session.execute("faces.setName", &json!({"id": id.0, "index": 1, "name": "sasha"})).unwrap();
     h.step();
-    assert_eq!(h.app.ui.face_summary, "Johan, sasha");
+    // (the same person as the other face, so spelled as they are)
+    assert_eq!(h.app.ui.face_summary, "Johan, Sasha");
     h.app.session.execute("faces.setName", &json!({"id": id.0, "index": 0, "name": ""})).unwrap();
     h.step();
-    assert_eq!(h.app.ui.face_summary, "Johan, sasha, 1 unnamed");
+    assert_eq!(h.app.ui.face_summary, "Johan, Sasha, 1 unnamed");
     // removing a face
     h.app.session.execute("photo.removeRegion", &json!({"id": id.0, "index": 2})).unwrap();
     h.step();
-    assert_eq!(h.app.ui.face_summary, "sasha, 1 unnamed");
+    assert_eq!(h.app.ui.face_summary, "Sasha, 1 unnamed");
     h.app.session.execute("photo.removeRegion", &json!({"id": id.0, "index": 1})).unwrap();
     h.step();
     assert_eq!(h.app.ui.face_summary, "1 unnamed person");

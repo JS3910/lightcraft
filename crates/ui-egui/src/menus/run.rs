@@ -937,15 +937,27 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             None => Err("map.pasteCoordinates: copy a photo's coordinates first (Copy Coordinates)".into()),
         },
         "view.person" => {
-            // {name}: one person's page in the People view: their faces, and the faces that look like them
-            let Some(name) = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) else {
+            // {name | personId}: one person's page in the People view: their faces, and the faces that look like them
+            let by_id = match p.get("personId").filter(|v| !v.is_null()) {
+                None => None,
+                Some(_) if p.get("name").is_some_and(|n| !n.is_null()) => {
+                    return Some(Err("view.person: give `name` or `personId`, not both".into()));
+                }
+                Some(id) => match id.as_u64().and_then(|id| app.session.catalog.person_name(lightcraft_catalog::PersonId(id))) {
+                    Some(name) => Some(name.to_string()),
+                    None => return Some(Err(format!("view.person: `personId`: no person with id {id}"))),
+                },
+            };
+            let named = p.get("name").and_then(Value::as_str).map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+            let Some(name) = by_id.or(named) else {
                 return Some(Err("view.person: missing `name`".into()));
             };
+            let id = app.session.catalog.person_named(&name).map(|id| id.0);
             crate::panels::people::come_back(app);
             app.ui.view = ViewMode::People;
             app.ui.person_from = None;
-            app.ui.person_page = Some(name.to_string());
-            Ok(json!({"person": name}))
+            app.ui.person_page = Some(name.clone());
+            Ok(json!({"person": name, "personId": id}))
         }
         "view.returnToPeople" => {
             // back to the person's page (or the Unnamed faces) the photos being looked at were opened from

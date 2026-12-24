@@ -71,6 +71,7 @@ mod opened_folder;
 #[cfg(not(target_arch = "wasm32"))]
 mod orf_adoption;
 mod organize;
+mod people_ids;
 mod people_scope;
 mod people_view;
 mod persist;
