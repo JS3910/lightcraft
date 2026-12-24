@@ -39,6 +39,7 @@ pub mod second;
 pub mod slideshow;
 pub mod spot_outline;
 pub mod strip;
+pub mod suggested;
 pub(crate) mod suspects;
 pub mod topbar;
 pub mod unnamed;

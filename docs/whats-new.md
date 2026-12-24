@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### People view: suggested people as cards
+- Between the Named People and the Unnamed faces there is now a card for each group of 20 or more unnamed faces that seem to be one
+  person nobody has named. A name on the card names all its faces at once, and one undo takes it back.
+- How alike the faces of a group must be follows from the faces you named, and a group that seems to mix two people is not shown.
+  Those faces stay in the Unnamed faces. With too few named faces there are no cards, and the view says so.
+- It runs in the background: the row **Looking for people to suggest** shows how far it is and can be cancelled.
+- Big stacks without a suggestion no longer come first in the Unnamed faces; they come after the faces with a suggestion, as
+  the small ones do.
+- `faces.suggestedPeople` gives the same groups without a window.
+
 ### Find named faces that are probably wrong
 - **Suspected Face Mistakes** in the filter bar's People menu shows the photos with a named face that probably has the wrong name or
   a badly placed box. In the search box it is `faces:suspect`, and a smart album can count such faces. The box on the photo is marked,

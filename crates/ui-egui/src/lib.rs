@@ -835,6 +835,8 @@ pub struct Caches {
     pub unnamed_grid: Option<panels::unnamed::Grid>,
     /// The order a click on the unnamed faces waits for, to sort the screen again by it ([`panels::unnamed::settle`]).
     pub unnamed_resort: Option<panels::unnamed::Resort>,
+    /// The suggested people, between the named ones and the unnamed faces.
+    pub suggested: panels::suggested::Seen,
     /// How the People view lay out last frame: what keeps the faces still on the screen when a row of person cards comes or
     /// goes above them (`panels::people`).
     pub people_layout: Option<panels::people::Layout>,
