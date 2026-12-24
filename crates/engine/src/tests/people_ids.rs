@@ -135,19 +135,35 @@ fn answers_that_name_a_person_have_their_id_too() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// A rejected name follows its person to the new one, on the photos of the person too, and one undo restores it all.
+/// A rejection and a folder follow their person to the new name, and one undo restores it all.
 #[test]
 fn a_rename_and_its_undo_leave_nobody_behind() {
     let (mut s, d, a, b) = library("ids-rename");
     s.execute("faces.reject", &json!({"faces": [{"photo": a.0, "index": 2}, {"photo": b.0, "index": 0}], "name": "Ann"})).unwrap();
+    s.execute("people.createFolder", &json!({"name": "Family", "names": ["Ann"]})).unwrap();
     let before = state(&s);
     let people = |s: &Session| s.catalog.known_people().map(|(id, n)| (id.0, n.to_string())).collect::<Vec<_>>();
     let known = people(&s);
     s.execute("faces.renamePerson", &json!({"from": "Ann", "to": "Ada"})).unwrap();
     let regions = &s.catalog.photo(a).unwrap().meta.regions;
-    assert_eq!((regions[0].name.as_deref(), &regions[2].rejected), (Some("Ada"), &vec!["Ada".to_string()]));
+    assert_eq!((regions[0].name.as_deref(), s.catalog.rejected_names(&regions[2])), (Some("Ada"), vec!["Ada".to_string()]));
+    assert_eq!(s.execute("people.folders", &json!({})).unwrap()["folders"][0]["people"], json!(["Ada"]));
     assert_eq!(people(&s).len(), known.len(), "no second person was made");
     s.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!((state(&s), people(&s)), (before, known));
+    assert_eq!((state(&s), people(&s)), (before.clone(), known));
+
+    // combined with Bob, nothing is left that refers to Ann
+    let (ann, bob) = (s.catalog.person_named("Ann").unwrap(), s.catalog.person_named("Bob").unwrap());
+    s.execute("faces.renamePerson", &json!({"from": "Ann", "to": "Bob", "merge": true})).unwrap();
+    let refers = |s: &Session, id| {
+        let faces = s.catalog.photos().flat_map(|p| &p.meta.regions).filter(|r| r.person == Some(id) || r.rejects(id)).count();
+        (faces, s.catalog.folder_of_person(id).is_some())
+    };
+    assert_eq!((refers(&s, ann), refers(&s, bob)), ((0, false), (4, true)));
+    let after = state(&s);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(state(&s), before);
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert_eq!(state(&s), after);
     let _ = std::fs::remove_dir_all(&d);
 }

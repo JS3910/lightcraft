@@ -593,10 +593,12 @@ fn face_boxes(
     let hints = super::faces::hints_for(app, id.0);
     let hints = hints.map(|h| quieted(h, &app.ui.quiet_faces, id.0));
     let people = if app.ui.name_edit.is_some() { app.caches.person_names(&app.session.catalog) } else { Default::default() };
+    let named = app.ui.name_edit.as_ref().and_then(|e| photo.meta.regions.get(e.index));
+    let rejected = named.map(|r| app.session.catalog.rejected_names(r)).unwrap_or_default();
     // while the name box is open and recognition is not set up, the box offers the next step
     let setup = if app.ui.name_edit.is_some() { super::faces::setup(app, ui.ctx()) } else { super::faces::Setup::Running };
     let movable = !matches!(app.ui.right, RightPanel::Crop | RightPanel::Masking | RightPanel::Remove | RightPanel::RedEye);
-    let regions = RegionContext { photo, orient: d.orientation, hints: hints.as_deref(), people: &people, setup, movable };
+    let regions = RegionContext { photo, orient: d.orientation, hints: hints.as_deref(), people: &people, rejected: &rejected, setup, movable };
     match region_overlay(ui, p, map, &regions, &mut app.ui.name_edit) {
         Some(RegionEdit::SetUp) => {
             app.ui.name_edit = None;

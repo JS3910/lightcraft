@@ -44,7 +44,7 @@ pub(super) fn page_now(h: &Headless) -> PersonPage {
             let face = Face { photo: p.id.0, index: i, rect: r.rect, score };
             match r.name.as_deref() {
                 Some("Ann Lee") => confirmed.push(face),
-                None if r.rejects("Ann Lee") => {}
+                None if h.app.session.catalog.rejected_names(r).iter().any(|n| n == "Ann Lee") => {}
                 None => more.push(face),
                 Some(_) => {}
             }
@@ -96,7 +96,8 @@ pub(super) fn names(h: &Headless, id: PhotoId) -> Vec<Option<String>> {
 }
 
 pub(super) fn rejected(h: &Headless, id: PhotoId) -> Vec<String> {
-    h.app.session.catalog.photo(id).unwrap().meta.regions[0].rejected.clone()
+    let cat = &h.app.session.catalog;
+    cat.rejected_names(&cat.photo(id).unwrap().meta.regions[0])
 }
 
 pub(super) fn n(s: &str) -> Option<String> {

@@ -628,7 +628,7 @@ pub fn box_pos(tile: Rect) -> Pos2 {
 /// The names the catalog says are not this face's (the name box offers them last).
 fn rejected_of(app: &LightcraftApp, key: FaceKey) -> Vec<String> {
     let photo = app.session.catalog.photo(lightcraft_catalog::PhotoId(key.0));
-    photo.and_then(|p| p.meta.regions.get(key.1)).map(|r| r.rejected.clone()).unwrap_or_default()
+    photo.and_then(|p| p.meta.regions.get(key.1)).map(|r| app.session.catalog.rejected_names(r)).unwrap_or_default()
 }
 
 /// The list a tile belongs to, as the name box needs it.

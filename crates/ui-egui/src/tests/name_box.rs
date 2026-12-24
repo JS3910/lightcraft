@@ -351,7 +351,8 @@ fn point_at(h: &mut Headless, i: usize) {
 }
 
 fn rejected_names(h: &Headless, id: PhotoId, i: usize) -> Vec<String> {
-    h.app.session.catalog.photo(id).unwrap().meta.regions[i].rejected.clone()
+    let cat = &h.app.session.catalog;
+    cat.rejected_names(&cat.photo(id).unwrap().meta.regions[i])
 }
 
 #[test]

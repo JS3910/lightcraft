@@ -216,7 +216,8 @@ fn stack_up_suggested(h: &mut Headless, members: &[(PhotoId, usize)], name: &str
 }
 
 fn rejected(h: &Headless, id: PhotoId) -> Vec<Vec<String>> {
-    h.app.session.catalog.photo(id).unwrap().meta.regions.iter().map(|r| r.rejected.clone()).collect()
+    let cat = &h.app.session.catalog;
+    cat.photo(id).unwrap().meta.regions.iter().map(|r| cat.rejected_names(r)).collect()
 }
 
 #[test]
