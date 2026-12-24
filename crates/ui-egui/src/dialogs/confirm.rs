@@ -41,6 +41,7 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
                 filter["people"] = json!([]);
                 filter["peopleAll"] = json!(false);
                 filter["unnamedFaces"] = json!(false);
+                filter["suspectFaces"] = json!(false);
                 filter["ruleSet"] = serde_json::Value::Null;
                 app.run("library.filter", filter)?;
                 app.run("library.select", json!({"ids": [first]}))?;

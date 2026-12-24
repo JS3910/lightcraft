@@ -330,6 +330,7 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
     }
     super::chips::show(app, ui, &chips);
+    super::suspects::strip(app, ui);
     if app.ui.filter_bar {
         super::filterbar::show(app, ui);
         if let Some(by) = app.ui.timeline {
@@ -346,6 +347,14 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         };
         if let Some((title, body)) = loop_note {
             super::empty_message(ui, ui.max_rect(), &title, &body);
+        } else if super::suspects::gap(app).is_some() {
+            // (the line above says why)
+            super::empty_message(
+                ui,
+                ui.max_rect(),
+                "No photos to show yet",
+                "Suspected face mistakes are found by comparing the faces in your photos",
+            );
         } else if !chips.is_empty() {
             let body = match total {
                 Some(n) if n > 0 => {

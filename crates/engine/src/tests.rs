@@ -36,6 +36,7 @@ pub(super) mod face_rejections;
 mod face_setting;
 mod face_stacks;
 mod face_suggested;
+mod face_suspects;
 #[cfg(not(target_arch = "wasm32"))]
 mod face_tiles;
 mod face_unnamed_cost;

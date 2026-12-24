@@ -65,8 +65,8 @@
 //! written: it goes on as it is, and its log gets this build's ops until a snapshot upgrades it,
 //! except that a snapshot must upgrade it before appending what its readers cannot replay:
 //! source facts before v18, measured lens shading before v20, missing-metadata smart album
-//! filters before v21, film fields (film notes, film rules and film search tokens) before v25, DNG origins before v27 and the
-//! ids of people in smart albums before v30.)
+//! filters before v21, film fields (film notes, film rules and film search tokens) before v25, DNG origins before v27, and the
+//! ids of people and the filters for suspect faces in smart albums before v30.)
 //!
 //! | Version | Written by | Adds |
 //! |---|---|---|
@@ -172,6 +172,9 @@ const FILM_FORMAT_VERSION: u32 = 25;
 const ALBUM_ORDER_FORMAT_VERSION: u32 = 26;
 /// The format that journals the original raw hash with its converted DNG.
 const DNG_ORIGIN_FORMAT_VERSION: u32 = 27;
+/// The first format whose readers know smart albums that ask for suspect faces (`Filter.suspect_faces`, its search token and rule);
+/// an older reader silently drops the constraint.
+const SUSPECTS_FORMAT_VERSION: u32 = 30;
 /// The format that holds the people a face rejected, those in a folder and those a smart album asks for by id. Until a library
 /// is in it, whose id is whose is worked out again at each open, and an older reader takes names only.
 const PERSON_IDS_FORMAT_VERSION: u32 = 30;
@@ -1210,11 +1213,12 @@ impl Journal {
     }
 
     /// A preset can outlive a session in the same way as an album. Older
-    /// readers of the library would silently ignore a missing-field filter or a film filter, and know nobody by id.
+    /// readers of the library would silently ignore a missing-field filter, a film filter or one for suspect faces, and know nobody by id.
     pub fn needs_snapshot_for_filter(&self, filter: &crate::Filter) -> bool {
         self.behind.is_some_and(|version| {
             (version < MISSING_FORMAT_VERSION && filter.tests_missing_metadata())
                 || (version < FILM_FORMAT_VERSION && names_film_field(filter))
+                || (version < SUSPECTS_FORMAT_VERSION && filter.tests_suspect_faces())
                 || (version < PERSON_IDS_FORMAT_VERSION && filter.holds_person_ids())
         })
     }
@@ -1271,7 +1275,7 @@ impl Journal {
         }
         if self.needs_snapshot_for(ops) {
             return Err(CatalogError::Io(format!(
-                "save a format v{VERSION} snapshot before journaling source facts, lens shading, missing-metadata filters, film fields, DNG origins or people by id"
+                "save a format v{VERSION} snapshot before journaling source facts, lens shading, missing-metadata filters, film fields, filters for suspect faces, DNG origins or people by id"
             )));
         }
         let t0 = web_time::Instant::now();

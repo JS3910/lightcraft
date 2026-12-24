@@ -12,6 +12,13 @@
   the small ones do.
 - `faces.suggestedPeople` gives the same groups without a window.
 
+### Find named faces that are probably wrong
+- **Suspected Face Mistakes** in the filter bar's People menu shows the photos with a named face that probably has the wrong name or
+  a badly placed box. In the search box it is `faces:suspect`, and a smart album can count such faces. The box on the photo is marked,
+  with the reason under the name.
+- It finds the named faces that attract strangers. That is some of the mistakes, not all, and a face it shows can be right.
+- It needs face recognition, and says so when that is off or still at work. `faces.suspects` lists the faces with their reasons.
+
 ### Near-identical unnamed faces get one suggestion together
 - A stack now holds all the near-identical faces, also when LightCraft would suggest different names for some of them, or none. The
   whole stack gets one suggestion, or none, from how much its faces look like each person on average. One odd shot no longer

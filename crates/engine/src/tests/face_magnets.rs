@@ -12,7 +12,7 @@ use super::face_setting::{Rng, library as big_library, mix, name};
 use crate::Session;
 
 /// A face: its photo and region.
-type At = (PhotoId, usize);
+pub(super) type At = (PhotoId, usize);
 
 fn small(index: usize) -> Rect {
     let (x0, y0) = ((index % 40) as f64 * 0.02, (index / 40) as f64 * 0.02);
@@ -53,11 +53,11 @@ fn unnamed(parts: &[(usize, f32)], count: usize) -> Vec<(Option<&'static str>, V
 }
 
 /// Where the faces of [`cast`] are.
-struct Cast {
-    s: Session,
-    dir: std::path::PathBuf,
+pub(super) struct Cast {
+    pub s: Session,
+    pub dir: std::path::PathBuf,
     /// Ann's odd face, which looks like the strangers, and Cy's, which looks like fewer of them.
-    odd: At,
+    pub odd: At,
     /// 30 strangers: like Ann because of her odd face only, and a little less like Bea. They are one stack; the two faces below
     /// are in none.
     strangers: Vec<At>,
@@ -71,7 +71,7 @@ struct Cast {
     di: Vec<At>,
 }
 
-fn cast(test: &str) -> Cast {
+pub(super) fn cast(test: &str) -> Cast {
     let mut faces = ordinary("Ann", 0, 12);
     faces.push((Some("Ann"), unit64(&[(1, 1.0), (0, 0.15)])));
     faces.extend(ordinary("Bea", 2, 10));

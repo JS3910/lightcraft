@@ -55,6 +55,8 @@ pub(super) struct RegionContext<'a> {
     pub setup: crate::panels::faces::Setup,
     /// Dragging a box's body moves it: not while a tool that works on the photo owns the drag.
     pub movable: bool,
+    /// The boxes marked as probably wrong, by region index.
+    pub suspects: &'a std::collections::HashMap<usize, crate::panels::suspects::Mark>,
 }
 
 fn moved_box(shown: lightcraft_geom::Rect, dx: f64, dy: f64) -> lightcraft_geom::Rect {
@@ -430,6 +432,7 @@ pub(super) fn place_label(rect: Rect, size: egui::Vec2, clip: Rect, placed: &[Re
 /// A box's label, laid out: what it says, where, and whether it is the invitation to name the face.
 #[derive(Clone)]
 struct Label {
+    /// What a screen reader says of the box: it starts with what the label shows.
     text: String,
     galley: std::sync::Arc<egui::Galley>,
     color: Color32,
@@ -540,7 +543,11 @@ fn layout_labels(
                 (None, None) if is_face && !dragging => (crate::i18n::tr("Add name").to_string(), t.photo_text_dim, 190, true),
                 _ => return None,
             };
-            let galley = p.layout_no_wrap(text.clone(), Tokens::role_ctx(p.ctx(), TypeRole::Body), color);
+            // a face marked as probably wrong says why under its name
+            let mark = regions.suspects.get(&index);
+            let shown = mark.map_or_else(|| text.clone(), |m| format!("{text}\n{}", m.short));
+            let text = mark.map_or_else(|| text.clone(), |m| format!("{text}, {}. {}", m.short.replace('\n', ", "), m.text));
+            let galley = p.layout_no_wrap(shown, Tokens::role_ctx(p.ctx(), TypeRole::Body), color);
             // an invitation comes and goes with the pointer: it is placed after the names, clear of them all, and
             // never moves one
             if invitation {
@@ -631,7 +638,7 @@ pub(super) fn region_overlay(
     regions: &RegionContext,
     editing: &mut Option<crate::state::NameEdit>,
 ) -> Option<RegionEdit> {
-    let RegionContext { photo, orient, hints, people, rejected, setup, movable } = *regions;
+    let RegionContext { photo, orient, hints, people, rejected, setup, movable, .. } = *regions;
     let t = Tokens::get(ui.ctx());
     let all = &photo.meta.regions;
     let clip = p.clip_rect();
@@ -672,9 +679,7 @@ pub(super) fn region_overlay(
         let dragging = live.filter(|(i, _)| *i == index);
         let (norm, rect) = boxes[index];
         let on_top = hot == Some(index);
-        // white with a black keyline just outside it, so the box shows on any background
-        p.rect_stroke(rect.expand(1.0), 0.0, Stroke::new(1.0, t.shade(190)), StrokeKind::Outside);
-        p.rect_stroke(rect, 0.0, Stroke::new(1.0, t.photo_mark), StrokeKind::Outside);
+        box_frame(p, rect, regions.suspects.contains_key(&index), &t);
         if movable && let Some(moved) = region_body_drag(ui, map, rect, (index, norm), regions, drag_key) {
             edit = Some(moved);
         }
@@ -769,7 +774,9 @@ pub(super) fn region_overlay(
         if is_face && live.is_none() && !editing_this {
             // a click on the label opens the name box, filled with the name or the guess
             let resp = Hit::new(&format!("regionLabel:{index}"), crate::i18n::tr("Click to name this face")).show_at(ui, label);
-            if activate || resp.on_hover_text(crate::i18n::tr("Click to name this face")).clicked() {
+            let tip = crate::i18n::tr("Click to name this face");
+            let tip = regions.suspects.get(&index).map_or_else(|| tip.to_string(), |m| format!("{}\n{tip}", m.text));
+            if activate || resp.on_hover_text(tip).clicked() {
                 *editing = Some(crate::state::NameEdit { return_to_box: activate, ..open_name_edit(ui.ctx(), photo, index, hints) });
             }
         }
@@ -789,6 +796,20 @@ pub(super) fn region_overlay(
         }
     }
     edit
+}
+
+/// The frame of a box: white with a black keyline just outside it, so it shows on any background. A `suspect`, a box that is
+/// probably wrong, has a second, dashed one around it: another shape, not another colour.
+fn box_frame(p: &egui::Painter, rect: Rect, suspect: bool, t: &Tokens) {
+    p.rect_stroke(rect.expand(1.0), 0.0, Stroke::new(1.0, t.shade(190)), StrokeKind::Outside);
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, t.photo_mark), StrokeKind::Outside);
+    if !suspect {
+        return;
+    }
+    let r = rect.expand(5.0);
+    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+    p.rect_stroke(r, 0.0, Stroke::new(4.0, t.shade(190)), StrokeKind::Middle);
+    p.extend(egui::Shape::dashed_line(&corners, Stroke::new(2.0, t.photo_mark), 7.0, 4.0));
 }
 
 /// Side of the accept and reject icons on a suggested label, and the gap between an icon and the name.
@@ -2181,6 +2202,7 @@ mod region_drag_tests {
                         rejected: &[],
                         setup: crate::panels::faces::Setup::Running,
                         movable: true,
+                        suspects: &Default::default(),
                     };
                     edit = region_overlay(ui, &p, &map, &regions, &mut editing);
                 });
@@ -2423,6 +2445,7 @@ mod region_drag_tests {
                 rejected: &[],
                 setup: crate::panels::faces::Setup::Running,
                 movable: true,
+                suspects: &Default::default(),
             };
             let labels = layout_labels(&ui.painter_at(canvas), &regions, &boxes, (false, Some(boxes[8].1.center())), canvas, (vec2(14.0, 7.0), 5.0));
             against = labels[8].as_ref().map(|l| l.invitation && l.caret.is_some());
@@ -2477,6 +2500,7 @@ mod region_drag_tests {
                     rejected: &[],
                     setup: crate::panels::faces::Setup::Running,
                     movable: true,
+                    suspects: &Default::default(),
                 };
                 let labels = layout_labels(&ui.painter_at(canvas), &regions, &boxes, (false, pointer), canvas, (vec2(14.0, 7.0), 5.0));
                 rects = labels.iter().filter_map(|l| l.as_ref().map(|l| l.rect)).collect();
@@ -2543,6 +2567,7 @@ mod region_drag_tests {
                     rejected: &[],
                     setup: crate::panels::faces::Setup::Running,
                     movable: true,
+                    suspects: &Default::default(),
                 };
                 let labels = layout_labels(&ui.painter_at(canvas), &regions, &boxes, (false, None), canvas, (vec2(14.0, 7.0), 5.0));
                 rects = labels.iter().map(|l| l.as_ref().map_or(Rect::NOTHING, |l| l.rect)).collect();
@@ -2664,6 +2689,7 @@ mod region_drag_tests {
                         rejected: &[],
                         setup: crate::panels::faces::Setup::Running,
                         movable: true,
+                        suspects: &Default::default(),
                     };
                     edit = region_overlay(ui, &p, &map, &regions, &mut editing);
                 });
@@ -2732,6 +2758,7 @@ mod region_drag_tests {
                         rejected: &[],
                         setup: crate::panels::faces::Setup::Running,
                         movable: true,
+                        suspects: &Default::default(),
                     };
                     edit = region_overlay(ui, &p, &map, &regions, editing);
                 });

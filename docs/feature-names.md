@@ -43,3 +43,7 @@ The three metadata fields for scanned film (#5897) are labelled **Film stock**, 
 ## Measure Selection as a Roll and Negative Measurement
 
 The button that measures several selected scans of film negatives together (#5780) is labelled **Measure Selection as a Roll**, and the settings group that holds a scan's measurement in the copy, paste, sync and preset checklists is **Negative Measurement** (its partner is **Convert Negative**). Both are plain descriptive words for what they do: a roll is a roll of film, and the measurement is the scan's measurement. They use no other product's feature name. Checked 2026-12-16 against the naming standard's rules; no trademark search was run, since no product name is used.
+
+## Suspected Face Mistakes
+
+The filter that finds named faces that are probably wrong is labelled **Suspected Face Mistakes**, and the reason on a face **Attracts strangers**. Both are plain descriptive words for what they say, chosen without another product's name for a similar function. The ids are `suspectFaces`, `faces:suspect` and `faces.suspects`.

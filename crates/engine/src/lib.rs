@@ -421,22 +421,7 @@ fn clock_minute(now: &str) -> &str {
 
 /// Whether a query can change membership without a catalog edit, including the smart albums it tests.
 fn filter_depends_on_clock(filter: &Filter, catalog: &Catalog) -> bool {
-    if filter.depends_on_now() {
-        return true;
-    }
-    let mut pending = filter.albums_tested();
-    let mut seen = std::collections::HashSet::new();
-    while let Some(id) = pending.pop() {
-        if !seen.insert(id) {
-            continue;
-        }
-        let Some(smart) = catalog.album(id).and_then(|album| album.smart.as_deref()) else { continue };
-        if smart.depends_on_now() {
-            return true;
-        }
-        pending.extend(smart.albums_tested());
-    }
-    false
+    filter.any_tested(catalog, Filter::depends_on_now)
 }
 
 /// Source of [`Session::visible_shared`] generations (process-wide, so two sessions never share one).
@@ -577,6 +562,10 @@ pub struct Session {
     /// place in the order ([`Session::visible`]). It is also what a held view holds ([`Session::hold_view`]).
     /// Another source, filter or sort is another view, and so is a smart album whose rules were changed.
     base: Option<(String, u64, Vec<PhotoId>)>,
+    /// What `base` goes by of the suspect faces ([`Session::view_suspects`]).
+    base_suspects: Option<u64>,
+    /// The view that last had the suspect faces looked for.
+    pub(crate) suspects_question: Option<String>,
     /// How many times the view followed an edit from the list it had, and how many times it was worked out from
     /// every photo (`ui.inspect` → `perf`): what tells a slow library from a slow edit.
     pub view_followed: u64,
@@ -893,6 +882,8 @@ impl Session {
             more_photos: None,
             hold_view: false,
             base: None,
+            base_suspects: None,
+            suspects_question: None,
             view_followed: 0,
             view_worked_out: 0,
             #[cfg(test)]
@@ -3014,6 +3005,7 @@ impl Session {
     /// The current source, filter and sort's photos, without [`Session::narrow`].
     fn visible_unnarrowed(&mut self) -> &[PhotoId] {
         self.reconcile_view();
+        let suspects = self.view_suspects();
         let mut key =
             (self.catalog.revision, format!("{:?}|{:?}|{:?}|{:?}|{:?}", self.source, self.filter, self.sort, self.browse, self.library_folder));
         // What a held view is told apart by: what is shown and how, and for a smart album its rules (rules that were
@@ -3029,6 +3021,9 @@ impl Session {
             // the view fills in as the background checks find files gone (a file found there at
             // its first check changes nothing it shows)
             key.1.push_str(&format!("|{}", self.media.availability.gone_generation()));
+        }
+        if let Some(generation) = suspects {
+            key.1.push_str(&format!("|suspects {generation}"));
         }
         let key_changed = self.visible_key.as_ref() != Some(&key);
         // A time-dependent cache needs one clock read to test its minute stamp. A new view also
@@ -3061,7 +3056,9 @@ impl Session {
             // at their place in the order. The others neither stopped matching nor moved.
             #[cfg(test)]
             let clocked = clocked || self.never_follow;
-            let followed = base.as_ref().filter(|_| !whole && !clocked).and_then(|(_, revision, ids)| {
+            // (other faces found to be suspect: photos nobody touched can match now, or no longer)
+            let found_anew = self.base_suspects != suspects;
+            let followed = base.as_ref().filter(|_| !whole && !clocked && !found_anew).and_then(|(_, revision, ids)| {
                 let touched = self.catalog.touched_since(*revision).filter(|touched| touched.len() <= MAX_FOLLOWED)?;
                 Some(self.catalog.follow(ids, &touched, &f, &sort, within.as_ref()))
             });
@@ -3076,6 +3073,7 @@ impl Session {
             };
             // what the view shows now is what the next edit is followed from, and what it holds until it is
             // refreshed (taken before stacks are arranged, so a photo folded into a stack is held with it)
+            self.base_suspects = suspects;
             self.base = (!whole || holds).then(|| (view, self.catalog.revision, visible.clone()));
             if visible.is_empty() && self.source == LibrarySource::LibraryFolder && !self.folder_holds_photos() {
                 // the shown folder lost its last photo (deleted, moved, removed): everything, not
@@ -3207,7 +3205,8 @@ impl Session {
                 return Some(ids.len());
             }
         }
-        let key = (self.catalog.revision, format!("{:?}|{:?}|{:?}", self.source, self.browse, self.library_folder));
+        let suspects = self.view_suspects();
+        let key = (self.catalog.revision, format!("{:?}|{:?}|{:?}|{suspects:?}", self.source, self.browse, self.library_folder));
         let key_changed = self.total.as_ref().map(|total| &total.0) != Some(&key);
         let cached_minute = self.total.as_ref().and_then(|total| total.2.as_deref());
         let current_now = cached_minute.map(|_| (self.clock)());
