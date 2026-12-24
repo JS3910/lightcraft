@@ -19,6 +19,14 @@ struct NamedFace {
     embedding: Arc<[f32]>,
 }
 
+/// Which face the region `index` of `photo` is to the runs, when it is a named one.
+pub(crate) fn named_key(photo: &Photo, index: usize) -> Option<Key> {
+    let named = |r: &&lightcraft_meta::Region| r.kind == RegionKind::Face && r.name.is_some();
+    let bits = rect_bits(&photo.meta.regions.get(index).filter(named)?.rect);
+    let before = photo.meta.regions.iter().take(index).filter(named).filter(|r| rect_bits(&r.rect) == bits).count();
+    Some((photo.id.0, bits, u32::try_from(before).ok()?))
+}
+
 /// The embedded faces of one photo.
 pub(crate) struct PhotoFaces {
     /// The photo as it was listed: the same one is the same faces.
