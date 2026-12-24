@@ -384,3 +384,43 @@ fn while_the_scan_keeps_finding_faces_a_result_taken_in_does_not_start_the_next_
     assert!(!Arc::ptr_eq(&first, &later), "after the refresh it is asked for again");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_loupe_drops_a_suggestion_the_librarys_own_setting_no_longer_makes() {
+    let (mut h, [photo, _, _], _, dir) = recognising("setting");
+    // twenty people, each in every photo, in pairs who look half alike: their named faces show that a stranger can look that much
+    // like someone. The unnamed faces are strangers, the last one of `photo` a little less like Person 0 than that.
+    let ids: Vec<PhotoId> = h.app.session.catalog.photos().map(|p| p.id).collect();
+    let x = |i: usize| 0.02 * i as f64;
+    let mut unnamed = 0;
+    for (n, id) in ids.iter().enumerate() {
+        let mut regions: Vec<_> = (0..20).map(|i| region(x(i), Some(&format!("Person {i}")))).collect();
+        regions.extend((20..24).map(|i| region(x(i), None)));
+        set_regions(&mut h, *id, regions);
+        for i in 0..20 {
+            let who = if i % 2 == 0 { vec![(i, 1.0)] } else { vec![(i - 1, 0.5), (i, 0.87)] };
+            h.app.session.test_face_embedding(*id, &region(x(i), None).rect, unit(&[&who[..], &[(20 + n % 12, 0.3)]].concat()));
+        }
+        for i in 20..24 {
+            h.app.session.test_face_embedding(*id, &region(x(i), None).rect, unit(&[(32 + unnamed % 30, 1.0), (62, 0.3)]));
+            unnamed += 1;
+        }
+    }
+    h.app.session.test_face_embedding(photo, &region(x(23), None).rect, unit(&[(0, 0.5), (63, 0.87)]));
+    let suggested = |h: &mut Headless| {
+        let hints = crate::panels::faces::hints_for(&mut h.app, photo.0).expect("recognition is on");
+        hints.by_index.get(&23).and_then(|hint| hint.suggestion.clone()).map(|(name, _)| name)
+    };
+    assert_eq!(frames_until(&mut h, 200, |h| h.app.caches.faces_active).map(|_| ()), Some(()));
+    assert_eq!(suggested(&mut h).as_deref(), Some("Person 0"), "at the model's own setting");
+    h.request("ui.set", json!({"view": "people"}), T);
+    let until = Instant::now() + T;
+    while !(up_to_date(&h) && !h.app.caches.faces_ordering) && Instant::now() < until {
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let setting = h.app.session.execute("faces.suggestionSetting", &json!({"wait": false})).unwrap();
+    assert_eq!((setting["workedOut"].clone(), setting["complete"].clone()), (json!(true), json!(true)), "{setting}");
+    assert_eq!(suggested(&mut h), None, "{setting}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

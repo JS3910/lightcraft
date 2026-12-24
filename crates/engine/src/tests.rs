@@ -32,6 +32,7 @@ mod face_quality;
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) mod face_recognize;
 pub(super) mod face_rejections;
+mod face_setting;
 mod face_stacks;
 #[cfg(not(target_arch = "wasm32"))]
 mod face_tiles;
