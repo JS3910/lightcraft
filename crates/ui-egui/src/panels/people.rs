@@ -1,7 +1,7 @@
 //! People: a card per person named on faces (read from XMP): a close-up of their face and how many photos they are in
 //! (a small number on the picture). A click opens that person's page (`person.rs`): only their cropped faces, and the
-//! faces that look like them. Below the people, the faces nobody has named yet (`unnamed.rs`), to be named a group at a
-//! time.
+//! faces that look like them. Below the people, the groups of faces that seem to be somebody nobody has named
+//! (`suggested.rs`), and the faces nobody has named yet (`unnamed.rs`), to be named a group at a time.
 //!
 //! Everything here works from the photos the grid shows (`Session::people_view_photos`: the source chosen in the sidebar,
 //! every filter, a held view, stacks with all their photos, library photos only): the cards (`faces.people`), the Unnamed
@@ -25,11 +25,11 @@ use crate::theme::Tokens;
 use crate::widgets::register;
 use craft::theme::TypeRole;
 
-const GAP: f32 = 14.0;
+pub(super) const GAP: f32 = 14.0;
 pub(super) const PAD: f32 = 20.0;
 const HEADER_H: f32 = 44.0;
 /// The name under a card's picture.
-const NAME_H: f32 = 26.0;
+pub(super) const NAME_H: f32 = 26.0;
 /// The unnamed-faces heading and its hints.
 const SECTION_H: f32 = 70.0;
 
@@ -57,9 +57,11 @@ pub fn tile_edge(thumb: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
     /// Person cards a row.
-    cols: usize,
+    pub(crate) cols: usize,
     /// The height of the person cards, above the faces.
     cards: f32,
+    /// The height of the suggested people, between those and the faces.
+    suggested: f32,
     /// The part of the view that was in the window, from the top of the cards.
     top: f32,
     bottom: f32,
@@ -278,12 +280,12 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // Esc with no name box open drops the selection
     clear_selection_on_escape(app, ui.ctx());
     let unnamed = super::unnamed::faces(app, now);
-    if unnamed.ordering {
+    if unnamed.ordering || app.caches.suggested.now.list.ordering {
         // the order is being worked out on a thread of its own: look again soon, whatever else is (not) happening
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
     }
     app.ui.rejected_unnamed.visit("", ui.ctx().cumulative_pass_nr());
-    if people.is_empty() && unnamed.faces.is_empty() && !unnamed.is_waiting() {
+    if people.is_empty() && unnamed.faces.is_empty() && !unnamed.is_waiting() && !app.caches.suggested.now.is_shown() {
         empty_view(app, ui, &chips, cards.hidden, narrowed);
         return;
     }
@@ -299,8 +301,12 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // a row of person cards that came or went above the faces (a name nobody had) moves the view by its height, while the faces
     // were in view
     if let Some(was) = app.caches.people_layout.filter(|_| holding) {
-        let moved = cards_height(people.len(), was.cols, row_h) - was.cards;
-        if moved != 0.0 && was.cards + 6.0 + SECTION_H < was.bottom {
+        let named = cards_height(people.len(), was.cols, row_h) - was.cards;
+        let named = if was.cards + 6.0 + SECTION_H < was.bottom { named } else { 0.0 };
+        // (the suggested people only once they are scrolled past: a card named is replaced by the next one, under the pointer)
+        let suggested = app.caches.suggested.height(was.cols, row_h) - was.suggested;
+        let moved = named + if was.top >= was.cards + was.suggested { suggested } else { 0.0 };
+        if moved != 0.0 {
             area = area.vertical_scroll_offset((was.top + moved).max(0.0));
         }
     }
@@ -309,7 +315,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         let cols = columns(width, edge);
         let rows = people.len().div_ceil(cols);
         let named_h = cards_height(people.len(), cols, row_h);
-        app.caches.people_layout = Some(Layout { cols, cards: named_h, top: viewport.top(), bottom: viewport.bottom() });
+        let suggested_h = app.caches.suggested.height(cols, row_h);
+        app.caches.people_layout = Some(Layout { cols, cards: named_h, suggested: suggested_h, top: viewport.top(), bottom: viewport.bottom() });
         let (tile_cols, tile_row) = (columns(width, tile), tile + super::face_tile::STRIP_H + GAP);
         // one cell per entry, and after a stack that was opened one per face of it
         let cells = super::unnamed::cells(&unnamed, &app.ui.unnamed_open);
@@ -318,7 +325,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // the rows of the boxes without a clear face lie lower by the line above them
         let last_row = rowed.split_row().unwrap_or(usize::MAX);
         let row_y = |row: usize| row as f32 * tile_row + if row >= last_row { LAST_H } else { 0.0 };
-        let section_top = named_h + 6.0;
+        let section_top = named_h + suggested_h + 6.0;
         let height = section_top + SECTION_H + row_y(tile_rows) + PAD;
         // (a row that empties at the end of the list leaves room below the last tile, never pulls the view down: the room goes as
         // the view is scrolled up)
@@ -353,6 +360,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 card(app, ui, person, Rect::from_min_size(min, vec2(edge, edge + NAME_H)), edge, ppp, selected);
             }
         }
+        // the people who may be in them, nobody having named them
+        let at = area.min + vec2(0.0, named_h);
+        shown += super::suggested::show(app, ui, &super::suggested::Place { at, width, cols, edge, row_h, ppp });
         // the faces nobody has named
         let top = area.top() + section_top;
         ui.painter().line_segment([pos2(area.left() + PAD, top), pos2(area.right() - PAD, top)], Stroke::new(1.0, t.button_border));
@@ -450,6 +460,7 @@ pub(crate) fn follow_view(app: &mut LightcraftApp) {
             app.caches.unnamed_left.clear();
             app.caches.unnamed_grid = None;
             app.caches.unnamed_resort = None;
+            app.caches.suggested = Default::default();
             app.caches.person_page = None;
         } else if seen != generation {
             // (a new catalog revision asks the lists again by itself: only photos that changed without one need this)
@@ -484,7 +495,10 @@ pub(crate) fn left(app: &mut LightcraftApp, pass: u64) {
         app.ui.people_trip = None;
         app.ui.person_from = None;
     }
-    let Some(trip) = &app.ui.people_trip else { return sort_unnamed_afresh(app) };
+    let Some(trip) = &app.ui.people_trip else {
+        app.caches.suggested = Default::default();
+        return sort_unnamed_afresh(app);
+    };
     app.ui.rejected_unnamed.visit("", pass);
     if let Some(name) = &trip.person {
         app.ui.rejected_faces.visit(name, pass);
@@ -588,6 +602,18 @@ pub(super) fn photo_count_text(count: usize) -> String {
     crate::i18n::tr_format!("{n} photo{}", if count == 1 { "" } else { "s" }, n = count)
 }
 
+/// A number on a card's picture `face`, at the bottom right.
+pub(super) fn count_pill(ui: &egui::Ui, face: Rect, count: usize) {
+    let (t, p) = (Tokens::get(ui.ctx()), ui.painter());
+    let g = p.layout_no_wrap(badge_count(count), Tokens::role(ui, TypeRole::Caption), t.photo_mark);
+    let pill = Rect::from_min_size(
+        pos2((face.right() - g.size().x - 14.0).max(face.left() + 2.0), face.bottom() - g.size().y - 11.0),
+        g.size() + vec2(10.0, 6.0),
+    );
+    p.rect_filled(pill, 4.0, t.shade(175));
+    p.galley(pill.min + vec2(5.0, 3.0), g, t.photo_mark);
+}
+
 fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &Person, r: Rect, edge: f32, ppp: f32, selected: bool) {
     let t = Tokens::get(ui.ctx());
     let face = Rect::from_min_size(r.min, vec2(edge, edge));
@@ -624,13 +650,7 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &Person, r: Rect, ed
         p.image(tex.id(), super::layout_overlay::fit(face, tex.size), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     // how many photos they are in, on the picture
-    let g = p.layout_no_wrap(badge_count(person.count), Tokens::role(ui, TypeRole::Caption), t.photo_mark);
-    let pill = Rect::from_min_size(
-        pos2((face.right() - g.size().x - 14.0).max(face.left() + 2.0), face.bottom() - g.size().y - 11.0),
-        g.size() + vec2(10.0, 6.0),
-    );
-    p.rect_filled(pill, 4.0, t.shade(175));
-    p.galley(pill.min + vec2(5.0, 3.0), g, t.photo_mark);
+    count_pill(ui, face, person.count);
     if selected {
         super::grid::selection_ring(p, &t, face, lightcraft_engine::SelectionState::Active);
     } else if resp.hovered() {

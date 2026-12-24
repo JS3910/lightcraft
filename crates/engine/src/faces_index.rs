@@ -708,6 +708,12 @@ impl crate::Session {
         self.faces.arrange.hold = hold;
     }
 
+    /// Hold every run that looks for suggested people while `hold` is true.
+    #[doc(hidden)]
+    pub fn test_hold_face_gathering(&mut self, hold: Option<Arc<std::sync::atomic::AtomicBool>>) {
+        self.faces.arrange.gathering.hold = hold;
+    }
+
     /// Put an embedding in the face index as the scan would.
     #[doc(hidden)]
     pub fn test_face_embedding(&mut self, photo: lightcraft_catalog::PhotoId, rect: &Rect, embedding: Vec<f32>) {

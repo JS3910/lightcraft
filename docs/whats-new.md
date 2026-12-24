@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### People view: suggested people as cards
+- Between the Named People and the Unnamed faces there is now a card for each group of 20 or more unnamed faces that seem to be one
+  person nobody has named. A name on the card names all its faces at once, and one undo takes it back.
+- How alike the faces of a group must be follows from the faces you named, and a group that seems to mix two people is not shown.
+  Those faces stay in the Unnamed faces. With too few named faces there are no cards, and the view says so.
+- It runs in the background: the row **Looking for people to suggest** shows how far it is and can be cancelled.
+- Big stacks without a suggestion no longer come first in the Unnamed faces; they come after the faces with a suggestion, as
+  the small ones do.
+- `faces.suggestedPeople` gives the same groups without a window.
+
 ### Near-identical unnamed faces get one suggestion together
 - A stack now holds all the near-identical faces, also when LightCraft would suggest different names for some of them, or none. The
   whole stack gets one suggestion, or none, from how much its faces look like each person on average. One odd shot no longer
