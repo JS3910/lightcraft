@@ -252,19 +252,24 @@ fn face_calibration_cost() {
 #[ignore = "timing harness: run it in a release build and read the printed times"]
 fn face_setting_cost() {
     for skewed in [false, true] {
-        time_setting(skewed, false);
+        time_setting(skewed, None);
     }
 }
 
 /// The same library with its unnamed faces in shoots of eight near-identical ones: what stacking them all in one pool costs, and
-/// suggesting a name for each stack; beside it, what stacking them apart by the name each would be suggested costs.
+/// suggesting a name for each stack; beside it, what stacking them apart by the name each would be suggested costs. Then with people
+/// who look so much alike that most faces score near the bar against several of them, where the few people kept for each face
+/// settle the least.
 #[test]
 #[ignore = "timing harness: run it in a release build and read the printed times"]
 fn face_together_cost() {
-    time_setting(true, true);
+    for alike in [1.0, 12.0] {
+        time_setting(true, Some(alike));
+    }
 }
 
-fn time_setting(skewed: bool, shoots: bool) {
+/// `shoots`: the unnamed faces are in shoots of near-identical ones, and the first numbers of everybody count this many times.
+fn time_setting(skewed: bool, shoots: Option<f32>) {
     use std::sync::atomic::AtomicBool;
 
     use lightcraft_catalog::{Op, Photo, Source};
@@ -278,10 +283,11 @@ fn time_setting(skewed: bool, shoots: bool) {
     let (mut s, _) = setup(&d, DIM as u64);
     s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    let centres: Vec<Vec<f32>> = (0..people * 3 + 5).map(|_| unit((0..DIM).map(|_| rng.next()).collect())).collect();
+    let alike = |i: usize| if i < 8 { shoots.unwrap_or(1.0) } else { 1.0 };
+    let centres: Vec<Vec<f32>> = (0..people * 3 + 5).map(|_| unit((0..DIM).map(|i| alike(i) * rng.next()).collect())).collect();
     let mut shoot = Vec::new();
     let mut faces = (0..named + unnamed).map(|i| {
-        if shoots && i > named && i % 8 != 0 {
+        if shoots.is_some() && i > named && i % 8 != 0 {
             let v: &Vec<f32> = &shoot;
             return (region_at(i % 2, None), unit(v.iter().map(|x| x + 0.25 * rng.next() * 0.2).collect()));
         }
@@ -314,12 +320,15 @@ fn time_setting(skewed: bool, shoots: bool) {
     }
     let (mut state, quiet) = (State::default(), AtomicBool::new(false));
     let mut apart: Vec<crate::faces_stack::StackState> = Vec::new();
-    println!("{named} named faces of {people} people (skewed: {skewed}), {unnamed} unnamed, {} threads:", rayon::current_num_threads());
+    println!(
+        "{named} named faces of {people} people (skewed: {skewed}, shoots: {shoots:?}), {unnamed} unnamed, {} threads:",
+        rayon::current_num_threads()
+    );
     let mut run = |s: &mut Session, what: &str| {
         let started = Instant::now();
         let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
         let listing = started.elapsed();
-        let ask = Ask::new(Settings { model: 1, threshold: 0.55, margin: 0.06 }, library, (!shoots).then(Vec::new));
+        let ask = Ask::new(Settings { model: 1, threshold: 0.55, margin: 0.06 }, library, shoots.is_none().then(Vec::new));
         let started = Instant::now();
         let input = ask.input();
         let laid_out = started.elapsed();
@@ -343,7 +352,7 @@ fn time_setting(skewed: bool, shoots: bool) {
             shown.measured,
             magnets.found.magnets.len()
         );
-        if !shoots {
+        if shoots.is_none() {
             return;
         }
         // as it was: the faces nobody is suggested for, and those suggested each person, stacked apart
@@ -367,7 +376,7 @@ fn time_setting(skewed: bool, shoots: bool) {
         let started = Instant::now();
         let names = suggest(&state, &input, &Scores { best }, &magnets, &found, shown.settings, &quiet).expect("not cancelled");
         println!(
-            "        stacked apart by suggestion {as_it_was:.2?} ({was} stacks); in one pool {stacking:.2?} ({} stacks), a name for each {:.2?} ({} faces suggested one)",
+            "        stacked apart by suggestion {as_it_was:.2?} ({was} stacks); in one pool {stacking:.2?} ({} stacks), a name for each {:.2?} ({} faces suggested one); bar {bar:.3}",
             found.groups.len(),
             started.elapsed(),
             names.by_face.iter().flatten().count()
