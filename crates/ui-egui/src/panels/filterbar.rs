@@ -226,9 +226,9 @@ pub(crate) fn filter_people(app: &mut LightcraftApp, names: Vec<String>, all: bo
 
 /// Add `name` to the people the filter names, or take them out; any or all of them stays as it was.
 pub(crate) fn toggle_person(app: &mut LightcraftApp, name: &str) {
-    let f = &app.session.filter;
-    let mut names: Vec<String> = f.people_shown().into_iter().map(str::to_string).collect();
-    if f.names_person(name) {
+    let (f, cat) = (&app.session.filter, &app.session.catalog);
+    let mut names = f.people_shown(cat);
+    if f.names_person(cat, name) {
         names.retain(|n| n.trim().to_lowercase() != name.trim().to_lowercase());
     } else {
         names.push(name.to_string());
@@ -243,7 +243,7 @@ pub(crate) fn toggle_person(app: &mut LightcraftApp, name: &str) {
 fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let people = app.caches.people_by_name(&app.session.catalog);
     let f = &app.session.filter;
-    let chosen: Vec<String> = f.people_shown().into_iter().map(str::to_string).collect();
+    let chosen = f.people_shown(&app.session.catalog);
     let (all, several, unnamed) = (f.people_all, f.people.len() > 1, f.unnamed_faces);
     let joined = chosen.join(&format!(" {} ", if all { crate::i18n::tr("and") } else { crate::i18n::tr("or") }));
     let shown = match (chosen.is_empty(), unnamed) {
@@ -288,7 +288,7 @@ fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
         for (name, _) in people.iter() {
             // (a name is the user's: shown as written, never read for a mnemonic marker)
-            let ticked = app.session.filter.names_person(name);
+            let ticked = app.session.filter.names_person(&app.session.catalog, name);
             let item = MenuItem::new(name.replace('&', "&&")).check(ticked).keep_open(true);
             if row(ui, format!("filter:person-{name}"), item) {
                 let name = name.clone();

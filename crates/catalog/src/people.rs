@@ -8,7 +8,8 @@
 //! way a face gets into the catalog: [`Catalog::apply`] sends the regions of each `Op::AddPhoto` and `Op::SetMeta` through
 //! [`Catalog::link_people`] (a command, an import, an undo and a replayed journal all end there), `Op::RenamePerson`
 //! rewrites every face of the person, and [`Catalog::repair`] links what a snapshot of an older format or a damaged one
-//! holds. So whoever makes a region only has to say the name. What always holds:
+//! holds. So whoever makes a region only has to say the name. (The rules of smart albums hold ids alone, see
+//! [`crate::person_ref`].) What always holds:
 //!
 //! - a face with a name has the id of a person here, and its name is spelled exactly as that person's;
 //! - every other region (no name, a blank one, a pet) has no id.
@@ -112,6 +113,11 @@ impl People {
         id
     }
 
+    /// The person called `name`, someone new when nobody is.
+    pub(crate) fn find_or_make(&mut self, name: &str) -> PersonId {
+        self.find(name).unwrap_or_else(|| self.make(name))
+    }
+
     /// Where the table stands, for [`Self::take_back`].
     pub(crate) fn mark(&self) -> u64 {
         self.next
@@ -144,7 +150,7 @@ impl People {
                 None => None,
                 Some(name) => {
                     let own = r.person.filter(|id| self.name(*id).is_some_and(|n| n == name || person_key(n) == person_key(name)));
-                    own.or_else(|| self.find(name)).or_else(|| Some(self.make(name)))
+                    Some(own.unwrap_or_else(|| self.find_or_make(name)))
                 }
             };
         }
@@ -259,9 +265,13 @@ impl Catalog {
     /// Links every face to its person: what a snapshot from before the people table needs (nothing is reported then), and
     /// what puts a damaged one right. A face whose id is nobody's gives that person back their name, unless someone else has
     /// the name; a face with a name and no id, or with someone else's id, goes by its name; an id without a name goes.
-    /// A person made here is spelled as the People view shows them: as on the first library photo.
+    /// A person made here is spelled as the People view shows them: as on the first library photo. The smart albums' rules come
+    /// last, so a name in them makes someone only when no face has it.
     pub(crate) fn repair_people(&mut self, changed: &mut Vec<String>) {
-        let older = self.people.is_unused() && !self.photos.values().any(|p| p.meta.regions.iter().any(|r| r.person.is_some()));
+        let in_rules: BTreeSet<PersonId> =
+            self.albums.values().filter_map(|a| a.smart.as_ref()).flat_map(|f| f.people_meant()).filter_map(|who| who.id()).collect();
+        let older =
+            self.people.is_unused() && in_rules.is_empty() && !self.photos.values().any(|p| p.meta.regions.iter().any(|r| r.person.is_some()));
         let mut found = Vec::new();
         let names: Vec<(PersonId, String)> = self.people.list.iter().map(|(id, p)| (*id, p.name.clone())).collect();
         for (id, name) in names {
@@ -289,6 +299,14 @@ impl Catalog {
                 found.push(format!("person {} was missing: made again from a face", id.0));
             }
         }
+        // someone only a smart album still knows: their name is lost, but its rule still says that it is about one person,
+        // and nobody else may get their id
+        for id in in_rules.into_iter().filter(|id| is_plausible(*id)) {
+            if self.people.name(id).is_none() {
+                self.people.put(id, &format!("Person {}", id.0));
+                found.push(format!("person {} was missing: made again for the smart albums that ask for them", id.0));
+            }
+        }
         let past = self.people.list.keys().next_back().map_or(0, |id| id.0.saturating_add(1));
         if self.people.next < past || self.people.next > u64::MAX / 2 {
             self.people.next = past;
@@ -310,6 +328,14 @@ impl Catalog {
         }
         if linked > 0 {
             found.push(format!("{linked} photo(s) with faces that did not match the people: linked again by name"));
+        }
+        let mut albums = 0usize;
+        for rules in self.albums.values_mut().filter_map(|a| a.smart.as_deref_mut()) {
+            albums += usize::from(self.people.link_rules(rules));
+        }
+        if albums > 0 {
+            self.plans = Default::default();
+            found.push(format!("{albums} smart album(s) with people by name: linked to the people"));
         }
         if !older {
             changed.append(&mut found);

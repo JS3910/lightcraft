@@ -340,3 +340,27 @@ fn faces_and_people_that_do_not_match_are_linked_again() {
     let (fixed, _) = load_edited(&c, |v| drop(v.as_object_mut().unwrap().remove("people")));
     assert_eq!(fixed.known_people().collect::<Vec<_>>(), c.known_people().collect::<Vec<_>>());
 }
+
+/// Smart albums that ask for somebody who is in no table: the id stays theirs, whoever comes next.
+#[test]
+fn a_smart_album_keeps_a_person_who_is_missing() {
+    use lightcraft_meta::Region;
+    let (mut c, ids) = sound();
+    let rules = |person: &str| Some(Box::new(Filter { person: Some(person.into()), ..Default::default() }));
+    let smart = |id: u64, person: &str| Op::AddAlbum { album: Album { smart: rules(person), ..Album::new(AlbumId(id), "Smart") } };
+    c.apply(smart(50, "Ann")).unwrap();
+    c.apply(smart(51, "Bo")).unwrap();
+    let (mut fixed, report) = load_edited(&c, |v| {
+        // the table is gone, one album has a name, the other an id
+        v.as_object_mut().unwrap().remove("people");
+        v["albums"]["51"]["smart"]["person"] = "Bo".into();
+    });
+    assert!(!report.repaired.is_empty());
+    let who = |c: &Catalog, id: u64| c.album(AlbumId(id)).unwrap().smart.as_ref().unwrap().describe_with(c);
+    assert_eq!((who(&fixed, 50), who(&fixed, 51)), ("person Person 1".to_string(), "person Bo".to_string()));
+    let mut meta = fixed.photo(ids[0]).unwrap().meta.clone();
+    meta.regions = ["Cy", "Bo"].map(|n| Region { name: Some(n.into()), ..Default::default() }).into();
+    fixed.apply(Op::SetMeta { id: ids[0], meta: Box::new(meta) }).unwrap();
+    assert_eq!((fixed.album_count(AlbumId(50)), fixed.album_count(AlbumId(51))), (0, 1), "nobody new gets the id");
+    assert_eq!(load_edited(&fixed, |_| {}).1.repaired, Vec::<String>::new());
+}

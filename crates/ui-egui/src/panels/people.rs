@@ -17,7 +17,7 @@ use craft::ui::buttons::Button;
 use craft::ui::contract::{Props as _, Show as _};
 use craft::ui::primitives::IconSpec;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use lightcraft_catalog::Person;
+use lightcraft_catalog::{Person, PersonRef};
 use serde_json::json;
 
 use crate::LightcraftApp;
@@ -103,9 +103,9 @@ pub struct PeopleTrip {
     /// The person whose page they were opened from (`None`: the Unnamed faces).
     pub person: Option<String>,
     /// The person filter there was before.
-    pub before: Option<String>,
+    pub before: Option<PersonRef>,
     /// The person filter that was set for it (`None`: none was).
-    pub set: Option<String>,
+    pub set: Option<PersonRef>,
     /// The source the photos come from, as text.
     pub source: String,
 }
@@ -132,7 +132,8 @@ fn source_of(app: &LightcraftApp) -> String {
 pub(crate) fn come_back(app: &mut LightcraftApp) {
     let Some(trip) = app.ui.people_trip.take() else { return };
     if trip.set.is_some() && app.session.filter.person == trip.set {
-        let _ = app.run("library.filter", json!({"person": trip.before}));
+        let before = trip.before.map(|who| who.name(Some(&app.session.catalog)));
+        let _ = app.run("library.filter", json!({"person": before}));
     }
 }
 
@@ -285,7 +286,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     }
     super::chips::show(app, ui, &chips);
     let ppp = ui.ctx().pixels_per_point();
-    let active = app.session.filter.person.clone();
+    let active = app.session.filter.person.as_ref().map(|who| who.name(Some(&app.session.catalog)));
     let (edge, tile) = (card_edge(thumb), tile_edge(thumb));
     let row_h = edge + NAME_H + GAP;
     // While the Unnamed faces keep their places (not sorted afresh), the faces stay still on the screen: the face that moves into

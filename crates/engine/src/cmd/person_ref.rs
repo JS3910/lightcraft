@@ -56,24 +56,74 @@ pub(super) fn by_name<'a>(cat: &Catalog, c: &str, p: &'a Value, keys: &[(&str, &
     Ok(Cow::Owned(p))
 }
 
-/// [`by_name`] for a filter: `personId` is its `person`, `personIds` its `people`.
+/// [`by_name`] for a filter: `personId` is its `person`, `personIds` its `people`. A filter that was answered
+/// ([`filter_answer`]) has both and can be sent back as it is, so both are taken here when they say the same.
 pub(super) fn filter_by_name<'a>(cat: &Catalog, c: &str, filter: &'a Value) -> Result<Cow<'a, Value>> {
-    by_name(cat, c, filter, &[("personId", "person"), ("personIds", "people")])
+    const KEYS: [(&str, &str); 2] = [("personId", "person"), ("personIds", "people")];
+    let is_number = |v: &Value| v.is_number() || v.as_array().is_some_and(|a| a.iter().any(Value::is_number));
+    if let Some((id, name)) = KEYS.into_iter().find(|(_, name)| filter.get(name).is_some_and(is_number)) {
+        return Err(bad(c, format!("`{name}` takes names; give ids as `{id}`")));
+    }
+    let agrees = |id: &str, name: &str| {
+        let (Some(ids), Some(names)) = (filter.get(id), filter.get(name)) else { return false };
+        let one = |id: &Value, name: &Value| name.as_str().is_some_and(|n| id_of(cat, n) == *id);
+        match (ids, names) {
+            (Value::Array(ids), Value::Array(names)) => ids.len() == names.len() && ids.iter().zip(names).all(|(id, name)| one(id, name)),
+            (id, name) => one(id, name),
+        }
+    };
+    let mut filter = Cow::Borrowed(filter);
+    for (id, name) in KEYS {
+        if agrees(id, name)
+            && let Some(f) = filter.to_mut().as_object_mut()
+        {
+            f.remove(id);
+        }
+    }
+    Ok(match filter {
+        Cow::Borrowed(f) => by_name(cat, c, f, &KEYS)?,
+        Cow::Owned(f) => Cow::Owned(by_name(cat, c, &f, &KEYS)?.into_owned()),
+    })
 }
 
-/// In rules, a person rule whose value is a number means the person with that id.
-pub(super) fn rules_by_name(cat: &Catalog, c: &str, filter: &mut Filter) -> Result<()> {
-    fn set_by_name(cat: &Catalog, c: &str, set: &mut RuleSet) -> Result<()> {
-        for rule in &mut set.rules {
-            match rule {
-                Rule::Group { group } => set_by_name(cat, c, group)?,
-                Rule::Field { field, value, .. } if field == "person" && value.is_number() => {
-                    *value = Value::String(name_of(cat, value, "value", c)?);
-                }
-                Rule::Field { .. } => {}
+/// In the rules a request gives, a person rule whose value is a number means the person with that id.
+pub(super) fn rules_by_name(cat: &Catalog, c: &str, set: &mut RuleSet) -> Result<()> {
+    for rule in &mut set.rules {
+        match rule {
+            Rule::Group { group } => rules_by_name(cat, c, group)?,
+            Rule::Field { field, value, .. } if field == "person" && value.is_number() => {
+                *value = Value::String(name_of(cat, value, "value", c)?);
+            }
+            Rule::Field { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+/// A filter in an answer: people by name, with their ids beside (`personId`, `personIds`, and `personId` in a rule for
+/// one person; null for a name nobody has).
+pub(crate) fn filter_answer(cat: &Catalog, filter: &Filter) -> Value {
+    fn rules(cat: &Catalog, set: &mut Value) {
+        for rule in set.get_mut("rules").and_then(Value::as_array_mut).into_iter().flatten() {
+            if let Some(group) = rule.get_mut("group") {
+                rules(cat, group);
+            } else if rule["field"] == "person"
+                && rule["op"] == "is"
+                && let Some(name) = rule["value"].as_str()
+            {
+                rule["personId"] = id_of(cat, name);
             }
         }
-        Ok(())
     }
-    filter.rule_set.as_mut().map_or(Ok(()), |set| set_by_name(cat, c, set))
+    let mut v = serde_json::to_value(filter.by_name(cat)).unwrap_or_default();
+    if let Some(name) = v["person"].as_str() {
+        v["personId"] = id_of(cat, name);
+    }
+    if let Some(names) = v.get("people").and_then(Value::as_array) {
+        v["personIds"] = names.iter().map(|n| n.as_str().map_or(Value::Null, |n| id_of(cat, n))).collect();
+    }
+    if let Some(set) = v.get_mut("ruleSet") {
+        rules(cat, set);
+    }
+    v
 }

@@ -31,6 +31,7 @@ mod model_names;
 pub mod opened_folder;
 pub mod people;
 pub mod person_folders;
+pub mod person_ref;
 pub mod query;
 pub mod recipe;
 pub mod rules;
@@ -56,6 +57,7 @@ pub use lock::{LibraryLock, LockError, LockOwner};
 pub use model::*;
 pub use opened_folder::OpenedFolder;
 pub use person_folders::PersonFolder;
+pub use person_ref::PersonRef;
 pub use query::{DateGroup, Filter, Person, RatingOp, Sort, SortKey, mix64};
 pub use recipe::{LoraFilter, RecipeTagger};
 pub use rules::{Match, Rule, RuleSet};
@@ -1253,7 +1255,7 @@ impl Catalog {
                 let p = self.photo_mut(id)?;
                 Op::SetHistoryCursor { id, cursor: std::mem::replace(&mut p.history_cursor, cursor) }
             }
-            Op::AddAlbum { album } => {
+            Op::AddAlbum { mut album } => {
                 self.plans = PlansMemo::default();
                 self.index.forget_loops();
                 if self.albums.contains_key(&album.id) {
@@ -1264,11 +1266,12 @@ impl Catalog {
                 {
                     return Err(CatalogError::Invalid("parent must be an existing folder".into()));
                 }
-                if let Some(rules) = &album.smart {
+                if let Some(rules) = album.smart.as_deref_mut() {
                     if album.folder || !album.photos.is_empty() {
                         return Err(CatalogError::Invalid("a smart album holds rules, not photos".into()));
                     }
                     self.validate_rules(rules)?;
+                    self.people.link_rules(rules);
                 }
                 let id = album.id;
                 self.next_album = self.next_album.max(id.0.saturating_add(1));
@@ -1358,10 +1361,11 @@ impl Catalog {
                 let a = self.album_mut(id)?;
                 Op::SetAlbumCover { id, cover: std::mem::replace(&mut a.cover, cover) }
             }
-            Op::SetAlbumRules { id, rules } => {
+            Op::SetAlbumRules { id, mut rules } => {
                 self.plans = PlansMemo::default();
                 self.index.forget_loops();
                 self.validate_rules(&rules)?;
+                self.people.link_rules(&mut rules);
                 let a = self.album_mut(id)?;
                 let Some(old) = a.smart.as_mut() else {
                     return Err(CatalogError::Invalid("not a smart album".into()));
@@ -1605,8 +1609,8 @@ impl Catalog {
     /// id it is filed under; the id counters lie past every id in use; a stack keeps only photos
     /// in the catalog, once each, and goes when fewer than two are left; an album whose parent is
     /// missing, not a folder or inside itself moves to the top level, and so does a folder of people; a photo keeps its newest
-    /// [`HISTORY_LIMIT`] History steps; every named face and its person are linked ([`people`]; a catalog from before the
-    /// people table gets one here, which is not reported). Returns what was changed (nothing, for a catalog this build
+    /// [`HISTORY_LIMIT`] History steps; every named face and its person are linked, and the people of smart
+    /// albums ([`people`]; a catalog from before the people table gets one here, which is not reported). Returns what was changed (nothing, for a catalog this build
     /// wrote).
     pub fn repair(&mut self) -> Vec<String> {
         let mut changed = Vec::new();

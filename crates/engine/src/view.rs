@@ -221,6 +221,7 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
     {
         add(format!("Missing {label}"), json!({"missing": Null}));
     }
+    let person = f.person.as_ref().map(|who| who.name(Some(cat)));
     for (name, key, val) in [
         ("Camera", "camera", &f.camera),
         ("Lens", "lens", &f.lens),
@@ -228,7 +229,7 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
         ("Film camera", "filmCamera", &f.film_camera),
         ("Film lens", "filmLens", &f.film_lens),
         ("Keyword", "keyword", &f.keyword),
-        ("Person", "person", &f.person),
+        ("Person", "person", &person),
     ] {
         if let Some(x) = val {
             add(format!("{name}: {x}"), json!({key: Null}));
@@ -236,7 +237,7 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
     }
     let lora = f.lora.as_ref().map(|l| (format!("LoRA: {}", l.describe()), json!({"lora": Null})));
     let unnamed = f.unnamed_faces.then(|| ("Unnamed faces".to_string(), json!({"unnamedFaces": false})));
-    for (label, clear) in lora.into_iter().chain(several_people(f)).chain(unnamed) {
+    for (label, clear) in lora.into_iter().chain(several_people(f, cat)).chain(unnamed) {
         add(label, clear);
     }
     if let Some(d) = &f.date {
@@ -267,8 +268,8 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
 }
 
 /// The chip of a filter by several people, and what clears it.
-fn several_people(f: &Filter) -> Option<(String, serde_json::Value)> {
-    let names = people_in_short(&f.people, if f.people_all { " and " } else { " or " });
+fn several_people(f: &Filter, cat: &Catalog) -> Option<(String, serde_json::Value)> {
+    let names = people_in_short(&f.people_shown(cat), if f.people_all { " and " } else { " or " });
     (!f.people.is_empty()).then(|| (format!("People: {names}"), serde_json::json!({"people": [], "peopleAll": false})))
 }
 

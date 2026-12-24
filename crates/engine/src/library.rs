@@ -192,6 +192,8 @@ pub struct Library {
     /// (such as which photos' GPS is LightCraft's) exists only in memory: retried by
     /// [`Session::persist`], and counted as unsaved ([`Session::unsaved`]).
     prefs_error: Option<String>,
+    /// The names of the people in the filter presets as prefs.json has them ([`crate::cmd::filters::names_to_save`]).
+    preset_people: Vec<String>,
     /// A `locations.json` write that failed: retried like `prefs_error`, reported by
     /// [`Session::unsaved`], and closing the library refuses while it stands.
     locations_error: Option<String>,
@@ -1142,7 +1144,7 @@ impl Session {
         self.print_template_folders = prefs.print_template_folders;
         crate::print::template::tidy_folders(&mut self.print_template_folders, &mut self.print_templates);
         self.metadata_presets = prefs.metadata_presets;
-        self.filter_presets = prefs.filter_presets;
+        self.filter_presets = crate::cmd::filters::load(&self.catalog, prefs.filter_presets);
         self.curve_presets = prefs.curve_presets;
         self.mask_effects = prefs.mask_effects;
         self.mask_tool_effects = prefs.mask_tool_effects;
@@ -1259,6 +1261,7 @@ impl Session {
             self.tidy_thumbnail_cache();
         }
         let view_written = self.view_json();
+        let preset_people = crate::cmd::filters::names_to_save(self);
         // (a damaged log is only part of "what the library was" when opening upgraded it, and the store keeps what an upgrade replaces: a library in this format that lost its log's tail was not upgraded, and the browser's store keeps no snapshot for the log to go with)
         let kept = kept_note(&report.kept, report.damaged.as_ref().filter(|_| report.upgraded_from.is_some() && report.kept_files));
         self.library = Some(Library {
@@ -1271,6 +1274,7 @@ impl Session {
             unsaved_error: None,
             presets_error: None,
             prefs_error: None,
+            preset_people,
             locations_error: None,
             log_held: None,
             retry_at: None,
@@ -1464,8 +1468,11 @@ impl Session {
         }
         // GPS ownership of changes now appended: confirmed once the log is on disk, then written
         let confirmed = self.confirm_gps_ownership();
+        // a preset's people who were renamed or combined (or an undo of it): the change is on disk, its presets follow
+        let names = crate::cmd::filters::names_to_save(self);
+        let renamed = self.library.as_ref().is_some_and(|l| l.preset_people != names);
         // a prefs.json write that failed (GPS ownership, a preference): retried until it lands
-        if (confirmed || self.library.as_ref().is_some_and(|l| l.prefs_error.is_some()))
+        if (confirmed || renamed || self.library.as_ref().is_some_and(|l| l.prefs_error.is_some()))
             && let Err(e) = self.save_prefs()
         {
             log::error!("library: {e}");
@@ -1828,7 +1835,7 @@ impl Session {
             print_templates: self.print_templates.clone(),
             print_template_folders: self.print_template_folders.clone(),
             metadata_presets: self.metadata_presets.clone(),
-            filter_presets: self.filter_presets.clone(),
+            filter_presets: crate::cmd::filters::to_save(self),
             curve_presets: self.curve_presets.clone(),
             mask_effects: self.mask_effects.clone(),
             mask_tool_effects: self.mask_tool_effects.clone(),
@@ -1879,6 +1886,7 @@ impl Session {
             },
         })
         .unwrap_or_default();
+        let preset_people = crate::cmd::filters::names_to_save(self);
         let Some(lib) = self.library.as_mut() else { return Ok(()) };
         if lib.blocked.contains(&"prefs.json") {
             // never overwritten, but recorded: what was changed is reported as unsaved rather than lost
@@ -1891,6 +1899,7 @@ impl Session {
         let written = lib.files.write_atomic("prefs.json", &v).map_err(|e| format!("prefs: {e}"));
         lib.prefs_error = written.as_ref().err().cloned();
         if written.is_ok() {
+            lib.preset_people = preset_people;
             self.prep.unfinished_save_at = None;
             lib.settings_warnings.extract_if(lib.warnings_reported.., |w| w.kind == LibraryWarningKind::SettingsNotSaved).for_each(drop);
         }

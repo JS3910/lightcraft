@@ -7,7 +7,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Catalog, Photo, Source};
+use crate::person_ref::rule_person;
+use crate::{Catalog, PersonRef, Photo, Source};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -386,6 +387,7 @@ fn field_problem(field: &str, op: &str, value: &Value, cat: &Catalog, owner: Opt
                 Some((issue, format!("`{field}` needs something to look for (or use “{instead}”)")))
             }
             Value::Number(_) => None,
+            _ if field == "person" && rule_person(value).is_some_and(|id| cat.person_name(id).is_some()) => None,
             other => Some((Issue::NeedsText, format!("`{field}` needs text, not {other}"))),
         },
     }
@@ -656,6 +658,11 @@ pub fn album_name(value: &Value, cat: Option<&Catalog>) -> String {
         Some(a) => format!("“{}”", a.name),
         None => id.map_or_else(|| value.to_string(), |id| format!("#{}", id.0)),
     }
+}
+
+/// How a summary names the one person a People rule means by id: their name, or `#9` when nobody has the id.
+pub fn person_name(value: &Value, cat: Option<&Catalog>) -> String {
+    rule_person(value).map_or_else(|| value.to_string(), |id| PersonRef::Id(id).name(cat))
 }
 
 /// What a yes/no rule's value means: `true`, `"yes"`, `1` (or `1.0`) or no value is yes; `false`,
@@ -1357,7 +1364,11 @@ impl Rule {
             }
             "keywords" => names_op(op, &m.keywords, &want),
             "keywordCount" => num_op(op, Some(p.keyword_count() as f64), value),
-            "person" => names_op(op, &p.people(), &want),
+            "person" => match rule_person(value).map(PersonRef::Id) {
+                Some(who) if op == "is" => who.is_in(p),
+                Some(who) => names_op(op, &p.people(), &who.name(Some(cat)).to_lowercase()),
+                None => names_op(op, &p.people(), &want),
+            },
             "lora" => {
                 let within = matches!(op, "contains" | "notContains");
                 crate::LoraFilter::parse(value).is_ok_and(|l| l.matches(p, within) == matches!(op, "is" | "contains"))
@@ -1598,6 +1609,7 @@ impl RuleSet {
                     let op = field_kind(field).and_then(|k| ops_for(k).iter().find(|o| o.0 == op)).map_or(op.as_str(), |o| o.1);
                     let v = match value {
                         _ if field == "album" && cat.is_some() => album_name(value, cat),
+                        _ if field == "person" && rule_person(value).is_some() => person_name(value, cat),
                         _ if field_kind(field) == Some(Kind::Area) => GpsArea::parse(value).map_or_else(|_| value.to_string(), |a| a.describe()),
                         _ if field_kind(field) == Some(Kind::Circle) => GpsCircle::parse(value).map_or_else(|_| value.to_string(), |c| c.describe()),
                         _ if field_kind(field) == Some(Kind::Lora) => {

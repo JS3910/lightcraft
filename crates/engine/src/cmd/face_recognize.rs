@@ -10,6 +10,7 @@
 use lightcraft_catalog::{Op, Photo};
 use serde_json::{Value, json};
 
+use super::filters::PeopleSwap;
 use super::person_ref::{by_name, id_of};
 use super::{CommandSpec, bad, cmd};
 use crate::{Result, Session};
@@ -144,6 +145,10 @@ fn rewrite_rejections(region: &mut lightcraft_meta::Region, from_key: &str, to: 
 /// A name nobody has is written in one place and the person keeps their id ([`Op::RenamePerson`]). Otherwise the faces go
 /// over to the person who has the name, also when that person has no faces at the moment. Either way the faces in deleted
 /// photos follow, so nothing brings the old name back; the counts are of the library's photos.
+///
+/// Filters, smart albums and filter presets hold the person's id, so a new name needs nothing done to them. When the faces go
+/// over to another person, all of them mean that person from then on, in the same undo step ([`PeopleSwap`] for what lies
+/// outside the catalog).
 fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "faces.renamePerson";
     let p = &*by_name(&s.catalog, C, p, &[("fromId", "from"), ("toId", "to")])?;
@@ -228,11 +233,23 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
         ops.push(Op::RenamePerson { id: person, name: to.clone() });
     }
     ops.extend(super::person_folders::rename_ops(&s.catalog, &from, &to, other));
+    super::filters::link_people(s);
+    let mut swap = None;
+    if let Some(id) = goes_to {
+        let albums = s.catalog.albums().filter_map(|a| Some((a.id, a.smart.as_ref()?.with_person_replaced(person, id)?)));
+        for (id, rules) in albums.collect::<Vec<_>>() {
+            s.prepare_filter_save(&rules)?;
+            ops.push(Op::SetAlbumRules { id, rules: Box::new(rules) });
+        }
+        swap = PeopleSwap::new(s, person, id);
+    }
     s.commit(if other { "Merge People" } else { "Rename Person" }, Op::Batch { ops })?;
     s.skip_auto_write = true;
-    s.filter.rename_person(&from, &to);
-    if let Some(f) = s.shelved_filter.as_mut() {
-        f.rename_person(&from, &to);
+    if let Some(swap) = swap {
+        let back = swap.apply(s);
+        if let Some(step) = s.undo.last_mut() {
+            step.people = Some(back);
+        }
     }
     Ok(json!({"faces": faces, "photos": photos, "from": from, "to": to, "personId": id_of(&s.catalog, &to), "merged": other}))
 }

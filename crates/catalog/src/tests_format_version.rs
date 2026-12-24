@@ -814,6 +814,115 @@ fn format_28_people_get_an_id_each_in_the_upgrade() {
     assert_eq!((saved(&again), report.upgraded_from), (saved(&upgraded), None));
 }
 
+/// Smart albums of format 28 name people. The upgrade, and the log records read after it, turn a name that means one
+/// person into that person, so the album follows a rename; rules on a part of a name stay text.
+#[test]
+fn format_28_smart_albums_follow_their_people_after_the_upgrade() {
+    use crate::tests_people::saved;
+    use lightcraft_meta::Region;
+    let face = |name: &str| Region { name: Some(name.into()), ..Default::default() };
+    let (mut base, _, _) = legacy_parts();
+    let ids: Vec<PhotoId> = base.photos().map(|p| p.id).collect();
+    let albums = [
+        (101, serde_json::json!({"person": " ANN "})),
+        (102, serde_json::json!({"people": ["Ann", "Bo"], "peopleAll": true})),
+        (103, serde_json::json!({"ruleSet": {"match": "any", "rules": [{"group": {"rules": [{"field": "person", "op": "is", "value": "ann"}]}}]}})),
+        (104, serde_json::json!({"ruleSet": {"rules": [{"field": "person", "op": "contains", "value": "nn"}]}})),
+        (105, serde_json::json!({"text": "person:ann"})),
+        (106, serde_json::json!({"person": "Zed"})),
+        // a number in a rule was text: this is somebody called 3, not the third person
+        (107, serde_json::json!({"ruleSet": {"rules": [{"field": "person", "op": "is", "value": 3}]}})),
+        (108, serde_json::json!({"person": "Zed"})),
+    ];
+    for (id, _) in &albums {
+        let smart = Some(Box::new(Filter { rating: 1, ..Default::default() }));
+        base.apply(Op::AddAlbum { album: Album { smart, ..Album::new(AlbumId(*id), "Smart") } }).unwrap();
+    }
+    let mut old: serde_json::Value = serde_json::from_slice(&snap_at(28, &base, "")).unwrap();
+    let names = |n: &[&str]| serde_json::to_value(n.iter().map(|n| face(n)).collect::<Vec<_>>()).unwrap();
+    old["catalog"]["photos"][ids[0].0.to_string()]["meta"]["regions"] = names(&["Ann", "Bo", "Cy"]);
+    old["catalog"]["photos"][ids[1].0.to_string()]["meta"]["regions"] = names(&["Bo"]);
+    for (id, rules) in &albums {
+        old["catalog"]["albums"][id.to_string()]["smart"] = rules.clone();
+    }
+    let files = MemStore::new();
+    files.set(SNAPSHOT, serde_json::to_vec(&old).unwrap());
+    // the last album was changed after the snapshot
+    let logged = Op::SetAlbumRules { id: AlbumId(108), rules: Box::new(serde_json::from_value(serde_json::json!({"person": "bo"})).unwrap()) };
+    files.set(LOG, format!("{}\n", encode_record(old["seq"].as_u64().unwrap() + 1, &logged)).into_bytes());
+
+    let (mut journal, mut c, report) = Journal::open(Box::new(files.clone())).unwrap();
+    assert_eq!((report.upgraded_from, report.replayed, report.failed), (Some(28), 1, 0));
+    assert!(report.repaired.is_empty(), "an old format is no damage: {:?}", report.repaired);
+    let holds = |c: &Catalog, id: u64| {
+        let mut photos = c.album_photos(AlbumId(id));
+        photos.sort_unstable();
+        photos
+    };
+    let text = |c: &Catalog, id: u64| c.album(AlbumId(id)).unwrap().smart.as_ref().unwrap().describe_with(c);
+    let found = |c: &Catalog| albums.iter().map(|(id, _)| holds(c, *id)).collect::<Vec<_>>();
+    let one = vec![ids[0]];
+    let before = [one.clone(), one.clone(), one.clone(), one.clone(), one.clone(), vec![], vec![], ids[..2].to_vec()];
+    assert_eq!(found(&c), before);
+
+    let rename = |c: &mut Catalog, from: &str, to: &str| {
+        let op = Op::RenamePerson { id: c.person_named(from).unwrap(), name: to.into() };
+        c.apply(op.clone()).unwrap();
+        op
+    };
+    let log = [rename(&mut c, "Ann", "Ada"), rename(&mut c, "Bo", "Ben")];
+    let after = [one.clone(), one.clone(), one.clone(), vec![], vec![], vec![], vec![], ids[..2].to_vec()];
+    assert_eq!(found(&c), after);
+    assert_eq!([101, 102, 103, 108].map(|id| text(&c, id)), ["person Ada", "people Ada and Ben", "(people is Ada)", "person Ben"]);
+    // somebody gets the name that nobody had
+    let mut meta = c.photo(ids[1]).unwrap().meta.clone();
+    meta.regions.push(face("zed"));
+    let named = Op::SetMeta { id: ids[1], meta: Box::new(meta) };
+    c.apply(named.clone()).unwrap();
+    assert_eq!(holds(&c, 106), [ids[1]]);
+    journal.append(&log).unwrap();
+    journal.append(&[named]).unwrap();
+    drop(journal);
+
+    let (_, again, report) = Journal::open(Box::new(files)).unwrap();
+    assert_eq!((saved(&again), report.upgraded_from, report.repaired), (saved(&c), None, vec![]));
+}
+
+/// Until the upgraded snapshot is written, no id of a person in a smart album reaches the log; everything else goes on, and
+/// rules by name do too (they make the same people at the next opening).
+#[test]
+fn people_by_id_in_smart_albums_wait_for_the_snapshot_upgrade() {
+    use lightcraft_meta::Region;
+    let (mut base, _, _) = legacy_parts();
+    let id = base.photos().next().unwrap().id;
+    let mut meta = base.photo(id).unwrap().meta.clone();
+    meta.regions = vec![Region { name: Some("Ann".into()), ..Default::default() }];
+    base.apply(Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    let mut old: serde_json::Value = serde_json::from_slice(&snap_at(28, &base, "")).unwrap();
+    old["catalog"].as_object_mut().unwrap().remove("people");
+    old["catalog"]["photos"][id.0.to_string()]["meta"]["regions"][0].as_object_mut().unwrap().remove("person");
+    let files = MemStore::new();
+    files.set(SNAPSHOT, serde_json::to_vec(&old).unwrap());
+    let store = Refusing { files: files.clone(), refuse: |name| name == SNAPSHOT };
+    let (mut journal, mut c, _) = Journal::open(Box::new(store)).unwrap();
+    let by_name = Filter { person: Some("ann".into()), ..Default::default() };
+    let made = Op::AddAlbum { album: Album { smart: Some(Box::new(by_name.clone())), ..Album::new(AlbumId(9), "Hers") } };
+    let undo = c.apply(made.clone()).unwrap();
+    assert!(!journal.needs_snapshot_for_filter(&by_name));
+    journal.append(&[made]).unwrap();
+    let held = c.album(AlbumId(9)).unwrap().clone();
+    let rules = held.smart.clone().unwrap();
+    assert!(journal.needs_snapshot_for_filter(&rules));
+    for op in [Op::SetAlbumRules { id: AlbumId(9), rules }, Op::Batch { ops: vec![Op::AddAlbum { album: held }] }] {
+        assert!(journal.append(&[op]).is_err());
+    }
+    journal.append(&[undo, Op::SetRating { id, rating: 4 }]).unwrap();
+    drop(journal);
+    let (_, again, report) = Journal::open(Box::new(files)).unwrap();
+    assert_eq!((report.upgraded_from, report.replayed, report.failed), (Some(28), 3, 0));
+    assert_eq!((again.photo(id).unwrap().rating, again.album(AlbumId(9))), (4, None));
+}
+
 /// Guard for the version rule (see `journal` → *Format versions*): adding an [`Op`] variant breaks
 /// this match. When it does, bump `journal::VERSION`, add a row to the format table, and add the
 /// variant here under the new version. A version that only adds serialized fields raises
@@ -867,7 +976,7 @@ fn op_variants_are_versioned() {
             Op::SetAlbumPhotoOrder { .. } => 26,
         }
     }
-    /// v30: `Op::RenamePerson`, `Catalog.people` and `Region.person`; v28: `Op::SetPersonFolder` and `Catalog.person_folders`; v27: `Photo.dng_origin`.
+    /// v30: `Op::RenamePerson`, `Catalog.people`, `Region.person` and people by id in `Filter`; v28: `Op::SetPersonFolder` and `Catalog.person_folders`; v27: `Photo.dng_origin`.
     /// v26: `Album.photo_order`; v25: `Meta.film_stock`, `film_camera` and `film_lens`.
     /// v24: the `Negative` toning controls; v23: `Photo.sidecar_read_profile`; v22: `HistoryStep.start`;
     /// v21 adds `Filter.missing` to saved smart albums;

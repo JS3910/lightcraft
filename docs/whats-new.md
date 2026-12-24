@@ -7,6 +7,9 @@
   belongs to one of them. Nothing looks different. A person whose last face is removed is remembered, and is the same
   person when the name is used again.
 - A person's name now has one spelling on all their faces, and a rename also reaches faces in Recently Deleted.
+- Person filters, smart albums and filter presets follow a person: after a rename they find the same photos and show the new
+  name, and after two people are combined they are for the one who stays. One undo puts it all back. Rules on a part of a name
+  and `person:` in the search box still compare the text.
 - Every command that takes a person's name also takes their `personId`, and answers that name a person include it.
 - **Older versions cannot open a library upgraded to catalog format 30.** On desktop, the library as it was is kept
   beside the upgraded one.
