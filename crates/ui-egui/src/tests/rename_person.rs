@@ -73,13 +73,15 @@ fn rename_person_from_the_card_and_the_page() {
     let ids: Vec<_> = h.app.session.catalog.photos().map(|p| p.id).take(2).collect();
     name_faces(&mut h, ids[0], vec![face(0.1, "Jane Doe"), face(0.5, "jane doe")]);
     name_faces(&mut h, ids[1], vec![face(0.3, "Jane Doe")]);
+    // (one person, so one spelling)
+    assert_eq!(stored(&h, ids[0])[1].as_deref(), Some("Jane Doe"));
     open_people(&mut h);
     right_click(&mut h, "person:Jane Doe");
     click(&mut h, "personMenu:rename");
     assert!(matches!(&h.app.ui.dialog, Some(Dialog::RenamePerson { from, to, .. }) if from == "Jane Doe" && to == "Jane Doe"));
     click(&mut h, "button:dialogCancel");
     assert!(h.app.ui.dialog.is_none());
-    assert_eq!(stored(&h, ids[0]), vec![Some("Jane Doe".into()), Some("jane doe".into())]);
+    assert_eq!(stored(&h, ids[0]), vec![Some("Jane Doe".into()), Some("Jane Doe".into())]);
 
     h.request("engine.execute", json!({"command": "view.person", "params": {"name": "Jane Doe"}}), T);
     h.step();
@@ -106,7 +108,7 @@ fn rename_person_from_the_card_and_the_page() {
     assert_eq!(h.app.ui.person_from.as_ref().and_then(|(n, _)| n.as_deref()), Some("Ada Lovelace"));
     assert_eq!(h.app.session.filter.person.as_deref(), Some("Ada Lovelace"));
     h.app.session.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(stored(&h, ids[0]), vec![Some("Jane Doe".into()), Some("jane doe".into())]);
+    assert_eq!(stored(&h, ids[0]), vec![Some("Jane Doe".into()), Some("Jane Doe".into())]);
 }
 
 /// Renaming onto someone else waits for Combine, then one undo step restores both people.

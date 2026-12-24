@@ -421,9 +421,32 @@ header takes someone back to the top level. A person is in one folder at most. A
 in the folders inside it, and its count is the photos with any of them, each once. The filter holds the people who were in
 the folder at the click, so it does not follow people moved in or out later, nor does a preset saved from it. Deleting a
 folder moves what is in it one level up. Folders are kept in the catalog under the person's name
-(`Catalog::person_folders`, format 16), each change is one undo step, and Rename Person and merging carry the folder along (in
+(`Catalog::person_folders`, format 28), each change is one undo step, and Rename Person and merging carry the folder along (in
 a merge the person who stays keeps theirs). Commands: `people.folders`, `people.createFolder`, `people.renameFolder`,
 `people.deleteFolder`, `people.moveFolder`, `people.moveToFolder`.
+
+**People have an id.** Naming a face makes a person, or uses the one who has the name (compared trimmed and ignoring
+capitalization). The catalog keeps them in a people table, an id and a name each, and a named face carries its person's
+id beside the name (`crates/catalog/src/people.rs`).
+
+- An id is never given to anyone else. A person whose last face is gone stays in the table, unseen, and is the same
+  person again when a face gets their name.
+- The catalog itself keeps id and name in step, whichever way a face comes in: a command, an import, an undo, or the
+  journal read at start. Code that names a face only sets the name, and the name decides: an id that comes with someone
+  else's name is replaced.
+- A person's name has one spelling, on every face. Naming a face "ANN" when Ann has other faces in the library makes it
+  one of "Ann"; when it is their only face there, the person is spelled "ANN" from then on.
+- Files know names only. A name read from a sidecar or a photo is mapped to the person who has it, and what LightCraft
+  writes to files says nothing of people, as before.
+- Opening a library from before (catalog format 28 or older) makes one person for each distinct name, spelled as the
+  People view showed them. Nothing looks different, but an older version can't open the library any more. A damaged
+  library whose ids and names do not match is put right when it is opened.
+- Every command that takes a person's `name` takes their `personId` in its place (in `library.filter` and a smart album's
+  `rules`: `personId` for `person`, `personIds` for `people`, and a number as the value of a `person` rule; in the commands
+  of folders of people: `personIds` for `names`). An id nobody has is an error, and so are a name and an id together. The
+  answers that name a person have their `personId` too.
+
+Rejected names, folders of people, person filters, smart albums and filter presets still hold names.
 
 **The People view's photos.** The People view works from the photos the grid shows: the source chosen in the sidebar (a
 folder includes its subfolders), every filter (the filter bar, the search and the person filter, which selects photos with
@@ -644,9 +667,10 @@ the grid does.
 
 Right-click a person's card, or use **Rename Person…** on their page, to rename every face of that person in the library
 at once (`faces.renamePerson`). The name is matched the way the cards are grouped (trimmed, ignoring capitalization) and
-every matching face is stored with the exact new spelling, so a change of capitalization alone updates them all. The
+every face of the person gets the exact new spelling, so a change of capitalization alone updates them all. The person
+keeps their id. The faces in deleted photos follow too, so restoring one does not bring the old name back. The
 dialog says in how many photos that is. If the new name is already someone else, it refuses until **Combine with the existing
-person** is ticked; that makes one person, and Undo separates them again. Cancelling changes nothing. A person filter
+person** is ticked; that moves the faces to that person, and Undo separates them again. Cancelling changes nothing. A person filter
 (one person or several), the open person page and the way back to it follow the new name. Nothing is written back to the files.
 
 The thumbnail-size slider in the bottom bar sizes the faces here too, with limits of their own. Every face is shown by the
@@ -1099,6 +1123,9 @@ without reading the originals. Tile sizes are rounded up to a multiple of 16 px,
 reuses the pictures of its step instead of rendering every face again.
 
 ## Commands
+
+Where a command below takes a person's `name`, it takes their `personId` instead if given (`faces.renamePerson`: `fromId` and
+`toId`; see *People have an id*).
 
 All of this is reachable from the control channel, the CLI and MCP: `faces.models.list`, `faces.models.inspect {path}`,
 `faces.models.install {path, acknowledged: true, activate?}`, `faces.models.download {id, acknowledged: true}` (then `faces.models.downloads`, which also installs what has arrived, and `faces.models.downloadCancel {id}`), `faces.models.remove {id}`, `faces.models.select {id}`,

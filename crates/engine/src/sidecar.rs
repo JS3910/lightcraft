@@ -465,6 +465,7 @@ pub fn merge_into(p: &mut Photo, sc: &SidecarData, luts: &[crate::cmd::lut_profi
         // rejected names are the catalog's alone, a file never states them: the boxes still there (compared once upright)
         // keep theirs
         lightcraft_meta::carry_rejections(&before, &mut m.regions);
+        lightcraft_meta::carry_people(&before, &mut m.regions);
     }
     let merged = merge_develop(p, sc, luts, now);
     // the profile the photo has once another app's sidecar (no develop settings of ours) is read: its first save

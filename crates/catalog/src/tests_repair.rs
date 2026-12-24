@@ -286,3 +286,57 @@ fn a_repair_forgets_what_was_worked_out_from_the_albums() {
     assert!(!c.repair().is_empty());
     assert!(c.keeps_written_order(), "the loop the repair left is seen");
 }
+
+/// Ids that point to nobody and names without an id: every face ends with a person again, and whoever still has faces
+/// keeps their id where the snapshot leaves it to be told.
+#[test]
+fn faces_and_people_that_do_not_match_are_linked_again() {
+    use lightcraft_meta::Region;
+    let face = |name: &str| Region { name: Some(name.into()), ..Default::default() };
+    let (mut c, ids) = sound();
+    for (id, names) in [(ids[0], vec!["Ann", "Bo"]), (ids[1], vec!["Ann", "Cy"]), (ids[2], vec!["Di"])] {
+        let mut meta = c.photo(id).unwrap().meta.clone();
+        meta.regions = names.into_iter().map(face).collect();
+        c.apply(Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    }
+    let person = |c: &Catalog, i: usize, r: usize| c.photo(ids[i]).unwrap().meta.regions[r].person.map(|p| p.0);
+    assert_eq!([person(&c, 0, 0), person(&c, 0, 1), person(&c, 1, 1), person(&c, 2, 0)], [Some(1), Some(2), Some(3), Some(4)]);
+
+    let (fixed, report) = load_edited(&c, |v| {
+        // Bo is gone from the table, Cy has lost their name there, and the counter stands at the start
+        v["people"]["list"].as_object_mut().unwrap().remove("2");
+        v["people"]["list"]["3"]["name"] = " ".into();
+        v["people"]["next"] = 0.into();
+        // a face without its id, one with someone else's, and an id without a name
+        let regions = |v: &mut serde_json::Value, i: usize| v["photos"][ids[i].0.to_string()]["meta"]["regions"].take();
+        let mut one = regions(v, 1);
+        one[0].as_object_mut().unwrap().remove("person");
+        v["photos"][ids[1].0.to_string()]["meta"]["regions"] = one;
+        let mut two = regions(v, 2);
+        two[0]["person"] = 1.into();
+
+        let mut nameless = two[0].clone();
+        nameless["name"] = serde_json::Value::Null;
+        nameless["person"] = 77.into();
+        two.as_array_mut().unwrap().push(nameless);
+        v["photos"][ids[2].0.to_string()]["meta"]["regions"] = two;
+    });
+    assert!(!report.repaired.is_empty());
+    crate::tests_people::assert_in_step(&fixed);
+    assert_eq!([person(&fixed, 0, 0), person(&fixed, 0, 1), person(&fixed, 1, 0), person(&fixed, 1, 1)], [Some(1), Some(2), Some(1), Some(3)]);
+    assert_eq!((person(&fixed, 2, 0), person(&fixed, 2, 1)), (Some(4), None), "the name decides, and no name is nobody");
+
+    // someone new gets an id nobody has, also when the counter stood past every number
+    for next in [0, u64::MAX] {
+        let (mut fixed, _) = load_edited(&c, |v| v["people"]["next"] = next.into());
+        let mut meta = fixed.photo(ids[3]).unwrap().meta.clone();
+        meta.regions = vec![face("Ed"), face("Flo")];
+        fixed.apply(Op::SetMeta { id: ids[3], meta: Box::new(meta) }).unwrap();
+        crate::tests_people::assert_in_step(&fixed);
+        assert_eq!(fixed.known_people().count(), 6, "{:?}", fixed.known_people().collect::<Vec<_>>());
+    }
+
+    // the whole table gone: the faces' ids bring it back
+    let (fixed, _) = load_edited(&c, |v| drop(v.as_object_mut().unwrap().remove("people")));
+    assert_eq!(fixed.known_people().collect::<Vec<_>>(), c.known_people().collect::<Vec<_>>());
+}

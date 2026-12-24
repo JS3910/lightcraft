@@ -52,8 +52,10 @@ pub(super) fn merged_filter_value(base: &Filter, patch: &Value) -> Value {
     value
 }
 
-/// Check the filter supplied by the caller, optionally overlaying it on stored settings.
-pub(super) fn command_filter(command: &str, request: &Value, base: Option<&Filter>) -> Result<Filter> {
+/// Check the filter supplied by the caller, optionally overlaying it on stored settings. People in it can be given by id
+/// ([`super::person_ref`]).
+pub(super) fn command_filter(cat: &lightcraft_catalog::Catalog, command: &str, request: &Value, base: Option<&Filter>) -> Result<Filter> {
+    let request = &*super::person_ref::filter_by_name(cat, command, request)?;
     let value = base.map_or_else(|| request.clone(), |base| merged_filter_value(base, request));
     let mut f = Filter::deserialize(CommandFilter(value)).map_err(|e| bad(command, e.to_string()))?;
     // An album or preset may carry a key from a newer version. Only validate and
@@ -68,6 +70,7 @@ pub(super) fn command_filter(command: &str, request: &Value, base: Option<&Filte
     if let Some(rules) = f.rule_set.as_mut() {
         rules.upgrade();
     }
+    super::person_ref::rules_by_name(cat, command, &mut f)?;
     Ok(f)
 }
 

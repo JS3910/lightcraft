@@ -29,6 +29,7 @@ mod log_writer;
 pub mod model;
 mod model_names;
 pub mod opened_folder;
+pub mod people;
 pub mod person_folders;
 pub mod query;
 pub mod recipe;
@@ -49,6 +50,7 @@ pub use index::{file_name_index_key, folder_index_key, photo_folder_index_key};
 pub use journal::{Journal, LoadReport, PersistStats, SnapshotPolicy, SnapshotTiming};
 pub use keywords::KeywordNode;
 use lightcraft_develop::{DenoiseModelPin, DevelopSettings};
+pub use lightcraft_meta::PersonId;
 pub use local::{DEFAULT_FORGET_DAYS, ForgetPlan, LocalRecords, folder_of};
 pub use lock::{LibraryLock, LockError, LockOwner};
 pub use model::*;
@@ -336,6 +338,11 @@ pub enum Op {
         id: u64,
         folder: Option<PersonFolder>,
     },
+    /// Give a person another name, on every face of theirs too (see [`people`]). Format version 30.
+    RenamePerson {
+        id: PersonId,
+        name: String,
+    },
     /// Several ops as one step (undo applies the inverses in reverse).
     Batch {
         ops: Vec<Op>,
@@ -367,6 +374,9 @@ pub struct Catalog {
     /// The folders people are sorted into, by id, see [`person_folders`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     person_folders: BTreeMap<u64, PersonFolder>,
+    /// Who the names on faces stand for, see [`people`].
+    #[serde(default, skip_serializing_if = "people::People::is_unused")]
+    people: people::People,
     /// Segmentation grids shared by this snapshot's masks: each distinct grid's data once, in
     /// first-appearance order, referenced by index from the masks ([`lightcraft_develop::\
     /// SegMask::grid`] is a position here). A serialization detail of snapshots
@@ -567,6 +577,11 @@ fn unbatch(op: Op, out: &mut Vec<Op>) {
         Op::Batch { ops } => ops.into_iter().for_each(|op| unbatch(op, out)),
         op => out.push(op),
     }
+}
+
+/// The only one of `ops`, or all of them as a batch.
+fn one_or_batch(mut ops: Vec<Op>) -> Op {
+    if ops.len() == 1 { ops.remove(0) } else { Op::Batch { ops } }
 }
 
 impl Catalog {
@@ -965,6 +980,7 @@ impl Catalog {
         let broad = self.changes.broad;
         let keyword_list = self.changes.keyword_list;
         let before = self.revision;
+        let people = self.people.mark();
         let inv = match self.apply_inner(op) {
             Ok(inv) => inv,
             Err(cause) => {
@@ -979,6 +995,7 @@ impl Catalog {
                     }
                     self.changes.broad = broad;
                     self.changes.keyword_list = keyword_list;
+                    self.people.take_back(people);
                     return Err(cause);
                 }
                 // (a batch the rollback of which failed changed something and says not what: it makes a revision, so
@@ -1088,6 +1105,8 @@ impl Catalog {
                 let same = self.photos.get(id).is_some_and(|p| p.meta.keywords == meta.keywords);
                 self.changes.now = if same { Aspects::META } else { Aspects::META.with(Aspects::KEYWORDS) }
             }
+            // (it says which photos as it finds them)
+            Op::RenamePerson { .. } => self.changes.now = Aspects::META,
             Op::SetCaptured { .. } => self.changes.now = Aspects::CAPTURED,
             Op::Relink { kind: Some(_), .. } => self.changes.now = Aspects::ALL,
             Op::SetFile { .. } | Op::Relink { .. } => self.changes.now = Aspects::FILE,
@@ -1124,13 +1143,15 @@ impl Catalog {
                     return Err(CatalogError::Invalid(format!("photo {:?} exists", photo.id)));
                 }
                 photo.trim_history();
+                let mut undo = self.link_people_of(&mut photo);
                 let id = photo.id;
                 self.next_photo = self.next_photo.max(id.0.saturating_add(1));
                 shared::photo(&mut photo);
                 self.index.file_changed(id, None, file_path(&photo.source));
                 self.photos.insert(id, Arc::new(*photo));
                 self.index.text_changed(id, self.photos.get(&id).map(|p| &**p));
-                Op::RemovePhoto { id }
+                undo.insert(0, Op::RemovePhoto { id });
+                one_or_batch(undo)
             }
             Op::RemovePhoto { id } => {
                 let p = self.photos.remove(&id).ok_or(CatalogError::NoPhoto(id))?;
@@ -1161,11 +1182,14 @@ impl Catalog {
                 let old_edit = std::mem::replace(&mut p.edited, edited);
                 Op::SetDevelop { id, settings: old, label, edited: old_edit }
             }
-            Op::SetMeta { id, meta } => {
+            Op::SetMeta { id, mut meta } => {
+                let in_library = self.photos.get(&id).ok_or(CatalogError::NoPhoto(id))?.in_library();
+                let mut undo = self.link_people(id, in_library, &mut meta.regions);
                 let p = self.photo_mut(id)?;
                 let old = std::mem::replace(&mut p.meta, *meta);
                 self.index.text_changed(id, self.photos.get(&id).map(|p| &**p));
-                Op::SetMeta { id, meta: Box::new(old) }
+                undo.insert(0, Op::SetMeta { id, meta: Box::new(old) });
+                one_or_batch(undo)
             }
             Op::SetDeleted { id, deleted } => {
                 let p = self.photo_mut(id)?;
@@ -1500,6 +1524,7 @@ impl Catalog {
                 Op::SetFolderRecord { folder: key, record: old }
             }
             Op::SetPersonFolder { id, folder } => Op::SetPersonFolder { id, folder: self.set_person_folder(id, folder)? },
+            Op::RenamePerson { id, name } => self.rename_person(id, &name)?,
             Op::Batch { ops } => {
                 let mut inverses = Vec::with_capacity(ops.len());
                 for op in ops {
@@ -1580,7 +1605,8 @@ impl Catalog {
     /// id it is filed under; the id counters lie past every id in use; a stack keeps only photos
     /// in the catalog, once each, and goes when fewer than two are left; an album whose parent is
     /// missing, not a folder or inside itself moves to the top level, and so does a folder of people; a photo keeps its newest
-    /// [`HISTORY_LIMIT`] History steps. Returns what was changed (nothing, for a catalog this build
+    /// [`HISTORY_LIMIT`] History steps; every named face and its person are linked ([`people`]; a catalog from before the
+    /// people table gets one here, which is not reported). Returns what was changed (nothing, for a catalog this build
     /// wrote).
     pub fn repair(&mut self) -> Vec<String> {
         let mut changed = Vec::new();
@@ -1687,6 +1713,7 @@ impl Catalog {
             valid.extend(walked);
         }
         self.repair_person_folders(&mut changed);
+        self.repair_people(&mut changed);
         let past = |last: Option<u64>| last.map_or(1, |v| v.saturating_add(1));
         let (photo, album, stack) = (
             past(self.photos.keys().last().map(|k| k.0)),
@@ -1789,7 +1816,8 @@ fn changes_what_albums_test(op: &Op) -> bool {
         | Op::SetBrowsed { .. }
         | Op::SetKeyword { .. }
         | Op::SetFolderRecord { .. }
-        | Op::SetPersonFolder { .. } => false,
+        | Op::SetPersonFolder { .. }
+        | Op::RenamePerson { .. } => false,
     }
 }
 
@@ -1938,6 +1966,8 @@ mod tests_log_thread;
 mod tests_looping_albums;
 #[cfg(test)]
 mod tests_opened_folder;
+#[cfg(test)]
+mod tests_people;
 #[cfg(test)]
 mod tests_policy;
 #[cfg(test)]

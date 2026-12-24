@@ -11,6 +11,15 @@
   how far it is and can be cancelled. Until a face was looked at it keeps its place.
 - `faces.quality` reports how clear a face is, and `faces.unnamed` marks the entries at the end with `last`.
 
+### People have an id
+- A person is no longer only a name on faces: the library keeps a list of people, each with an id, and every named face
+  belongs to one of them. Nothing looks different. A person whose last face is removed is remembered, and is the same
+  person when the name is used again.
+- A person's name now has one spelling on all their faces, and a rename also reaches faces in Recently Deleted.
+- Every command that takes a person's name also takes their `personId`, and answers that name a person include it.
+- **Older versions cannot open a library upgraded to catalog format 30.** On desktop, the library as it was is kept
+  beside the upgraded one.
+
 ### Name suggestions as generous as pays off in your library
 - How sure LightCraft has to be before it suggests a name now follows from your own library, where it was one fixed number
   for everyone. A right suggestion saves far more work than a wrong one costs, so suggestions are as loose as pays off: looser

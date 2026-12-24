@@ -1084,6 +1084,7 @@ fn cards(session: &mut lightcraft_engine::Session, sort: crate::state::PeopleSor
         .iter()
         .filter_map(|c| {
             Some(lightcraft_catalog::Person {
+                id: c.get("personId").and_then(serde_json::Value::as_u64).map(lightcraft_catalog::PersonId),
                 name: c.get("name")?.as_str()?.to_string(),
                 count: usize::try_from(c.get("photos")?.as_u64()?).ok()?,
                 photo: lightcraft_catalog::PhotoId(c.get("photo")?.as_u64()?),

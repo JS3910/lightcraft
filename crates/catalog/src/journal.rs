@@ -98,6 +98,7 @@
 //! | 26 | Custom Order of an album's photos | `Op::SetAlbumPhotoOrder`, `Album.photo_order` |
 //! | 27 | raw duplicate detection after conversion | `Photo.dng_origin`, `Op::SetDngOrigin` |
 //! | 28 | folders of people (stamped 16, then 21, by earlier builds of the fork: a library in either format can hold them) | `Op::SetPersonFolder`, `Catalog.person_folders` |
+//! | 30 | people with an id (29 is not used here: upstream has a format of that number); opening an older library makes a person for each distinct name | `Catalog.people`, `Region.person`, `Op::RenamePerson` |
 //!
 //! Rules:
 //! - **Bump [`VERSION`]** (and add a row above) in the change that adds an [`Op`] variant or a
@@ -172,7 +173,7 @@ const ALBUM_ORDER_FORMAT_VERSION: u32 = 26;
 const DNG_ORIGIN_FORMAT_VERSION: u32 = 27;
 /// The catalog format this build writes (and the newest it reads). See the module docs →
 /// *Format versions*; bump it whenever an [`Op`] variant or a serialized field is added.
-pub const VERSION: u32 = 28;
+pub const VERSION: u32 = 30;
 
 /// When [`Journal::wants_snapshot`] says it's time to compact the log.
 ///

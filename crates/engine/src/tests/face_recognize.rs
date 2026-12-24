@@ -1299,8 +1299,9 @@ fn rename_person_rewrites_every_spelling_and_undoes() {
     assert_eq!(s.undo.len(), undo + 1);
     assert_eq!(s.undo.last().map(|u| u.label.as_str()), Some("Rename Person"));
     s.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(face_names(&s, a), vec![Some("Ann".into()), Some("  ANN  ".into()), Some("Rex".into())]);
-    assert_eq!(face_names(&s, b)[0], Some("ann".into()));
+    // (a person's name has one spelling, so that is what the faces had)
+    assert_eq!(face_names(&s, a), vec![Some("Ann".into()), Some("Ann".into()), Some("Rex".into())]);
+    assert_eq!(face_names(&s, b)[0], Some("Ann".into()));
 }
 
 /// Renaming onto someone else is refused until merge is asked for; then one undo step restores both people.
@@ -1326,7 +1327,8 @@ fn rename_person_refuses_a_merge_until_it_is_asked_for() {
 }
 
 /// More faces than `faces.person` lists are still renamed. A bad call, a missing person, or a name that
-/// is already exact changes nothing, and deleted or only-browsed photos are not part of the person.
+/// is already exact changes nothing, and deleted or only-browsed photos do not count as photos of the person, although
+/// their faces keep the person and so get the new name.
 #[test]
 fn rename_person_covers_more_than_the_person_query_and_rejects_bad_input() {
     let mut s = Session::with_demo();
@@ -1357,16 +1359,16 @@ fn rename_person_covers_more_than_the_person_query_and_rejects_bad_input() {
     // (`total` counts photos: the 5001 faces are in one, and the deleted photo is not counted)
     assert_eq!((listed["total"].clone(), listed["confirmed"].as_array().unwrap().len()), (json!(1), 5000));
     let r = s.execute("faces.renamePerson", &json!({"from": "ann", "to": "Ada"})).unwrap();
-    assert_eq!((r["faces"].clone(), r["photos"].clone()), (json!(5001), json!(1)), "the deleted photo is left alone");
+    assert_eq!((r["faces"].clone(), r["photos"].clone()), (json!(5001), json!(1)), "the deleted photo is not counted");
     assert!(s.catalog.photo(a).unwrap().meta.regions.iter().all(|r| r.name.as_deref() == Some("Ada")));
-    assert_eq!(s.catalog.photo(b).unwrap().meta.regions[0].name.as_deref(), Some("Ann"));
+    assert_eq!(s.catalog.photo(b).unwrap().meta.regions[0].name.as_deref(), Some("Ada"), "restored, it is a photo of Ada");
     let local = s.catalog.photos().map(|p| p.id).find(|id| *id != a && *id != b).unwrap();
     set_regions(&mut s, local, vec![region(0.1, Some("Ada"))]);
     s.commit("browse", Op::SetLocal { id: local, local: true, imported: None }).unwrap();
     let r = s.execute("faces.renamePerson", &json!({"from": "Ada", "to": "Bea"})).unwrap();
-    assert_eq!(r["photos"], 1, "the browsed photo is not another person and is not renamed");
+    assert_eq!(r["photos"], 1, "the browsed photo is not another person and is not counted");
     assert_eq!(s.catalog.photo(a).unwrap().meta.regions[0].name.as_deref(), Some("Bea"));
-    assert_eq!(s.catalog.photo(local).unwrap().meta.regions[0].name.as_deref(), Some("Ada"));
+    assert_eq!(s.catalog.photo(local).unwrap().meta.regions[0].name.as_deref(), Some("Bea"));
 }
 
 #[test]
