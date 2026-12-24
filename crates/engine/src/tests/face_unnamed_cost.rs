@@ -244,28 +244,45 @@ fn face_calibration_cost() {
 
 /// What working out how strict the suggestions are costs in the largest libraries: 16,000 named faces of 180 people and 227,000
 /// unnamed ones, two to a photo. The parts of a run it needs, on the threads rayon has: the unnamed faces against the named ones
-/// (which the order needs too), the named faces each hidden in turn, and the setting from the two; the first time, then after one
-/// naming, then unchanged. And what the calling thread waits for: listing the library's faces.
+/// (which the order needs too), the named faces each hidden in turn, the setting from the two, and the search for magnet faces (five
+/// people have two odd faces each, which one unnamed face in a hundred looks like); the first time, then after one naming, then
+/// unchanged. And what the calling thread waits for: listing the library's faces. First with as many faces of each person, then
+/// with a few people who have most of them, as libraries have.
 #[test]
 #[ignore = "timing harness: run it in a release build and read the printed times"]
 fn face_setting_cost() {
+    for skewed in [false, true] {
+        time_setting(skewed);
+    }
+}
+
+fn time_setting(skewed: bool) {
     use std::sync::atomic::AtomicBool;
 
     use lightcraft_catalog::{Op, Photo, Source};
 
     use crate::faces_arrange::{Ask, Settings, State};
+    use crate::faces_magnets::find;
     use crate::faces_setting::work_out;
 
     let (named, unnamed, people) = (16_000usize, 227_000usize, 180usize);
-    let d = temp("setting-cost");
+    let d = temp(&format!("setting-cost-{skewed}"));
     let (mut s, _) = setup(&d, DIM as u64);
     s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    let centres: Vec<Vec<f32>> = (0..people * 3).map(|_| unit((0..DIM).map(|_| rng.next()).collect())).collect();
+    let centres: Vec<Vec<f32>> = (0..people * 3 + 5).map(|_| unit((0..DIM).map(|_| rng.next()).collect())).collect();
     let mut faces = (0..named + unnamed).map(|i| {
         // (a tenth of the unnamed faces are of the named people)
-        let who = if i < named || i % 10 == 0 { i % people } else { people + i % (people * 2) };
-        let v = unit(centres[who].iter().map(|x| x + 0.5 * rng.next() * 0.2).collect());
+        let one = if skewed { (people as f64 * f64::from(rng.next() + 0.5).powi(3)) as usize % people } else { i % people };
+        let who = if i < named || i % 10 == 0 { one } else { people + i % (people * 2) };
+        // (the odd faces, and the strangers who look like them)
+        let odd = if i < 10 { Some((i % 5, 0.15)) } else { (i >= named && i % 100 == 1).then_some((i / 100 % 5, 0.45)) };
+        let who = odd.filter(|_| i < named).map_or(who, |(k, _)| 20 + k);
+        let like: Vec<f32> = match odd {
+            Some((k, part)) => unit(centres[people * 3 + k].iter().zip(&centres[20 + k]).map(|(x, y)| x + part * y).collect()),
+            None => centres[who].clone(),
+        };
+        let v = unit(like.iter().map(|x| x + 0.5 * rng.next() * 0.2).collect());
         (region_at(i % 2, (i < named).then(|| format!("Person {who}"))), v)
     });
     let mut last = None;
@@ -282,7 +299,7 @@ fn face_setting_cost() {
         last = Some(id);
     }
     let (mut state, quiet) = (State::default(), AtomicBool::new(false));
-    println!("{named} named faces of {people} people, {unnamed} unnamed, {} threads:", rayon::current_num_threads());
+    println!("{named} named faces of {people} people (skewed: {skewed}), {unnamed} unnamed, {} threads:", rayon::current_num_threads());
     let mut run = |s: &mut Session, what: &str| {
         let started = Instant::now();
         let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
@@ -300,9 +317,16 @@ fn face_setting_cost() {
         let started = Instant::now();
         let shown = work_out(input.settings, &input.people, &hidden, &best);
         let setting = started.elapsed();
+        let started = Instant::now();
+        let magnets = find(&state.scorer, &input, &best, &quiet).expect("not cancelled");
+        let searching = started.elapsed();
+        let suggested = best.iter().filter(|b| b.suggestion(input.settings).is_some()).count();
         println!(
-            "    {what}: listing {listing:.2?} on the calling thread; laid out {laid_out:.2?}, unnamed faces {scoring:.2?}, hidden faces {hiding:.2?}, setting {setting:.2?} ({:.3}, {:.3}, {:?})",
-            shown.settings.threshold, shown.settings.margin, shown.measured
+            "    {what}: listing {listing:.2?} on the calling thread; laid out {laid_out:.2?}, unnamed faces {scoring:.2?}, hidden faces {hiding:.2?}, setting {setting:.2?} ({:.3}, {:.3}, {:?}), magnets {searching:.2?} ({} found, {suggested} suggestions at the counting setting)",
+            shown.settings.threshold,
+            shown.settings.margin,
+            shown.measured,
+            magnets.found.magnets.len()
         );
     };
     run(&mut s, "first");

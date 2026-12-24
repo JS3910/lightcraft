@@ -519,7 +519,8 @@ mod imp {
     use super::super::face_models::{finish_downloads, installed_models, read_settings};
     use super::Similar;
     use crate::faces_arrange::{Ask, Item, Listed, Settings, fingerprint, rect_bits};
-    use crate::faces_library::PhotoFaces;
+    use crate::faces_library::{LibraryFaces, PhotoFaces, named_key};
+    use crate::faces_magnets::{Found, no_handover};
     use crate::faces_setting::{MIN_FACES, MIN_PEOPLE, MIN_UNNAMED, Sample, Why};
     use crate::faces_worker::{Done, EDGE, Help, Pace, Prepared, Worker, max_workers, process, queued_behind, target_workers};
     use crate::{Result, Session};
@@ -1017,7 +1018,9 @@ mod imp {
         {
             worker.wake_when_done(&s.activity);
         }
-        let shown = shown_setting(s, counting_setting(s, &embedder));
+        let counting = counting_setting(s, &embedder);
+        let shown = shown_setting(s, counting);
+        let magnets = s.faces.arrange.magnets(counting.model).map_or_else(|| Found::default().print(), Found::print);
         Ok(json!({
             "active": true,
             "inFlight": s.faces.in_flight.len(),
@@ -1030,7 +1033,7 @@ mod imp {
             "scanRevisions": s.faces.scan_revisions,
             "ordersDone": s.faces.arrange.ended,
             "ordering": s.faces.arrange.is_running(),
-            "suggesting": {"threshold": shown.threshold, "margin": shown.margin},
+            "suggesting": {"threshold": shown.threshold, "margin": shown.margin, "magnets": format!("{magnets:016x}")},
             "saveError": s.faces.save_error(),
         }))
     }
@@ -1258,30 +1261,74 @@ mod imp {
         Ok(())
     }
 
-    /// `faces.suggestionSetting`: how strict the suggestions are in this library and what that is expected to give.
-    pub fn suggestion_setting(s: &mut Session, p: &Value) -> Result<Value> {
-        const C: &str = "faces.suggestionSetting";
+    /// What a command that reports on the last run goes by.
+    struct LastRun {
+        counting: Settings,
+        library: Arc<LibraryFaces>,
+        /// There is no unnamed face, so nothing to suggest and no run.
+        nothing: bool,
+        /// The last run was for the library as it is (or there is nothing).
+        complete: bool,
+    }
+
+    /// The last run for `cmd`, which has one made when it is needed, unless its `wait` is false. `None` while recognition is off.
+    fn last_run(s: &mut Session, p: &Value, cmd: &str) -> Result<Option<LastRun>> {
         let wait = match p.get("wait") {
             None | Some(Value::Null) => true,
             Some(Value::Bool(b)) => *b,
-            Some(_) => return Err(bad(C, "`wait` must be true or false")),
+            Some(_) => return Err(bad(cmd, "`wait` must be true or false")),
         };
-        let needs = json!({"namedFaces": MIN_FACES, "people": MIN_PEOPLE, "unnamedFaces": MIN_UNNAMED});
         let on = s.face_models_dir.clone().is_some_and(|dir| enabled_cached(s, &dir));
-        let embedder = if on { current_with(s, C, false).ok() } else { None };
-        let Some(embedder) = embedder else {
-            return Ok(json!({"ready": false, "workedOut": false, "why": "recognitionOff", "complete": false, "needs": needs}));
-        };
+        let embedder = if on { current_with(s, cmd, false).ok() } else { None };
+        let Some(embedder) = embedder else { return Ok(None) };
         collect(s);
         let counting = counting_setting(s, &embedder);
         let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
         s.faces.arrange.take_in(false);
-        // (with no unnamed face there is nothing to suggest, and so no run)
         let nothing = !library.has_unnamed();
         if wait && !nothing && !s.faces.arrange.is_setting_current(counting, &library) {
             let ask = Ask::new(counting, library.clone(), s.faces.arrange.view());
-            have_run(s, ask, true, C)?;
+            have_run(s, ask, true, cmd)?;
         }
+        let complete = nothing || s.faces.arrange.is_setting_current(counting, &library);
+        Ok(Some(LastRun { counting, library, nothing, complete }))
+    }
+
+    /// `faces.magnets`: the named faces that are left out of suggesting, each with its person and why.
+    pub fn magnets(s: &mut Session, p: &Value) -> Result<Value> {
+        let Some(LastRun { counting, nothing, complete, .. }) = last_run(s, p, "faces.magnets")? else {
+            return Ok(json!({"ready": false, "complete": false, "likenessLimit": null, "faces": []}));
+        };
+        let found = s.faces.arrange.magnets(counting.model).filter(|_| !nothing).cloned().unwrap_or_default();
+        let faces: Vec<Value> = found
+            .magnets
+            .iter()
+            .filter_map(|m| {
+                // (a face that lost its name or its box since the run is none any more)
+                let photo = s.catalog.photo(PhotoId(m.at.0)).filter(|p| p.in_library())?;
+                let (index, r) = photo.meta.regions.iter().enumerate().find(|(i, _)| named_key(photo, *i) == Some(m.at))?;
+                Some(json!({
+                    "person": r.name,
+                    "photo": photo.id.0,
+                    "index": index,
+                    "rect": super::rect_json(&r.rect),
+                    "view": super::rect_json(&s.face_view(photo.id, r.rect)),
+                    "suggestions": m.suggestions,
+                    "used": m.used,
+                    "namedFaces": m.named,
+                    "likeness": m.likeness,
+                }))
+            })
+            .collect();
+        Ok(json!({"ready": true, "complete": complete, "likenessLimit": found.limit, "faces": faces}))
+    }
+
+    /// `faces.suggestionSetting`: how strict the suggestions are in this library and what that is expected to give.
+    pub fn suggestion_setting(s: &mut Session, p: &Value) -> Result<Value> {
+        let needs = json!({"namedFaces": MIN_FACES, "people": MIN_PEOPLE, "unnamedFaces": MIN_UNNAMED});
+        let Some(LastRun { counting, library, nothing, complete }) = last_run(s, p, "faces.suggestionSetting")? else {
+            return Ok(json!({"ready": false, "workedOut": false, "why": "recognitionOff", "complete": false, "needs": needs}));
+        };
         let found = if nothing {
             let sample = Sample::of(&library.people(), 0);
             let why = sample.enough().err().unwrap_or(Why::FewUnnamed);
@@ -1289,7 +1336,6 @@ mod imp {
         } else {
             s.faces.arrange.shown(counting.model)
         };
-        let complete = nothing || s.faces.arrange.is_setting_current(counting, &library);
         let settings = found.map_or(counting, |(shown, _)| shown.settings);
         let measured = found.and_then(|(shown, _)| shown.measured.ok());
         let why = match found.map(|(shown, _)| shown.measured) {
@@ -1439,7 +1485,10 @@ mod imp {
         collect(s);
         let targets = s.targets(p)?;
         // the same setting as everywhere else, unless the caller gives one
-        let shown = shown_setting(s, counting_setting(s, &embedder));
+        let counting = counting_setting(s, &embedder);
+        let shown = shown_setting(s, counting);
+        // (and without the same named faces)
+        let left_out = s.faces.arrange.magnets(counting.model).map(Found::keys).unwrap_or_default();
         let num = |k: &str| p.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).map(|v| v as f32);
         let threshold = num("threshold").unwrap_or(shown.threshold);
         let margin = num("margin").unwrap_or(shown.margin);
@@ -1457,20 +1506,25 @@ mod imp {
             done += 1;
         }
         let pending_photos: Vec<u64> = todo.iter().skip(done).map(|id| id.0).collect();
-        let gallery: Vec<(String, Arc<[f32]>)> = s
+        // each named face, and whether it is a magnet
+        let gallery: Vec<(String, Arc<[f32]>, bool)> = s
             .catalog
             .photos()
             .filter(|ph| ph.in_library())
             .flat_map(|ph| {
+                let any = left_out.iter().any(|at| at.0 == ph.id.0);
+                let magnet = |i: usize| any && named_key(ph, i).is_some_and(|at| left_out.contains(&at));
                 ph.meta
                     .regions
                     .iter()
-                    .filter(|r| r.kind == RegionKind::Face)
-                    .filter_map(|r| Some((r.name.clone()?, s.faces.index.get(ph.id.0, &r.rect)?.clone())))
+                    .enumerate()
+                    .filter(|(_, r)| r.kind == RegionKind::Face)
+                    .filter_map(|(i, r)| Some((r.name.clone()?, s.faces.index.get(ph.id.0, &r.rect)?.clone(), magnet(i))))
                     .collect::<Vec<_>>()
             })
             .collect();
-        let refs: Vec<(&str, &[f32])> = gallery.iter().map(|(n, e)| (n.as_str(), &e[..])).collect();
+        let refs: Vec<(&str, &[f32])> = gallery.iter().map(|(n, e, _)| (n.as_str(), &e[..])).collect();
+        let without: Vec<(&str, &[f32])> = gallery.iter().filter(|(_, _, magnet)| !magnet).map(|(n, e, _)| (n.as_str(), &e[..])).collect();
         let mut photos = Vec::new();
         for id in &targets {
             let Some(photo) = s.catalog.photo(*id) else { continue };
@@ -1481,7 +1535,15 @@ mod imp {
                     continue;
                 };
                 let ranked = rank_without(q, &refs, &r.rejected);
-                let suggestion = matching::suggest(&ranked, threshold, margin);
+                let mut suggestion = matching::suggest(&ranked, threshold, margin);
+                if without.len() < refs.len()
+                    && let Some(had) = suggestion.take()
+                {
+                    let now = matching::suggest(&rank_without(q, &without, &r.rejected), threshold, margin);
+                    let same = |a: &matching::Suggestion, b: &matching::Suggestion| a.name.to_lowercase() == b.name.to_lowercase();
+                    let name = had.name.clone();
+                    suggestion = no_handover(Some(had), now, same).map(|now| matching::Suggestion { name, ..now });
+                }
                 faces.push(json!({
                     "index": index,
                     "suggestion": suggestion.as_ref().map(|x| json!({"name": x.name, "score": x.score, "runnerUp": x.runner_up.as_ref().map(|(n, sc)| json!({"name": n, "score": sc}))})),
@@ -1849,6 +1911,10 @@ mod imp {
         Err(bad("faces.evaluate", "this build cannot run face recognition"))
     }
 
+    pub fn magnets(_: &mut Session, _: &Value) -> Result<Value> {
+        Err(bad("faces.magnets", "this build cannot run face recognition"))
+    }
+
     pub fn suggestion_setting(_: &mut Session, _: &Value) -> Result<Value> {
         Err(bad("faces.suggestionSetting", "this build cannot run face recognition"))
     }
@@ -1912,7 +1978,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Suggest Names for Faces",
             [],
             None,
-            "{ids?, threshold?, margin?, budgetMs?} → {threshold, margin, photos: [{id, faces: [{index, suggestion: {name, score, runnerUp} | null, candidates: [{name, score}]}]}]} — who the unnamed faces in these photos might be, from the faces already named in the library. Without `threshold` and `margin` it uses the setting all suggestions are shown at (`faces.suggestionSetting`; the model's own until one has been worked out, which this never starts). Only suggestions: nothing is named",
+            "{ids?, threshold?, margin?, budgetMs?} → {threshold, margin, photos: [{id, faces: [{index, suggestion: {name, score, runnerUp} | null, candidates: [{name, score}]}]}]} — who the unnamed faces in these photos might be, from the faces already named in the library. Without `threshold` and `margin` it uses the setting all suggestions are shown at (`faces.suggestionSetting`; the model's own until one has been worked out, which this never starts). Magnet faces (`faces.magnets`, as the last run found them) are left out: a face keeps the suggestion it has with every named face when it still gets that one without them (`score` and `runnerUp` are then without them), else it gets none, never another name; `candidates` are ranked by every named face. Only suggestions: nothing is named",
             super::always,
             imp::suggest
         ),
@@ -1921,7 +1987,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Index Faces in the Background",
             [],
             None,
-            "{pace?: pause | light | normal | full, refillMs?: 50} → {active, inFlight, pendingPhotos, indexedFaces, searchedPhotos, workers, embedded, scanRevisions, ordersDone, ordering, suggesting: {threshold, margin}, saveError} — collects finished photos and queues work until the next call (refillMs defaults to 50 and is limited to 50–250 ms). Pace limits simultaneous decodes (none when paused, one when light, half the machine's threads when normal, four fifths when full). It also takes in the order of the unnamed faces (`ordersDone` counts the finished ones, so ask `faces.unnamed` again when it changes; `ordering` says one is being worked out); `suggesting` is the setting suggestions are shown at now (`faces.suggestionSetting`); `scanRevisions` is how many of the catalog's revisions were the scan adding faces. Inactive (only `active`, `ordersDone`, `ordering` and `saveError`) until face recognition is on in Settings with a model chosen; `saveError` is why the embeddings could not be written to the cache file, or that the cache file could not be loaded (else null)",
+            "{pace?: pause | light | normal | full, refillMs?: 50} → {active, inFlight, pendingPhotos, indexedFaces, searchedPhotos, workers, embedded, scanRevisions, ordersDone, ordering, suggesting: {threshold, margin, magnets}, saveError} — collects finished photos and queues work until the next call (refillMs defaults to 50 and is limited to 50–250 ms). Pace limits simultaneous decodes (none when paused, one when light, half the machine's threads when normal, four fifths when full). It also takes in the order of the unnamed faces (`ordersDone` counts the finished ones, so ask `faces.unnamed` again when it changes; `ordering` says one is being worked out); `suggesting` is the setting suggestions are shown at now (`faces.suggestionSetting`), and its `magnets` is another text when other faces are left out of suggesting (`faces.magnets`); `scanRevisions` is how many of the catalog's revisions were the scan adding faces. Inactive (only `active`, `ordersDone`, `ordering` and `saveError`) until face recognition is on in Settings with a model chosen; `saveError` is why the embeddings could not be written to the cache file, or that the cache file could not be loaded (else null)",
             super::always,
             imp::pump
         ),
@@ -1942,6 +2008,15 @@ pub fn specs() -> Vec<CommandSpec> {
             "{wait?: true} → {ready, model, workedOut, why, complete, threshold, margin, counting: {threshold, margin}, knownShare, expectedRight, expectedWrong, knownNamedRight, knownNamedWrong, strangersNamed, atFloor, namedFaces, people, unnamedFaces, needs: {namedFaces, people, unnamedFaces}} — the setting all suggestions are shown at (the loupe, the Unnamed faces and their stacks, the name box): a face is suggested the person it looks most like when that person scores at least `threshold` and at least `margin` more than the next one. `workedOut: true`: it was worked out from this library, as the setting with the most right names less a tenth of the wrong ones expected among the unnamed faces. Then `knownShare` is the estimated part of the unnamed faces that belongs to someone named (0 to 1), `expectedRight` and `expectedWrong` are how many of the `unnamedFaces` are expected to be suggested the right name and a wrong one, and `knownNamedRight`, `knownNamedWrong` and `strangersNamed` are what the named faces showed when each was hidden in turn (the parts of known faces given the right name and a wrong one, and of strangers given a name). The setting is never stricter than the one with the most right names among those that name at most 1 in 100 strangers, since the known share can come out too low: `atFloor` says that this limit applies. `workedOut: false`: it is the model's own setting, and `why` says why: `fewNamed` or `fewUnnamed` (less than `needs`: `namedFaces` and `people` count people named in two photos or more, with their faces), `noDifference` (known faces get names no more often than strangers), `notYet` (no run has finished) or `recognitionOff` (`ready` is false). `counting` is always the model's own setting. The whole library counts, whatever the People view shows. It is worked out in the run that puts the Unnamed faces in order (the `faceOrder` row in `activity.list`), and again when named faces, rejected names, embeddings or the library's photos change; by default the call has that run made when it is needed and waits for it, with `wait: false` it starts nothing and reports the last one (`complete` says whether it is for the library as it is now)",
             super::always,
             imp::suggestion_setting
+        ),
+        cmd!(
+            query "faces.magnets",
+            "Faces Left Out of Suggesting",
+            [],
+            None,
+            "{wait?: true} → {ready, complete, likenessLimit, faces: [{person, photo, index, rect, view, suggestions, used, namedFaces, likeness}]} — the magnet faces: named faces that attract strangers, and so are not used for suggesting names (the Unnamed faces, their stacks, the loupe, the name box). They keep their name and their place on the person's page, and More and `faces.rank` go by them as before. A face is one when all of this holds at the model's own bar and margin (`counting` in `faces.suggestionSetting`), over the unnamed faces of the whole library: its person has at least 20 suggestions (`suggestions`); it is one of the two closest faces in at least 20 % of them (`used`); that is at least 5 times an even share (2 divided by `namedFaces`, their named faces); and it is unlike its own person: its similarity to the mean of their other named faces (`likeness`) is at most `likenessLimit`, which the 6 % of all named faces least like their own person are under (null: too few named faces to say, so there are no magnets). The search is repeated without the ones found until it finds no more; the numbers of each face are those of the round that found it. An unnamed face whose best or second-best person relied on a magnet keeps the suggestion it had if it still gets that one, else it gets none. Nothing is stored: they are worked out in the run that puts the Unnamed faces in order, so naming the face as someone else, clearing its name or removing its box ends it at the next run. By default the call has that run made when it is needed and waits for it; with `wait: false` it starts nothing and reports the last one (`complete` says whether it is for the library as it is now). `ready` is false while recognition is off",
+            super::always,
+            imp::magnets
         ),
         cmd!(
             query "faces.unnamed",

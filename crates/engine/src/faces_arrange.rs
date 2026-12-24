@@ -9,13 +9,13 @@
 //! scored against everybody. Whatever the changes, the suggestion, score and order of every face is what scoring it
 //! against everybody from scratch gives (the tests compare, after every random change, with exactly that).
 //!
-//! A run ([`arrange`]) is five steps, each with a result of its own that the next ones read: [`score`] (the best people
-//! of each face), [`shown_setting`] (how strict to be, [`crate::faces_setting`]), [`suggest`] (a name for each face, or
-//! none), [`stacks`] and [`look_alikes`] (the order of the rest).
+//! A run ([`arrange`]) is six steps, each with a result of its own that the next ones read: [`score`] (the best people
+//! of each face), [`shown_setting`] (how strict to be, [`crate::faces_setting`]), [`faces_magnets::find`] (the named faces not
+//! to suggest by), [`suggest`] (a name for each face, or none), [`stacks`] and [`look_alikes`] (the order of the rest).
 //!
 //! Nothing here touches the session, so [`arrange`] runs on a thread of its own ([`crate::cmd`]'s `faces.unnamed`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +24,7 @@ use lightcraft_faces::matching;
 use rayon::prelude::*;
 
 use crate::faces_library::LibraryFaces;
+use crate::faces_magnets::{self, Found, Magnets};
 use crate::faces_setting::{Hidden, Sample, Shown, work_out};
 
 /// A face as the runs know it: its photo, its own box (as bits) and which of the faces of that photo with the very same box
@@ -102,6 +103,16 @@ impl Person {
     /// The photo each of their faces is in.
     pub fn photos(&self) -> impl Iterator<Item = u64> {
         self.at.iter().map(|at| at.0)
+    }
+
+    /// Their faces that are not in `left_out`: which each is, and its embedding.
+    pub fn without(&self, left_out: &HashSet<Key>) -> (Vec<Key>, Vec<&[f32]>) {
+        self.at.iter().zip(&self.faces).filter(|(at, _)| !left_out.contains(at)).map(|(at, e)| (*at, &e[..])).unzip()
+    }
+
+    /// Whether any of `faces` is theirs.
+    pub fn has_any(&self, faces: &HashSet<Key>) -> bool {
+        self.at.iter().any(|at| faces.contains(at))
     }
 
     /// What the scores against this person depend on.
@@ -204,17 +215,22 @@ struct Crowd<'a> {
     pid: u32,
     key: &'a str,
     faces: Vec<&'a [f32]>,
-    at: &'a [Key],
+    at: Vec<Key>,
 }
 
-impl Crowd<'_> {
+impl<'a> Crowd<'a> {
+    fn new(pid: u32, person: &'a Person, left_out: &HashSet<Key>) -> Crowd<'a> {
+        let (at, faces) = person.without(left_out);
+        Crowd { pid, key: person.key.trim(), faces, at }
+    }
+
     fn score(&self, face: &Face) -> Option<f32> {
         if face.rejects(self.key) {
             return None;
         }
         if face.hidden {
             let mut nearest = matching::Nearest::of(&face.embedding, &[], matching::TOP_FACES);
-            for (e, _) in self.faces.iter().zip(self.at).filter(|(_, at)| at.0 != face.photo) {
+            for (e, _) in self.faces.iter().zip(&self.at).filter(|(_, at)| at.0 != face.photo) {
                 nearest.see(&face.embedding, e);
             }
             return nearest.score();
@@ -320,6 +336,32 @@ impl Scorer {
         self.look(model, people, faces, 2, Watch { cancel, progress }, &|_, e, at| Best::of(e, at, people, None))
     }
 
+    /// What the last [`Scorer::best`], asked about these very `people`, says of `faces` when the named faces `left_out` are not
+    /// compared with. `fewer` are the places of the people who have any of those; leaving them out must not raise anyone's score
+    /// (it cannot while two faces are left of each). Nothing of it is kept. Run it inside the rayon pool it should use.
+    pub fn best_without(&self, people: &[Person], faces: &[&Face], left_out: &HashSet<Key>, fewer: &HashSet<usize>) -> Vec<Best> {
+        let mut crowd: Vec<Crowd> = Vec::with_capacity(people.len());
+        let (mut at, mut changed) = (HashMap::new(), HashSet::new());
+        for (i, p) in people.iter().enumerate() {
+            let Some(pid) = self.pids.get(&p.key) else { continue };
+            crowd.push(Crowd::new(*pid, p, left_out));
+            at.insert(*pid, i);
+            if fewer.contains(&i) {
+                changed.insert(*pid);
+            }
+        }
+        let by_pid: HashMap<u32, &Crowd> = crowd.iter().map(|c| (c.pid, c)).collect();
+        let look = |scratch: &mut Vec<(u32, f32)>, face: &&Face| {
+            // (somebody who is not among the best that are kept stays under the bound with fewer faces)
+            let kept = self.entries.get(&face.key()).filter(|e| e.stamp == face.stamp && !e.stale).and_then(|e| {
+                let theirs: Vec<u32> = e.top.iter().map(|(pid, _)| *pid).filter(|pid| changed.contains(pid)).collect();
+                delta(e, face, &theirs, &by_pid, 2)
+            });
+            Best::of(&kept.unwrap_or_else(|| full(face, &crowd, scratch)), &at, people, None)
+        };
+        faces.par_iter().map_init(Vec::new, look).collect()
+    }
+
     /// Every named face of `people` hidden in turn: who it looks most like among the named faces of other photos, and who with
     /// its own person left out. A scorer of its own keeps these scores, by the same rules as those of the unnamed faces.
     pub fn hidden(&mut self, model: u64, people: &[Person], cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Vec<Hidden>> {
@@ -362,7 +404,7 @@ impl Scorer {
                 next_pid
             });
             now.insert(pid, p.fingerprint());
-            crowd.push(Crowd { pid, key: p.key.trim(), faces: p.faces.iter().map(|e| &e[..]).collect(), at: &p.at });
+            crowd.push(Crowd::new(pid, p, &HashSet::new()));
         }
         let mut changed: Vec<u32> = now.iter().filter(|(pid, fp)| known.get(pid) != Some(fp)).map(|(pid, _)| *pid).collect();
         changed.extend(known.keys().filter(|pid| !now.contains_key(pid)));
@@ -526,6 +568,8 @@ pub(crate) struct Output {
     /// The setting the suggestions were made at, and how much there was to work it out from.
     pub shown: Shown,
     pub sample: Sample,
+    /// The named faces that were left out of the suggestions.
+    pub magnets: Found,
     /// How many person scores the run worked out (a face against a person is one), and how many for the hidden named faces.
     pub scored: usize,
     pub hidden_scored: usize,
@@ -538,12 +582,12 @@ pub(crate) struct Scores {
     pub best: Vec<Best>,
 }
 
-/// The third step's result: who each face is suggested to be, in the order of [`Input::faces`].
+/// The fourth step's result: who each face is suggested to be, in the order of [`Input::faces`].
 pub(crate) struct Suggestions {
     pub by_face: Vec<Option<Candidate>>,
 }
 
-/// The fourth step's result. Faces are given by their place in [`Input::faces`].
+/// The fifth step's result. Faces are given by their place in [`Input::faces`].
 pub(crate) struct Stacks {
     /// The faces of each stack, the most typical first.
     pub groups: Vec<Vec<usize>>,
@@ -581,12 +625,13 @@ fn shown_setting(state: &mut State, input: &Input, scores: &Scores, cancel: &Ato
     Some(work_out(input.settings, &input.people, &hidden, &scores.best))
 }
 
-/// Step 3: a name for each face whose best person passes.
-fn suggest(scores: &Scores, settings: Settings) -> Suggestions {
-    Suggestions { by_face: scores.best.iter().map(|b| b.suggestion(settings)).collect() }
+/// Step 4: a name for each face whose best person passes, with every named face and without the magnets (step 3,
+/// [`faces_magnets::find`]).
+fn suggest(scores: &Scores, magnets: &Magnets, settings: Settings) -> Suggestions {
+    Suggestions { by_face: scores.best.iter().enumerate().map(|(i, b)| magnets.suggestion(i, b, settings)).collect() }
 }
 
-/// Step 4: faces that are virtually certain to be one person are one stack. The faces without a suggestion are stacked among
+/// Step 5: faces that are virtually certain to be one person are one stack. The faces without a suggestion are stacked among
 /// themselves, and so are the faces suggested one name, under the same bar and the same no-chaining rule. `progress` is told how
 /// many faces are done. `None` when cancelled.
 fn stacks(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &AtomicBool, progress: &dyn Fn(usize)) -> Option<Stacks> {
@@ -618,7 +663,7 @@ fn stacks(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &
     Some(out)
 }
 
-/// Step 5: put the faces without a suggestion and in no stack (the first [`MAX_ARRANGED`]) next to their look-alikes. `None`
+/// Step 6: put the faces without a suggestion and in no stack (the first [`MAX_ARRANGED`]) next to their look-alikes. `None`
 /// when cancelled.
 fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, stacks: &Stacks, cancel: &AtomicBool) -> Option<LookAlikes> {
     let stacked: std::collections::HashSet<usize> = stacks.groups.iter().flatten().copied().collect();
@@ -651,7 +696,8 @@ pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, pro
     let step = |done: usize| progress(done / 2, all / 2);
     let scores = score(state, input, cancel, &|done, _| step(done))?;
     let shown = shown_setting(state, input, &scores, cancel, &|done, _| step(unnamed + done))?;
-    let suggestions = suggest(&scores, shown.settings);
+    let magnets = faces_magnets::find(&state.scorer, input, &scores.best, cancel)?;
+    let suggestions = suggest(&scores, &magnets, shown.settings);
     let stacks = stacks(state, input, &suggestions, cancel, &|done| step(unnamed + hidden + done))?;
     let chain = look_alikes(state, input, &suggestions, &stacks, cancel)?;
     let named = input.view.iter().filter_map(|i| {
@@ -668,6 +714,7 @@ pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, pro
         stack_compared: stacks.compared,
         shown,
         sample,
+        magnets: magnets.found,
         scored: state.scorer.last_scored,
         hidden_scored: if hidden > 0 { state.hidden.last_scored } else { 0 },
         chain_reused: chain.reused,
@@ -680,6 +727,8 @@ struct Last {
     sig: u64,
     /// The setting, how much there was to work it out from, and what it was worked out for ([`Ask::setting_sig`]).
     setting: Option<(u64, Shown, Sample)>,
+    /// The magnet faces, for the same.
+    magnets: Found,
     suggestions: HashMap<Key, (u64, String, f32)>,
     chain: HashMap<Key, usize>,
     /// For each stacked face: where the last run put it.
@@ -706,7 +755,7 @@ impl Last {
             .enumerate()
             .flat_map(|(stack, m)| m.iter().enumerate().map(move |(place, (k, stamp))| (*k, StackSlot { stack, stamp: *stamp, place })))
             .collect();
-        Last { sig, setting: None, suggestions, chain, stack_of }
+        Last { sig, setting: None, magnets: Found::default(), suggestions, chain, stack_of }
     }
 }
 
@@ -806,7 +855,13 @@ impl Jobs {
         (shown.settings.model == model).then_some((shown, sample))
     }
 
-    /// Whether [`Jobs::shown`] is the setting for the library as it is.
+    /// The magnet faces the last finished run found for this model, however the library has changed since.
+    pub fn magnets(&self, model: u64) -> Option<&Found> {
+        self.shown(model)?;
+        Some(&self.last.as_ref()?.magnets)
+    }
+
+    /// Whether [`Jobs::shown`] and [`Jobs::magnets`] are for the library as it is.
     pub fn is_setting_current(&self, settings: Settings, library: &LibraryFaces) -> bool {
         self.last.as_ref().and_then(|l| l.setting).is_some_and(|(sig, _, _)| sig == Ask::setting_sig(settings, library))
     }
@@ -857,7 +912,7 @@ impl Jobs {
                 self.hidden_scored = output.hidden_scored;
                 (self.stack_new, self.stack_compared, self.bar) = (output.stack_new, output.stack_compared, output.bar);
                 let setting = Some((setting_sig, output.shown, output.sample));
-                self.last = Some(Last { setting, ..Last::new(sig, output.suggestions, &output.chain, &output.stacks) });
+                self.last = Some(Last { setting, magnets: output.magnets, ..Last::new(sig, output.suggestions, &output.chain, &output.stacks) });
             }
             Ok(Done { state, output: None }) => {
                 self.state = Some(state);

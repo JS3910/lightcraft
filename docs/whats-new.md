@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### One odd named face no longer attracts strangers
+- A face you named that looks unlike the rest of its person (lying down, in profile, boxed or named wrongly) could have hundreds of
+  strangers suggested as that person. LightCraft now finds such faces and leaves them out of suggesting. They keep their name and
+  their place on the person's page.
+- An unnamed face that was only suggested a name because of one gets no name, not the next best one.
+- `faces.magnets` lists these faces, each with its person and why. Correct or remove one, and it counts no more.
 ### Name suggestions as generous as pays off in your library
 - How sure LightCraft has to be before it suggests a name now follows from your own library, where it was one fixed number
   for everyone. A right suggestion saves far more work than a wrong one costs, so suggestions are as loose as pays off: looser
