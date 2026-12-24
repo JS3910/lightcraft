@@ -551,7 +551,7 @@ impl Drop for Index {
 
 /// Append `buf` to the file at `path`. When the write fails (a full disk), the file is cut back to its old length so
 /// the part that got in does not shift what is appended later.
-fn append(path: &Path, buf: &[u8]) -> std::io::Result<()> {
+pub(crate) fn append(path: &Path, buf: &[u8]) -> std::io::Result<()> {
     let mut f = std::fs::OpenOptions::new().append(true).open(path)?;
     let old_len = f.metadata()?.len();
     let written = f.write_all(buf);
@@ -712,6 +712,13 @@ impl crate::Session {
     #[doc(hidden)]
     pub fn test_face_embedding(&mut self, photo: lightcraft_catalog::PhotoId, rect: &Rect, embedding: Vec<f32>) {
         self.faces.index.insert_with_view(photo.0, rect, embedding, rect);
+    }
+
+    /// Say how sure the detector is of a face's box, 0 to 1, as the scan would have measured it.
+    #[doc(hidden)]
+    pub fn test_face_look(&mut self, photo: lightcraft_catalog::PhotoId, rect: &Rect, look: f32) {
+        let measured = crate::faces_quality::Measured { look, length: f32::MAX };
+        self.faces.quality.insert(photo.0, rect, Some(measured));
     }
 
     /// While `hold` is true, `faces.person` with `budgetMs` compares no faces: its More stays part-way, as between the frames
@@ -1232,6 +1239,9 @@ pub(crate) struct FacesState {
     /// `<model id>@<sha256>` and the loaded model.
     pub embedder: Option<(String, Arc<lightcraft_faces::runtime::Embedder>)>,
     pub index: Index,
+    /// How clear the faces are, measured by the scan, and the photos scanned before it was.
+    pub quality: crate::faces_quality::Qualities,
+    pub backfill: crate::faces_quality::Backfill,
     /// When the models folder was last looked at (the per-frame pump trusts a look for a second).
     pub checked: Option<std::time::Instant>,
     /// Whether recognition was switched on when last looked up, and when.
@@ -1284,6 +1294,8 @@ impl FacesState {
         self.more.close(true);
         self.arrange.reset();
         self.index.reset("", 0, None);
+        self.quality.reset("", None);
+        self.backfill.stopped = false;
         self.scanned.reset(None);
         self.scan_failed.clear();
         self.model_changed();
@@ -1308,6 +1320,7 @@ impl FacesState {
         self.queue_stamp = None;
         self.queue_view = None;
         self.in_flight.clear();
+        self.backfill.clear();
         self.task = None;
         self.peak = 0;
         self.invalidate_jobs();
@@ -1317,6 +1330,7 @@ impl FacesState {
     /// bounded reserve from the new catalog, keeping the backlog and the progress row.
     pub fn requeue_reserve(&mut self) {
         self.queue.extend(self.in_flight.drain());
+        self.backfill.queue.extend(self.backfill.in_flight.drain());
         self.invalidate_jobs();
     }
 
@@ -1331,6 +1345,7 @@ impl FacesState {
     /// searched again (issue #1524). What a worker is still making from the old file is dropped when it comes back.
     pub fn content_replaced(&mut self, id: lightcraft_catalog::PhotoId) {
         self.index.forget_photo(id.0);
+        self.quality.forget_photo(id.0);
         self.scanned.remove(id.0);
         self.scan_failed.remove(&id.0);
     }

@@ -43,6 +43,16 @@ type Plan = Net;
 /// Most faces [`Embedder::embed_batch`] sends to a GPU in one go.
 pub const BATCH: usize = 16;
 
+/// A face as a photo scan stores it ([`Embedder::embed_faces`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Embedded {
+    /// The unit-length vector that is compared with other faces.
+    pub vector: Vec<f32>,
+    /// How long the vector was before it was scaled to unit length (the model's own output, of the face and its mirror image added
+    /// up). A model of the kind LightCraft downloads gives longer vectors for clearer faces.
+    pub length: f32,
+}
+
 /// A loaded recognition model.
 #[derive(Clone)]
 pub struct Embedder {
@@ -144,6 +154,11 @@ impl Embedder {
 
     /// The face as a unit-length vector. `rgb` is an aligned face at exactly [`Self::input_size`], 8-bit RGB.
     pub fn embed(&self, rgb: &[u8]) -> Result<Vec<f32>, RuntimeError> {
+        self.embed_one(rgb).map(|(v, _)| v)
+    }
+
+    /// [`Self::embed`], and the length of the model's output before it was scaled.
+    fn embed_one(&self, rgb: &[u8]) -> Result<(Vec<f32>, f64), RuntimeError> {
         let input = self.input(rgb)?;
         let out = guarded("running it", || {
             let mut result = self.plan.run(input).map_err(|e| RuntimeError::Run(e.to_string()))?;
@@ -160,16 +175,18 @@ impl Embedder {
     /// two is steadier, so the same person matches more often (on LFW with AuraFace, 94.3 % of a person's pairs pass
     /// the match bar instead of 93.1 %, and 82 % instead of 77 % for faces 24 pixels wide, with no more strangers
     /// passing). It runs the model twice per face, in one [`Self::embed_batch`].
-    pub fn embed_faces(&self, faces: &[&[u8]]) -> Vec<Result<Vec<f32>, RuntimeError>> {
+    pub fn embed_faces(&self, faces: &[&[u8]]) -> Vec<Result<Embedded, RuntimeError>> {
         let mirrored: Vec<Vec<u8>> = faces.iter().map(|f| crate::align::mirror(f, self.width)).collect();
         let both: Vec<&[u8]> = faces.iter().copied().chain(mirrored.iter().map(Vec::as_slice)).collect();
-        let mut out = self.embed_batch(&both);
+        let mut out = self.embed_all(&both);
         let flipped = out.split_off(faces.len().min(out.len()));
         out.into_iter()
             .zip(flipped)
             .map(|(a, b)| {
-                let (a, b) = (a?, b?);
-                self.unit(a.iter().zip(&b).map(|(x, y)| x + y).collect())
+                let ((a, a_len), (b, b_len)) = (a?, b?);
+                let raw = a.iter().zip(&b).map(|(x, y)| (f64::from(*x) * a_len + f64::from(*y) * b_len).powi(2)).sum::<f64>().sqrt();
+                let (vector, _) = self.unit(a.iter().zip(&b).map(|(x, y)| x + y).collect())?;
+                Ok(Embedded { vector, length: raw as f32 })
             })
             .collect()
     }
@@ -177,10 +194,15 @@ impl Embedder {
     /// Several faces at once, each as [`Self::embed`] gives it. On a GPU they run together, up to [`BATCH`] per
     /// dispatch (one upload and one read-back for all of them); on the CPU one after another.
     pub fn embed_batch(&self, faces: &[&[u8]]) -> Vec<Result<Vec<f32>, RuntimeError>> {
+        self.embed_all(faces).into_iter().map(|r| r.map(|(v, _)| v)).collect()
+    }
+
+    /// [`Self::embed_batch`], each with the length of the model's output before it was scaled.
+    fn embed_all(&self, faces: &[&[u8]]) -> Vec<Result<(Vec<f32>, f64), RuntimeError>> {
         if self.plan.accelerator().is_none() || faces.len() < 2 {
-            return faces.iter().map(|f| self.embed(f)).collect();
+            return faces.iter().map(|f| self.embed_one(f)).collect();
         }
-        let mut results: Vec<Option<Result<Vec<f32>, RuntimeError>>> = faces.iter().map(|_| None).collect();
+        let mut results: Vec<Option<Result<(Vec<f32>, f64), RuntimeError>>> = faces.iter().map(|_| None).collect();
         let mut ready: Vec<(usize, Tensor)> = Vec::new();
         for (i, face) in faces.iter().enumerate() {
             match self.input(face) {
@@ -212,7 +234,7 @@ impl Embedder {
                 _ => {
                     for i in at {
                         if let (Some(slot), Some(face)) = (results.get_mut(i), faces.get(i)) {
-                            *slot = Some(self.embed(face));
+                            *slot = Some(self.embed_one(face));
                         }
                     }
                 }
@@ -240,8 +262,8 @@ impl Embedder {
         Tensor::new(vec![1, 3, self.height, self.width], data).map_err(|e| RuntimeError::Input(e.to_string()))
     }
 
-    /// The model's output, checked and scaled to unit length.
-    fn unit(&self, out: Vec<f32>) -> Result<Vec<f32>, RuntimeError> {
+    /// The model's output, checked and scaled to unit length, and the length it had.
+    fn unit(&self, out: Vec<f32>) -> Result<(Vec<f32>, f64), RuntimeError> {
         if out.len() != self.dim {
             return Err(RuntimeError::Run(format!("the model gave {} numbers per face, not the {} its description says", out.len(), self.dim)));
         }
@@ -252,7 +274,7 @@ impl Embedder {
         if !norm.is_finite() || norm < 1e-9 {
             return Err(RuntimeError::Run("the model gave an all-zero face".into()));
         }
-        Ok(out.into_iter().map(|v| (f64::from(v) / norm) as f32).collect())
+        Ok((out.into_iter().map(|v| (f64::from(v) / norm) as f32).collect(), norm))
     }
 
     /// Check the model does something sensible before it is ever used on a photo: the right number of finite
@@ -454,13 +476,16 @@ mod tests {
         assert!(cos(&a, &b) < 0.999, "the network must see the difference for this test to mean anything: {}", cos(&a, &b));
         let got = e.embed_faces(&[&face, &flipped]);
         let (fa, fb) = (got[0].as_ref().unwrap(), got[1].as_ref().unwrap());
-        assert_eq!(fa, fb, "a face and its mirror image give one embedding");
+        assert_eq!(fa.vector, fb.vector, "a face and its mirror image give one embedding");
+        // (how long the model's own output was does not depend on the way round either)
+        assert!(fa.length.is_finite() && fa.length > 0.0 && (fa.length - fb.length).abs() <= fa.length * 1e-5, "{} {}", fa.length, fb.length);
+        let fa = &fa.vector;
         assert!((cos(fa, fa) - 1.0).abs() < 1e-5, "unit length");
         // the average of the two ways round, not either one of them
         assert!(cos(fa, &a) < 0.99999 && cos(fa, &b) < 0.99999);
         // a picture that is not a face of the model's size fails on its own, the others still embed
         let got = e.embed_faces(&[&face, &[1, 2, 3]]);
-        assert_eq!(got[0].as_ref().unwrap(), fa);
+        assert_eq!(&got[0].as_ref().unwrap().vector, fa);
         assert!(got[1].is_err());
         assert!(e.embed_faces(&[]).is_empty());
         let _ = std::fs::remove_file(p);

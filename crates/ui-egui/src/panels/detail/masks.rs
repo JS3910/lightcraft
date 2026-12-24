@@ -680,7 +680,6 @@ pub(super) fn region_overlay(
         let (norm, rect) = boxes[index];
         let on_top = hot == Some(index);
         box_frame(p, rect, regions.suspects.contains_key(&index), &t);
-
         if movable && let Some(moved) = region_body_drag(ui, map, rect, (index, norm), regions, drag_key) {
             edit = Some(moved);
         }

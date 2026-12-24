@@ -175,6 +175,7 @@ mod titlebar;
 mod toast_live;
 mod tool_overlay;
 mod two_step_reject;
+mod unnamed_last;
 mod unnamed_ordering;
 mod unnamed_stacks;
 mod unnamed_stacks_first;

@@ -17,12 +17,14 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use lightcraft_catalog::PhotoId;
 use lightcraft_faces::align::{FaceCrop, Rgb, align_to_template, crop_box};
-use lightcraft_faces::runtime::Embedder;
+use lightcraft_faces::look::{self, CutOut};
+use lightcraft_faces::runtime::{Embedded, Embedder};
 use lightcraft_faces::yunet::{Detector, Face, Options};
 use lightcraft_geom::Rect;
 use lightcraft_raster::Rgba8;
 
 use crate::activity::Activity;
+use crate::faces_quality::Measured;
 use crate::media::{PreviewLoader, RenderJob};
 
 /// Long edge of the picture faces are cut from.
@@ -176,6 +178,9 @@ pub(crate) struct Prepared {
     /// (a picture file), which is used however small it is.
     pub preview: Option<(String, PreviewLoader, bool)>,
     pub todo: Vec<Rect>,
+    /// Faces that are embedded already and only have to be measured ([`crate::faces_quality`]): their embeddings are made again for
+    /// the length and thrown away. Such a job is the backfill's, and has nothing else to do.
+    pub measure: Vec<Rect>,
     /// The photo has no face regions and has not been searched: look for faces too.
     pub detect: bool,
     /// The YuNet detector, when the user has installed it: faces are aligned by its landmarks, and it finds the faces of
@@ -195,6 +200,11 @@ pub(crate) struct Done {
     pub detect_wanted: bool,
     /// What the detector found (their embeddings are in `results`); `None` when the photo could not be searched.
     pub found: Option<Vec<Rect>>,
+    /// How clear each face is (the ones embedded here, or those of a job that only measures), `None` for a face that could not be
+    /// measured. Empty without the detector: the faces wait until there is one.
+    pub qualities: Vec<(Rect, Option<Measured>)>,
+    /// The job only measured faces.
+    pub only_measured: bool,
 }
 
 fn overlap(a: &Rect, f: &Face) -> f32 {
@@ -220,6 +230,66 @@ fn scan_options() -> Options {
     Options { score: 0.5, ..Options::default() }
 }
 
+/// The faces a run asked at [`look::options`] found that are sure enough for [`scan_options`]: what a run asked at those finds
+/// (a less sure detection never hides a surer one). So the photos and the second looks at boxes share their runs.
+fn sure_enough(mut faces: Vec<Face>) -> Vec<Face> {
+    faces.retain(|f| f.score >= scan_options().score);
+    faces
+}
+
+/// How sure the detector is of each of `boxes` (fractions of the photo) shown alone ([`look`]), given what it `found` in the photo
+/// when asked at [`look::options`]; `None` for a box it could not be shown.
+pub(crate) fn second_looks(detector: &Arc<Detector>, batch: Option<&Batchers>, img: &Rgb, found: &[Face], boxes: &[Rect]) -> Vec<Option<f32>> {
+    // each cut-out's sureness, a few at a time: every one is an input the size of the network's
+    let ask = |cuts: &[&CutOut]| -> Vec<Option<f32>> {
+        let mut out = Vec::with_capacity(cuts.len());
+        for some in cuts.chunks(DETECT_BATCH) {
+            let inputs: Vec<_> = some.iter().map(|c| c.prepare(detector).ok()).collect();
+            let found: Vec<Option<Vec<Face>>> = match batch.filter(|_| detector.batches()) {
+                Some(batch) => batch.look(detector, inputs),
+                None => inputs.into_iter().map(|p| detector.detect_prepared(vec![p?], &look::options()).pop().and_then(Result::ok)).collect(),
+            };
+            out.extend(some.iter().zip(found).map(|(c, f)| f.map(|f| c.sureness(&f))));
+        }
+        out
+    };
+    let (w, h) = (img.width as f64, img.height as f64);
+    let bounds = |r: &Rect| (r.x0 * w, r.y0 * h, r.x1 * w, r.y1 * h);
+    // turned upright by the landmarks of the face it found there
+    let lean = |r: &Rect| {
+        let same = found.iter().map(|f| (overlap(r, f), f)).filter(|(o, _)| *o >= look::SAME_FACE).max_by(|a, b| a.0.total_cmp(&b.0));
+        same.map_or(0.0, |(_, f)| look::lean(&f.landmarks.map(|(x, y)| (x * w as f32, y * h as f32))))
+    };
+    let cuts: Vec<Option<CutOut>> = boxes.iter().map(|r| CutOut::upright(img, bounds(r), lean(r))).collect();
+    let mut upright = ask(&cuts.iter().flatten().collect::<Vec<_>>()).into_iter();
+    let first: Vec<Option<f32>> = cuts.iter().map(|c| c.as_ref().and_then(|_| upright.next().flatten())).collect();
+    drop(cuts);
+    // the ones it is not sure of, as they lie in the photo turned round by quarters
+    let turned: Vec<Option<[CutOut; 3]>> = boxes
+        .iter()
+        .zip(&first)
+        .map(|(r, s)| {
+            s.filter(|s| *s < look::TURN_BELOW)?;
+            let c = CutOut::new(img, bounds(r))?;
+            let (a, b) = (c.turned(), c.turned().turned());
+            let d = b.turned();
+            Some([a, b, d])
+        })
+        .collect();
+    let mut looks = ask(&turned.iter().flatten().flatten().collect::<Vec<_>>()).into_iter();
+    first
+        .into_iter()
+        .zip(&turned)
+        .map(|(s, t)| match t {
+            None => s.map(|s| look::score(s, &[])),
+            Some(_) => {
+                let of: Vec<Option<f32>> = looks.by_ref().take(3).collect();
+                Some(look::score(s?, &of.into_iter().collect::<Option<Vec<f32>>>()?))
+            }
+        })
+        .collect()
+}
+
 /// What a photo's work may use besides the thread it is on.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Help<'a> {
@@ -231,9 +301,11 @@ pub(crate) struct Help<'a> {
 
 /// Do the work for one photo. Never panics: whatever goes wrong, its faces come back as `None`.
 pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> Done {
-    let Prepared { tag, epoch, id, content, job, preview, todo, detect, detector } = p;
+    let Prepared { tag, epoch, id, content, job, preview, todo, measure, detect, detector } = p;
+    let only_measured = !measure.is_empty();
     let fallback = |todo: Vec<Rect>| todo.into_iter().map(|r| (r, None, r)).collect::<Vec<_>>();
     let rects = todo.clone();
+    let unmeasured: Vec<(Rect, Option<Measured>)> = measure.iter().map(|r| (*r, None)).collect();
     let run = catch_unwind(AssertUnwindSafe(|| {
         let load = move || -> Option<Rgba8> {
             let from_preview =
@@ -247,15 +319,18 @@ pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> 
             Some(pool) => pool.install(load),
             None => load(),
         };
-        let Some(image) = image else { return (fallback(todo), None) };
+        let Some(image) = image else { return (fallback(todo), None, measure.into_iter().map(|r| (r, None)).collect()) };
         let (w, h) = (image.width, image.height);
         let rgb: Vec<u8> = image.data.iter().flat_map(|px| [px[0], px[1], px[2]]).collect();
         drop(image);
         // the detector's landmarks, where it finds the same face: faces are aligned by them, not cut by a box
         let detected = detector.as_ref().and_then(|d| match help.batch.filter(|_| d.batches()) {
             Some(batch) => d.prepare(&rgb, w, h).ok().and_then(|photo| batch.detect(d, photo)),
-            None => d.detect(&rgb, w, h, &scan_options()).ok(),
+            None => d.detect(&rgb, w, h, &look::options()).ok(),
         });
+        // (the less sure ones only say how a face leans)
+        let all_found = detected.clone().unwrap_or_default();
+        let detected = detected.map(sure_enough);
         let found = detected.clone().unwrap_or_default();
         let img = Rgb { data: &rgb, width: w, height: h };
         let (iw, ih) = embedder.input_size();
@@ -263,6 +338,7 @@ pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> 
         // every face's crop first, then all of them through the model at once (one GPU dispatch for a group photo)
         let mut faces: Vec<(Rect, Option<Vec<u8>>, Rect)> = todo
             .into_iter()
+            .chain(measure)
             .map(|rect| {
                 let best = found.iter().map(|f| (overlap(&rect, f), f)).filter(|(o, _)| *o >= MATCH_IOU).max_by(|a, b| a.0.total_cmp(&b.0));
                 let crop = match best {
@@ -295,7 +371,7 @@ pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> 
         } else {
             None
         };
-        let embedded: Vec<Option<Vec<f32>>> = match help.batch.filter(|_| embedder.batches()) {
+        let embedded: Vec<Option<Embedded>> = match help.batch.filter(|_| embedder.batches()) {
             Some(batch) => batch.embed(embedder, faces.iter().filter_map(|(_, c, _)| c.clone()).collect()),
             None => {
                 let crops: Vec<&[u8]> = faces.iter().filter_map(|(_, c, _)| c.as_deref()).collect();
@@ -303,12 +379,24 @@ pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> 
             }
         };
         let mut embedded = embedded.into_iter();
-        let results: Vec<(Rect, Option<Vec<f32>>, Rect)> =
+        let embedded: Vec<(Rect, Option<Embedded>, Rect)> =
             faces.into_iter().map(|(rect, crop, view)| (rect, crop.and_then(|_| embedded.next().flatten()), view)).collect();
-        (results, new_faces)
+        let qualities = match &detector {
+            Some(d) => {
+                let boxes: Vec<Rect> = embedded.iter().map(|(rect, _, _)| *rect).collect();
+                let looks = second_looks(d, help.batch, &img, &all_found, &boxes);
+                let measured = |(e, look): (&Option<Embedded>, Option<f32>)| Some(Measured { look: look?, length: e.as_ref()?.length });
+                embedded.iter().zip(looks).map(|((rect, e, _), look)| (*rect, measured((e, look)))).collect()
+            }
+            None => Vec::new(),
+        };
+        // (the embeddings of faces that were only measured are not wanted: theirs are stored)
+        let results =
+            if only_measured { Vec::new() } else { embedded.into_iter().map(|(rect, e, view)| (rect, e.map(|e| e.vector), view)).collect() };
+        (results, new_faces, qualities)
     }));
-    let (results, found) = run.unwrap_or_else(|_| (fallback(rects), None));
-    Done { tag, epoch, id, content, results, detect_wanted: detect, found }
+    let (results, found, qualities) = run.unwrap_or_else(|_| (fallback(rects), None, unmeasured));
+    Done { tag, epoch, id, content, results, detect_wanted: detect, found, qualities, only_measured }
 }
 
 /// One question to a [`Gather`] and where its answer goes.
@@ -363,9 +451,19 @@ impl<Q: Send + 'static, A: Send + 'static> Gather<Q, A> {
     }
 
     fn ask(&self, question: Q) -> Option<A> {
+        self.send(question)?.recv().ok()
+    }
+
+    /// Several questions at once, so that they go in as few runs as fit.
+    fn ask_all(&self, questions: impl Iterator<Item = Option<Q>>) -> Vec<Option<A>> {
+        let waiting: Vec<_> = questions.map(|q| self.send(q?)).collect();
+        waiting.into_iter().map(|answer| answer?.recv().ok()).collect()
+    }
+
+    fn send(&self, question: Q) -> Option<Receiver<A>> {
         let (to, answer) = std::sync::mpsc::sync_channel(1);
         self.asks.send((question, to)).ok()?;
-        answer.recv().ok()
+        Some(answer)
     }
 }
 
@@ -385,7 +483,7 @@ fn next_run<M, T>(asks: &mut std::iter::Peekable<std::vec::IntoIter<(Arc<M>, T)>
 /// [`Embedder::batches`]): on the CPU each photo runs its own, on its own thread.
 pub(crate) struct Batchers {
     detect: Gather<(Arc<Detector>, lightcraft_faces::yunet::Prepared), Option<Vec<Face>>>,
-    embed: Gather<(Arc<Embedder>, Vec<Vec<u8>>), Vec<Option<Vec<f32>>>>,
+    embed: Gather<(Arc<Embedder>, Vec<Vec<u8>>), Vec<Option<Embedded>>>,
 }
 
 impl Batchers {
@@ -395,7 +493,7 @@ impl Batchers {
                 let mut asks = asks.into_iter().peekable();
                 let mut out = Vec::new();
                 while let Some((detector, photos)) = next_run(&mut asks) {
-                    out.extend(detector.detect_prepared(photos, &scan_options()).into_iter().map(Result::ok));
+                    out.extend(detector.detect_prepared(photos, &look::options()).into_iter().map(Result::ok));
                 }
                 out
             })?;
@@ -412,13 +510,18 @@ impl Batchers {
         Some(Batchers { detect, embed })
     }
 
-    /// The faces the detector finds in a prepared photo; `None` when the run failed.
+    /// The faces the detector finds in a prepared photo, unsure ones too ([`look::options`]); `None` when the run failed.
     fn detect(&self, detector: &Arc<Detector>, photo: lightcraft_faces::yunet::Prepared) -> Option<Vec<Face>> {
         self.detect.ask((detector.clone(), photo)).flatten()
     }
 
+    /// What the detector finds in each prepared cut-out ([`look`]); `None` for one that could not be prepared or whose run failed.
+    fn look(&self, detector: &Arc<Detector>, cuts: Vec<Option<lightcraft_faces::yunet::Prepared>>) -> Vec<Option<Vec<Face>>> {
+        self.detect.ask_all(cuts.into_iter().map(|c| Some((detector.clone(), c?)))).into_iter().map(Option::flatten).collect()
+    }
+
     /// Each crop's embedding, in order; `None` for one that could not be made (all of them when the run failed).
-    fn embed(&self, embedder: &Arc<Embedder>, crops: Vec<Vec<u8>>) -> Vec<Option<Vec<f32>>> {
+    fn embed(&self, embedder: &Arc<Embedder>, crops: Vec<Vec<u8>>) -> Vec<Option<Embedded>> {
         let n = crops.len();
         if n == 0 {
             return Vec::new();
