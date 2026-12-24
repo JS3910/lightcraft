@@ -36,14 +36,10 @@ pub(super) fn name_value(v: Option<&Value>, c: &str) -> Result<Option<String>> {
     Ok(name)
 }
 
-/// Give a face region its name. Naming makes the face yours: a later "Detect Faces" run no longer replaces it. A name
-/// the face had rejected is no longer rejected: an explicit choice wins, in the same edit.
+/// Give a face region its name. Naming makes the face yours: a later "Detect Faces" run no longer replaces it. (When the face
+/// had rejected that person, the catalog drops the rejection in the same edit: an explicit choice wins.)
 fn apply_name(region: &mut lightcraft_meta::Region, name: &Option<String>) {
     region.name = name.clone();
-    if let Some(n) = name {
-        let key = n.trim().to_lowercase();
-        region.rejected.retain(|r| r.trim().to_lowercase() != key);
-    }
     if name.is_some() && region.description.as_deref().is_some_and(|d| d.starts_with(super::face_detect::MARK)) {
         region.description = None;
     }
@@ -120,30 +116,15 @@ fn set_name(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"id": id.0, "index": index, "name": name, "personId": person}))
 }
 
-/// A person was renamed: the face's rejections of `from_key` (lower case) become rejections of `to`, each name once, and a
-/// face that is now called `to` does not reject itself.
-fn rewrite_rejections(region: &mut lightcraft_meta::Region, from_key: &str, to: &str) {
-    let to_key = to.trim().to_lowercase();
-    let own = region.name.as_deref().map(|n| n.trim().to_lowercase());
-    let mut out: Vec<String> = Vec::new();
-    for r in std::mem::take(&mut region.rejected) {
-        let key = r.trim().to_lowercase();
-        let (key, shown) = if key == from_key { (to_key.clone(), to.to_string()) } else { (key, r) };
-        if own.as_deref() != Some(key.as_str()) && !out.iter().any(|o| o.trim().to_lowercase() == key) {
-            out.push(shown);
-        }
-    }
-    region.rejected = out;
-}
-
 /// `faces.renamePerson {from, to, merge?}`: give the person `from` the exact name `to`, as one undo step. Names match the
 /// People view (trimmed, case-insensitive), and `fromId` / `toId` say the person by id. A `to` that is already someone
 /// else is refused unless `merge` is set, and then the two people become one. The sidecar is not touched, and a refusal
 /// changes nothing.
 ///
 /// A name nobody has is written in one place and the person keeps their id ([`Op::RenamePerson`]). Otherwise the faces go
-/// over to the person who has the name, also when that person has no faces at the moment. Either way the faces in deleted
-/// photos follow, so nothing brings the old name back; the counts are of the library's photos.
+/// over to the person who has the name, also when that person has no faces at the moment, with the rejections and the folder.
+/// Either way the faces in deleted photos follow, so nothing brings the old name back; the counts are of the library's photos,
+/// `photos` also of those where a face rejected the person.
 fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "faces.renamePerson";
     let p = &*by_name(&s.catalog, C, p, &[("fromId", "from"), ("toId", "to")])?;
@@ -174,7 +155,6 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let merge = super::bool_or(p, "merge", false);
     let nobody = || bad(C, format!("no person named {from}"));
-    let from_key = from.to_lowercase();
     let person = s.catalog.person_named(&from).ok_or_else(nobody)?;
     let goes_to = s.catalog.person_named(&to).filter(|id| *id != person);
     let has_faces = |id| s.catalog.photos().any(|ph| ph.in_library() && ph.meta.regions.iter().any(|r| r.person == Some(id)));
@@ -185,35 +165,21 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
     let mut ops = Vec::new();
     for ph in s.catalog.photos().filter(|ph| !ph.local) {
         let theirs = ph.meta.regions.iter().filter(|r| r.person == Some(person)).count();
-        // the names it says are not its own follow the person to the new name, whoever the face is
-        let rejects = ph.meta.regions.iter().any(|r| r.kind == lightcraft_meta::RegionKind::Face && r.rejects(&from));
+        let rejects = ph.meta.regions.iter().any(|r| r.kind == lightcraft_meta::RegionKind::Face && r.rejects(person));
         if ph.in_library() {
             faces += theirs;
             photos += usize::from(theirs > 0 || rejects);
         }
-        if theirs == 0 && !rejects {
-            continue;
-        }
+        let Some(goes_to) = goes_to.filter(|_| theirs > 0 || rejects) else { continue };
         let mut meta = ph.meta.clone();
-        for region in meta.regions.iter_mut().filter(|r| r.kind == lightcraft_meta::RegionKind::Face) {
-            let own = region.name.clone();
-            let is_theirs = region.person == Some(person);
-            if is_theirs {
+        for region in &mut meta.regions {
+            if region.person == Some(person) {
                 region.name = Some(to.clone());
             }
-            // (after the name, so a face that is now `to` does not reject itself; a renamed face also drops a rejection of
-            // `to` it already held)
-            if is_theirs || region.rejects(&from) {
-                rewrite_rejections(region, &from_key, &to);
-            }
-            // a person who keeps their id is renamed after these, all their faces at once
-            if goes_to.is_none() {
-                region.name = own;
-            }
+            // (the catalog keeps each once, and drops a rejection of who the face is now)
+            region.rejected.iter_mut().filter(|r| r.id() == Some(person)).for_each(|r| *r = goes_to.into());
         }
-        if meta != ph.meta {
-            ops.push(Op::SetMeta { id: ph.id, meta: Box::new(meta) });
-        }
+        ops.push(Op::SetMeta { id: ph.id, meta: Box::new(meta) });
     }
     if faces == 0 {
         return Err(nobody());
@@ -224,10 +190,11 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
     if other && !merge {
         return Err(bad(C, format!("{to} is already another person; pass merge: true to combine them")));
     }
-    if goes_to.is_none() {
-        ops.push(Op::RenamePerson { id: person, name: to.clone() });
+    match goes_to {
+        None => ops.push(Op::RenamePerson { id: person, name: to.clone() }),
+        Some(goes_to) => ops.extend(super::person_folders::combine_ops(&s.catalog, person, goes_to, other)),
     }
-    ops.extend(super::person_folders::rename_ops(&s.catalog, &from, &to, other));
+    s.prepare_people_save(&ops)?;
     s.commit(if other { "Merge People" } else { "Rename Person" }, Op::Batch { ops })?;
     s.skip_auto_write = true;
     s.filter.rename_person(&from, &to);
@@ -507,7 +474,7 @@ fn rank_face(s: &mut Session, p: &Value) -> Result<Value> {
     let photo = s.catalog.photo(id).ok_or_else(|| bad(C, "no such photo"))?;
     let region = photo.meta.regions.get(index).filter(|r| r.kind == lightcraft_meta::RegionKind::Face).ok_or_else(|| bad(C, "no such face"))?;
     let rect = region.rect;
-    let rejected = region.rejected.clone();
+    let rejected = s.catalog.rejected_names(region);
     let ranking: Vec<Value> = imp::ranking(s, id, index, &rect)
         .into_iter()
         .map(|(name, score, faces)| {
@@ -1184,6 +1151,7 @@ mod imp {
     /// may be (not those that rejected them), all of the library's: the job keeps aside those out of its scope.
     fn more_faces(s: &Session, key: &str) -> (Vec<crate::person_suggestions::Face>, Vec<crate::person_suggestions::Face>) {
         let (mut gallery, mut candidates) = (Vec::new(), Vec::new());
+        let person = s.catalog.person_named(key);
         for ph in s.catalog.photos().filter(|ph| ph.in_library()) {
             for (index, r) in ph.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Face) {
                 let Some(e) = s.faces.index.get(ph.id.0, &r.rect) else { continue };
@@ -1192,7 +1160,7 @@ mod imp {
                     continue;
                 }
                 // a face that rejected this person is not offered to them again
-                if !is_person && r.rejects(key) {
+                if !is_person && person.is_some_and(|id| r.rejects(id)) {
                     continue;
                 }
                 let face = crate::person_suggestions::Face {
@@ -1498,7 +1466,7 @@ mod imp {
                     faces.push(json!({"index": index, "pending": true}));
                     continue;
                 };
-                let ranked = rank_without(q, &refs, &r.rejected);
+                let ranked = rank_without(q, &refs, &s.catalog.rejected_names(r));
                 let suggestion = matching::suggest(&ranked, threshold, margin);
                 faces.push(json!({
                     "index": index,
@@ -2020,7 +1988,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Rename Person",
             [],
             None,
-            "{from, fromId?: the id of the person instead of `from`, to, toId?: the id of the person to combine with instead of `to`, merge?: bool} → {faces, photos, from, to, personId, merged} — give the person `from` (trimmed, any capitalization) the name `to`, one undo step; they keep their id, and their faces in deleted photos follow; refused when `to` is already someone else unless `merge` is true, which combines the two: the faces go to the person called `to`, whose id is `personId`; the sidecar is not touched",
+            "{from, fromId?: the id of the person instead of `from`, to, toId?: the id of the person to combine with instead of `to`, merge?: bool} → {faces, photos, from, to, personId, merged} — give the person `from` (trimmed, any capitalization) the name `to`, one undo step; they keep their id, and their faces in deleted photos follow; refused when `to` is already someone else unless `merge` is true, which combines the two: the faces go to the person called `to`, whose id is `personId`, and so do the rejections of `from` and, when `to` is in no folder of people, their folder; the sidecar is not touched",
             super::always,
             rename_person
         ),
