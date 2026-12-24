@@ -679,12 +679,8 @@ pub(super) fn region_overlay(
         let dragging = live.filter(|(i, _)| *i == index);
         let (norm, rect) = boxes[index];
         let on_top = hot == Some(index);
-        // white with a black keyline just outside it, so the box shows on any background
-        p.rect_stroke(rect.expand(1.0), 0.0, Stroke::new(1.0, t.shade(190)), StrokeKind::Outside);
-        p.rect_stroke(rect, 0.0, Stroke::new(1.0, t.photo_mark), StrokeKind::Outside);
-        if regions.suspects.contains_key(&index) {
-            suspect_frame(p, rect, &t);
-        }
+        box_frame(p, rect, regions.suspects.contains_key(&index), &t);
+
         if movable && let Some(moved) = region_body_drag(ui, map, rect, (index, norm), regions, drag_key) {
             edit = Some(moved);
         }
@@ -803,9 +799,14 @@ pub(super) fn region_overlay(
     edit
 }
 
-/// The second, dashed frame around a box that is probably wrong. It differs from the others in shape, not in colour, and shows on
-/// any background, as they do.
-fn suspect_frame(p: &egui::Painter, rect: Rect, t: &Tokens) {
+/// The frame of a box: white with a black keyline just outside it, so it shows on any background. A `suspect`, a box that is
+/// probably wrong, has a second, dashed one around it: another shape, not another colour.
+fn box_frame(p: &egui::Painter, rect: Rect, suspect: bool, t: &Tokens) {
+    p.rect_stroke(rect.expand(1.0), 0.0, Stroke::new(1.0, t.shade(190)), StrokeKind::Outside);
+    p.rect_stroke(rect, 0.0, Stroke::new(1.0, t.photo_mark), StrokeKind::Outside);
+    if !suspect {
+        return;
+    }
     let r = rect.expand(5.0);
     let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
     p.rect_stroke(r, 0.0, Stroke::new(4.0, t.shade(190)), StrokeKind::Middle);
