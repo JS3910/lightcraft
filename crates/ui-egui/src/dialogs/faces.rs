@@ -750,10 +750,11 @@ pub fn pump_background(app: &mut LightcraftApp, ctx: &egui::Context, now: f64) {
     if let Some(n) = v["qualityRevision"].as_u64() {
         app.caches.faces_qualities = n;
     }
-    app.caches.faces_orders_done = v["ordersDone"].as_u64().unwrap_or(0);
     app.caches.faces_ordering = v["ordering"] == true;
-    // the loupe's suggestions were made at the setting before
-    if v["suggesting"] != app.caches.faces_suggesting {
+    // the loupe's suggestions were made at the setting before, or with the stacks before
+    let orders_done = v["ordersDone"].as_u64().unwrap_or(0);
+    if orders_done != app.caches.faces_orders_done || v["suggesting"] != app.caches.faces_suggesting {
+        app.caches.faces_orders_done = orders_done;
         app.caches.faces_suggesting = v["suggesting"].clone();
         app.caches.face_hints = None;
     }

@@ -8,7 +8,7 @@ use lightcraft_catalog::PhotoId;
 use serde_json::{Value, json};
 
 use super::face_recognize::{fresh_library, import_three_photos, region, set_regions, temp};
-use super::face_stacks::{Key, ask, entries, library, settle};
+use super::face_stacks::{Key, NEAR_ANN, ask, entries, entry_of, library, settle, suggested};
 use crate::Session;
 use crate::faces_quality::Measured;
 
@@ -74,6 +74,33 @@ fn a_stack_goes_by_its_most_typical_face_also_with_stacks_first() {
         assert_eq!(last(&r), vec![pair.clone()], "stacksFirst {stacks_first}: {r}");
         assert_eq!((r["last"].clone(), r["stacks"].clone()), (json!(2), json!(3)), "two faces, one stack");
     }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_stack_with_one_suggestion_goes_last_with_it_and_comes_back_when_its_unclear_face_leaves_for_rejecting_the_name() {
+    let faces: Vec<Vec<(usize, f32)>> = (0..5).map(|i| vec![NEAR_ANN[0], NEAR_ANN[1], (20 + i, 0.02)]).collect();
+    let mut refs: Vec<&[(usize, f32)]> = faces.iter().map(Vec::as_slice).collect();
+    refs.push(&[(50, 1.0)]);
+    let (mut s, d, [_, p]) = suggested("quality-together", &refs, &[]);
+    let (stack, name) = entry_of(&settle(&mut s), (p.0, 0));
+    assert_eq!((stack.len(), name.as_deref()), (5, Some("Ann")));
+    // the face it is shown by is no clear one, the others are
+    let shown = stack[0];
+    for i in 0..6 {
+        look(&mut s, p, 0.1 * (i + 1) as f64, if i == shown.1 { NO_FACE } else { CLEAR });
+    }
+    for stacks_first in [false, true] {
+        let r = s.execute("faces.unnamed", &json!({"stacksFirst": stacks_first})).unwrap();
+        assert_eq!((last(&r), r["last"].clone()), (vec![stack.clone()], json!(5)), "after the face nobody is suggested for: {r}");
+        assert_eq!(entry_of(&r, shown).1.as_deref(), Some("Ann"), "with the suggestion of all its faces");
+    }
+    s.execute("faces.reject", &json!({"faces": [{"photo": shown.0, "index": shown.1}], "name": "Ann"})).unwrap();
+    let r = settle(&mut s);
+    assert_eq!(last(&r), vec![vec![shown]], "only that face: {r}");
+    let (rest, name) = entry_of(&r, stack[1]);
+    assert_eq!((rest.len(), name.as_deref()), (4, Some("Ann")));
+    assert_eq!(entries(&r)[0], rest, "among the suggested faces again: {r}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

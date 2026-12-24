@@ -58,7 +58,8 @@ pub(super) struct Cast {
     pub dir: std::path::PathBuf,
     /// Ann's odd face, which looks like the strangers, and Cy's, which looks like fewer of them.
     pub odd: At,
-    /// 30 strangers: like Ann because of her odd face only, and a little less like Bea.
+    /// 30 strangers: like Ann because of her odd face only, and a little less like Bea. They are one stack; the two faces below
+    /// are in none.
     strangers: Vec<At>,
     /// Like Bea, with Ann close behind because of her odd face only.
     blocked: At,
@@ -78,9 +79,9 @@ pub(super) fn cast(test: &str) -> Cast {
     faces.push((Some("Cy"), unit64(&[(4, 1.0), (3, 0.15)])));
     faces.extend(ordinary("Di", 5, 10));
     let named = faces.len();
-    faces.extend(unnamed(&[(1, 1.0), (0, 0.5), (2, 0.7)], 30));
-    faces.push((None, unit64(&[(1, 1.0), (0, 0.5), (2, 0.9)])));
-    faces.push((None, unit64(&[(0, 1.0), (1, 1.2)])));
+    faces.extend(unnamed(&[(1, 1.0), (0, 0.5), (2, 0.72)], 30));
+    faces.push((None, unit64(&[(1, 0.49), (0, 0.3), (2, 0.51), (60, 0.64)])));
+    faces.push((None, unit64(&[(0, 0.55), (1, 0.6), (61, 0.58)])));
     faces.extend(unnamed(&[(4, 1.0), (3, 0.5)], 10));
     faces.extend(unnamed(&[(5, 1.0)], 30));
     let (s, dir, at) = placed(test, &faces);
@@ -151,6 +152,8 @@ fn a_face_freed_from_a_magnet_keeps_the_name_it_had_or_gets_none() {
     // an odd face with few suggestions, and an ordinary one that is used a lot, stay in use
     assert_eq!(listed(&mut c.s, &c.few), all("Cy", 10));
     assert_eq!(listed(&mut c.s, &c.di), all("Di", 30));
+    let alone = tiles(&mut c.s);
+    assert!(alone.contains_key(&c.blocked) && alone.contains_key(&c.ann) && !alone.contains_key(&c.strangers[0]), "a stack and two single faces");
     // the loupe follows the run, and the window can tell that it has to ask again
     let after = mark(&mut c.s);
     assert_eq!((&before["threshold"], &before["margin"]), (&after["threshold"], &after["margin"]));
@@ -199,6 +202,7 @@ fn correcting_the_face_ends_it_at_the_next_run_and_undo_brings_it_back() {
         c.s.execute("faces.setName", &json!({"id": c.odd.0.0, "index": c.odd.1, "name": name})).unwrap();
         assert!(places(&magnets(&mut c.s)).is_empty(), "named {name}");
         // (Ann is no longer suggested because of it, so the strangers are Eve's, or whose they were next)
+        // (without a name the odd face is one more in their stack, and less like Bea than they are)
         let next = if name.is_null() { "Bea" } else { "Eve" };
         assert_eq!(listed(&mut c.s, &c.strangers), all(next, 30));
         assert_eq!(names(loupe(&mut c.s, &c.strangers)), all(next, 30));
@@ -298,7 +302,7 @@ fn after_a_change_the_magnets_and_suggestions_are_what_working_them_out_afresh_g
     for (command, p) in &changes {
         lib.s.execute(command, p).unwrap_or_else(|e| panic!("{command}: {e}"));
         let kept = (magnets(&mut lib.s), tiles(&mut lib.s));
-        // the loupe works each face out by itself, from every named face
+        // the loupe says the same (it works a face in no stack out by itself, from every named face)
         let left: Vec<At> =
             faces.iter().copied().filter(|f| lib.s.catalog.photo(f.0).unwrap().meta.regions.get(f.1).is_some_and(|r| r.name.is_none())).collect();
         let suggested = listed(&mut lib.s, &left);
