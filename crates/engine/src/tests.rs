@@ -25,6 +25,7 @@ mod dcp_corpus;
 pub(crate) mod denoise;
 mod export;
 mod face_arrange_bg;
+mod face_magnets;
 mod face_models;
 mod face_person_cost;
 #[cfg(not(target_arch = "wasm32"))]

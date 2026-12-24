@@ -13,7 +13,7 @@ use crate::Session;
 const DIM: usize = 64;
 
 /// A small deterministic generator (xorshift64*).
-struct Rng(u64);
+pub(super) struct Rng(pub u64);
 
 impl Rng {
     fn next(&mut self) -> f32 {
@@ -23,38 +23,38 @@ impl Rng {
         (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1u64 << 24) as f32 - 0.5
     }
 
-    fn unit(&mut self) -> Vec<f32> {
+    pub fn unit(&mut self) -> Vec<f32> {
         let v: Vec<f32> = (0..DIM).map(|_| self.next()).collect();
         mix(&[(&v, 1.0)])
     }
 }
 
 /// The sum of some vectors, each times its weight, as a unit vector.
-fn mix(parts: &[(&[f32], f32)]) -> Vec<f32> {
+pub(super) fn mix(parts: &[(&[f32], f32)]) -> Vec<f32> {
     let v: Vec<f32> = (0..DIM).map(|i| parts.iter().map(|(p, w)| p[i] * w).sum()).collect();
     let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     v.into_iter().map(|x| x / n).collect()
 }
 
 /// An unnamed face and who it is: `Some` person when they are named, `None` for a stranger.
-type Loose = (PhotoId, usize, Option<usize>);
+pub(super) type Loose = (PhotoId, usize, Option<usize>);
 
-struct Library {
-    s: Session,
-    dir: std::path::PathBuf,
+pub(super) struct Library {
+    pub s: Session,
+    pub dir: std::path::PathBuf,
     /// The unnamed faces that are the same whatever else is asked for: 60 of people who are named and 60 of strangers.
     common: Vec<Loose>,
     /// All of them.
-    loose: Vec<Loose>,
+    pub loose: Vec<Loose>,
 }
 
-fn name(person: usize) -> String {
+pub(super) fn name(person: usize) -> String {
     format!("Person {person}")
 }
 
 /// `people` named people with a face in each of twelve photos, always the same faces; and unnamed ones: the common ones, then
 /// `known` more faces of the named people and `strangers` more of people nobody has named, who are of the same families.
-fn library(test: &str, people: usize, known: usize, strangers: usize) -> Library {
+pub(super) fn library(test: &str, people: usize, known: usize, strangers: usize) -> Library {
     let dir = temp(test);
     let (mut s, _) = setup(&dir, DIM as u64);
     s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
