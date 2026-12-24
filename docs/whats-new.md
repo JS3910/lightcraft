@@ -4,9 +4,9 @@
 
 ### Boxes without a clear face come last in the Unnamed faces
 - The backs of heads, blurs and patches of cloth that the face search also boxes now lie at the end of the Unnamed faces, under
-  the line **Boxes without a clear face, the clearest first**, also when one has a suggested name. A clear face that is
-  upside down stays where it was, one lying on its side can end up there. The order of all other faces is unchanged, and a stack
-  goes by the face it is shown by.
+  the line **Boxes without a clear face, the clearest first**, also when one has a suggested name. A clear face stays
+  where it was, also when it lies on its side or is upside down. The order of all other faces is unchanged, and a stack goes by the
+  face it is shown by.
 - Faces scanned before get this in the background, without being scanned again: the row **Checking how clear the faces are** shows
   how far it is and can be cancelled. Until a face was looked at it keeps its place.
 - `faces.quality` reports how clear a face is, and `faces.unnamed` marks the entries at the end with `last`.

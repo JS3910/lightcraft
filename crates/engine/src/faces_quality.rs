@@ -28,7 +28,7 @@ const MAX_FILE: u64 = 512 << 20;
 
 /// Faces under this quality come after all others. A fixed number, not a share of the library: about one in ten of the unnamed
 /// boxes in the libraries it was studied on, and in a library with clear faces only it is none.
-pub(crate) const CUT: f32 = 0.95;
+pub(crate) const CUT: f32 = 0.975;
 /// An output longer than this says nothing more about the face.
 const LONGEST: f32 = 15.0;
 /// What the longest output adds to the quality (the look adds up to 1).

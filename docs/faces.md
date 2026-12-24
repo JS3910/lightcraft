@@ -661,22 +661,21 @@ Those boxes come **after everything else** in the Unnamed faces, the clearest fi
 **Stacks first** on. A line in the grid, **Boxes without a clear face, the clearest first**, says where they start; they begin on a
 row of their own under it. They are worked with like any other face: named, selected, rejected, their boxes removed.
 
-Which boxes these are is decided by one number per face, its **quality**, and a fixed limit, 0.95:
+Which boxes these are is decided by one number per face, its **quality**, and a fixed limit, 0.975:
 
 `quality = look + min(length, 15) / 50`
 
 - **`look`** (0 to 1) is a second look by the face detector. The box alone is cut out of the photo at twice its size and
   shown to the detector, turned upright by the eyes, nose and mouth it found in the photo, and it says how sure it is that there is
   a face in the middle. When that is less than 0.8 the cut-out is also shown as it lies in the photo turned by 90, 180 and 270
-  degrees, and `look` is the average of the first score and the best one, so that a clear face that is not upright does not count as
-  no face.
+  degrees, and `look` is the best score of them all: a clear face that lies on its side or is upside down is a clear face.
 - **`length`** is the length of what the recognition model gave for the face (as it is and mirrored, added up) before it was scaled
   to length 1. SFace, the model this was studied with, gives longer outputs for clearer faces. That is not known of other
   models, whose lengths are on scales of their own, so with another model every face gets the full 0.3 and the second look alone
-  decides (a face is among the last when `look` is under 0.65).
+  decides (a face is among the last when `look` is under 0.675).
 
 The limit is a fixed quality and not a share of the library, so a library of clear faces has no such boxes; on the two libraries it
-was chosen on it was 7 and 10 % of the unnamed boxes. A **stack** goes by its most typical face, the one it is shown by. A face
+was chosen on it was 7 and 9 % of the unnamed boxes. A **stack** goes by its most typical face, the one it is shown by. A face
 **without a quality** keeps the place it has without this. Only the Unnamed faces use the quality: suggestions, stacks and a
 person's page do not.
 
@@ -692,14 +691,20 @@ Both numbers are kept beside the embeddings, in `face-quality-<model id>.bin` in
 deleted: the faces are then measured again. `faces.quality {id?, index?}` reports the quality of a face with its two parts and the
 limit, and `faces.unnamed` marks the entries that are among the last with `last: true` and counts their faces in `last`.
 
-**What it gets wrong.** A clear face that is upside down stays where it was, but one that lies **on its side** can end up among the
-last. On three pictures of this repository (four faces, `docs/images`) the quality was 1.23 to 1.24 upright, 1.10 to 1.14
-upside down, and 0.61 to 0.86 with the picture turned by a quarter, under the limit; 72 boxes without a face reached at most 0.64. The
-detector does not find such a face in the whole photo, so there are no landmarks to turn it upright by, the first look is
-unsure or finds nothing, which halves the best one, and the recognition model gives a short output for the crooked cut-out. Since the
-scan does not find these faces itself, their boxes come from elsewhere: a sidecar, or drawn by hand. Drawn faces in profile
-are a weak spot too: 12 of the 60 worst boxes of the generated library the limit was chosen on were clear faces.
+**How well it does.** Measured on a sample of each of the two libraries the limit was chosen on, 3,000 unnamed and 1,500 named faces
+each, and the boxes removed there by hand because they held no face:
 
+| | Photographs | Generated pictures |
+| --- | ---: | ---: |
+| Unnamed boxes that go last | 9.2 % | 7.0 % |
+| Boxes a second detector finds no face in that go last | 85 % | 79 % |
+| Removed boxes without a face that go last | 91 % | 91 % |
+| Faces only a look turned by a quarter finds that go last | 1 of 53 | 1 of 16 |
+| Named faces that would go last | 0.5 % | 0.6 % |
+
+On three pictures of this repository (four faces, `docs/images`) the quality is 1.23 to 1.24 upright and 1.07 to 1.22 with the picture
+turned by a quarter, a half and three quarters; 72 boxes without a face reach at most 0.64. The weak spot is drawn faces in profile,
+which the detector often does not recognise any way round.
 **What it costs.** Measured in a release build on the CPU, a 32-thread desktop, one call at a time (the middle of 15; `cargo test
 --release -p lightcraft-engine --lib face_quality_cost -- --ignored --nocapture`, with `LC_YUNET_MODEL` and `LC_SFACE_MODEL` naming the two model files):
 

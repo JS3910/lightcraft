@@ -274,11 +274,9 @@ fn turned((rgb, w, h): &(Vec<u8>, usize, usize)) -> (Vec<u8>, usize, usize) {
 }
 
 /// The quality of boxes on real pictures (public domain, `docs/images`) with the real models: a clear face is over the cut
-/// upright and upside down, and boxes with no face in them are under it. Prints the figures, also of the photo turned by a
-/// quarter: there the detector does not find these faces in the photo, and the formula puts them under the cut
-/// (`docs/faces.md`, *The worst boxes last*), so nothing is claimed about them.
+/// whichever way round the photo is, and boxes with no face in them are under it. Prints the figures.
 #[test]
-fn a_clear_face_is_over_the_cut_upright_and_upside_down_and_boxes_without_one_are_under_it() {
+fn a_clear_face_is_over_the_cut_whichever_way_round_and_boxes_without_one_are_under_it() {
     use lightcraft_faces::align::{FaceCrop, Rgb, align_to_template, crop_box};
     use lightcraft_faces::look;
     use lightcraft_faces::yunet::{Detector, Options};
@@ -320,9 +318,7 @@ fn a_clear_face_is_over_the_cut_upright_and_upside_down_and_boxes_without_one_ar
             for quarter in 0..4 {
                 let m = measure(&photo, rect);
                 println!("{name}, {quarter} quarters: look {:.3}, length {:.1}, quality {:.3}", m.0, m.1, m.2);
-                if quarter % 2 == 0 {
-                    faces.push(m.2);
-                }
+                faces.push(m.2);
                 photo = turned(&photo);
                 rect = Rect { x0: 1.0 - rect.y1, y0: rect.x0, x1: 1.0 - rect.y0, y1: rect.x1 };
             }
@@ -340,6 +336,6 @@ fn a_clear_face_is_over_the_cut_upright_and_upside_down_and_boxes_without_one_ar
     }
     let (worst_face, best_other) = (faces.iter().copied().fold(f32::MAX, f32::min), others.iter().copied().fold(0.0, f32::max));
     println!("{} looks at faces, the lowest {worst_face:.3}; {} boxes without a face, the highest {best_other:.3}", faces.len(), others.len());
-    assert!(worst_face >= CUT, "a clear face, upright or upside down: {worst_face}");
+    assert!(worst_face >= CUT, "a clear face, however it lies: {worst_face}");
     assert!(best_other < CUT, "a box without a face: {best_other}");
 }

@@ -7,8 +7,8 @@
 //!
 //! The detector knows upright faces best, so when it found the face in the photo the cut-out is turned upright by the landmarks it
 //! gave ([`lean`]). A cut-out it is not sure of ([`TURN_BELOW`]) is also shown turned by one, two and three quarters, since those
-//! landmarks are not always right, and the [`score`] is the mean of the first look and the best one: a clear face that is
-//! not upright scores better for it, a thing that is no face the way round it is seldom does.
+//! landmarks are not always right, and the [`score`] is that of the best look: a clear face is one however it lies, and a
+//! thing that is no face seldom looks like one any way round.
 
 use crate::align::{Rgb, TEMPLATE_112, fit_similarity};
 use crate::yunet::{DetectError, Detector, Face, Options, Prepared};
@@ -145,10 +145,10 @@ impl CutOut {
     }
 }
 
-/// The score of a box: `upright`, how sure the detector is of the cut-out turned upright, or when the cut-out was looked at
-/// `turned` by quarters too, the mean of that and the best of all looks.
+/// The score of a box: how sure the detector is in the best of its looks, at the cut-out turned `upright` and, when it was not
+/// sure of that ([`TURN_BELOW`]), at the cut-out `turned` by quarters.
 pub fn score(upright: f32, turned: &[f32]) -> f32 {
-    if turned.is_empty() { upright } else { (upright + turned.iter().copied().fold(upright, f32::max)) / 2.0 }
+    turned.iter().copied().fold(upright, f32::max)
 }
 
 #[cfg(test)]
