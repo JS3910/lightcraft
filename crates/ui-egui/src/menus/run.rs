@@ -2719,7 +2719,8 @@ fn dialog_smart_album_command(app: &mut LightcraftApp, _id: &str, p: &Value) -> 
             // older rules read as they always matched (RuleSet::upgrade)
             a.smart
                 .as_ref()
-                .and_then(|f| f.rule_set.clone())
+                // (the editor reads and writes names)
+                .and_then(|f| f.by_name(&app.session.catalog).rule_set)
                 .map(|mut r| {
                     r.upgrade();
                     r

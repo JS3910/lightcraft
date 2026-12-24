@@ -4,7 +4,8 @@ use std::cmp::Ordering::Equal;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AlbumId, Catalog, ColorLabel, Flag, MediaKind, Photo, PhotoId};
+use crate::person_ref::{is_in, is_same, name_in};
+use crate::{AlbumId, Catalog, ColorLabel, Flag, MediaKind, PersonRef, Photo, PhotoId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,12 +66,13 @@ pub struct Filter {
     /// Only photos without a value for this field (one of [`crate::rules::MISSING_FIELDS`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missing: Option<String>,
-    /// A person: photos with a named face region of this name (case-insensitive), as read from XMP.
-    pub person: Option<String>,
-    /// Several people (the filter bar's People menu, compared as `person` is): photos with any of them, or with all of
-    /// them when `people_all`; empty = no constraint. One name alone is kept in `person` ([`Filter::tidy_people`]).
+    /// A person: photos with a face of theirs, or, for a name nobody had when it was given, with a named face region of
+    /// this name (case-insensitive), see [`crate::person_ref`].
+    pub person: Option<PersonRef>,
+    /// Several people (the filter bar's People menu, each as `person` is): photos with any of them, or with all of
+    /// them when `people_all`; empty = no constraint. One alone is kept in `person` ([`Filter::tidy_people`]).
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "null_as_empty")]
-    pub people: Vec<String>,
+    pub people: Vec<PersonRef>,
     /// A photo needs every one of `people`, not just one of them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub people_all: bool,
@@ -369,13 +371,7 @@ impl Hay<'_> {
 
 /// Whether `p` has a named face region called `name` (case-insensitive).
 fn has_person(p: &Photo, name: &str) -> bool {
-    let name = name.trim().to_lowercase();
-    p.people().iter().any(|n| n.to_lowercase() == name)
-}
-
-/// The same person: names compare trimmed and ignoring capitalization.
-fn same_person(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
+    is_in(&PersonRef::from(name), p)
 }
 
 impl Filter {
@@ -397,52 +393,50 @@ impl Filter {
         self.unlabeled && self.label.is_none()
     }
 
-    /// The people the filter names: `people`, or the one in `person`. The People menu ticks these and the sidebar
-    /// highlights them.
-    pub fn people_shown(&self) -> Vec<&str> {
-        if self.people.is_empty() { self.person.as_deref().into_iter().collect() } else { self.people.iter().map(String::as_str).collect() }
+    /// The names of the people the filter asks for: `people`, or the one in `person`. The People menu ticks these and the
+    /// sidebar highlights them.
+    pub fn people_shown(&self, cat: &Catalog) -> Vec<String> {
+        let people = if self.people.is_empty() { self.person.as_slice() } else { &self.people };
+        people.iter().map(|who| cat.name_of(who)).collect()
     }
 
-    /// Whether the filter names `name`.
-    pub fn names_person(&self, name: &str) -> bool {
-        self.people_shown().into_iter().any(|n| same_person(n, name))
+    /// Whether the filter asks for the person called `name`.
+    pub fn names_person(&self, cat: &Catalog, name: &str) -> bool {
+        let name = PersonRef::from(name);
+        self.people_shown(cat).into_iter().any(|n| is_same(&name, &PersonRef::Name(n)))
     }
 
     /// `people` trimmed, each person once; a single one becomes `person` (when that is free), so one person is filtered
     /// by in one way however they were chosen. "All of them" says nothing without several people.
     pub fn tidy_people(&mut self) {
-        let mut kept: Vec<String> = Vec::new();
-        for name in self.people.drain(..) {
-            let name = name.trim();
-            if !name.is_empty() && !kept.iter().any(|k| same_person(k, name)) {
-                kept.push(name.to_string());
+        let mut kept: Vec<PersonRef> = Vec::new();
+        for who in self.people.drain(..) {
+            let who = match who {
+                PersonRef::Name(name) if name.trim().is_empty() => continue,
+                PersonRef::Name(name) => PersonRef::Name(name.trim().to_string()),
+                id => id,
+            };
+            if !kept.iter().any(|k| is_same(k, &who)) {
+                kept.push(who);
             }
         }
-        if kept.len() == 1 && self.person.as_deref().is_none_or(|p| same_person(p, &kept[0])) {
+        if kept.len() == 1 && self.person.as_ref().is_none_or(|p| is_same(p, &kept[0])) {
             self.person = kept.pop();
         }
         self.people = kept;
         self.people_all &= self.people.len() > 1;
     }
 
-    /// The filter after the person `from` was renamed (or merged into) `to`.
-    pub fn rename_person(&mut self, from: &str, to: &str) {
-        for name in self.person.iter_mut().chain(&mut self.people) {
-            if same_person(name, from) {
-                *name = to.to_string();
-            }
-        }
-        self.tidy_people();
-    }
-
-    /// The filter for finding more photos of `name`: what asks for them by name is left out, and everyone else who is
-    /// required stays. Of several people any of whom will do, all are left out (a photo with `name` passes anyway).
-    pub fn without_person(&self, name: &str) -> Filter {
+    /// The filter for finding more photos of the person called `name`: what asks for them is left out, and everyone else who
+    /// is required stays. Of several people any of whom will do, all are left out (a photo with `name` passes anyway).
+    pub fn without_person(&self, cat: &Catalog, name: &str) -> Filter {
+        let name = PersonRef::from(name);
+        let theirs = |who: &PersonRef| is_same(&name, &PersonRef::Name(cat.name_of(who)));
         let mut f = self.clone();
-        f.person = f.person.filter(|n| !same_person(n, name));
-        if f.people.iter().any(|n| same_person(n, name)) {
+        f.person = f.person.filter(|who| !theirs(who));
+        if f.people.iter().any(theirs) {
             if f.people_all {
-                f.people.retain(|n| !same_person(n, name));
+                f.people.retain(|who| !theirs(who));
             } else {
                 f.people.clear();
             }
@@ -510,10 +504,11 @@ impl Filter {
         if let Some(c) = self.virtual_copy {
             v.push(if c { "virtual copies".into() } else { "originals".into() });
         }
+        let person = self.person.as_ref().map(|who| name_in(who, cat));
         for (name, val) in [
             ("keyword", &self.keyword),
             ("missing", &self.missing),
-            ("person", &self.person),
+            ("person", &person),
             ("camera", &self.camera),
             ("lens", &self.lens),
             ("film stock", &self.film_stock),
@@ -531,7 +526,8 @@ impl Filter {
             v.push(format!("LoRA {}", l.describe()));
         }
         if !self.people.is_empty() {
-            v.push(format!("people {}", self.people.join(if self.people_all { " and " } else { " or " })));
+            let names: Vec<String> = self.people.iter().map(|who| name_in(who, cat)).collect();
+            v.push(format!("people {}", names.join(if self.people_all { " and " } else { " or " })));
         }
         if self.unnamed_faces {
             v.push("unnamed faces".into());
@@ -773,17 +769,13 @@ impl Filter {
         {
             return false;
         }
-        if let Some(n) = &self.person
-            && !has_person(p, n)
-        {
+        if self.person.as_ref().is_some_and(|who| !is_in(who, p)) {
             return false;
         }
-        if !self.people.is_empty() {
-            let there: Vec<String> = p.people().into_iter().map(str::to_lowercase).collect();
-            let has = |name: &String| !there.is_empty() && there.contains(&name.trim().to_lowercase());
-            if !(if self.people_all { self.people.iter().all(has) } else { self.people.iter().any(has) }) {
-                return false;
-            }
+        if !self.people.is_empty()
+            && !(if self.people_all { self.people.iter().all(|who| is_in(who, p)) } else { self.people.iter().any(|who| is_in(who, p)) })
+        {
+            return false;
         }
         if self.unnamed_faces && p.unnamed_faces() == 0 {
             return false;

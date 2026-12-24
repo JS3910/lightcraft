@@ -221,12 +221,19 @@ fn a_rejection_does_not_strand_later_edits_while_the_upgrade_waits() {
     let rejected = |s: &Session, id| s.catalog.rejected_names(&s.catalog.photo(PhotoId(id)).unwrap().meta.regions[0]);
     let reject = |id: u64, name: &str| json!({"faces": [{"photo": id, "index": 0}], "name": name});
     assert!(s.execute("faces.reject", &reject(1, "Bo")).is_err());
-    assert_eq!((rejected(&s, 1), s.unsaved().is_none()), (vec!["Ann".to_string()], true));
+    let smart = |name: &str| json!({"name": name, "rules": {"person": name}});
+    assert!(s.execute("album.createSmart", &smart("Ann")).is_err());
+    assert_eq!((rejected(&s, 1), s.catalog.albums().count(), s.unsaved().is_none()), (vec!["Ann".to_string()], 0, true));
+    s.execute("album.createSmart", &smart("Dee")).unwrap();
     s.execute("faces.reject", &reject(2, "Cy")).unwrap();
     s.execute("photo.rate", &json!({"ids": [1], "rating": 4})).unwrap();
     let crashed = open(&store.crash_copy(), false);
     assert_eq!((crashed.catalog.photo(PhotoId(1)).unwrap().rating, rejected(&crashed, 2)), (4, vec!["Cy".to_string()]));
+    let albums = |c: &Catalog| c.albums().map(|a| a.smart.as_ref().unwrap().people_shown(c).concat()).collect::<Vec<_>>();
+    assert_eq!(albums(&crashed.catalog), ["Dee"]);
     store.set_failing(false);
+    s.execute("album.createSmart", &smart("Ann")).unwrap();
+    assert_eq!(albums(&open(&store.crash_copy(), false).catalog), ["Dee", "Ann"]);
     s.execute("faces.reject", &reject(1, "Bo")).unwrap();
     assert_eq!(rejected(&open(&store.crash_copy(), false), 1), ["Ann", "Bo"]);
 }
@@ -951,6 +958,7 @@ fn an_undo_step_that_cannot_be_rolled_back_whole_is_journaled_and_can_be_taken_b
         stem_shares: Default::default(),
         album_selection: None,
         sort: None,
+        people: None,
         preserve_faces: None,
     });
     let (undo_len, redo_len) = (s.undo.len(), s.redo.len());
@@ -1020,6 +1028,7 @@ fn a_partly_applied_undo_step_keeps_its_retry_inverses() {
         stem_shares: Default::default(),
         album_selection: None,
         sort: None,
+        people: None,
         preserve_faces: None,
     });
     assert!(s.execute("edit.undo", &json!({})).is_err());

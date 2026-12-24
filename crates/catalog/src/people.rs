@@ -14,10 +14,11 @@
 //! - every other region (no name, a blank one, a pet) has no id;
 //! - the people a face rejected ([`Region::rejected`]) and those in a folder ([`crate::PersonFolder::people`]) are ids of people
 //!   here, each once, and no face rejects the person it is named as. Whoever stores one may say a name instead: the person is
-//!   found by it, or made, and is without faces then.
+//!   found by it, or made, and is without faces then;
+//! - so are the people a smart album asks for ([`crate::person_ref`]).
 //!
-//! An id nobody has, in a rejection or a folder, only comes from damage. Opening the library takes it out and says so
-//! ([`Catalog::drop_missing_people`]).
+//! An id nobody has, in one of those, only comes from damage. Opening the library takes it out of rejections and folders, lets
+//! a smart album ask for a stand-in without faces, and says so ([`Catalog::drop_missing_people`]).
 //!
 //! **The name decides.** A region that comes with an id and another person's name belongs to whoever has the name: the id
 //! only chooses among people who share one.
@@ -118,6 +119,11 @@ impl People {
         id
     }
 
+    /// The person called `name`, someone new when nobody is.
+    pub(crate) fn find_or_make(&mut self, name: &str) -> PersonId {
+        self.find(name).unwrap_or_else(|| self.make(name))
+    }
+
     /// Where the table stands, for [`Self::take_back`].
     pub(crate) fn mark(&self) -> u64 {
         self.next
@@ -152,7 +158,7 @@ impl People {
             let id = match r {
                 PersonRef::Id(id) => *id,
                 PersonRef::Name(name) if name.trim().is_empty() => return false,
-                PersonRef::Name(name) => self.find(name).unwrap_or_else(|| self.make(name)),
+                PersonRef::Name(name) => self.find_or_make(name),
             };
             *r = PersonRef::Id(id);
             seen.insert(id)
@@ -184,7 +190,7 @@ impl People {
                 None => None,
                 Some(name) => {
                     let own = r.person.filter(|id| self.name(*id).is_some_and(|n| n == name || person_key(n) == person_key(name)));
-                    own.or_else(|| self.find(name)).or_else(|| Some(self.make(name)))
+                    Some(own.unwrap_or_else(|| self.find_or_make(name)))
                 }
             };
         }
@@ -306,12 +312,13 @@ impl Catalog {
     /// what puts a damaged one right. A face whose id is nobody's gives that person back their name, unless someone else has
     /// the name; a face with a name and no id, or with someone else's id, goes by its name; an id without a name goes.
     /// A person made here is spelled as the People view shows them: as on the first library photo, and only when no face has
-    /// their name as in a rejection or a folder. Those hold names in a snapshot from before the people table.
+    /// their name as in a rejection, a folder or a smart album. Those hold names in a snapshot from before the people table.
     pub(crate) fn repair_people(&mut self, changed: &mut Vec<String>) {
         let has_id = |who: &[PersonRef]| who.iter().any(|r| r.id().is_some());
         let older = self.people.is_unused()
             && !self.photos.values().any(|p| p.meta.regions.iter().any(|r| r.person.is_some() || has_id(&r.rejected)))
-            && !self.person_folders.values().any(|f| has_id(&f.people));
+            && !self.person_folders.values().any(|f| has_id(&f.people))
+            && !self.albums.values().filter_map(|a| a.smart.as_ref()).any(|f| f.holds_person_ids());
         let mut found = Vec::new();
         let names: Vec<(PersonId, String)> = self.people.list.iter().map(|(id, p)| (*id, p.name.clone())).collect();
         for (id, name) in names {
@@ -382,13 +389,21 @@ impl Catalog {
             }
             f.people.sort_unstable();
         }
+        for (id, a) in &mut self.albums {
+            if a.smart.as_deref_mut().is_some_and(|rules| self.people.link_rules(rules)) {
+                self.plans = Default::default();
+                found.push(format!("smart album {}: the people it asks for linked again", id.0));
+            }
+        }
         if !older {
             changed.append(&mut found);
         }
     }
 
     /// Takes the ids nobody has out of what faces rejected and out of the folders of people: nothing tells any more who they
-    /// were. Reported, since the user loses a rejection or an arrangement by it.
+    /// were. Reported, since the user loses a rejection or an arrangement by it. A smart album that asks for one may not go
+    /// without the condition (it would hold every photo): it asks for a stand-in, someone new without faces called
+    /// "Person 5", so it finds nothing for that condition until its rules are edited, and no later person gets into it.
     pub(crate) fn drop_missing_people(&mut self, changed: &mut Vec<String>) {
         let people = &self.people;
         let is_known = |r: &PersonRef| r.id().is_none_or(|id| people.list.contains_key(&id));
@@ -412,5 +427,31 @@ impl Catalog {
                 changed.push(format!("folder of people {id}: {} person(s) who are missing left out", before - f.people.len()));
             }
         }
+        let asked = self.albums.values().filter_map(|a| a.smart.as_ref()).flat_map(|f| f.people_meant()).filter(|who| !is_known(who));
+        let missing: BTreeSet<PersonId> = asked.filter_map(|who| who.id()).collect();
+        if missing.is_empty() {
+            return;
+        }
+        let mut stand_ins = BTreeMap::new();
+        for id in missing {
+            let mut name = format!("Person {}", id.0);
+            while self.people.find(&name).is_some() {
+                name.push('?');
+            }
+            stand_ins.insert(id, self.people.make(&name));
+        }
+        for (id, a) in &mut self.albums {
+            let Some(rules) = a.smart.as_deref_mut() else { continue };
+            let mut found = false;
+            rules.change_people(&mut |who| {
+                let stand_in = who.id().and_then(|id| stand_ins.get(&id)).copied().map(PersonRef::Id);
+                found |= stand_in.is_some();
+                stand_in
+            });
+            if found {
+                changed.push(format!("smart album {} ({}): asks for a person who is missing, and finds nobody for them", id.0, a.name));
+            }
+        }
+        self.plans = Default::default();
     }
 }

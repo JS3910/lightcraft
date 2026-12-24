@@ -705,6 +705,10 @@ pub fn rules_label(rules: &lightcraft_catalog::RuleSet, catalog: &lightcraft_cat
                     let Some((_, label, kind)) = FIELDS.iter().find(|entry| entry.0 == field) else { return field.clone() };
                     let operator = ops_for(*kind).iter().find(|entry| entry.0 == op).map_or(op.as_str(), |entry| entry.1);
                     let text = match kind {
+                        // the name the person has now (a rule by name is text, below)
+                        _ if lightcraft_catalog::person_ref::rule_person(value).is_some() => {
+                            lightcraft_catalog::rules::person_name(value, Some(catalog))
+                        }
                         // the album's name, as people know it (a user's name is never translated)
                         Kind::Album => lightcraft_catalog::rules::album_name(value, Some(catalog)),
                         Kind::Choice(_) => value.as_str().map_or_else(|| value.to_string(), |id| choice_text(field, id).to_string()),

@@ -483,7 +483,23 @@ id beside the name (`crates/catalog/src/people.rs`).
   of folders of people: `personIds` for `names`). An id nobody has is an error, and so are a name and an id together. The
   answers that name a person have their `personId` too.
 
-Person filters, smart albums and filter presets still hold names.
+**Filters, smart albums and filter presets mean the person, not the name** (`crates/catalog/src/person_ref.rs`): after a rename
+they find the same photos and show the new name, and after a combine they are for the person who stays. The combine is one undo
+step, presets included.
+
+- This holds where one exact person is meant: the person filter (one or several) and the smart-album rule **People is**. A rule
+  on a part of a name (contains, starts with…) and `person:` or a plain word in the search box compare the text, so a rename can
+  take photos out of them. **People is** therefore compares the whole name, not one level of a name written `Family|Ann`.
+- A name nobody has is kept as it was typed and finds nothing, until someone gets the name; from then on it is that person. (In
+  a smart album it is a person without faces, whom no list shows.)
+- Opening a library from before carries its smart albums and presets over by name.
+- When a damaged library has lost the person a smart album asks for, the album asks for a stand-in without faces ("Person 5")
+  from then on, and the repair notice names the album. So it finds nobody for that condition until its rules are edited: it
+  does not start to show every photo.
+- Filter presets lie outside the catalog, in the library's `prefs.json`, and are written there by name: a file from before, or
+  put beside another catalog, means whoever has those names there. A rename writes them again once it is saved itself.
+- An answer with a filter in it has the names as they are now and the ids beside them (`personId`, `personIds`; `personId` in a
+  **People is** rule), and can be sent back as it is: a name and an id that agree are taken together here.
 
 **The People view's photos.** The People view works from the photos the grid shows: the source chosen in the sidebar (a
 folder includes its subfolders), every filter (the filter bar, the search and the person filter, which selects photos with
@@ -724,7 +740,7 @@ every face of the person gets the exact new spelling, so a change of capitalizat
 keeps their id. The faces in deleted photos follow too, so restoring one does not bring the old name back. The
 dialog says in how many photos that is. If the new name is already someone else, it refuses until **Combine with the existing
 person** is ticked; that moves the faces to that person, and Undo separates them again. Cancelling changes nothing. A person filter
-(one person or several), the open person page and the way back to it follow the new name. Nothing is written back to the files.
+(one person or several), smart albums and filter presets for this person, the open person page and the way back to it follow. Nothing is written back to the files.
 
 The thumbnail-size slider in the bottom bar sizes the faces here too, with limits of their own. Every face is shown by the
 same kind of box: the detector's own box once the scan has looked at it (kept beside its embedding), so a loosely drawn box

@@ -389,3 +389,61 @@ fn faces_and_people_that_do_not_match_are_linked_again() {
     let (fixed, _) = load_edited(&c, |v| drop(v.as_object_mut().unwrap().remove("people")));
     assert_eq!(fixed.known_people().collect::<Vec<_>>(), c.known_people().collect::<Vec<_>>());
 }
+
+/// A smart album that asks for somebody the people table lost, in the snapshot or in the log, finds nobody for them: not every
+/// photo, and not whoever is named next either.
+#[test]
+fn a_smart_album_whose_person_is_lost_finds_nobody() {
+    use lightcraft_meta::Region;
+    let (mut c, ids) = sound();
+    let faces = |c: &Catalog, names: &[&str]| {
+        let mut meta = c.photo(ids[0]).unwrap().meta.clone();
+        meta.regions = names.iter().map(|n| Region { name: Some((*n).into()), ..Default::default() }).collect();
+        Op::SetMeta { id: ids[0], meta: Box::new(meta) }
+    };
+    c.apply(faces(&c, &["Di"])).unwrap();
+    let rule = |name: &str| serde_json::json!({"ruleSet": {"rules": [{"field": "person", "op": "is", "value": name}]}});
+    for (id, rules) in [
+        (50, serde_json::json!({"person": "Ann"})),
+        (51, serde_json::json!({"people": ["Ann", "Di"], "peopleAll": true})),
+        (52, serde_json::json!({"people": ["Bo", "Di"]})),
+        (53, rule("Bo")),
+    ] {
+        let smart = Some(Box::new(serde_json::from_value(rules).unwrap()));
+        c.apply(Op::AddAlbum { album: Album { smart, ..Album::new(AlbumId(id), "Smart") } }).unwrap();
+    }
+    let counts = |c: &Catalog| [50, 51, 52, 53].map(|id| c.album_count(AlbumId(id)));
+    assert_eq!(counts(&c), [0, 0, 1, 0]);
+    let lose = |v: &mut serde_json::Value| {
+        let people = v["people"].as_object_mut().unwrap();
+        people["next"] = 2.into();
+        people["list"].as_object_mut().unwrap().retain(|id, _| id == "1");
+    };
+    let files = MemStore::new();
+    let (mut j, _, _) = Journal::open(Box::new(files.clone())).unwrap();
+    j.snapshot(&c).unwrap();
+    let logged = [50, 51, 52, 53].map(|id| Op::SetAlbumRules { id: AlbumId(id), rules: c.album(AlbumId(id)).unwrap().smart.clone().unwrap() });
+    j.append(&logged).unwrap();
+    drop(j);
+    let mut v: serde_json::Value = serde_json::from_slice(&files.get(SNAPSHOT).unwrap()).unwrap();
+    lose(&mut v["catalog"]);
+    files.set(SNAPSHOT, serde_json::to_vec(&v).unwrap());
+    let (_, from_log, report) = Journal::open(Box::new(files)).unwrap();
+    assert_eq!(report.replayed, 4);
+    for (mut fixed, repaired) in [(from_log, report.repaired), {
+        let (c, r) = load_edited(&c, lose);
+        (c, r.repaired)
+    }] {
+        assert_eq!(counts(&fixed), [0, 0, 1, 0], "{repaired:?}");
+        for id in [50, 51, 52, 53] {
+            assert!(repaired.iter().any(|r| r.contains(&format!("smart album {id} "))), "{id}: {repaired:?}");
+        }
+        let op = faces(&fixed, &["Di", "Eve", "Flo", "Gus"]);
+        fixed.apply(op).unwrap();
+        assert_eq!(counts(&fixed), [0, 0, 1, 0], "nobody new is taken for them");
+        assert_eq!(load_edited(&fixed, |_| {}).1.repaired, Vec::<String>::new());
+    }
+    // a filter outside the catalog whose person is gone finds nothing either
+    let gone = Filter { person: Some(PersonId(999).into()), ..Default::default() };
+    assert_eq!((c.count(&gone), gone.people_shown(&c)), (0, vec!["#999".to_string()]));
+}

@@ -91,7 +91,7 @@ fn a_new_name_renames_every_face_in_one_undo_step_and_the_page_and_filter_follow
     assert_eq!(names(&h, ids[1])[0], n("Ada Lovelace"));
     assert_eq!(h.app.session.undo.len(), undo + 1);
     assert_eq!(h.app.ui.last_person.as_deref(), Some("Ada Lovelace"));
-    assert_eq!(h.app.session.filter.person.as_deref(), Some("Ada Lovelace"));
+    assert_eq!(h.app.session.filter.people_shown(&h.app.session.catalog), ["Ada Lovelace"]);
     h.app.session.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("Jane Doe")]);
 }

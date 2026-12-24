@@ -88,7 +88,11 @@ fn a_persons_photo_opens_among_their_photos_and_the_way_back_finds_the_page_as_i
 fn escape_goes_back_to_the_page_also_from_another_of_their_photos() {
     let (mut h, [p0, p1, _]) = ann_page();
     click(&mut h, "person:photos", 1);
-    assert_eq!((h.app.ui.view, h.app.session.filter.person.as_deref()), (ViewMode::PhotoGrid, Some("Ann Lee")), "Show photos");
+    assert_eq!(
+        (h.app.ui.view, h.app.session.filter.people_shown(&h.app.session.catalog)),
+        (ViewMode::PhotoGrid, vec!["Ann Lee".to_string()]),
+        "Show photos"
+    );
     click(&mut h, "people:return", 1);
     assert_eq!((at(&h), h.app.session.filter.person.clone()), ((ViewMode::People, Some("Ann Lee".into())), None));
     for _ in 0..30 {
@@ -106,7 +110,7 @@ fn escape_goes_back_to_the_page_also_from_another_of_their_photos() {
 fn the_people_button_shows_everyone_whatever_the_photo_was_filtered_to() {
     let (mut h, [p0, _, p2]) = ann_page();
     click(&mut h, &format!("person-face:{}:0", p0.0), 2);
-    assert_eq!(h.app.session.filter.person.as_deref(), Some("Ann Lee"));
+    assert_eq!(h.app.session.filter.people_shown(&h.app.session.catalog), ["Ann Lee"]);
     run(&mut h, "view.people", json!({}));
     assert_eq!((at(&h), h.app.session.filter.person.clone()), ((ViewMode::People, None), None));
     assert!(has(&mut h, &format!("unnamed-face:{}:0", p2.0)), "the faces in photos without her are there");
@@ -160,4 +164,31 @@ fn a_photo_opened_from_the_unnamed_faces_leads_back_to_them_as_they_were() {
     let ids_of = |v: &Value| v.as_array().unwrap().iter().map(|w| (w["id"].clone(), w["rect"].clone())).collect::<Vec<_>>();
     let after = drawn(&mut h);
     assert_eq!(ids_of(&after), ids_of(&before), "the same tiles in the same places");
+}
+
+/// Combining the person with someone else while their photos are looked at: the photos stay, for the one who stays, and the
+/// way back still ends the filter that was set for them.
+#[test]
+fn the_way_back_follows_a_combine() {
+    let (mut h, [_, _, p2]) = ann_page();
+    set_regions(&mut h, p2, vec![region(0.3, Some("Bo Dahl"))]);
+    click(&mut h, "person:photos", 1);
+    run(&mut h, "faces.renamePerson", json!({"from": "Ann Lee", "to": "Bo Dahl", "merge": true}));
+    assert_eq!(h.app.session.filter.people_shown(&h.app.session.catalog), ["Bo Dahl"]);
+    click(&mut h, "people:return", 1);
+    assert_eq!((at(&h), h.app.session.filter.person.clone()), ((ViewMode::People, Some("Bo Dahl".into())), None));
+}
+
+/// A smart album holds the person; its rule in the editor and in the album's tooltip has the name they have now.
+#[test]
+fn a_smart_albums_person_is_shown_by_name() {
+    let (mut h, _) = ann_page();
+    let rules = json!({"ruleSet": {"rules": [{"field": "person", "op": "is", "value": "Ann Lee"}]}});
+    let id = run(&mut h, "album.createSmart", json!({"name": "Hers", "rules": rules}))["id"].clone();
+    run(&mut h, "faces.renamePerson", json!({"from": "Ann Lee", "to": "Ada Lee"}));
+    let album = h.app.session.catalog.albums().find(|a| a.is_smart()).unwrap().smart.clone().unwrap();
+    assert!(crate::i18n::filter_label(&album, &h.app.session.catalog).contains("Ada Lee"));
+    run(&mut h, "dialog.smartAlbum", json!({"id": id}));
+    let Some(crate::state::Dialog::SmartRules { rules, .. }) = &h.app.ui.dialog else { panic!("no editor") };
+    assert!(serde_json::to_string(rules).unwrap().contains(r#""value":"Ada Lee""#), "{rules:?}");
 }
