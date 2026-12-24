@@ -1090,6 +1090,21 @@ fn removing_missing_photos_takes_them_out_of_their_stacks() {
     assert!(s.catalog.stack_of(b).is_some(), "one undo step puts b back in its stack");
 }
 
+/// A sidecar another app saved: four stars, and a face called Bob.
+const BOB_XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"
+    xmlns:mwg-rs="http://www.metadataworkinggroup.com/schemas/regions/"
+    xmlns:stArea="http://ns.adobe.com/xmp/sType/Area#"
+    xmlns:stDim="http://ns.adobe.com/xap/1.0/sType/Dimensions#">
+   <mwg-rs:Regions><rdf:Description>
+     <mwg-rs:AppliedToDimensions stDim:w="24" stDim:h="16" stDim:unit="pixel"/>
+     <mwg-rs:RegionList><rdf:Bag><rdf:li><rdf:Description mwg-rs:Name="Bob" mwg-rs:Type="Face">
+       <mwg-rs:Area stArea:x="0.5" stArea:y="0.5" stArea:w="0.3" stArea:h="0.4" stArea:unit="normalized"/>
+     </rdf:Description></rdf:li></rdf:Bag></mwg-rs:RegionList>
+   </rdf:Description></mwg-rs:Regions>
+  </rdf:Description>
+</rdf:RDF></x:xmpmeta>"#;
+
 /// Rejected names live in the catalog only: reading a sidecar another app saved (regions and all) in a synchronize
 /// replaces the photo's regions with the file's, but the box that is still there keeps what was rejected for it.
 #[test]
@@ -1108,20 +1123,7 @@ fn synchronizing_keeps_the_names_a_face_rejected() {
     });
     s.catalog.apply(lightcraft_catalog::Op::SetMeta { id: a, meta: Box::new(meta) }).unwrap();
     // another app saves the photo's sidecar with the face named, drawn on the same box
-    let xmp = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-  <rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="4"
-    xmlns:mwg-rs="http://www.metadataworkinggroup.com/schemas/regions/"
-    xmlns:stArea="http://ns.adobe.com/xmp/sType/Area#"
-    xmlns:stDim="http://ns.adobe.com/xap/1.0/sType/Dimensions#">
-   <mwg-rs:Regions><rdf:Description>
-     <mwg-rs:AppliedToDimensions stDim:w="24" stDim:h="16" stDim:unit="pixel"/>
-     <mwg-rs:RegionList><rdf:Bag><rdf:li><rdf:Description mwg-rs:Name="Bob" mwg-rs:Type="Face">
-       <mwg-rs:Area stArea:x="0.5" stArea:y="0.5" stArea:w="0.3" stArea:h="0.4" stArea:unit="normalized"/>
-     </rdf:Description></rdf:li></rdf:Bag></mwg-rs:RegionList>
-   </rdf:Description></mwg-rs:Regions>
-  </rdf:Description>
-</rdf:RDF></x:xmpmeta>"#;
-    std::fs::write(Path::new(&dir.path("trip/a.png")).with_extension("xmp"), xmp).unwrap();
+    std::fs::write(Path::new(&dir.path("trip/a.png")).with_extension("xmp"), BOB_XMP).unwrap();
     let choice = crate::sync::SyncChoice { import_new: false, relink_moved: false, remove_missing: false, read_metadata: true };
     let r = sync_in_halves(&mut s, &dir.path("trip"), choice);
     assert_eq!(r.read, 1, "{r:?}");
@@ -1130,4 +1132,30 @@ fn synchronizing_keeps_the_names_a_face_rejected() {
     assert_eq!(p.meta.regions.len(), 1);
     assert_eq!(p.meta.regions[0].name.as_deref(), Some("Bob"), "the file's region");
     assert_eq!(p.meta.regions[0].rejected, ["Ann"], "the rejection is the catalog's, not the file's to erase");
+}
+
+/// A file knows names only: a name read from one means the person of the library who has it, reading it again changes
+/// nothing, and what is written to a file says nothing of people.
+#[test]
+fn a_name_read_from_a_sidecar_is_the_person_who_has_it() {
+    let dir = Scratch::new("people");
+    let mut s = library(&dir);
+    let id = |s: &Session, name: &str| s.catalog.photos().find(|p| p.file_name == name).unwrap().id;
+    let (a, b) = (id(&s, "a.png"), id(&s, "b.png"));
+    let mut meta = s.catalog.photo(b).unwrap().meta.clone();
+    meta.regions = vec![lightcraft_meta::Region { name: Some("BOB".into()), ..Default::default() }];
+    s.catalog.apply(lightcraft_catalog::Op::SetMeta { id: b, meta: Box::new(meta) }).unwrap();
+    let bob = s.catalog.person_named("Bob").expect("naming a face makes a person");
+    std::fs::write(Path::new(&dir.path("trip/a.png")).with_extension("xmp"), BOB_XMP).unwrap();
+    for time in ["first", "second"] {
+        let (op, _) = s.read_sidecar_op(a).unwrap().expect("there is a sidecar");
+        s.catalog.apply(op).unwrap();
+        let r = &s.catalog.photo(a).unwrap().meta.regions;
+        assert_eq!((r.len(), r[0].person, r[0].name.as_deref()), (1, Some(bob), Some("BOB")), "{time}");
+    }
+    assert_eq!(s.catalog.known_people().count(), 1);
+    let linked = s.catalog.photo(a).unwrap();
+    let mut plain: lightcraft_catalog::Photo = (**linked).clone();
+    plain.meta.regions[0].person = None;
+    assert_eq!(s.sidecar_packet_of(linked), s.sidecar_packet_of(&plain));
 }
