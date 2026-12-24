@@ -1142,6 +1142,8 @@ build with 8 threads (`cargo test --release -p lightcraft-engine --lib face_gath
   half a millisecond.
 - The first run makes 28,000 million comparisons, once per session: the library is stacked first and then gathered at 21 bars at once.
   The size of the view hardly matters beside that.
+- Finding the named faces that lie among somebody else's (Suspected Face Mistakes) is part of these times: 14 to 18 ms of every run,
+  and no comparison of its own.
 - The groups at every bar are kept for the session. A naming changes who is counted, not how alike two faces are, so it costs no
   comparison. New faces are compared with all others. When more than a fifth has come or half has gone since the beginning, it begins again, since a
   group depends on the order its faces came in.
