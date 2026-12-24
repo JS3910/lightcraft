@@ -730,6 +730,72 @@ same kind of box: the detector's own box once the scan has looked at it (kept be
 from another tool does not make one face look farther away than the next; before the scan has looked at a face it is shown
 by its own box.
 
+#### The worst boxes last
+
+The detector also boxes things that are no face, or a face nobody could recognise: the back of a head, a blur, a patch of cloth.
+Those boxes come **after everything else** in the Unnamed faces, the clearest first, also when one has a suggestion and also with
+**Stacks first** on. A line in the grid, **Boxes without a clear face, the clearest first**, says where they start; they begin on a
+row of their own under it. They are worked with like any other face: named, selected, rejected, their boxes removed.
+
+Which boxes these are is decided by one number per face, its **quality**, and a fixed limit, 0.975:
+
+`quality = look + min(length, 15) / 50`
+
+- **`look`** (0 to 1) is a second look by the face detector. The box alone is cut out of the photo at twice its size and
+  shown to the detector, turned upright by the eyes, nose and mouth it found in the photo, and it says how sure it is that there is
+  a face in the middle. When that is less than 0.8 the cut-out is also shown as it lies in the photo turned by 90, 180 and 270
+  degrees, and `look` is the best score of them all: a clear face that lies on its side or is upside down is a clear face.
+- **`length`** is the length of what the recognition model gave for the face (as it is and mirrored, added up) before it was scaled
+  to length 1. SFace, the model this was studied with, gives longer outputs for clearer faces. That is not known of other
+  models, whose lengths are on scales of their own, so with another model every face gets the full 0.3 and the second look alone
+  decides (a face is among the last when `look` is under 0.675).
+
+The limit is a fixed quality and not a share of the library, so a library of clear faces has no such boxes; on the two libraries it
+was chosen on it was 7 and 9 % of the unnamed boxes. A **stack** goes by its most typical face, the one it is shown by. A face
+**without a quality** keeps the place it has without this. Only the Unnamed faces use the quality: suggestions, stacks and a
+person's page do not.
+
+A new face gets its quality in the scan that embeds it. Faces embedded before there was a quality get it **in the background**, when
+the scan has no photo left to search or embed and no previews are being built, the People view's photos first: their picture is read
+once more, the detector takes its second look and the recognition model runs again for the length only. What it gives is not
+stored and **no embedding is made or written again**. The activity row **Checking how clear the faces are** shows it. Cancelling it
+stops it until the next launch, or until `faces.quality` is called with `restart: true`; it goes on where it was, since what was
+measured is kept. It needs the face detector to be installed. Tiles on screen stay where they are when their quality comes in; the
+list is sorted afresh when the view is opened again or its source or filter changes.
+
+Both numbers are kept beside the embeddings, in `face-quality-<model id>.bin` in the library folder, one file per model. It can be
+deleted: the faces are then measured again. `faces.quality {id?, index?}` reports the quality of a face with its two parts and the
+limit, and `faces.unnamed` marks the entries that are among the last with `last: true` and counts their faces in `last`.
+
+**How well it does.** Measured on a sample of each of the two libraries the limit was chosen on, 3,000 unnamed and 1,500 named faces
+each, and the boxes removed there by hand because they held no face:
+
+| | Photographs | Generated pictures |
+| --- | ---: | ---: |
+| Unnamed boxes that go last | 9.2 % | 7.0 % |
+| Boxes a second detector finds no face in that go last | 85 % | 79 % |
+| Removed boxes without a face that go last | 91 % | 91 % |
+| Faces only a look turned by a quarter finds that go last | 1 of 53 | 1 of 16 |
+| Named faces that would go last | 0.5 % | 0.6 % |
+
+On three pictures of this repository (four faces, `docs/images`) the quality is 1.23 to 1.24 upright and 1.07 to 1.22 with the picture
+turned by a quarter, a half and three quarters; 72 boxes without a face reach at most 0.64. The weak spot is drawn faces in profile,
+which the detector often does not recognise any way round.
+**What it costs.** Measured in a release build on the CPU, a 32-thread desktop, one call at a time (the middle of 15; `cargo test
+--release -p lightcraft-engine --lib face_quality_cost -- --ignored --nocapture`, with `LC_YUNET_MODEL` and `LC_SFACE_MODEL` naming the two model files):
+
+| Step | Time |
+| --- | ---: |
+| The whole photo through the detector (once a photo, as before) | 58 ms |
+| The face through SFace, as it is and mirrored (as before) | 68 ms |
+| The second look at a face it is sure of | **+52 ms** |
+| The second look at a face it is not sure of (three more looks) | **+203 ms** |
+
+On the two libraries the limit was chosen on the detector ran 1.3 and 1.5 times a face, so a new face costs about 70 to 80 ms more on the CPU. On the
+graphics card, where one run takes 21 ms (*On the GPU*), that would be about 30 ms, which is an estimate. The length costs nothing: it
+was worked out before too, and dropped. A face scanned before costs that and its two runs of SFace again, and its photo is read
+and searched once more. The file takes 32 bytes a face.
+
 #### The cost of the order
 
 Putting the Unnamed faces in confidence order scores every embedded unnamed face in scope against every named person
@@ -1120,7 +1186,7 @@ Where a command below takes a person's `name`, it takes their `personId` instead
 
 All of this is reachable from the control channel, the CLI and MCP: `faces.models.list`, `faces.models.inspect {path}`,
 `faces.models.install {path, acknowledged: true, activate?}`, `faces.models.download {id, acknowledged: true}` (then `faces.models.downloads`, which also installs what has arrived, and `faces.models.downloadCancel {id}`), `faces.models.remove {id}`, `faces.models.select {id}`,
-`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}`, `faces.suggestionSetting {wait?}` (the bar and margin suggestions are shown at, the known share and what is expected of them, and whether they were worked out from the library or are the model's own; has a run made when it is needed and waits for it, unless `wait` is `false`), `faces.magnets {wait?}` (the named faces left out of suggesting because they attract strangers, each with its person and why; has a run made when it is needed, unless `wait` is `false`), `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "view"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "view"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?, budgetMs?, moreOnly?}` (a person's faces and the unnamed faces that look like them; with a matching budget of 1–20 ms in `budgetMs`, suggestions arrive as faces are compared: poll until `complete`, `matching` counts the progress, and `moreOnly` leaves out the confirmed list the caller already holds; `scope: "view"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "view"` only those in the People view's photos, first the stacks without a suggestion of at least 20 faces (always in the list), then the most confident suggestions, then the smaller stacks without a suggestion (one entry each: `stack: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}`, its faces the most typical first, each as one short array (its box and the box to show it by), shown by the first; `total` still counts faces, `stacks` the stacks and `stackBar` the bar two faces had to reach to stack, null until a run has finished; a stack of faces that share a suggestion is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet; with suggested names; `wait: false` answers at once with the best order there is and says in `ordering` whether a better one is on its way), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
+`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}`, `faces.suggestionSetting {wait?}` (the bar and margin suggestions are shown at, the known share and what is expected of them, and whether they were worked out from the library or are the model's own; has a run made when it is needed and waits for it, unless `wait` is `false`), `faces.magnets {wait?}` (the named faces left out of suggesting because they attract strangers, each with its person and why; has a run made when it is needed, unless `wait` is `false`), `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "view"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "view"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?, budgetMs?, moreOnly?}` (a person's faces and the unnamed faces that look like them; with a matching budget of 1–20 ms in `budgetMs`, suggestions arrive as faces are compared: poll until `complete`, `matching` counts the progress, and `moreOnly` leaves out the confirmed list the caller already holds; `scope: "view"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "view"` only those in the People view's photos, first the stacks without a suggestion of at least 20 faces (always in the list), then the most confident suggestions, then the smaller stacks without a suggestion (one entry each: `stack: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}`, its faces the most typical first, each as one short array (its box and the box to show it by), shown by the first; `total` still counts faces, `stacks` the stacks and `stackBar` the bar two faces had to reach to stack, null until a run has finished; a stack of faces that share a suggestion is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet, and last of all the boxes without a clear face (`last: true`, counted in `last`; see *The worst boxes last*); with suggested names; `wait: false` answers at once with the best order there is and says in `ordering` whether a better one is on its way), `faces.quality {id?, index?, restart?}` (how clear a photo's faces are, the limit under which a face is listed last, and how far measuring the faces scanned before is; read-only), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
 
 ## Find Blemishes
 

@@ -44,6 +44,8 @@ pub struct UnnamedFace {
     pub suggestion: Option<String>,
     /// A stack: all its faces, the most typical first (the representative is the first), at least two. Empty for a single face.
     pub stack: Vec<StackFace>,
+    /// There is hardly a recognisable face in the box (for a stack, in that of its most typical face): it comes after all others.
+    pub last: bool,
 }
 
 impl UnnamedFace {
@@ -97,6 +99,13 @@ impl Unnamed {
         !self.complete && self.faces.is_empty() && self.total > 0
     }
 
+    /// The entry the boxes without a clear face start at (`None`: the list has none): from there on every entry is one. An entry
+    /// that turned out to be one while it was on the screen keeps its place, so one can lie before that.
+    pub fn last_from(&self) -> Option<usize> {
+        let from = self.faces.iter().rposition(|f| !f.last).map_or(0, |i| i + 1);
+        (from < self.faces.len()).then_some(from)
+    }
+
     /// How many faces the list shows: those in stacks count too.
     pub fn face_count(&self) -> usize {
         self.faces.iter().map(UnnamedFace::count).sum()
@@ -120,6 +129,7 @@ fn face_of(v: &Value) -> Option<UnnamedFace> {
         view: rect_of(&v["view"]).or_else(|| rect_of(&v["rect"]))?,
         suggestion: v["suggestion"]["name"].as_str().map(str::to_string),
         stack: stack_of(v),
+        last: v["last"] == true,
     })
 }
 
@@ -174,6 +184,8 @@ pub struct Asked {
     /// How many faces the scan has learned, and whether it is still at it.
     indexed: u64,
     scanning: bool,
+    /// Moves when the scan measured how clear a face is.
+    qualities: u64,
     /// How many times the engine finished putting the faces in order.
     pub(crate) orders_done: u64,
     /// How many of the orders that come in next are shown at once, even while the scan holds the list back: two after an
@@ -190,7 +202,8 @@ impl Asked {
             revision,
             edits: revision.wrapping_sub(app.caches.faces_scan_revisions),
             indexed: app.caches.faces_indexed,
-            scanning: app.caches.faces_pending > 0,
+            scanning: app.caches.faces_pending + app.caches.faces_measuring > 0,
+            qualities: app.caches.faces_qualities,
             orders_done: app.caches.faces_orders_done,
             after_edit: 0,
             at,
@@ -224,7 +237,7 @@ impl Asked {
     /// What the scan finds waits for [`SCAN_REFRESH`], unless there are no faces on screen yet; an order that comes in
     /// meanwhile waits with it, since asking would start the next one and the scan would have one going all the time.
     fn is_out_of_date(&self, list: &Unnamed, now: &Asked) -> bool {
-        let scan_found = self.revision != now.revision || self.indexed != now.indexed;
+        let scan_found = self.revision != now.revision || self.indexed != now.indexed || self.qualities != now.qualities;
         if self.edits != now.edits || (self.after_edit > 0 && self.orders_done != now.orders_done) {
             true
         } else if list.is_waiting() {
@@ -244,7 +257,7 @@ fn order_sentence(list: &Unnamed) -> String {
     let stacks = list.faces.iter().any(UnnamedFace::is_stack);
     let stacks_first = list.stacks_first && stacks;
     // (with stacks first, what is said of the likeliest names is said of the single faces after the stacks)
-    let suggested = list.faces.iter().any(|f| f.suggestion.is_some() && !(stacks_first && f.is_stack()));
+    let suggested = list.faces.iter().any(|f| f.suggestion.is_some() && !f.last && !(stacks_first && f.is_stack()));
     let lead = match (stacks_first, suggested, list.look_alike) {
         (true, true, true) => crate::i18n::tr(
             "Stacks come first, the biggest first; then single faces, the likeliest names first, then faces that look alike next to each other.",
@@ -291,6 +304,50 @@ pub fn cells(list: &Unnamed, open: &std::collections::HashSet<FaceKey>) -> Vec<C
         }
     }
     out
+}
+
+/// How the cells lie in the grid, `cols` a row: the boxes without a clear face start a row of their own, under a line that says so.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rowed {
+    pub cols: usize,
+    /// The first cell of the boxes without a clear face, when there are any.
+    pub split: Option<usize>,
+}
+
+impl Rowed {
+    pub fn new(list: &Unnamed, cells: &[Cell], cols: usize) -> Rowed {
+        let from = list.last_from();
+        let split = from.and_then(|from| cells.iter().position(|c| matches!(c, Cell::Entry(i) if *i >= from)));
+        Rowed { cols: cols.max(1), split }
+    }
+
+    /// The first row of the boxes without a clear face.
+    pub fn split_row(&self) -> Option<usize> {
+        self.split.map(|s| s.div_ceil(self.cols.max(1)))
+    }
+
+    /// The row and column of a cell.
+    pub fn place(&self, cell: usize) -> (usize, usize) {
+        let cols = self.cols.max(1);
+        match (self.split, self.split_row()) {
+            (Some(split), Some(row)) if cell >= split => (row + (cell - split) / cols, (cell - split) % cols),
+            _ => (cell / cols, cell % cols),
+        }
+    }
+
+    /// The first cell of a row.
+    pub fn first(&self, row: usize) -> usize {
+        let cols = self.cols.max(1);
+        match (self.split, self.split_row()) {
+            (Some(split), Some(start)) if row >= start => split + (row - start) * cols,
+            _ => row * cols,
+        }
+    }
+
+    /// How many rows `cells` cells take.
+    pub fn rows(&self, cells: usize) -> usize {
+        cells.checked_sub(1).map_or(0, |last| self.place(last).0 + 1)
+    }
 }
 
 /// What of the list lies on the screen when the cells `first..end` do: how many entries are wholly above them and how many are
@@ -381,25 +438,25 @@ pub fn keep_places_with(old: &Unnamed, new: Unnamed, shown: Shown, held: &dyn Fn
     keep_places_gone(old, new, shown, held, left).0
 }
 
-/// Where the entries in view lay in the grid, as last drawn: how many cells a row has, and the cell each entry in view starts
+/// Where the entries in view lay in the grid, as last drawn: how its cells lie in rows, and the cell each entry in view starts
 /// at (`at[n]` is the entry `above + n` of [`Shown`]; an open stack is several cells, its first is its own).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grid {
-    pub cols: usize,
+    pub rowed: Rowed,
     pub at: Vec<usize>,
 }
 
 impl Grid {
     /// The grid of a list whose entries are one cell each, `cols` a row.
     pub fn plain(shown: Shown, cols: usize) -> Grid {
-        Grid { cols, at: (shown.above..shown.above + shown.on_screen).collect() }
+        Grid { rowed: Rowed { cols, split: None }, at: (shown.above..shown.above + shown.on_screen).collect() }
     }
 
-    /// The grid of the cells `cells` of which `shown` lies on the screen.
-    pub fn of_cells(cells: &[Cell], shown: Shown, cols: usize) -> Grid {
+    /// The grid of the cells `cells`, in rows as `rowed` says, of which `shown` lies on the screen.
+    pub fn of_cells(cells: &[Cell], shown: Shown, rowed: Rowed) -> Grid {
         let first: std::collections::HashMap<usize, usize> =
             cells.iter().enumerate().filter_map(|(c, cell)| if let Cell::Entry(i) = cell { Some((*i, c)) } else { None }).collect();
-        Grid { cols, at: (shown.above..shown.above + shown.on_screen).filter_map(|i| first.get(&i).copied()).collect() }
+        Grid { rowed, at: (shown.above..shown.above + shown.on_screen).filter_map(|i| first.get(&i).copied()).collect() }
     }
 }
 
@@ -437,7 +494,7 @@ pub fn settle(placed: Unnamed, order: &Unnamed, gone: &[usize], shown: Shown, ro
         [] => {}
         [at] => {
             // the entries in view that started in the row of the one that left; that many entries from its place now are the row
-            let row_of = |n: usize| grid.and_then(|g| g.at.get(n).map(|c| c / g.cols.max(1)));
+            let row_of = |n: usize| grid.and_then(|g| g.at.get(n).map(|c| g.rowed.place(*c).0));
             let n = at.saturating_sub(shown.above);
             if let (Some(g), Some(row)) = (grid, row_of(n)) {
                 let first = (0..shown.on_screen).find(|m| row_of(*m) == Some(row)).unwrap_or(n);
@@ -450,7 +507,7 @@ pub fn settle(placed: Unnamed, order: &Unnamed, gone: &[usize], shown: Shown, ro
                     .iter()
                     .flat_map(|f| spots(f).into_iter().take(1))
                     .collect();
-                *waiting = Some(Resort::Row { cell: row * g.cols.max(1), faces });
+                *waiting = Some(Resort::Row { cell: g.rowed.first(row), faces });
             } else {
                 *waiting = Some(Resort::All);
             }
@@ -867,6 +924,23 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
     }
 }
 
+/// The line above the boxes without a clear face, in `r`: where they start and what they are.
+pub fn last_header(ui: &mut egui::Ui, r: Rect) {
+    let t = Tokens::get(ui.ctx());
+    let text = crate::i18n::tr("Boxes without a clear face, the clearest first");
+    let p = ui.painter();
+    p.line_segment([r.left_top(), r.right_top()], egui::Stroke::new(1.0, t.button_border));
+    let font = Tokens::role(ui, TypeRole::Body);
+    let line = super::people::fit(p, text, font.clone(), r.width());
+    p.text(r.left_center(), Align2::LEFT_CENTER, line, font, t.text_dim);
+    if !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx()) {
+        // the line is painted: this puts what it says in the accessibility tree, before the faces it is about
+        let response = ui.interact(r, ui.scope_id().with("unnamed-last"), egui::Sense::hover());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+        register(ui, "unnamed:last", r);
+    }
+}
+
 /// The list as the name box and the selection see it with every stack closed: the faces in the order shown, with their suggestions.
 pub fn entries(list: &Unnamed, rejected: &super::person::Rejected) -> Vec<Entry> {
     entries_open(list, rejected, &std::collections::HashSet::new())
@@ -1038,7 +1112,7 @@ mod tests {
 
     fn face(photo: u64, index: usize, suggestion: Option<&str>) -> UnnamedFace {
         let whole = lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 };
-        UnnamedFace { photo, index, rect: whole, view: whole, suggestion: suggestion.map(str::to_string), stack: Vec::new() }
+        UnnamedFace { photo, index, rect: whole, view: whole, suggestion: suggestion.map(str::to_string), stack: Vec::new(), last: false }
     }
 
     #[test]
@@ -1067,7 +1141,7 @@ mod tests {
     #[test]
     fn the_list_is_asked_for_again_at_once_after_an_edit_and_now_and_then_while_the_scan_finds_faces() {
         let list = Unnamed { total: 1, faces: vec![face(1, 0, None)], ready: true, ordering: true, complete: true, ..Default::default() };
-        let then = Asked { revision: 5, edits: 5, indexed: 10, scanning: true, orders_done: 1, after_edit: 0, at: 100.0 };
+        let then = Asked { revision: 5, edits: 5, indexed: 10, scanning: true, qualities: 0, orders_done: 1, after_edit: 0, at: 100.0 };
         let soon = Asked { at: 100.1, ..then };
         assert!(!then.is_out_of_date(&list, &soon), "nothing changed");
         assert!(then.is_out_of_date(&list, &Asked { orders_done: 2, ..soon }), "the order came in");

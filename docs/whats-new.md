@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Boxes without a clear face come last in the Unnamed faces
+- The backs of heads, blurs and patches of cloth that the face search also boxes now lie at the end of the Unnamed faces, under
+  the line **Boxes without a clear face, the clearest first**, also when one has a suggested name. A clear face stays
+  where it was, also when it lies on its side or is upside down. The order of all other faces is unchanged, and a stack goes by the
+  face it is shown by.
+- Faces scanned before get this in the background, without being scanned again: the row **Checking how clear the faces are** shows
+  how far it is and can be cancelled. Until a face was looked at it keeps its place.
+- `faces.quality` reports how clear a face is, and `faces.unnamed` marks the entries at the end with `last`.
+
 ### One odd named face no longer attracts strangers
 - A face you named that looks unlike the rest of its person (lying down, in profile, boxed or named wrongly) could have hundreds of
   strangers suggested as that person. LightCraft now finds such faces and leaves them out of suggesting. They keep their name and

@@ -331,7 +331,7 @@ fn keep_more(old: &[Face], new: &[Face], complete: bool, shown: super::unnamed::
     let list = |faces: &[Face]| Unnamed {
         faces: faces
             .iter()
-            .map(|f| UnnamedFace { photo: f.photo, index: f.index, rect: f.rect, view: f.rect, suggestion: None, stack: Vec::new() })
+            .map(|f| UnnamedFace { photo: f.photo, index: f.index, rect: f.rect, view: f.rect, suggestion: None, stack: Vec::new(), last: false })
             .collect(),
         complete,
         ..Default::default()

@@ -794,6 +794,9 @@ pub struct Caches {
     pub faces_active: bool,
     pub faces_indexed: u64,
     pub faces_pending: u64,
+    /// Photos left whose faces only have to be measured, and what moves when one was ([`panels::unnamed`] asks again then).
+    pub faces_measuring: u64,
+    pub faces_qualities: u64,
     /// The Unnamed faces section's "Compare again" was clicked: the next ask restarts a run that stopped.
     pub unnamed_restart: bool,
     pub faces_save_error: Option<String>,

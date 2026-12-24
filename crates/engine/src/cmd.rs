@@ -21,6 +21,7 @@ mod edit;
 mod export;
 pub(crate) mod face_detect;
 mod face_models;
+mod face_quality;
 mod face_recognize;
 mod face_reject;
 pub mod filters;
@@ -225,6 +226,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(face_models::specs());
         v.extend(face_detect::specs());
         v.extend(face_recognize::specs());
+        v.extend(face_quality::specs());
         v.extend(face_reject::specs());
         v.extend(person_folders::specs());
         v.extend(focus::specs());
