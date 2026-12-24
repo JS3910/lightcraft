@@ -206,7 +206,7 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
             Some(Op::SetAlbumRules { id: a.id, rules })
         };
         ops.extend(s.catalog.albums().filter_map(changed));
-        swap = PeopleSwap::new(s, person, goes_to);
+        swap = Some(PeopleSwap::new(s, person, goes_to));
     }
     s.prepare_people_save(&ops)?;
     s.commit(if other { "Merge People" } else { "Rename Person" }, Op::Batch { ops })?;
@@ -440,7 +440,7 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
     let view = wants_view(p, C)?;
     let budget = p.get("budgetMs").and_then(Value::as_u64).map(|ms| std::time::Duration::from_millis(ms.clamp(1, 20)));
     // the photos More looks in (none given: the whole library)
-    let more_in: Option<Vec<lightcraft_catalog::PhotoId>> = view.then(|| s.people_view_photos_for_more(&key));
+    let more_in: Option<Vec<lightcraft_catalog::PhotoId>> = view.then(|| s.people_view_photos_for_more(key.as_str()));
     // The UI already holds the confirmed list. Polling the matcher must not rebuild thousands
     // of JSON objects and parse them again on every animation frame.
     if p["moreOnly"] == true {

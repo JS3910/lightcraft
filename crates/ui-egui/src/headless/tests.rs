@@ -1073,7 +1073,7 @@ fn a_persons_page_shows_their_faces_and_back_returns_to_everyone() {
     assert_eq!(r["ok"], true, "{r}");
     h.step();
     h.step();
-    assert_eq!((h.app.ui.view, h.app.ui.person_page.as_deref()), (ViewMode::People, Some("Jane Doe")));
+    assert_eq!((h.app.ui.view, h.app.person_page_name().as_deref()), (ViewMode::People, Some("Jane Doe")));
     let widgets = h.request("ui.widgets", json!({}), t).to_string();
     for (id, index) in [(ids[0], 0), (ids[0], 1), (ids[1], 0)] {
         assert!(widgets.contains(&format!("\"person-face:{}:{index}\"", id.0)), "a tile for each face: {widgets}");
@@ -1094,7 +1094,7 @@ fn a_persons_page_shows_their_faces_and_back_returns_to_everyone() {
     // Escape from that photo goes back to the page, not to the grid
     h.request("ui.key", json!({"key": "escape"}), t);
     h.step();
-    assert_eq!((h.app.ui.view, h.app.ui.person_page.as_deref()), (ViewMode::People, Some("Jane Doe")));
+    assert_eq!((h.app.ui.view, h.app.person_page_name().as_deref()), (ViewMode::People, Some("Jane Doe")));
     // the People button from a photo shows everyone, with the person last left one click away next to the title
     for _ in 0..30 {
         h.step();
@@ -1110,7 +1110,7 @@ fn a_persons_page_shows_their_faces_and_back_returns_to_everyone() {
     assert_eq!(r["ok"], true, "{r}");
     h.step();
     h.step();
-    assert_eq!((h.app.ui.view, h.app.ui.person_page.as_deref()), (ViewMode::People, Some("Jane Doe")));
+    assert_eq!((h.app.ui.view, h.app.person_page_name().as_deref()), (ViewMode::People, Some("Jane Doe")));
     // a photo reached any other way goes back to the grid on Escape
     h.request("engine.execute", json!({"command": "view.detail"}), t);
     h.request("ui.key", json!({"key": "escape"}), t);
@@ -1133,7 +1133,7 @@ fn a_persons_page_shows_their_faces_and_back_returns_to_everyone() {
     // a person can be asked for by id too
     let john = h.app.session.catalog.person_named("John Roe").unwrap().0;
     h.request("engine.execute", json!({"command": "view.person", "params": {"personId": john}}), t);
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("John Roe"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("John Roe"));
     assert_eq!(h.request("engine.execute", json!({"command": "view.person", "params": {"personId": john + 1000}}), t)["ok"], false);
     // a missing or empty name is refused
     assert_eq!(h.request("engine.execute", json!({"command": "view.person", "params": {}}), t)["ok"], false);
@@ -1185,7 +1185,7 @@ fn person_more_confirms_all_above_with_one_undo_step() {
         page.more
             .retain(|f| !cat.photo(lightcraft_catalog::PhotoId(f.photo)).is_some_and(|p| jane.is_some_and(|jane| p.meta.regions[0].rejects(jane))));
         h.app.caches.person_page =
-            Some(("Jane Doe".into(), h.app.session.catalog.revision, h.app.session.face_index_generation(), 0.0, Arc::new(page)));
+            Some((jane.unwrap().into(), h.app.session.catalog.revision, h.app.session.face_index_generation(), 0.0, Arc::new(page)));
         h.step();
     };
     set_page(&mut h);

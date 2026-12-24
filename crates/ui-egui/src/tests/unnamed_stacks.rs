@@ -208,7 +208,7 @@ fn stack_up_suggested(h: &mut Headless, members: &[(PhotoId, usize)], name: &str
     stack_up(h, members);
     let mut list = (*crate::panels::unnamed::faces(&mut h.app, 0.0)).clone();
     if let Some(head) = list.faces.iter_mut().find(|f| f.is_stack()) {
-        head.suggestion = Some(name.to_string());
+        head.suggestion = Some(name.into());
     }
     let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);
     h.app.caches.unnamed = Some((asked, Arc::new(list)));

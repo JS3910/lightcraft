@@ -125,10 +125,11 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
+pub use cmd::filters::PersonMove;
 pub use cmd::{CommandInfo, CommandSpec, command_specs, find_command};
 pub use errors::{AiModel, ErrorKind};
 pub use fonts::{CRAFT_FONTS, CraftFont};
-use lightcraft_catalog::{Catalog, CatalogError, Filter, Op, PhotoId, Sort};
+use lightcraft_catalog::{Catalog, CatalogError, Filter, Op, PersonRef, PhotoId, Sort};
 use lightcraft_develop::DevelopSettings;
 pub use media::{OriginalKeys, RenderJob, SourceLevel};
 use serde_json::Value;
@@ -300,7 +301,7 @@ pub struct UndoEntry {
     /// The session's sort the step changed along with the catalog ([`SortSwap`]): a drag in another sort
     /// switches the view to Custom Order, and undoing it brings the sort shown before back (issue #6373).
     pub(crate) sort: Option<SortSwap>,
-    /// The filters outside the catalog that a combine of two people changed along with it.
+    /// What a combine of two people changed outside the catalog along with it.
     pub(crate) people: Option<cmd::filters::PeopleSwap>,
     /// The file bytes changed in a verified lossless DNG conversion, but its sensor data was kept.
     pub(crate) preserve_faces: Option<Arc<ConversionHashes>>,
@@ -585,6 +586,8 @@ pub struct Session {
     /// its length can't tell how many steps a command just made; see [`Session::commits`]).
     commits: u64,
     pub redo: Vec<UndoEntry>,
+    /// Who became whom since [`Session::take_person_moves`] was last called.
+    pub(crate) person_moves: Vec<cmd::filters::PersonMove>,
     /// Exact filesystem repairs from discarded history; catalog inverses stay discarded.
     pub(crate) pending_sidecar_repairs: Vec<rename::SidecarMove>,
     pub interaction: Option<Interaction>,
@@ -853,6 +856,12 @@ impl Session {
         self.library_generation
     }
 
+    /// The combines of two people done, undone and redone since the last call, the oldest first. A rename that combines nobody
+    /// is not among them: the person keeps their id.
+    pub fn take_person_moves(&mut self) -> Vec<PersonMove> {
+        std::mem::take(&mut self.person_moves)
+    }
+
     pub fn new() -> Session {
         Session {
             library_generation: LIBRARY_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -890,6 +899,7 @@ impl Session {
             undo: Vec::new(),
             commits: 0,
             redo: Vec::new(),
+            person_moves: Vec::new(),
             pending_sidecar_repairs: Vec::new(),
             interaction: None,
             interaction_serial: 0,
@@ -3278,9 +3288,10 @@ impl Session {
     /// person filter left out: the same question asked by [`Self::query_view`], so a held view holds the same photos here
     /// as in the grid (the photos it holds are those it showed, which the person filter may have narrowed: a held photo
     /// that only the person filter had left out is not among them). Worked out again when the grid's photos change.
-    pub fn people_view_photos_for_more(&mut self, person: &str) -> Vec<PhotoId> {
-        let key = person.trim().to_lowercase();
-        let filter = self.filter.without_person(&self.catalog, person);
+    pub fn people_view_photos_for_more(&mut self, person: impl Into<PersonRef>) -> Vec<PhotoId> {
+        let name = self.catalog.name_of(&person.into());
+        let key = name.trim().to_lowercase();
+        let filter = self.filter.without_person(&self.catalog, &name);
         if filter == self.filter {
             return self.people_view_photos();
         }

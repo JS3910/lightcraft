@@ -7,6 +7,7 @@ use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Props as _, Show as _};
 use craft::ui::runtime::focus::{self, FocusTarget};
 use craft::ui::text::{NumberField, TextField};
+use lightcraft_catalog::{Catalog, PersonId};
 
 fn measuring(ui: &egui::Ui) -> bool {
     ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx())
@@ -160,76 +161,59 @@ pub(super) struct PersonRenamePlan {
     pub(super) block: Option<&'static str>,
 }
 
-/// What renaming `from` to `to` would do, using the same rules as `faces.renamePerson`.
-pub(super) fn person_rename_plan(cat: &lightcraft_catalog::Catalog, from: &str, to: &str) -> PersonRenamePlan {
-    let to_trim = to.trim();
-    if to_trim.is_empty() {
+/// Who a dialog is about: `person`, or whoever has the name `name` when it was opened with a name alone.
+fn person_in(cat: &Catalog, person: Option<PersonId>, name: &str) -> Option<PersonId> {
+    person.or_else(|| cat.person_named(name))
+}
+
+/// What renaming `person` to `to` would do, using the same rules as `faces.renamePerson`.
+fn person_rename_plan(cat: &Catalog, person: Option<PersonId>, to: &str) -> PersonRenamePlan {
+    let to = to.trim();
+    if to.is_empty() {
         return PersonRenamePlan { photos: 0, needs_merge: false, block: Some("Type a name") };
     }
-    if to_trim.chars().count() > 200 || to_trim.chars().any(char::is_control) {
+    if to.chars().count() > 200 || to.chars().any(char::is_control) {
         return PersonRenamePlan { photos: 0, needs_merge: false, block: Some("A name is at most 200 characters, without control characters") };
     }
-    let from_key = from.trim().to_lowercase();
-    let to_key = to_trim.to_lowercase();
-    let mut matched = 0usize;
-    let mut photos = 0usize;
-    let mut needs_merge = false;
-    if !from_key.is_empty() {
-        for photo in cat.photos().filter(|p| p.in_library()) {
-            let mut changes_here = false;
-            for region in photo.meta.regions.iter().filter(|r| r.kind == lightcraft_meta::RegionKind::Face) {
-                let Some(name) = region.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) else { continue };
-                let key = name.to_lowercase();
-                if key == from_key {
-                    matched += 1;
-                    changes_here |= region.name.as_deref() != Some(to_trim);
-                } else if key == to_key {
-                    needs_merge = true;
-                }
-            }
-            photos += usize::from(changes_here);
-        }
-    }
-    let block = if matched == 0 {
+    let photos = person.map_or(0, |id| person_photos(cat, id));
+    // (another capitalization of their own name is the same person, not a merge)
+    let other = cat.person_named(to).filter(|id| Some(*id) != person);
+    let needs_merge = other.is_some_and(|id| person_photos(cat, id) > 0);
+    let block = if photos == 0 {
         Some("No person by that name")
-    } else if photos == 0 {
+    } else if person.and_then(|id| cat.person_name(id)) == Some(to) {
         Some("That is already their name")
     } else {
         None
     };
-    // a case-only change is the same person, not a merge
-    PersonRenamePlan { photos, needs_merge: needs_merge && from_key != to_key, block }
+    PersonRenamePlan { photos, needs_merge, block }
 }
 
-/// How many photos in the library have a face named `name` (trimmed, any capitalization): a person's count, as on their
-/// card. A photo with two faces of that name counts once.
-pub(crate) fn person_photos(cat: &lightcraft_catalog::Catalog, name: &str) -> usize {
-    let key = name.trim().to_lowercase();
-    if key.is_empty() {
-        return 0;
-    }
-    cat.photos()
-        .filter(|p| p.in_library())
-        .filter(|p| {
-            p.meta
-                .regions
-                .iter()
-                .any(|r| r.kind == lightcraft_meta::RegionKind::Face && r.name.as_deref().is_some_and(|n| n.trim().to_lowercase() == key))
-        })
-        .count()
+/// [`person_rename_plan`] for the Rename Person dialog on `person`, or on whoever has the name `from`.
+pub(super) fn planned_rename(app: &LightcraftApp, person: Option<PersonId>, from: &str, to: &str) -> PersonRenamePlan {
+    let cat = &app.session.catalog;
+    person_rename_plan(cat, person_in(cat, person, from), to)
+}
+
+/// How many photos in the library have a face of this person, as on their card. A photo with two of their faces counts once.
+pub(crate) fn person_photos(cat: &Catalog, person: PersonId) -> usize {
+    cat.photos().filter(|p| p.in_library() && p.meta.regions.iter().any(|r| r.person == Some(person))).count()
 }
 
 /// The body of the Combine People dialog: both names and how many photos each is in.
 pub(super) fn combine_people_body(app: &LightcraftApp, ui: &mut egui::Ui, t: &Tokens, dlg: &Dialog) {
-    let Dialog::CombinePeople { from, to } = dlg else { return };
-    let photos = |name: &str| {
-        let n = person_photos(&app.session.catalog, name);
-        crate::i18n::tr_format!("{n} photo{}", if n == 1 { "" } else { "s" }, n = n)
-    };
-    ui.label(egui::RichText::new(crate::i18n::tr_format!("“{to}” is already a person.", to = to)).color(t.text));
+    let Dialog::CombinePeople { person, from, into, to } = dlg else { return };
+    let cat = &app.session.catalog;
+    let both = [(person, from), (into, to)].map(|(person, name)| {
+        let id = person_in(cat, *person, name);
+        let n = id.map_or(0, |id| person_photos(cat, id));
+        let photos = crate::i18n::tr_format!("{n} photo{}", if n == 1 { "" } else { "s" }, n = n);
+        (id.and_then(|id| cat.person_name(id)).unwrap_or(name), photos)
+    });
+    ui.label(egui::RichText::new(crate::i18n::tr_format!("“{to}” is already a person.", to = both[1].0)).color(t.text));
     ui.add_space(4.0);
-    for name in [from, to] {
-        ui.label(egui::RichText::new(format!("{name}: {}", photos(name))).color(t.text_label));
+    for (name, photos) in both {
+        ui.label(egui::RichText::new(format!("{name}: {photos}")).color(t.text_label));
     }
     ui.add_space(4.0);
     ui.label(
@@ -385,9 +369,9 @@ fn preview_name(ui: &egui::Ui, rect: egui::Rect, key: (usize, bool), name: &str,
 
 /// The body of the RenamePerson dialog.
 pub(super) fn rename_person_body(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, confirm: &mut bool, dlg: &mut Dialog) {
-    let Dialog::RenamePerson { from, to, merge } = dlg else { return };
+    let Dialog::RenamePerson { person, from, to, merge } = dlg else { return };
     let submitted = name_field(ui, "field:personName", to, "Name");
-    let plan = person_rename_plan(&app.session.catalog, from, to);
+    let plan = planned_rename(app, *person, from, to);
     if !plan.needs_merge {
         *merge = false;
     }

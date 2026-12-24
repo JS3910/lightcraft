@@ -9,6 +9,7 @@ mod map;
 mod settings;
 mod view;
 
+use crate::held_person::HeldPerson;
 pub(crate) use dialog::RegionTarget;
 pub use dialog::{CardNameEdit, Dialog, NameEdit, SyncCounts, default_preset_groups};
 pub use map::{MapUi, RECENT_TRACKS};
@@ -632,17 +633,17 @@ pub struct UiState {
     pub card_name: Option<CardNameEdit>,
     /// The person whose page the People view shows (their faces and the faces that look like them); `None`: everyone.
     #[serde(skip)]
-    pub person_page: Option<String>,
+    pub person_page: Option<HeldPerson>,
     /// The person page a photo in the loupe was opened from (`None`: the People view's unnamed faces), and that photo:
     /// Escape goes back there (not to the grid), also after stepping to other photos, until the loupe is left.
     #[serde(skip)]
-    pub person_from: Option<(Option<String>, u64)>,
+    pub person_from: Option<(Option<HeldPerson>, u64)>,
     /// Photos are being looked at that were opened from the People view: where to go back to, and the filter to put back.
     #[serde(skip)]
     pub people_trip: Option<crate::panels::people::PeopleTrip>,
     /// The last person page left: the People view offers a way back to it next to its title.
     #[serde(skip)]
-    pub last_person: Option<String>,
+    pub last_person: Option<HeldPerson>,
     /// Assisted Culling's burst settings last confirmed (gap in seconds, similarity), for this
     /// session; `None` until the dialog is first confirmed (then 10 s, 0.93).
     #[serde(skip)]
@@ -774,7 +775,7 @@ pub struct UiState {
     pub dragging_album: Option<u64>,
     /// The row of a person or a folder of people being dragged in the sidebar (dropped on a folder to move it there).
     #[serde(skip)]
-    pub dragging_person: Option<String>,
+    pub dragging_person: Option<crate::panels::left::PeopleRow>,
     /// A sidebar section being dragged by its header (dropped between sections to move it there).
     #[serde(skip)]
     pub dragging_section: Option<crate::sidebar::SidebarSection>,

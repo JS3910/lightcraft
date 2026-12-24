@@ -1101,6 +1101,7 @@ impl Session {
         }
         self.undo.clear();
         self.redo.clear();
+        self.person_moves.clear();
         // photo ids are per library: positions set in the last one say nothing about this one's
         self.gps_edited.clear();
         self.gps_unconfirmed.clear();

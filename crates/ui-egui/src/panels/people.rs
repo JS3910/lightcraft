@@ -17,10 +17,11 @@ use craft::ui::buttons::Button;
 use craft::ui::contract::{Props as _, Show as _};
 use craft::ui::primitives::IconSpec;
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use lightcraft_catalog::{Person, PersonRef};
+use lightcraft_catalog::Person;
 use serde_json::json;
 
 use crate::LightcraftApp;
+use crate::held_person::{HeldPerson, NamedPerson, with_person};
 use crate::theme::Tokens;
 use crate::widgets::register;
 use craft::theme::TypeRole;
@@ -104,11 +105,11 @@ pub(super) fn fit(painter: &egui::Painter, text: &str, font: egui::FontId, max_w
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeopleTrip {
     /// The person whose page they were opened from (`None`: the Unnamed faces).
-    pub person: Option<String>,
+    pub person: Option<HeldPerson>,
     /// The person filter there was before.
-    pub before: Option<PersonRef>,
+    pub before: Option<HeldPerson>,
     /// The person filter that was set for it (`None`: none was).
-    pub set: Option<PersonRef>,
+    pub set: Option<HeldPerson>,
     /// The source the photos come from, as text.
     pub source: String,
 }
@@ -116,13 +117,18 @@ pub struct PeopleTrip {
 /// Photos are opened from the People view, from the page of `person` (`None`: from the Unnamed faces). With `filter` the photos
 /// shown are narrowed to theirs. Until the People view is shown again a strip above the photos leads back ([`back_strip`]) to the
 /// same place, with the person filter there was.
-pub(crate) fn leave_for_photos(app: &mut LightcraftApp, person: Option<&str>, filter: bool) {
+pub(crate) fn leave_for_photos(app: &mut LightcraftApp, person: Option<&HeldPerson>, filter: bool) {
     let before = app.session.filter.person.clone();
-    if filter && let Some(name) = person {
-        let _ = app.run("library.filter", json!({"person": name}));
+    if filter && let Some(person) = person {
+        let _ = app.run("library.filter", with_person(json!({}), person.who(), "personId", "person"));
     }
-    let set = (app.session.filter.person != before).then(|| app.session.filter.person.clone()).flatten();
-    app.ui.people_trip = Some(PeopleTrip { person: person.map(str::to_string), before, set, source: source_of(app) });
+    let set = app.session.filter.person.clone().filter(|now| before.as_ref() != Some(now)).map(Into::into);
+    app.ui.people_trip = Some(PeopleTrip { person: person.cloned(), before: before.map(Into::into), set, source: source_of(app) });
+}
+
+/// Whether the person filter that opening the photos set is still the one there is.
+fn is_still_set(app: &LightcraftApp, trip: &PeopleTrip) -> bool {
+    trip.set.as_ref().zip(app.session.filter.person.as_ref()).is_some_and(|(set, now)| set.is(&app.session.catalog, now))
 }
 
 /// The source the photos come from, as text: another one ends the way back.
@@ -134,9 +140,9 @@ fn source_of(app: &LightcraftApp) -> String {
 /// meanwhile).
 pub(crate) fn come_back(app: &mut LightcraftApp) {
     let Some(trip) = app.ui.people_trip.take() else { return };
-    if trip.set.is_some() && app.session.filter.person == trip.set {
-        let before = trip.before.map(|who| app.session.catalog.name_of(&who));
-        let _ = app.run("library.filter", json!({"person": before}));
+    if is_still_set(app, &trip) {
+        let before = trip.before.map_or_else(|| json!({"person": null}), |p| with_person(json!({}), p.who(), "personId", "person"));
+        let _ = app.run("library.filter", before);
     }
 }
 
@@ -157,7 +163,7 @@ pub(crate) fn back_strip(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     }
     let Some(trip) = &app.ui.people_trip else { return };
     let label = match &trip.person {
-        Some(name) => crate::i18n::tr_format!("Back to {name}", name = name),
+        Some(person) => crate::i18n::tr_format!("Back to {name}", name = person.named(&app.session.catalog).name),
         None => crate::i18n::tr("Back to People").to_string(),
     };
     let t = Tokens::get(ui.ctx());
@@ -211,8 +217,8 @@ fn sort_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, rect: Rect) -> f32 {
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     come_back(app);
     follow_view(app);
-    if let Some(name) = app.ui.person_page.clone() {
-        return super::person::show(app, ui, &name);
+    if let Some(person) = app.ui.person_page.clone() {
+        return super::person::show(app, ui, &person);
     }
     let t = Tokens::get(ui.ctx());
     let now = ui.input(|i| i.time);
@@ -234,7 +240,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // the Sort menu, left of the count (`people.sort`)
     let sort_rect = Rect::from_min_size(pos2(head.right() - PAD - count_w - 12.0 - SORT_W, head.center().y - 12.0), vec2(SORT_W, 24.0));
     let limit = sort_menu(app, ui, sort_rect) - 12.0;
-    let last = app.ui.last_person.clone().filter(|n| people.iter().any(|p| p.name.to_lowercase() == n.to_lowercase()));
+    let is_here = |held: &&HeldPerson| people.iter().any(|p| p.id.is_some() && p.id == held.who().id());
+    let last = app.ui.last_person.as_ref().filter(is_here).map(|held| held.named(&app.session.catalog));
     // (the back chip keeps room for its arrow at least)
     let chip_room = if last.is_some() { 44.0 + 14.0 } else { 0.0 };
     // the source they come from, when the view shows a part of the library (an album, a folder, Picks…)
@@ -266,7 +273,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         if super::detail::host::live(ui) {
             crate::widgets::register_response("people:last", r, &back.response);
             if back.clicked() {
-                let _ = app.run("view.person", json!({"name": last}));
+                let _ = app.run("view.person", with_person(json!({}), &last.who(), "personId", "name"));
             }
         }
     }
@@ -282,14 +289,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // the order is being worked out on a thread of its own: look again soon, whatever else is (not) happening
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
     }
-    app.ui.rejected_unnamed.visit("", ui.ctx().cumulative_pass_nr());
+    app.ui.rejected_unnamed.visit(&"".into(), ui.ctx().cumulative_pass_nr());
     if people.is_empty() && unnamed.faces.is_empty() && !unnamed.is_waiting() {
         empty_view(app, ui, &chips, cards.hidden, narrowed);
         return;
     }
     super::chips::show(app, ui, &chips);
     let ppp = ui.ctx().pixels_per_point();
-    let active = app.session.filter.person.as_ref().map(|who| app.session.catalog.name_of(who));
+    let active = app.session.filter.person.as_ref().and_then(|who| app.session.catalog.person_meant(who));
     let (edge, tile) = (card_edge(thumb), tile_edge(thumb));
     let row_h = edge + NAME_H + GAP;
     // While the Unnamed faces keep their places (not sorted afresh), the faces stay still on the screen: the face that moves into
@@ -349,7 +356,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 let Some(person) = people.get(row * cols + col) else { break };
                 shown += 1;
                 let min = area.min + vec2(PAD + col as f32 * (edge + GAP), PAD + row as f32 * row_h);
-                let selected = active.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(&person.name));
+                let selected = active.is_some() && active == person.id;
                 card(app, ui, person, Rect::from_min_size(min, vec2(edge, edge + NAME_H)), edge, ppp, selected);
             }
         }
@@ -479,17 +486,16 @@ pub(crate) fn left(app: &mut LightcraftApp, pass: u64) {
     }
     let source = source_of(app);
     // another source, or the person filter taken off: these are no longer the photos that were opened from there
-    let filter = &app.session.filter.person;
-    if app.ui.people_trip.as_ref().is_some_and(|t| t.source != source || (t.set.is_some() && *filter != t.set)) {
+    if app.ui.people_trip.as_ref().is_some_and(|t| t.source != source || (t.set.is_some() && !is_still_set(app, t))) {
         app.ui.people_trip = None;
         app.ui.person_from = None;
     }
     let Some(trip) = &app.ui.people_trip else { return sort_unnamed_afresh(app) };
-    app.ui.rejected_unnamed.visit("", pass);
-    if let Some(name) = &trip.person {
-        app.ui.rejected_faces.visit(name, pass);
-        app.ui.rejected_confirmed.visit(name, pass);
-        app.ui.person_rows.visit(name, pass);
+    app.ui.rejected_unnamed.visit(&"".into(), pass);
+    if let Some(who) = trip.person.as_ref().map(HeldPerson::who) {
+        app.ui.rejected_faces.visit(who, pass);
+        app.ui.rejected_confirmed.visit(who, pass);
+        app.ui.person_rows.visit(who, pass);
     }
 }
 
@@ -509,8 +515,8 @@ pub(crate) fn sort_unnamed_afresh(app: &mut LightcraftApp) {
 pub(crate) fn drop_left_photos(app: &mut LightcraftApp) {
     let mut inside: std::collections::HashSet<u64> = app.session.people_view_photos().into_iter().map(|p| p.0).collect();
     // on a person's page More looks at the photos outside a person filter naming them: their faces are in the view too
-    if let Some(name) = app.ui.person_page.clone() {
-        inside.extend(app.session.people_view_photos_for_more(&name).into_iter().map(|p| p.0));
+    if let Some(person) = app.ui.person_page.clone() {
+        inside.extend(app.session.people_view_photos_for_more(person.who().clone()).into_iter().map(|p| p.0));
     }
     app.ui.unnamed_selected.retain(|(photo, _)| inside.contains(photo));
     for set in [&mut app.ui.rejected_faces, &mut app.ui.rejected_unnamed, &mut app.ui.rejected_confirmed] {
@@ -562,7 +568,7 @@ pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context) ->
         return false;
     }
     let _ = match app.ui.person_page.clone() {
-        Some(name) => super::person::reject_selected(app, ctx, &name),
+        Some(person) => super::person::reject_selected(app, ctx, &person),
         None => super::unnamed::reject_selected(app, ctx),
     };
     // with nothing selected the key does nothing here: it must not reach the photo delete behind the view
@@ -638,7 +644,8 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &Person, r: Rect, ed
     }
     // a long name must not run past the card
     p.text(pos2(r.left() + 2.0, face.bottom() + 14.0), Align2::LEFT_CENTER, &shown, Tokens::role(ui, TypeRole::BodyStrong), t.text);
-    let (mut rename, mut editing) = (false, app.ui.card_name.as_ref().is_some_and(|e| e.from == person.name));
+    let who = NamedPerson::from(person).who();
+    let (mut rename, mut editing) = (false, app.ui.card_name.as_ref().is_some_and(|e| *e.person.who() == who));
     for r in [&resp, &name_resp] {
         super::detail::host::context_menu(ui, r, crate::i18n::tr("Person"), |ui| {
             let row = craft::ui::menu::MenuItem::new(crate::i18n::tr("Rename Person…")).id_salt("personMenu:rename").show(ui);
@@ -649,20 +656,20 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &Person, r: Rect, ed
         });
     }
     if rename {
-        open_rename(app, &person.name);
+        open_rename(app, &person.into());
     }
     if name_resp.clicked() && !editing {
         // one name box at a time: a box open on an unnamed tile closes
         app.ui.name_edit = None;
         let input = crate::name_box::NameBoxState::open(person.name.clone(), ui.ctx().cumulative_pass_nr());
-        app.ui.card_name = Some(crate::state::CardNameEdit { from: person.name.clone(), input });
+        app.ui.card_name = Some(crate::state::CardNameEdit { person: who.clone().into(), input });
         editing = true;
     }
     if editing {
         name_box(app, ui, person, pos2(r.left(), name_rect.bottom() + 2.0));
     }
     if resp.clicked() {
-        let _ = app.run("view.person", json!({"name": person.name}));
+        let _ = app.run("view.person", with_person(json!({}), &who, "personId", "name"));
     }
 }
 
@@ -683,12 +690,12 @@ fn name_box(app: &mut LightcraftApp, ui: &egui::Ui, person: &Person, at: egui::P
         Outcome::Open => {}
         Outcome::Save(name) => {
             app.ui.card_name = None;
-            rename_to(app, ui.ctx(), &person.name, &name);
+            rename_to(app, ui.ctx(), person, &name);
         }
         Outcome::Move { save, .. } => {
             app.ui.card_name = None;
             if let Some(name) = save {
-                rename_to(app, ui.ctx(), &person.name, &name);
+                rename_to(app, ui.ctx(), person, &name);
             }
         }
         Outcome::Cancel | Outcome::Untouched | Outcome::Setup => app.ui.card_name = None,
@@ -697,22 +704,25 @@ fn name_box(app: &mut LightcraftApp, ui: &egui::Ui, person: &Person, at: egui::P
 
 /// A name typed for a person: a new name renames every face; another person's asks before combining. An empty name or
 /// the name the card shows changes nothing.
-fn rename_to(app: &mut LightcraftApp, ctx: &egui::Context, from: &str, to: &str) {
+fn rename_to(app: &mut LightcraftApp, ctx: &egui::Context, person: &Person, to: &str) {
     let to = to.trim();
-    if to.is_empty() || to == from {
+    if to.is_empty() || to == person.name {
         return;
     }
-    let other = from.to_lowercase() != to.to_lowercase() && app.session.catalog.people().iter().any(|p| p.name.to_lowercase() == to.to_lowercase());
-    if other {
-        app.ui.dialog = Some(crate::state::Dialog::CombinePeople { from: from.to_string(), to: to.to_string() });
-    } else if let Err(error) = app.run("faces.renamePerson", json!({"from": from, "to": to})) {
+    let cat = &app.session.catalog;
+    let into = cat.person_named(to).filter(|id| Some(*id) != person.id && crate::dialogs::person_photos(cat, *id) > 0);
+    let who = NamedPerson::from(person).who();
+    if into.is_some() {
+        app.ui.dialog = Some(crate::state::Dialog::CombinePeople { person: person.id, from: person.name.clone(), into, to: to.to_string() });
+    } else if let Err(error) = app.run("faces.renamePerson", with_person(json!({"to": to}), &who, "fromId", "from")) {
         app.toast_error(ctx, error);
     }
 }
 
 /// The Rename Person dialog, prefilled with the name the card shows.
-pub(crate) fn open_rename(app: &mut LightcraftApp, name: &str) {
-    app.ui.dialog = Some(crate::state::Dialog::RenamePerson { from: name.to_string(), to: name.to_string(), merge: false });
+pub(crate) fn open_rename(app: &mut LightcraftApp, person: &NamedPerson) {
+    let name = &person.name;
+    app.ui.dialog = Some(crate::state::Dialog::RenamePerson { person: person.id, from: name.clone(), to: name.clone(), merge: false });
 }
 
 #[cfg(test)]

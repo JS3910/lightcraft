@@ -1,6 +1,8 @@
 use super::cull::cull_params;
 use super::export::export_dialog_params;
 use super::{Dialog, LightcraftApp, json};
+use crate::held_person::{with_people, with_person};
+use lightcraft_catalog::PersonRef;
 
 /// Runs a command that creates an album and asks the Albums tree to open the folders down to it.
 fn created_in(app: &mut LightcraftApp, command: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -73,7 +75,10 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
         }
         Dialog::RenameAlbum { id, name } => app.run("album.rename", json!({"id": id, "name": name})),
         Dialog::PersonFolder { id: Some(id), name, .. } => app.run("people.renameFolder", json!({"id": id, "name": name})),
-        Dialog::PersonFolder { name, parent, people, .. } => app.run("people.createFolder", json!({"name": name, "parent": parent, "names": people})),
+        Dialog::PersonFolder { name, parent, people, .. } => {
+            let params = json!({"name": name, "parent": parent});
+            app.run("people.createFolder", with_people(&app.session.catalog, params, people, "personIds", "names"))
+        }
         Dialog::TextPrompt { value, command, params, key, .. } => {
             // Rename Folder opens with the folder's own name typed: confirming it unchanged renames nothing, as it always has
             // (the engine would refuse it as a name that "already exists"). A name with spaces at its ends is the same
@@ -130,8 +135,15 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
         }
         Dialog::Rename { template, start } => app.run("photo.rename", json!({"template": template, "start": start})),
         Dialog::RenameKeyword { from, to } => app.run("keyword.rename", json!({"from": from, "to": to})),
-        Dialog::RenamePerson { from, to, merge } => app.run("faces.renamePerson", json!({"from": from, "to": to.trim(), "merge": merge})),
-        Dialog::CombinePeople { from, to } => app.run("faces.renamePerson", json!({"from": from, "to": to, "merge": true})),
+        Dialog::RenamePerson { person, from, to, merge } => {
+            let who = person.map_or_else(|| from.as_str().into(), PersonRef::Id);
+            app.run("faces.renamePerson", with_person(json!({"to": to.trim(), "merge": merge}), &who, "fromId", "from"))
+        }
+        Dialog::CombinePeople { person, from, into, to } => {
+            let [from, to] = [(person, from), (into, to)].map(|(person, name)| person.map_or_else(|| name.as_str().into(), PersonRef::Id));
+            let params = with_person(json!({"merge": true}), &from, "fromId", "from");
+            app.run("faces.renamePerson", with_person(params, &to, "toId", "to"))
+        }
         Dialog::KeywordTag {
             editing,
             name,

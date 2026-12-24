@@ -1,7 +1,7 @@
 //! The loupe toolbar's line that says who is in the photo: the names of the named faces, then how many
 //! are not named. Read from the photo's face regions on every frame, so it follows every edit at once.
 
-use lightcraft_meta::{Region, RegionKind};
+use lightcraft_meta::{PersonRef, Region, RegionKind};
 
 /// Who the face regions of a photo are: the distinct names, left to right, and how many faces have none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -10,8 +10,8 @@ pub struct Who {
     pub unnamed: usize,
 }
 
-/// Count the face regions (other regions are not faces). A name is trimmed; two spellings that differ only in
-/// case are one person (as the People view groups them) and the first, left to right, is shown.
+/// Count the face regions (other regions are not faces). Each person is there once. A face from outside the catalog has only a
+/// name, trimmed; two spellings that differ only in case are one person then, and the first, left to right, is shown.
 pub fn who(regions: &[Region]) -> Who {
     let mut faces: Vec<(f64, &Region)> = regions
         .iter()
@@ -24,11 +24,11 @@ pub fn who(regions: &[Region]) -> Who {
     // stable: faces at the same place keep their order in the file
     faces.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out = Who::default();
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: Vec<PersonRef> = Vec::new();
     for (_, region) in faces {
         match region.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
             Some(name) => {
-                let key = name.to_lowercase();
+                let key = region.person.map_or_else(|| name.to_lowercase().as_str().into(), PersonRef::Id);
                 if !seen.contains(&key) {
                     seen.push(key);
                     out.names.push(name.to_string());

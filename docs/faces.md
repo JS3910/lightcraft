@@ -503,6 +503,12 @@ id beside the name (`crates/catalog/src/people.rs`).
   `rules`: `personId` for `person`, `personIds` for `people`, and a number as the value of a `person` rule; in the commands
   of folders of people: `personIds` for `names`). An id nobody has is an error, and so are a name and an id together. The
   answers that name a person have their `personId` too.
+- The People view, a person's page, the name boxes, the sidebar and the dialogs hold the person's id too
+  (`crates/ui-egui/src/held_person.rs`). An open page, the faces selected on it, the way back to it and a box or dialog that
+  is open stay with the person through a rename, by whichever command, and show the new name, also after Undo and Redo. In a
+  combine a page of the person who goes becomes the page of the one who stays, and Undo of the combine takes it back; a page
+  that was the staying person's all along stays theirs. Only a typed name is looked up by its text: one that somebody has
+  means that person, with their spelling. Opening another library closes the page and forgets the way back.
 
 **Filters, smart albums and filter presets mean the person, not the name** (`crates/catalog/src/person_ref.rs`): after a rename
 they find the same photos and show the new name, and after a combine they are for the person who stays. The combine is one undo
@@ -761,7 +767,8 @@ every face of the person gets the exact new spelling, so a change of capitalizat
 keeps their id. The faces in deleted photos follow too, so restoring one does not bring the old name back. The
 dialog says in how many photos that is. If the new name is already someone else, it refuses until **Combine with the existing
 person** is ticked; that moves the faces to that person, and Undo separates them again. Cancelling changes nothing. A person filter
-(one person or several), smart albums and filter presets for this person, the open person page and the way back to it follow. Nothing is written back to the files.
+(one person or several), smart albums and filter presets for this person, the open person page and the way back to it follow, and
+so they do when it is undone or done again (*People have an id*). Nothing is written back to the files.
 
 The thumbnail-size slider in the bottom bar sizes the faces here too, with limits of their own. Every face is shown by the
 same kind of box: the detector's own box once the scan has looked at it (kept beside its embedding), so a loosely drawn box
@@ -1220,7 +1227,9 @@ reuses the pictures of its step instead of rendering every face again.
 ## Commands
 
 Where a command below takes a person's `name`, it takes their `personId` instead if given (`faces.renamePerson`: `fromId` and
-`toId`; see *People have an id*).
+`toId`; see *People have an id*). So do the app's own `view.person {name}` (open a person's page; a name nobody has opens an
+empty page, which is theirs once somebody gets the name) and `view.returnToPeople`, whose answer has the `personId` of the page
+it went back to.
 
 All of this is reachable from the control channel, the CLI and MCP: `faces.models.list`, `faces.models.inspect {path}`,
 `faces.models.install {path, acknowledged: true, activate?}`, `faces.models.download {id, acknowledged: true}` (then `faces.models.downloads`, which also installs what has arrived, and `faces.models.downloadCancel {id}`), `faces.models.remove {id}`, `faces.models.select {id}`,

@@ -23,12 +23,28 @@ impl Catalog {
         name_in(who, Some(self))
     }
 
+    /// Who `who` is: a name is whoever has it, if anybody does.
+    pub fn person_meant(&self, who: &PersonRef) -> Option<PersonId> {
+        match who {
+            PersonRef::Id(id) => Some(*id),
+            PersonRef::Name(name) => self.person_named(name),
+        }
+    }
+
     /// Puts the person who has it in the place of each name in `filter`; a name nobody has stays.
     pub fn link_filter(&self, filter: &mut Filter) {
         filter.change_people(&mut |who| match who {
             PersonRef::Name(name) => self.person_named(name).map(PersonRef::Id),
             PersonRef::Id(_) => None,
         });
+    }
+}
+
+/// Whether `a` and `b` are the same person in `cat`, or the same name of nobody there.
+pub fn same_person(cat: &Catalog, a: &PersonRef, b: &PersonRef) -> bool {
+    match (cat.person_meant(a), cat.person_meant(b)) {
+        (None, None) => is_same(a, b),
+        (a, b) => a == b,
     }
 }
 
@@ -41,7 +57,7 @@ pub(crate) fn name_in(who: &PersonRef, cat: Option<&Catalog>) -> String {
 }
 
 /// Whether both are the same person, as far as they say: an id and a name are not compared.
-pub(crate) fn is_same(a: &PersonRef, b: &PersonRef) -> bool {
+pub fn is_same(a: &PersonRef, b: &PersonRef) -> bool {
     match (a, b) {
         (PersonRef::Id(a), PersonRef::Id(b)) => a == b,
         (PersonRef::Name(a), PersonRef::Name(b)) => person_key(a) == person_key(b),
@@ -110,6 +126,17 @@ impl RuleSet {
 }
 
 impl Filter {
+    /// The people the filter asks for in its fields: `people`, or the one in `person`. The People menu ticks these and the
+    /// sidebar highlights them.
+    pub fn people_asked(&self) -> &[PersonRef] {
+        if self.people.is_empty() { self.person.as_slice() } else { &self.people }
+    }
+
+    /// Whether the filter asks for this person in its fields.
+    pub fn asks_for(&self, cat: &Catalog, person: PersonId) -> bool {
+        self.people_asked().iter().any(|who| cat.person_meant(who) == Some(person))
+    }
+
     /// Goes through everyone the filter means exactly, in its fields and in its rules; `change` says who takes the place of
     /// each (`None`: they stay). Whoever is there twice afterwards is there once.
     pub fn change_people(&mut self, change: &mut dyn FnMut(&PersonRef) -> Option<PersonRef>) {

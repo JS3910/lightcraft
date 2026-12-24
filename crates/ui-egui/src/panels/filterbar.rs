@@ -19,7 +19,7 @@ use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
 use craft::ui::style::TypeRole;
 use egui::{Color32, Rect, Sense, Stroke, vec2};
-use lightcraft_catalog::{ColorLabel, Flag, MediaKind, RatingOp};
+use lightcraft_catalog::{ColorLabel, Flag, MediaKind, PersonId, PersonRef, RatingOp};
 use serde_json::{Value, json};
 
 use crate::LightcraftApp;
@@ -220,21 +220,23 @@ fn lora_picker(app: &mut LightcraftApp, ui: &mut egui::Ui, current: Option<&ligh
 }
 
 /// Filter by exactly these people: photos with any of them, or (`all`) with all of them. None: everyone's.
-pub(crate) fn filter_people(app: &mut LightcraftApp, names: Vec<String>, all: bool) {
-    filter(app, json!({"person": Value::Null, "people": names, "peopleAll": all}));
+pub(crate) fn filter_people(app: &mut LightcraftApp, people: &[PersonRef], all: bool) {
+    let params = json!({"person": Value::Null, "peopleAll": all});
+    let params = crate::held_person::with_people(&app.session.catalog, params, people, "personIds", "people");
+    filter(app, params);
 }
 
-/// Add `name` to the people the filter names, or take them out; any or all of them stays as it was.
-pub(crate) fn toggle_person(app: &mut LightcraftApp, name: &str) {
+/// Add `person` to the people the filter asks for, or take them out; any or all of them stays as it was.
+pub(crate) fn toggle_person(app: &mut LightcraftApp, person: PersonId) {
     let (f, cat) = (&app.session.filter, &app.session.catalog);
-    let mut names = f.people_shown(cat);
-    if f.names_person(cat, name) {
-        names.retain(|n| n.trim().to_lowercase() != name.trim().to_lowercase());
+    let mut people = f.people_asked().to_vec();
+    if f.asks_for(cat, person) {
+        people.retain(|who| cat.person_meant(who) != Some(person));
     } else {
-        names.push(name.to_string());
+        people.push(person.into());
     }
     let all = f.people_all;
-    filter_people(app, names, all);
+    filter_people(app, &people, all);
 }
 
 /// The People dropdown: everyone named in the library, to tick one or more of (the menu stays open for it), and with
@@ -275,8 +277,8 @@ fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         for (widget, label, value) in [("any", "Any of Them", false), ("all", "All of Them", true)] {
             let item = MenuItem::new(crate::i18n::tr(label)).radio_mark(several && all == value).enabled(several).keep_open(true);
             if row(ui, format!("filter:people-{widget}"), item) && several {
-                let names = chosen.clone();
-                action = Some(Box::new(move |app| filter_people(app, names, value)));
+                let asked = f.people_asked().to_vec();
+                action = Some(Box::new(move |app| filter_people(app, &asked, value)));
             }
         }
         craft::ui::display::Divider::horizontal().show(ui);
@@ -295,13 +297,13 @@ fn people_picker(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         if people.is_empty() {
             MenuItem::heading(crate::i18n::tr("No named people yet")).show(ui);
         }
-        for (name, _) in people.iter() {
+        for (person, name, _) in people.iter() {
             // (a name is the user's: shown as written, never read for a mnemonic marker)
-            let ticked = app.session.filter.names_person(&app.session.catalog, name);
+            let ticked = f.asks_for(&app.session.catalog, *person);
             let item = MenuItem::new(name.replace('&', "&&")).check(ticked).keep_open(true);
             if row(ui, format!("filter:person-{name}"), item) {
-                let name = name.clone();
-                action = Some(Box::new(move |app| toggle_person(app, &name)));
+                let person = *person;
+                action = Some(Box::new(move |app| toggle_person(app, person)));
             }
         }
     });

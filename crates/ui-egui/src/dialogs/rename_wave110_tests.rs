@@ -77,14 +77,14 @@ fn rename_wave110_person_merge_requires_checkbox_and_undo_restores() {
         }];
         h.app.session.commit("setup", lightcraft_catalog::Op::SetMeta { id: *id, meta: Box::new(meta) }).unwrap();
     }
-    h.app.ui.dialog = Some(Dialog::RenamePerson { from: "Jane".into(), to: "Jane".into(), merge: false });
+    h.app.ui.dialog = Some(Dialog::RenamePerson { person: None, from: "Jane".into(), to: "Jane".into(), merge: false });
     h.settle(WAIT);
     ask(&mut h, "ui.text", json!({"text": "John"}));
     ask(&mut h, "ui.key", json!({"key": "Enter"}));
-    assert_eq!(h.app.ui.dialog, Some(Dialog::RenamePerson { from: "Jane".into(), to: "John".into(), merge: false }));
+    assert_eq!(h.app.ui.dialog, Some(Dialog::RenamePerson { person: None, from: "Jane".into(), to: "John".into(), merge: false }));
     assert_eq!(h.app.session.catalog.photo(ids[0]).unwrap().meta.regions[0].name.as_deref(), Some("Jane"));
     ask(&mut h, "ui.clickWidget", json!({"id": "check:personMerge"}));
-    assert_eq!(h.app.ui.dialog, Some(Dialog::RenamePerson { from: "Jane".into(), to: "John".into(), merge: true }));
+    assert_eq!(h.app.ui.dialog, Some(Dialog::RenamePerson { person: None, from: "Jane".into(), to: "John".into(), merge: true }));
     ask(&mut h, "ui.dialog.confirm", json!({}));
     assert_eq!(h.app.session.catalog.photo(ids[0]).unwrap().meta.regions[0].name.as_deref(), Some("John"));
     ask(&mut h, "engine.execute", json!({"command": "edit.undo"}));
@@ -124,7 +124,7 @@ fn rename_wave110_keyword_escape_reverts_then_cancels() {
 
 #[test]
 fn rename_wave110_person_escape_reverts_then_cancels() {
-    escape_reverts_then_cancels(Dialog::RenamePerson { from: "Jane".into(), to: "Jane".into(), merge: false });
+    escape_reverts_then_cancels(Dialog::RenamePerson { person: None, from: "Jane".into(), to: "Jane".into(), merge: false });
 }
 
 #[test]

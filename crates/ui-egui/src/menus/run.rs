@@ -1,6 +1,7 @@
 use super::files::{edit_in, open_log_folder, open_original_in, show_in_finder, show_in_folders};
 use super::ui_commands::{UI_COMMANDS, language_from_command};
 use super::{BeforeAfter, Dialog, LightcraftApp, PickRequest, Picked, RightPanel, Value, ViewMode, Zoom, json, thumb_size_view};
+use lightcraft_catalog::{PersonId, PersonRef};
 
 /// A picker tool armed from the Edit panel that outlives panel switches (one click on the photo, then
 /// it ends): closing or switching a panel must not end it.
@@ -806,8 +807,8 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             // (the filter that opening a photo from here set goes first: it would narrow the count)
             crate::panels::people::come_back(app);
             // Every card of the People view's photos; the page just left stays one click away (the chip next to the title)
-            if let Some(name) = app.ui.person_page.take() {
-                app.ui.last_person = Some(name);
+            if let Some(person) = app.ui.person_page.take() {
+                app.ui.last_person = Some(person);
             }
             app.ui.person_from = None;
             app.ui.view = ViewMode::People;
@@ -938,31 +939,33 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
         },
         "view.person" => {
             // {name | personId}: one person's page in the People view: their faces, and the faces that look like them
-            let by_id = match p.get("personId").filter(|v| !v.is_null()) {
-                None => None,
+            let cat = &app.session.catalog;
+            let who: PersonRef = match p.get("personId").filter(|v| !v.is_null()) {
                 Some(_) if p.get("name").is_some_and(|n| !n.is_null()) => {
                     return Some(Err("view.person: give `name` or `personId`, not both".into()));
                 }
-                Some(id) => match id.as_u64().and_then(|id| app.session.catalog.person_name(lightcraft_catalog::PersonId(id))) {
-                    Some(name) => Some(name.to_string()),
+                Some(id) => match id.as_u64().map(PersonId).filter(|id| cat.person_name(*id).is_some()) {
+                    Some(id) => id.into(),
                     None => return Some(Err(format!("view.person: `personId`: no person with id {id}"))),
                 },
+                None => match p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) {
+                    // (typed: whoever has the name, with their spelling)
+                    Some(name) => cat.person_named(name).map_or_else(|| name.into(), PersonRef::Id),
+                    None => return Some(Err("view.person: missing `name`".into())),
+                },
             };
-            let named = p.get("name").and_then(Value::as_str).map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-            let Some(name) = by_id.or(named) else {
-                return Some(Err("view.person: missing `name`".into()));
-            };
-            let id = app.session.catalog.person_named(&name).map(|id| id.0);
+            let answer = json!({"person": cat.name_of(&who), "personId": who.id()});
             crate::panels::people::come_back(app);
             app.ui.view = ViewMode::People;
             app.ui.person_from = None;
-            app.ui.person_page = Some(name.clone());
-            Ok(json!({"person": name, "personId": id}))
+            app.ui.person_page = Some(who.into());
+            Ok(answer)
         }
         "view.returnToPeople" => {
             // back to the person's page (or the Unnamed faces) the photos being looked at were opened from
             if crate::panels::people::return_from_photos(app) {
-                Ok(json!({"person": app.ui.person_page}))
+                let id = app.ui.person_page.as_ref().and_then(|p| p.who().id());
+                Ok(json!({"person": app.person_page_name(), "personId": id}))
             } else {
                 Err("view.returnToPeople: no photo was opened from the People view".into())
             }

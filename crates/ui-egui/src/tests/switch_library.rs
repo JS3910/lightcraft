@@ -117,6 +117,30 @@ fn switching_libraries_forgets_the_masks_hidden_with_o() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// People's ids are local to a library: a page, or the way back to one, never becomes the page of whoever has the same id in the
+/// library opened next.
+#[test]
+fn switching_libraries_forgets_the_people_the_view_was_on() {
+    let dir = temp("switch-people");
+    let mut app = app_in(&dir);
+    let name_a_face = |app: &mut LightcraftApp, name: &str| {
+        use lightcraft_catalog::{Op, Photo, Source};
+        let id = app.session.catalog.alloc_photo_id();
+        let mut p = Photo::new(id, Source::Demo { scene: 0 }, "a.jpg", "JPEG", 64, 64, "2026-01-01T00:00:00");
+        p.meta.regions = vec![lightcraft_meta::Region { kind: lightcraft_meta::RegionKind::Face, name: Some(name.into()), ..Default::default() }];
+        app.session.commit("Add", Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        app.session.catalog.person_named(name)
+    };
+    let ann = name_a_face(&mut app, "Ann");
+    app.run("view.person", json!({"name": "Ann"})).unwrap();
+    app.run("view.people", json!({})).unwrap();
+    app.run("view.person", json!({"name": "Ann"})).unwrap();
+    app.run("app.newLibrary", json!({"path": dir.to_string_lossy(), "name": "Second"})).unwrap();
+    assert_eq!(name_a_face(&mut app, "Bob"), ann, "the same id, somebody else");
+    assert!(app.ui.person_page.is_none() && app.ui.last_person.is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn recent_submenu(app: &LightcraftApp) -> Vec<crate::menubar::MenuNode> {
     use crate::menubar::MenuNode;
     let bar = crate::menubar::menu_bar(app);

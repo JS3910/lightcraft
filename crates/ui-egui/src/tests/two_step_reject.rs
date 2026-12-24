@@ -244,10 +244,10 @@ fn escape_on_a_persons_page_closes_an_open_box_first_and_only_a_second_escape_cl
     press(&mut h, "escape");
     assert!(h.app.ui.name_edit.is_none());
     assert_eq!(h.app.ui.unnamed_selected.len(), 2, "the first Esc only closed the box");
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"));
     press(&mut h, "escape");
     assert!(h.app.ui.unnamed_selected.is_empty(), "the second clears the selection");
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"), "and still does not leave the page");
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"), "and still does not leave the page");
     press(&mut h, "escape");
     assert_eq!(h.app.ui.person_page, None, "the third leaves it");
 }

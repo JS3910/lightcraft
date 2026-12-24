@@ -68,9 +68,9 @@ impl Frames {
                 ui.add_enabled_ui(!self.disabled, |ui| {
                     if self.sizing {
                         let mut child = ui.new_child(egui::UiBuilder::new().sizing_pass().max_rect(ui.max_rect()));
-                        show(&mut self.app, &mut child, REQUESTED);
+                        show(&mut self.app, &mut child, &REQUESTED.into());
                     } else {
-                        show(&mut self.app, ui, REQUESTED);
+                        show(&mut self.app, ui, &REQUESTED.into());
                     }
                 });
             };
@@ -122,7 +122,7 @@ fn named_person_rename_primary_release_uses_canonical_identity_and_preserves_cat
     let undo = f.app.session.undo.len();
     let before = f.app.session.catalog.photos().map(|p| p.meta.regions.clone()).collect::<Vec<_>>();
     f.click("person:rename", PointerButton::Primary);
-    assert!(matches!(&f.app.ui.dialog, Some(Dialog::RenamePerson { from, to, merge: false }) if from == CANONICAL && to == CANONICAL));
+    assert!(matches!(&f.app.ui.dialog, Some(Dialog::RenamePerson { from, to, merge: false, .. }) if from == CANONICAL && to == CANONICAL));
     assert_eq!(f.app.session.undo.len(), undo);
     assert_eq!(f.app.session.catalog.photos().map(|p| p.meta.regions.clone()).collect::<Vec<_>>(), before);
     assert!(f.app.session.filter.person.is_none());

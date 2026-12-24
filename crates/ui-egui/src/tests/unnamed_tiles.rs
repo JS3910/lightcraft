@@ -85,7 +85,7 @@ fn n(s: &str) -> Option<String> {
 pub(super) fn suggest(h: &mut Headless, who: &[(PhotoId, usize, &str)]) {
     let mut list = (*crate::panels::unnamed::faces(&mut h.app, 0.0)).clone();
     for f in &mut list.faces {
-        f.suggestion = who.iter().find(|(p, i, _)| p.0 == f.photo && *i == f.index).map(|(_, _, s)| s.to_string());
+        f.suggestion = who.iter().find(|(p, i, _)| p.0 == f.photo && *i == f.index).map(|(_, _, s)| (*s).into());
     }
     let asked = crate::panels::unnamed::Asked::now(&h.app, f64::MAX);
     h.app.caches.unnamed = Some((asked, Arc::new(list)));

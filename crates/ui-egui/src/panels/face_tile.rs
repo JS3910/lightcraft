@@ -23,9 +23,11 @@
 use std::collections::HashSet;
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use lightcraft_catalog::PersonRef;
 use serde_json::{Value, json};
 
 use crate::LightcraftApp;
+use crate::held_person::{HeldPerson, NamedPerson};
 use crate::name_box::{self, NameBox, NameBoxState, Outcome, Step};
 use crate::state::NameEdit;
 use crate::theme::Tokens;
@@ -44,9 +46,9 @@ pub enum Gallery {
     /// The People view's unnamed faces.
     Unnamed,
     /// The faces already named as this person, on their page.
-    Confirmed(String),
+    Confirmed(PersonRef),
     /// The faces that look like this person, on their page.
-    More(String),
+    More(PersonRef),
 }
 
 /// The hover buttons a gallery switches on for its tiles, and what their tooltips say.
@@ -112,7 +114,7 @@ pub enum TileEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub key: FaceKey,
-    pub suggestion: Option<String>,
+    pub suggestion: Option<NamedPerson>,
     /// A stack: every face in it (the first is `key`). Empty for a single face.
     pub members: Vec<FaceKey>,
 }
@@ -168,8 +170,8 @@ fn claim(app: &mut LightcraftApp, gallery: &Gallery) {
 
 /// Is something selected in a gallery of the person page that is open?
 pub fn selection_on_page(app: &LightcraftApp) -> bool {
-    let open = app.ui.person_page.as_deref();
-    let here = matches!(&app.ui.face_gallery, Some(Gallery::Confirmed(n) | Gallery::More(n)) if Some(n.as_str()) == open);
+    let open = app.ui.person_page.as_ref().map(HeldPerson::who);
+    let here = matches!(&app.ui.face_gallery, Some(Gallery::Confirmed(p) | Gallery::More(p)) if Some(p) == open);
     here && !app.ui.unnamed_selected.is_empty()
 }
 
@@ -234,14 +236,16 @@ pub fn click(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], i: usi
     }
 }
 
-/// Name faces, each with its own name, as one undo step. An empty name leaves the face alone, or with `clearing` removes
-/// its name. When the command fails the user is told why.
-pub fn name_each(app: &mut LightcraftApp, ctx: &egui::Context, names: &[(FaceKey, String)], clearing: bool) {
-    let list: Vec<Value> = names
-        .iter()
-        .filter(|(_, n)| clearing || !n.trim().is_empty())
-        .map(|((photo, index), n)| json!({"photo": photo, "index": index, "name": n}))
-        .collect();
+/// `face` in the parameters of a command, with who it is about.
+fn face_of(((photo, index), who): &(FaceKey, PersonRef)) -> Value {
+    crate::held_person::with_person(json!({"photo": photo, "index": index}), who, "personId", "name")
+}
+
+/// Name faces, each as its own person or with its own typed name, as one undo step. An empty name leaves the face alone, or with
+/// `clearing` removes its name. When the command fails the user is told why.
+pub fn name_each(app: &mut LightcraftApp, ctx: &egui::Context, names: &[(FaceKey, PersonRef)], clearing: bool) {
+    let blank = |who: &PersonRef| matches!(who, PersonRef::Name(n) if n.trim().is_empty());
+    let list: Vec<Value> = names.iter().filter(|(_, who)| clearing || !blank(who)).map(face_of).collect();
     if !list.is_empty()
         && let Err(error) = app.run("faces.nameFaces", json!({"faces": list}))
     {
@@ -249,18 +253,19 @@ pub fn name_each(app: &mut LightcraftApp, ctx: &egui::Context, names: &[(FaceKey
     }
 }
 
-/// The faces of `order` that have a name on their strip, each with that name, for naming them as it says.
-fn own_names(order: &[Entry], faces: &[FaceKey]) -> Vec<(FaceKey, String)> {
+/// The faces of `order` that have a name on their strip, each with whose it is, for naming them as it says.
+fn own_names(order: &[Entry], faces: &[FaceKey]) -> Vec<(FaceKey, PersonRef)> {
     // (a face of a stack has the stack's name)
-    faces.iter().filter_map(|k| order.iter().find(|e| e.key == *k || e.members.contains(k)).and_then(|e| Some((*k, e.suggestion.clone()?)))).collect()
+    let on_strip = |k: &FaceKey| order.iter().find(|e| e.key == *k || e.members.contains(k)).and_then(|e| e.suggestion.as_ref());
+    faces.iter().filter_map(|k| Some((*k, on_strip(k)?.who()))).collect()
 }
 
 /// What reject does over `targets` of a list: while any has a name on its strip (a suggestion, or among confirmed faces
 /// the person's name) it only rejects those names and removes nothing; once none has, it removes the face boxes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Plan {
-    /// Reject each face's strip name.
-    Reject(Vec<(FaceKey, String)>),
+    /// Reject the person on each face's strip.
+    Reject(Vec<(FaceKey, PersonRef)>),
     /// Remove these faces' boxes.
     Remove(Vec<FaceKey>),
 }
@@ -328,7 +333,7 @@ pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, o
     }
     match plan {
         Plan::Reject(names) => {
-            let faces: Vec<Value> = names.iter().map(|((photo, index), n)| json!({"photo": photo, "index": index, "name": n})).collect();
+            let faces: Vec<Value> = names.iter().map(face_of).collect();
             // a confirmed face also loses the name it was rejected as
             let clear = matches!(gallery, Gallery::Confirmed(_));
             match app.run("faces.reject", json!({"faces": faces, "clearName": clear})) {
@@ -614,7 +619,7 @@ fn paint_buttons(ui: &egui::Ui, b: &Buttons) {
 
 /// Open the name box on `entry`: its name or suggestion selected, or empty.
 pub fn open(app: &mut LightcraftApp, ctx: &egui::Context, entry: &Entry) {
-    let input = NameBoxState::open(entry.suggestion.clone().unwrap_or_default(), ctx.cumulative_pass_nr());
+    let input = NameBoxState::open(entry.suggestion.as_ref().map(|p| p.name.clone()).unwrap_or_default(), ctx.cumulative_pass_nr());
     // one name box at a time: a box open on a Named People card closes
     app.ui.card_name = None;
     app.ui.name_edit = Some(NameEdit { photo: entry.key.0, index: entry.key.1, current: None, input, ..Default::default() });
@@ -703,12 +708,13 @@ fn finish(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing, outcome:
 /// alone). On a gallery of named faces a face that already has the name is left alone and an empty name removes it.
 fn name_targets(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing, targets: &[FaceKey], name: Option<&str>) {
     let confirmed = matches!(list.gallery, Gallery::Confirmed(_));
-    let names: Vec<(FaceKey, String)> = targets
+    let own = |k: &FaceKey| list.order.iter().find(|e| e.key == *k).and_then(|e| e.suggestion.as_ref());
+    let names: Vec<(FaceKey, PersonRef)> = targets
         .iter()
-        .filter_map(|k| {
-            let own = list.order.iter().find(|e| e.key == *k).and_then(|e| e.suggestion.clone()).unwrap_or_default();
-            let new = name.map_or_else(|| own.clone(), str::to_string);
-            (!(confirmed && new == own)).then_some((*k, new))
+        .filter_map(|k| match name {
+            // (typed: whoever has the name, or somebody new)
+            Some(name) => (!confirmed || own(k).map_or("", |own| own) != name).then(|| (*k, name.into())),
+            None => own(k).filter(|_| !confirmed).map(|own| (*k, own.who())),
         })
         .collect();
     name_each(app, ctx, &names, confirmed);

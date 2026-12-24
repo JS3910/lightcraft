@@ -28,9 +28,8 @@ use frame::{
     DIALOG_CHROME_GUESS, DIALOG_MIN_BODY, DIALOG_SCREEN_MARGIN, clicked_backdrop, dialog_field, escaped_field, field, fit_lists, just_opened,
     only_shows, return_confirms,
 };
-#[cfg(test)]
 pub(crate) use rename::person_photos;
-use rename::{combine_people_body, person_rename_plan, rename_body, rename_keyword_body, rename_person_body};
+use rename::{combine_people_body, planned_rename, rename_body, rename_keyword_body, rename_person_body};
 pub(crate) use sam_model::show_model_folder;
 use sam_model::{sam_by_hand, sam_model_body};
 use slideshow_export::slideshow_export_body;
@@ -1078,7 +1077,7 @@ fn fixed_ok_label(app: &LightcraftApp, dlg: &Dialog, informational: bool) -> &'s
         Dialog::ReportBug { .. } => "Create Report",
         Dialog::SynchronizeFolder { .. } if informational => "Close",
         Dialog::SynchronizeFolder { .. } => "Synchronize",
-        Dialog::RenamePerson { from, to, .. } if person_rename_plan(&app.session.catalog, from, to).needs_merge => "Merge",
+        Dialog::RenamePerson { person, from, to, .. } if planned_rename(app, *person, from, to).needs_merge => "Merge",
         Dialog::RenamePerson { .. } => "Rename",
         Dialog::CombinePeople { .. } => "Combine",
         // the dialogs that only show something, or a model file that can't be used
@@ -1111,8 +1110,8 @@ fn sam_ok_label(dlg: &Dialog, sam: &SamState) -> &'static str {
 /// scan), a rename waits for its conflicts to be settled, smart-album rules that can't mean anything wait to be fixed.
 fn can_confirm(app: &LightcraftApp, dlg: &Dialog, informational: bool) -> bool {
     let rename_blocked = match dlg {
-        Dialog::RenamePerson { from, to, merge } => {
-            let plan = person_rename_plan(&app.session.catalog, from, to);
+        Dialog::RenamePerson { person, from, to, merge } => {
+            let plan = planned_rename(app, *person, from, to);
             plan.block.is_some() || (plan.needs_merge && !*merge)
         }
         _ => false,

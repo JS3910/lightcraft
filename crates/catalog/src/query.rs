@@ -411,11 +411,9 @@ impl Filter {
         self.unlabeled && self.label.is_none()
     }
 
-    /// The names of the people the filter asks for: `people`, or the one in `person`. The People menu ticks these and the
-    /// sidebar highlights them.
+    /// The names of the people the filter asks for ([`Filter::people_asked`]).
     pub fn people_shown(&self, cat: &Catalog) -> Vec<String> {
-        let people = if self.people.is_empty() { self.person.as_slice() } else { &self.people };
-        people.iter().map(|who| cat.name_of(who)).collect()
+        self.people_asked().iter().map(|who| cat.name_of(who)).collect()
     }
 
     /// Whether the filter asks for the person called `name`.

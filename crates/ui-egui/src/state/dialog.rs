@@ -1,3 +1,5 @@
+use lightcraft_catalog::{PersonId, PersonRef};
+
 use super::{Deserialize, Serialize};
 
 /// Settings group ids (`SettingsGroup` serde names) a new preset includes by default: everything
@@ -68,10 +70,9 @@ pub struct NameEdit {
 }
 
 /// The name under a person card being typed: whose card, and the name box's state.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CardNameEdit {
-    /// The name the card had when the box opened.
-    pub from: String,
+    pub person: crate::held_person::HeldPerson,
     pub input: crate::name_box::NameBoxState,
 }
 
@@ -136,7 +137,7 @@ pub enum Dialog {
         id: Option<u64>,
         name: String,
         parent: Option<u64>,
-        people: Vec<String>,
+        people: Vec<PersonRef>,
     },
     /// One text field; OK runs `command` with `params` plus `{key: value}` (rename a preset or a
     /// version, move a preset to a new group…).
@@ -183,16 +184,22 @@ pub enum Dialog {
         to: String,
     },
     /// Rename every face of `from` to `to`. `merge` is the user's yes to combining with the person
-    /// `to` already names.
+    /// `to` already names. `person` is who has the name `from` (none: whoever has it).
     RenamePerson {
+        #[serde(default)]
+        person: Option<PersonId>,
         from: String,
         to: String,
         merge: bool,
     },
     /// A name typed under a person card is another person's: combine the two (`from` takes the name `to`, spelled as that
-    /// person has it), or leave everything as it was.
+    /// person has it), or leave everything as it was. `person` and `into` are who they are (none: whoever has the name).
     CombinePeople {
+        #[serde(default)]
+        person: Option<PersonId>,
         from: String,
+        #[serde(default)]
+        into: Option<PersonId>,
         to: String,
     },
     /// Create a keyword, or edit one (`editing`): Lightroom Classic's Create / Edit Keyword Tag.

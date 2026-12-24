@@ -87,6 +87,7 @@ impl LightcraftApp {
     /// Build the app with default UI, renderer, cache and control state, and move AI segmentation
     /// to a worker so frames apply results instead of waiting.
     pub fn new(mut session: Session, services: Services) -> Self {
+        let people_library = session.library_generation();
         // AI mask requests run on the model's worker; frames apply their results (never wait)
         session.segmenter.background = true;
         Self {
@@ -222,6 +223,7 @@ impl LightcraftApp {
             review_pending: None,
             review_pending_listed: None,
             shown_library: None,
+            people_library,
             export: None,
             export_queue: Default::default(),
             tasks: Default::default(),
@@ -298,40 +300,6 @@ impl LightcraftApp {
         self.clock.simulated = seconds.filter(|s| s.is_finite() && *s >= 0.0);
     }
 
-    /// The open person page, the way back to it, and the photo it was opened from follow a rename.
-    fn follow_renamed_person(&mut self, from: &str, to: &str) {
-        let same = |n: &str| n.trim().to_lowercase() == from.trim().to_lowercase();
-        if self.ui.person_page.as_deref().is_some_and(same) {
-            self.ui.person_page = Some(to.to_string());
-        }
-        if self.ui.last_person.as_deref().is_some_and(same) {
-            self.ui.last_person = Some(to.to_string());
-        }
-        if let Some(trip) = self.ui.people_trip.as_mut()
-            && trip.person.as_deref().is_some_and(same)
-        {
-            trip.person = Some(to.to_string());
-            if trip.set.is_some() {
-                // (two people became one: the filter is for the one who stays)
-                trip.set = self.session.filter.person.clone();
-            }
-        }
-        if let Some(before) = self.ui.people_trip.as_mut().and_then(|t| t.before.as_mut()) {
-            let theirs = match before {
-                lightcraft_catalog::PersonRef::Id(id) => self.session.catalog.person_name(*id).is_none(),
-                lightcraft_catalog::PersonRef::Name(name) => same(name),
-            };
-            if theirs {
-                *before = to.into();
-            }
-        }
-        if let Some((Some(name), photo)) = self.ui.person_from.clone()
-            && same(&name)
-        {
-            self.ui.person_from = Some((Some(to.to_string()), photo));
-        }
-    }
-
     /// End a Brush stroke being painted, if one is: what already went to the photo stays (its undo step is
     /// closed), what didn't is dropped. The pointer still held paints nothing more until it is let go.
     /// Other gestures are left alone.
@@ -380,9 +348,11 @@ impl LightcraftApp {
         // UI passes still counts as changed)
         self.selection_changes();
         self.check_face_editor();
+        self.follow_people();
         let mask = self.session.active_mask;
         let r = self.run_command(id, params);
         self.check_face_editor();
+        self.follow_people();
         // A fixed perspective shortcut can leave Guided while its drawing tool is still open.
         if self.ui.tool == "guidedUpright"
             && (id == "geometry.upright" || id.starts_with("geometry.upright."))
@@ -715,13 +685,6 @@ impl LightcraftApp {
             Ok(v) if ["photo.readMetadataFromFile", "photo.saveMetadataToFile"].contains(&id) => {
                 let until = self.tick_now() + ERROR_TOAST_SECONDS;
                 self.ui.metadata_failed_toast = metadata_file_failures(id, v).map(|message| (message, until));
-            }
-            Ok(v) if id == "faces.renamePerson" => {
-                let to = v["to"].as_str().unwrap_or("").to_string();
-                let from = params.get("from").and_then(Value::as_str).unwrap_or("");
-                if !to.is_empty() {
-                    self.follow_renamed_person(from, &to);
-                }
             }
             Ok(_) => {}
         }
@@ -1255,6 +1218,7 @@ impl LightcraftApp {
         // then draws with the new visuals. `ui` keeps its own call for a settings change made by
         // a command during the same pass; it is a no-op when the theme already matches.
         self.sync_theme(ctx);
+        self.follow_people();
         // (also here, for a view changed without a command)
         self.forget_person_from_outside_loupe();
         self.logic_background(ctx);

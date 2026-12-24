@@ -3,8 +3,7 @@ use std::collections::HashMap;
 use craft::behavior::DropOperation;
 use craft::ui::runtime::drag::{DropMark, DropTarget, DropZone, zone_target};
 
-use lightcraft_catalog::Catalog;
-use lightcraft_catalog::person_folders::person_key;
+use lightcraft_catalog::{Catalog, PersonId, PersonRef};
 
 use super::albums::{pointer_over, pointer_over_row, refuse_photos, top_level_mark};
 use super::dates::browse_all_photos;
@@ -13,37 +12,46 @@ use super::rows::{
     tree_inside, tree_open,
 };
 use super::{LightcraftApp, Rect, json, vec2};
+use crate::caches::CountedPerson;
+use crate::held_person::NamedPerson;
 use crate::panels::filterbar::{filter_people, toggle_person};
 use crate::state::Dialog;
+
+/// What a row of the section is about, whatever that is called now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeopleRow {
+    Person(PersonId),
+    Folder(u64),
+}
 
 /// The people of the library as the sidebar lists them: folders by name, then people by name, at each level.
 struct PeopleTree {
     /// The folders inside each folder (`None`: the top level).
     folders: HashMap<Option<u64>, Vec<(u64, String)>>,
     /// The people directly in each folder, with how many photos they are in.
-    people: HashMap<Option<u64>, Vec<(String, usize)>>,
+    people: HashMap<Option<u64>, Vec<CountedPerson>>,
 }
 
 impl PeopleTree {
-    fn of(cat: &Catalog, people: &[(String, usize)]) -> Self {
+    fn of(cat: &Catalog, people: &[CountedPerson]) -> Self {
         let mut tree = PeopleTree { folders: HashMap::new(), people: HashMap::new() };
         let mut home = HashMap::new();
         for (id, f) in cat.person_folders() {
             tree.folders.entry(f.parent).or_default().push((*id, f.name.clone()));
-            home.extend(cat.people_in_folder(f).into_iter().map(|(_, name)| (person_key(name), *id)));
+            home.extend(f.people.iter().filter_map(PersonRef::id).map(|person| (person, *id)));
         }
         tree.folders.values_mut().for_each(|f| f.sort_by_key(|(_, name)| name.to_lowercase()));
-        for (name, count) in people {
-            tree.people.entry(home.get(&person_key(name)).copied()).or_default().push((name.clone(), *count));
+        for person in people {
+            tree.people.entry(home.get(&person.0).copied()).or_default().push(person.clone());
         }
         tree
     }
 
     /// Everyone in the folder `id` and the folders inside it.
-    fn everyone(&self, id: u64) -> Vec<String> {
+    fn everyone(&self, id: u64) -> Vec<PersonId> {
         let (mut out, mut todo) = (Vec::new(), vec![id]);
         while let Some(id) = todo.pop() {
-            out.extend(self.people.get(&Some(id)).into_iter().flatten().map(|(name, _)| name.clone()));
+            out.extend(self.people.get(&Some(id)).into_iter().flatten().map(|(person, ..)| *person));
             todo.extend(self.folders.get(&Some(id)).into_iter().flatten().map(|(id, _)| *id));
         }
         out
@@ -51,23 +59,40 @@ impl PeopleTree {
 }
 
 /// How many rows the People section has at its top level.
-pub(super) fn people_at_top(cat: &Catalog, people: &[(String, usize)]) -> usize {
+pub(super) fn people_at_top(cat: &Catalog, people: &[CountedPerson]) -> usize {
     let tree = PeopleTree::of(cat, people);
     tree.folders.get(&None).map_or(0, Vec::len) + tree.people.get(&None).map_or(0, Vec::len)
 }
 
 /// What a row of the section stands for.
 enum Stands {
-    Person(String),
+    Person(PersonId, String),
     Folder {
         id: u64,
         name: String,
         /// Everyone in it and in the folders inside it.
-        people: Vec<String>,
+        people: Vec<PersonId>,
         /// Where its open state is kept, when it has rows inside.
         open_id: Option<egui::Id>,
         open: bool,
     },
+}
+
+impl Stands {
+    fn row(&self) -> PeopleRow {
+        match self {
+            Stands::Person(id, _) => PeopleRow::Person(*id),
+            Stands::Folder { id, .. } => PeopleRow::Folder(*id),
+        }
+    }
+
+    /// The person, or everyone in the folder.
+    fn people(&self) -> &[PersonId] {
+        match self {
+            Stands::Person(id, _) => std::slice::from_ref(id),
+            Stands::Folder { people, .. } => people,
+        }
+    }
 }
 
 /// The rows of the section as they are gathered.
@@ -82,17 +107,22 @@ struct Rows {
 /// put in. A click shows the photos with that person, or with anyone in that folder (a second one all photos again),
 /// Ctrl/Cmd-click adds them to the filter or takes them out. The context menu does that too, opens a person's page, renames,
 /// and moves to a folder; so does dragging a row onto one.
-pub(super) fn people_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, people: &[(String, usize)]) {
+pub(super) fn people_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, people: &[CountedPerson]) {
     let tree = PeopleTree::of(&app.session.catalog, people);
     let counts = app.caches.person_folder_counts(&app.session.catalog);
     let mut listed = Rows::default();
     flatten(app, ui, &tree, &counts, None, 0, None, false, &mut listed);
     let Rows { rows, stands, chosen } = listed;
     let order: Vec<String> = rows.iter().map(|row| row.key.clone()).collect();
-    let lit: Vec<String> = chosen.iter().filter_map(|key| key.strip_prefix("person:")).map(str::to_string).collect();
+    let person = |key: &String| match stands.get(key) {
+        Some(Stands::Person(id, _)) => Some(*id),
+        _ => None,
+    };
+    let lit: Vec<PersonId> = chosen.iter().filter_map(person).collect();
     ui.data_mut(|d| d.insert_temp(lit_id(), lit));
     let spec = SideSpec::new("people", crate::i18n::tr("People"), app.ui.show_counts).several(&chosen).person_drag();
     let out = side_list(ui, spec, rows);
+    adopt_person_drag(app, ui, &stands);
     let mut request = None;
     for event in &out.events {
         match event {
@@ -102,12 +132,13 @@ pub(super) fn people_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, people: &[
                 Some(Stands::Folder { people, .. }) if people.is_empty() => {}
                 Some(row) => {
                     let (add, range) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
-                    let anchor = ui.data(|d| d.get_temp::<String>(anchor_id())).filter(|a| a != key && stands.contains_key(a));
+                    let anchor = ui.data(|d| d.get_temp::<PeopleRow>(anchor_id())).filter(|a| *a != row.row());
+                    let anchor = anchor.and_then(|a| order.iter().find(|k| stands.get(*k).is_some_and(|s| s.row() == a)));
                     match anchor.filter(|_| range) {
-                        Some(anchor) => choose_range(app, add, &order, &stands, &anchor, key),
+                        Some(anchor) => choose_range(app, add, &order, &stands, anchor, key),
                         None => {
-                            choose(app, add, row);
-                            ui.data_mut(|d| d.insert_temp(anchor_id(), key.clone()));
+                            choose(app, add, row.people());
+                            ui.data_mut(|d| d.insert_temp(anchor_id(), row.row()));
                         }
                     }
                 }
@@ -135,7 +166,7 @@ pub(super) fn people_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, people: &[
         );
     }
     host_menu(ui, "people", crate::i18n::tr("Person"), out.response.as_ref(), request, |ui, key| match stands.get(key) {
-        Some(Stands::Person(name)) => person_menu(app, ui, name),
+        Some(Stands::Person(id, name)) => person_menu(app, ui, *id, name),
         Some(folder) => folder_menu(app, ui, folder),
         None => {}
     });
@@ -179,13 +210,13 @@ fn flatten(
             flatten(app, ui, tree, counts, Some(*id), depth + 1, inside, in_chosen || chosen, out);
         }
     }
-    for (name, count) in tree.people.get(&parent).into_iter().flatten() {
+    for (id, name, count) in tree.people.get(&parent).into_iter().flatten() {
         let key = format!("person:{name}");
-        if !in_chosen && app.session.filter.names_person(&app.session.catalog, name) {
+        if !in_chosen && app.session.filter.asks_for(&app.session.catalog, *id) {
             out.chosen.push(key.clone());
         }
         out.rows.push(SideRow::new(key.clone(), "scan", name.clone()).count(Some(*count)).depth(depth));
-        out.stands.insert(key, Stands::Person(name.clone()));
+        out.stands.insert(key, Stands::Person(*id, name.clone()));
     }
 }
 
@@ -194,29 +225,25 @@ fn folder_key(id: u64) -> String {
 }
 
 /// Whether the filter is for anyone of exactly these people.
-fn is_shown(app: &LightcraftApp, people: &[String]) -> bool {
+fn is_shown(app: &LightcraftApp, people: &[PersonId]) -> bool {
     let (f, cat) = (&app.session.filter, &app.session.catalog);
-    !people.is_empty() && !f.people_all && f.people_shown(cat).len() == people.len() && people.iter().all(|n| f.names_person(cat, n))
+    !people.is_empty() && !f.people_all && f.people_asked().len() == people.len() && people.iter().all(|id| f.asks_for(cat, *id))
+}
+
+fn refs(people: &[PersonId]) -> Vec<PersonRef> {
+    people.iter().copied().map(PersonRef::Id).collect()
 }
 
 /// A click on a row: its people alone, or everyone again when they were that already; with `add` (Ctrl/Cmd) they join the
 /// people filtered by, or leave them when all of them are there.
-fn choose(app: &mut LightcraftApp, add: bool, row: &Stands) {
-    let one;
-    let people = match row {
-        Stands::Person(name) => {
-            one = [name.clone()];
-            &one[..]
-        }
-        Stands::Folder { people, .. } => people,
-    };
+fn choose(app: &mut LightcraftApp, add: bool, people: &[PersonId]) {
     if add {
         browse_all_photos(app, true);
         add_or_remove(app, people);
     } else {
         let only = is_shown(app, people);
         browse_all_photos(app, !only);
-        filter_people(app, if only { Vec::new() } else { people.to_vec() }, false);
+        filter_people(app, &if only { Vec::new() } else { refs(people) }, false);
     }
 }
 
@@ -225,8 +252,8 @@ fn lit_id() -> egui::Id {
     egui::Id::unique("people-lit-rows")
 }
 
-fn lit_people(ui: &egui::Ui) -> Vec<String> {
-    ui.data(|d| d.get_temp::<Vec<String>>(lit_id())).unwrap_or_default()
+fn lit_people(ui: &egui::Ui) -> Vec<PersonId> {
+    ui.data(|d| d.get_temp::<Vec<PersonId>>(lit_id())).unwrap_or_default()
 }
 
 /// Where a Shift-click's range starts: the row clicked last without Shift.
@@ -234,51 +261,51 @@ fn anchor_id() -> egui::Id {
     egui::Id::unique("people-range-anchor")
 }
 
+/// What the section keeps by person belongs to the library that was left.
+pub(crate) fn forget_people_rows(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove::<Vec<PersonId>>(lit_id());
+        d.remove::<PeopleRow>(anchor_id());
+    });
+}
+
 /// A Shift-click: the people of the rows from the anchor to `key`, as the list shows them (with Ctrl/Cmd, added to those
 /// filtered by). A folder in the range brings everyone in it.
 fn choose_range(app: &mut LightcraftApp, add: bool, order: &[String], stands: &HashMap<String, Stands>, anchor: &str, key: &str) {
     let (Some(a), Some(b)) = (order.iter().position(|k| k == anchor), order.iter().position(|k| k == key)) else { return };
-    let mut people: Vec<String> = Vec::new();
-    for k in &order[a.min(b)..=a.max(b)] {
-        match stands.get(k) {
-            Some(Stands::Person(name)) => people.push(name.clone()),
-            Some(Stands::Folder { people: inside, .. }) => people.extend(inside.iter().cloned()),
-            None => {}
-        }
-    }
+    let mut people: Vec<PersonId> = order[a.min(b)..=a.max(b)].iter().filter_map(|k| stands.get(k)).flat_map(Stands::people).copied().collect();
     let mut seen = std::collections::HashSet::new();
-    people.retain(|n| seen.insert(person_key(n)));
+    people.retain(|id| seen.insert(*id));
     browse_all_photos(app, true);
     if add {
         let (f, cat) = (&app.session.filter, &app.session.catalog);
-        let mut names = f.people_shown(cat);
-        names.extend(people.into_iter().filter(|n| !f.names_person(cat, n)));
+        let mut chosen = f.people_asked().to_vec();
+        chosen.extend(people.into_iter().filter(|id| !f.asks_for(cat, *id)).map(PersonRef::Id));
         let all = f.people_all;
-        filter_people(app, names, all);
+        filter_people(app, &chosen, all);
     } else {
-        filter_people(app, people, false);
+        filter_people(app, &refs(&people), false);
     }
 }
 
-/// Add `people` to those the filter names, or take them out when it names them all.
-fn add_or_remove(app: &mut LightcraftApp, people: &[String]) {
-    if let [name] = people {
-        return toggle_person(app, name);
+/// Add `people` to those the filter asks for, or take them out when it asks for them all.
+fn add_or_remove(app: &mut LightcraftApp, people: &[PersonId]) {
+    if let [one] = people {
+        return toggle_person(app, *one);
     }
     let (f, cat) = (&app.session.filter, &app.session.catalog);
-    let (all_there, all) = (people.iter().all(|n| f.names_person(cat, n)), f.people_all);
-    let mut names = f.people_shown(cat);
+    let (all_there, all) = (people.iter().all(|id| f.asks_for(cat, *id)), f.people_all);
+    let mut chosen = f.people_asked().to_vec();
     if all_there {
-        let leaving: Vec<String> = people.iter().map(|n| person_key(n)).collect();
-        names.retain(|n| !leaving.contains(&person_key(n)));
+        chosen.retain(|who| !cat.person_meant(who).is_some_and(|id| people.contains(&id)));
     } else {
-        names.extend(people.iter().cloned());
+        chosen.extend(refs(people));
     }
-    filter_people(app, names, all);
+    filter_people(app, &chosen, all);
 }
 
-fn filter_item(app: &mut LightcraftApp, ui: &mut egui::Ui, widget: &str, people: &[String]) {
-    let filtered = !people.is_empty() && people.iter().all(|n| app.session.filter.names_person(&app.session.catalog, n));
+fn filter_item(app: &mut LightcraftApp, ui: &mut egui::Ui, widget: &str, people: &[PersonId]) {
+    let filtered = !people.is_empty() && people.iter().all(|id| app.session.filter.asks_for(&app.session.catalog, *id));
     let label = if filtered { crate::i18n::tr("Remove from Filter") } else { crate::i18n::tr("Add to Filter") };
     if entry("person", label).widget(widget).enabled(!people.is_empty()).show(ui) {
         browse_all_photos(app, !filtered);
@@ -293,31 +320,24 @@ fn run(app: &mut LightcraftApp, ui: &egui::Ui, command: &str, params: serde_json
 }
 
 /// A person's context menu.
-fn person_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
-    let one = [name.to_string()];
+fn person_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, person: PersonId, name: &str) {
+    let one = [person];
     filter_item(app, ui, "personRow:filter", &one);
     if entry("person", crate::i18n::tr("Show Person")).widget("personRow:page").show(ui) {
-        let _ = app.run("view.person", json!({"name": name}));
+        let _ = app.run("view.person", json!({"personId": person}));
     }
     rule(ui);
     move_menu(app, ui, crate::i18n::tr("Move to"), "personRow:move", &one);
     // someone whose row is lit up with others': all of them at once
     let chosen = lit_people(ui);
-    let key = person_key(name);
-    if chosen.len() > 1 && chosen.iter().any(|n| person_key(n) == key) {
+    if chosen.len() > 1 && chosen.contains(&person) {
         let label = crate::i18n::tr_format!("Move {n} People to", n = chosen.len());
         move_menu(app, ui, &label, "personRow:moveAll", &chosen);
     }
     rule(ui);
     if entry("person", crate::i18n::tr("Rename Person…")).widget("personRow:rename").show(ui) {
-        crate::panels::people::open_rename(app, name);
+        crate::panels::people::open_rename(app, &NamedPerson { id: Some(person), name: name.to_string() });
     }
-}
-
-/// The folder `name` is in.
-fn home_of(app: &LightcraftApp, name: &str) -> Option<u64> {
-    let cat = &app.session.catalog;
-    cat.person_named(name).and_then(|id| cat.folder_of_person(id))
 }
 
 /// Every folder of people by its path (`Family / Cousins`), but those `leave_out` says.
@@ -342,22 +362,22 @@ fn folder_paths(app: &LightcraftApp, leave_out: impl Fn(u64) -> bool) -> Vec<(u6
 }
 
 /// A submenu that moves `people` to the top level, a folder, or a new one.
-fn move_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, label: &str, widget: &str, people: &[String]) {
-    let homes: Vec<Option<u64>> = people.iter().map(|n| home_of(app, n)).collect();
+fn move_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, label: &str, widget: &str, people: &[PersonId]) {
+    let homes: Vec<Option<u64>> = people.iter().map(|id| app.session.catalog.folder_of_person(*id)).collect();
     let all_in = |folder: Option<u64>| homes.iter().all(|h| *h == folder);
     let folders = folder_paths(app, |_| false);
     submenu(ui, label, Some(widget), true, |ui, _| {
         if entry("move", crate::i18n::tr("Top Level")).widget(format!("{widget}:top")).enabled(!all_in(None)).show(ui) {
-            run(app, ui, "people.moveToFolder", json!({"names": people, "folder": null}));
+            run(app, ui, "people.moveToFolder", json!({"personIds": people, "folder": null}));
         }
         for (id, path) in &folders {
             if entry(&format!("move-{id}"), path).widget(format!("{widget}:{id}")).enabled(!all_in(Some(*id))).show(ui) {
-                run(app, ui, "people.moveToFolder", json!({"names": people, "folder": id}));
+                run(app, ui, "people.moveToFolder", json!({"personIds": people, "folder": id}));
             }
         }
         rule(ui);
         if entry("move", crate::i18n::tr("New Folder…")).widget(format!("{widget}:new")).show(ui) {
-            app.ui.dialog = Some(Dialog::PersonFolder { id: None, name: String::new(), parent: None, people: people.to_vec() });
+            app.ui.dialog = Some(Dialog::PersonFolder { id: None, name: String::new(), parent: None, people: refs(people) });
         }
     });
 }
@@ -401,24 +421,22 @@ pub(super) fn new_person_folder(app: &mut LightcraftApp, _ctx: &egui::Context) {
 
 // ------------------------------------------------------------------------------ dragging
 
-/// What the dragged row stands for: people by name, or a folder.
+/// What the dragged row stands for, with everyone who comes along.
 enum Dragged {
-    People(Vec<String>),
+    People(Vec<PersonId>),
     Folder(u64),
 }
 
 /// A person whose row is lit up together with other people's rows takes them all along, as the context menu's
 /// "Move N People to" does. People lit up only because their folder was chosen are not taken.
 fn dragged(app: &LightcraftApp, ui: &egui::Ui) -> Option<Dragged> {
-    let key = app.ui.dragging_person.as_deref()?;
-    match key.strip_prefix("personFolder:") {
-        Some(id) => id.parse().ok().map(Dragged::Folder),
-        None => key.strip_prefix("person:").map(|name| {
+    Some(match app.ui.dragging_person? {
+        PeopleRow::Folder(id) => Dragged::Folder(id),
+        PeopleRow::Person(id) => {
             let lit = lit_people(ui);
-            let named = person_key(name);
-            if lit.len() > 1 && lit.iter().any(|n| person_key(n) == named) { Dragged::People(lit) } else { Dragged::People(vec![name.to_string()]) }
-        }),
-    }
+            Dragged::People(if lit.contains(&id) { lit } else { vec![id] })
+        }
+    })
 }
 
 /// The framework's drop target for a person or folder over `rect`: with it the drag shows it may drop there (the pointer
@@ -444,10 +462,10 @@ fn takes_drop(ui: &egui::Ui, owner: &str, rect: Rect) {
 
 /// What a release says beside the pointer when several people are dragged.
 fn several_hint(ui: &egui::Ui, dragged: &Dragged, to: &str) {
-    if let Dragged::People(names) = dragged
-        && names.len() > 1
+    if let Dragged::People(people) = dragged
+        && people.len() > 1
     {
-        crate::panels::grid::drag_hint(ui.ctx(), crate::i18n::tr_format!("Move {n} people to “{}”", to, n = names.len()));
+        crate::panels::grid::drag_hint(ui.ctx(), crate::i18n::tr_format!("Move {n} people to “{}”", to, n = people.len()));
     }
 }
 
@@ -455,7 +473,7 @@ fn several_hint(ui: &egui::Ui, dragged: &Dragged, to: &str) {
 fn can_drop(app: &LightcraftApp, dragged: &Dragged, target: Option<u64>) -> bool {
     let cat = &app.session.catalog;
     match dragged {
-        Dragged::People(names) => names.iter().any(|name| home_of(app, name) != target),
+        Dragged::People(people) => people.iter().any(|id| cat.folder_of_person(*id) != target),
         Dragged::Folder(id) => {
             cat.person_folders().get(id).is_some_and(|f| f.parent != target) && !target.is_some_and(|t| cat.person_folder_within(t, *id))
         }
@@ -464,7 +482,7 @@ fn can_drop(app: &LightcraftApp, dragged: &Dragged, target: Option<u64>) -> bool
 
 fn drop_on(app: &mut LightcraftApp, ui: &egui::Ui, dragged: &Dragged, target: Option<u64>) {
     match dragged {
-        Dragged::People(names) => run(app, ui, "people.moveToFolder", json!({"names": names, "folder": target})),
+        Dragged::People(people) => run(app, ui, "people.moveToFolder", json!({"personIds": people, "folder": target})),
         Dragged::Folder(id) => run(app, ui, "people.moveFolder", json!({"id": id, "parent": target})),
     }
     app.ui.dragging_person = None;
@@ -498,13 +516,16 @@ pub(super) fn people_top_level_drop(app: &mut LightcraftApp, ui: &mut egui::Ui, 
 }
 
 /// The app's `dragging_person` follows the framework's drag session, as the album's does (`sections::adopt_drags`).
-pub(super) fn adopt_person_drag(app: &mut LightcraftApp, ui: &egui::Ui) {
+fn adopt_person_drag(app: &mut LightcraftApp, ui: &egui::Ui, stands: &HashMap<String, Stands>) {
+    if app.drawing_offscreen {
+        return;
+    }
     let session = craft::ui::runtime::drag::active::<PersonDrag>(ui.ctx());
     let flag = egui::Id::unique("left-person-from-session");
     let adopted = ui.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false);
     match (session, app.ui.dragging_person.is_some()) {
         (Some(p), false) if ui.input(|i| i.pointer.primary_down()) => {
-            app.ui.dragging_person = Some(p.0.clone());
+            app.ui.dragging_person = stands.get(&p.0).map(Stands::row);
             ui.data_mut(|d| d.insert_temp(flag, true));
         }
         (None, _) if adopted => {
