@@ -137,6 +137,9 @@ fn time(unnamed: usize, named: usize, clusters: usize) {
     add(&mut s, &mut per_photo, unnamed / 50, &mut rng);
     let (refresh_call, refresh) = settle(&mut s);
     let after_refresh = (s.faces.arrange.stack_new, s.faces.arrange.stack_compared);
+    // a person gets another name
+    s.execute("faces.renamePerson", &json!({"from": "Person 1", "to": "Somebody Else"})).unwrap();
+    let (rename_call, rename) = settle(&mut s);
     println!(
         "{unnamed} unnamed vs {named} named ({} people), {} threads, {suggested} of the {} listed suggested:",
         people.len(),
@@ -162,6 +165,7 @@ fn time(unnamed: usize, named: usize, clusters: usize) {
     println!("    after one naming:        {naming:>9.2?} until complete, {naming_call:>9.2?} on the calling thread");
     println!("    More for a person of {their_faces} faces: {more:>9.2?} on the calling thread ({found} found)");
     println!("    scan finds {:>4} faces:   {refresh:>9.2?} until complete, {refresh_call:>9.2?} on the calling thread", unnamed / 50);
+    println!("    after a rename:          {rename:>9.2?} until complete, {rename_call:>9.2?} on the calling thread");
     let _ = std::fs::remove_dir_all(&d);
 }
 

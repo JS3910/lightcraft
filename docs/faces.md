@@ -902,6 +902,20 @@ Reading the tables:
   section shows its status in a library of that size. Narrowing the source or the filters does not shorten it: the library's faces
   are all scored for the setting (see "What working out the setting costs").
 
+**What comparing by person changed.** The same harnesses on the code just before and just after faces were compared by the
+person's id instead of the name (release builds, 8 threads, run in turn on the same machine, before / after, two runs of each):
+
+| Unnamed faces | Named faces (people) | Harness | First arrangement | After one naming | Scan finds 2 % more | After a rename |
+|---|---|---|---|---|---|---|
+| 60,000 | 3,000 (300) | `face_unnamed_cost` | 9.98, 10.00 s / 10.02, 10.05 s | 105, 104 ms / 92, 95 ms | 0.56, 0.54 s / 0.54, 0.56 s | 103, 107 ms / 62, 62 ms |
+| 30,000 | 6,000 (600) | `face_unnamed_cost` | 4.04, 4.06 s / 4.21, 4.19 s | 64, 71 ms / 60, 57 ms | 0.28, 0.29 s / 0.27, 0.28 s | 62, 62 ms / 39, 40 ms |
+| 60,000 | 3,000 (300) | `face_unnamed_stacks_cost` | 5.22, 5.09 s / 5.16, 5.21 s | 192, 193 ms / 171, 180 ms | 0.41, 0.40 s / 0.37, 0.39 s | 143, 147 ms / 94, 97 ms |
+| 30,000 | 6,000 (600) | `face_unnamed_stacks_cost` | 3.04, 3.02 s / 3.00, 3.02 s | 91, 91 ms / 82, 88 ms | 0.24, 0.24 s / 0.24, 0.24 s | 77, 80 ms / 60, 53 ms |
+
+The first arrangement took the same time to within 4 % either way, with the same number of comparisons, and a change takes no
+longer. What is left after a rename is listing the faces twice: no run starts and nothing is scored
+(`a_rename_and_its_undo_score_nothing_and_every_answer_has_the_new_name_at_once`).
+
 **What working out the setting costs.** Measured on made-up faces in a large library's numbers (16,000 named faces of 180 people and
 227,000 unnamed ones, 512 numbers each; release build, 32 threads; `face_setting_cost` in
 `crates/engine/src/tests/face_unnamed_cost.rs`):
