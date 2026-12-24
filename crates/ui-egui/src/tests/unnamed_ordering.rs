@@ -386,6 +386,37 @@ fn while_the_scan_keeps_finding_faces_a_result_taken_in_does_not_start_the_next_
 }
 
 #[test]
+fn the_loupe_shows_what_a_stack_is_suggested_when_the_order_is_there() {
+    let (mut h, [photo, other, _], _, dir) = recognising("together");
+    // two near-identical faces: by itself only the first looks enough like Ann, together they do (a name takes a score of 0.45)
+    let ids: Vec<PhotoId> = h.app.session.catalog.photos().map(|p| p.id).collect();
+    for id in ids {
+        set_regions(&mut h, id, Vec::new());
+    }
+    set_regions(&mut h, other, vec![region(0.1, Some("Ann"))]);
+    set_regions(&mut h, photo, vec![region(0.1, None), region(0.5, None)]);
+    h.app.session.test_face_embedding(other, &region(0.1, None).rect, unit(&[(0, 1.0)]));
+    for (x, like, own) in [(0.1, 0.52f32, 41), (0.5, 0.40, 42)] {
+        h.app.session.test_face_embedding(photo, &region(x, None).rect, unit(&[(0, like), (40, (0.96 - like * like).sqrt()), (own, 0.2)]));
+    }
+    let suggested = |h: &mut Headless| {
+        let hints = crate::panels::faces::hints_for(&mut h.app, photo.0).expect("recognition is on");
+        [0, 1].map(|i| hints.by_index.get(&i).and_then(|hint| hint.suggestion.clone()).map(|(name, _)| name))
+    };
+    let ann = Some("Ann".to_string());
+    assert_eq!(frames_until(&mut h, 200, |h| h.app.caches.faces_active).map(|_| ()), Some(()));
+    assert_eq!(suggested(&mut h), [ann.clone(), None], "each by itself");
+    h.request("ui.set", json!({"view": "people"}), T);
+    let until = Instant::now() + T;
+    while !(up_to_date(&h) && !h.app.caches.faces_ordering) && Instant::now() < until {
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(suggested(&mut h), [ann.clone(), ann]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_loupe_drops_a_suggestion_the_librarys_own_setting_no_longer_makes() {
     let (mut h, [photo, _, _], _, dir) = recognising("setting");
     // twenty people, each in every photo, in pairs who look half alike: their named faces show that a stranger can look that much

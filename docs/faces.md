@@ -303,7 +303,8 @@ faces) reaches the **bar** and is at least the **margin** ahead of the next pers
 alike in some libraries than in others, and a right suggestion saves much more work than a wrong one costs, so both numbers are
 worked out from the library: **suggestions are as loose as pays off, each extra right name costing at most 10 extra wrong ones**.
 There is nothing to set. The loupe, the Unnamed faces, their stacks and the name box all go by the same setting
-(`crates/engine/src/faces_setting.rs`):
+(`crates/engine/src/faces_setting.rs`). The faces of a stack are suggested one name together, by the mean of their scores (see
+*A stack's suggestion*); the setting itself is worked out from single faces:
 
 1. **What a setting does is measured on the named faces.** Each is hidden in turn and compared with every named face of the
    *other* photos (shots of one burst are not left out, unlike in `faces.evaluate`). With its own person among them it stands
@@ -359,7 +360,7 @@ with few suggestions.
 
 - **No handover.** An unnamed face whose best or second-best person relied on a magnet keeps the suggestion it had (at the shown setting,
   with every named face) if it still gets that one without the magnets, else it gets **none**. It never gets a name because a magnet
-  was left out: that would be the next wrong one.
+  was left out: that would be the next wrong one. The same holds for a stack, which has one suggestion for all its faces.
 - **What follows them:** the Unnamed faces, their stacks, the loupe and the suggestion the name box starts with. The loupe and the name
   box go by the last finished run and start none, as for the setting. The ranking of names in the name box (`faces.rank`), a person's
   More and the shown setting itself go by every named face.
@@ -509,8 +510,8 @@ ask the cards, so what a held view lets go of leaves them too; the tiles on scre
 
 Below the cards come the **Unnamed faces**: every face nobody has named in those photos, as cropped pictures. With recognition running, the faces the
 named ones recognise come first, the most confident suggestion first (different names mixed, ties by photo and then by
-face), each carrying its suggested name on its name strip (faces that share a suggestion and are virtually certain to be one
-person are a stack, among them by its representative's score); then the **stacks** without a suggestion (below), the biggest first; then the other faces
+face), each carrying its suggested name on its name strip (faces that are virtually certain to be one
+person are a stack with one suggestion, among them by its score); then the **stacks** without a suggestion (below), the biggest first; then the other faces
 nothing is suggested for, faces that look alike next to each other (put in order by looking at every pair, for up to the first
 1,500 of them); then the faces not embedded yet, in photo order. Every embedded unnamed face is scored against the named people for this order, not only the
 ones listed, on a thread of its own, never on the window's (see *The cost of the order* below). Every tile has that strip under its picture, always
@@ -592,21 +593,36 @@ counted as one tile. An open stack stays open until the view is left or the sour
 Stacks are not stored:
 a stack is the result of stacking the unnamed faces as they are now, and becomes a person only by being named, as any face does.
 
-*Stacks with a suggested name.* Faces that are suggested the same name stack among themselves, under the same bar and the same
-no-chaining rule (the faces suggested one name are stacked as a group of their own, each group keeping what its last run found).
-Faces suggested different names never share a stack, so a stack's suggestion is true for every face in it, and a face that rejected a
-name is never suggested it, so it is in no stack of it. The tile reads the name with a question mark ("Agne?") and the count. It sorts
-among the suggested faces by its representative's score (the representative is the most typical face, the one `faces.unnamed`
-reports the entry by), as a single face does by its own. The tick names every face of the stack with the suggestion in one undo
+*A stack's suggestion.* Which faces are a stack depends only on how alike they are, not on what each would be suggested: faces
+that would be suggested different names by themselves, or a name and none, can be in one stack. The faces of a stack are suggested
+**one name together, or none**: a person's score is the mean of the scores of the stack's faces against that person, and the best
+person is suggested when that passes the bar and the margin, as for a single face (`Together` in
+`crates/engine/src/faces_arrange.rs`). So one shot in which somebody looks like another person no longer takes that name when the
+rest of the shoot says otherwise, and a shot that is too poor for a name by itself gets the one of the others.
+The person who is best on the whole need not be among the few best people kept for each face; the bound kept above everyone else's
+score tells when others have to be scored, so the suggestion is what scoring every face of the stack against everybody gives.
+
+- *A face that rejected the name* leaves the stack, and the others keep it; what it rejected does not count in their score. It
+  stands by itself with the next name that passes for it, or none. Several faces that rejected the name are still near-identical, so they are a
+  stack of their own. When nothing is suggested for the stack, everything stays together.
+- *The loupe and the name box* show a stacked face the stack's suggestion, as the last run found it. When the library changed since that
+  run (you just named a face, say), a face goes by itself until the next run is done, as it does before the first run. It also goes by
+  itself when `faces.suggest` is given a bar or a margin to try. The ranking of names in the name box stays the face's own.
+- *A folder can differ from the whole library.* Stacks are made of the faces in view (*Scope* below), so a stack's suggestion is that of
+  its faces in view. The setting and the magnet faces never depend on the view.
+- *Runs before.* Which faces are stacked together can depend on the runs before (a stack stays as it was while its faces are there);
+  what given stacks are suggested does not.
+
+The tile reads the name with a question mark ("Agne?") and the count. It sorts among the suggested faces by the stack's score, as a
+single face does by its own. The tick names every face of the stack with the suggestion in one undo
 step (`faces.nameFaces`), and so does the arrow "all above" for every stack among the tiles it covers (its tooltip counts faces).
 The cross, and the Delete key on a selected stack, reject the suggestion for every face of the stack in one undo step
 (`faces.reject` with the name, stored on each face exactly as rejecting a single face stores it), and the stack stays in place as a
-**?** stack until the view is left: when the run that works out the stacks again has not finished, the tile is kept as it was
+**?** stack until the view is left: when the run that works out the suggestions again has not finished, the tile is kept as it was
 (one tile with all its faces) while every face of it is one whose suggestion was rejected in this visit; a face of it that is named
 or loses its box meanwhile just leaves the tile, which stays in place with the faces that are left (shown by the first of them), and
-a face the scan adds waits for the run. Afterwards the faces
-stack again for the name they are suggested next, or for none (which has no cross while the stack is closed).
-
+a face the scan adds waits for the run. Afterwards the stack is suggested the next name that passes, or none. When the suggestion
+of a stack on the screen changes because of a naming elsewhere, its tile stays where it is.
 - *Scope.* Stacks follow the People view's source and filters: only faces in those photos are stacked, and a count shows
   those faces; a stack left with one face in scope is that face alone.
 - *The bar.* Two faces are alike enough when the cosine of their embeddings, the measure the suggestions use (not the
@@ -635,7 +651,7 @@ stack again for the name they are suggested next, or for none (which has no cros
 - *Where it runs.* In the same background run that scores the faces (the **Comparing unnamed faces** row, cancellable,
   checked between chunks of 256 faces), after the scoring; the row's progress is half scoring and half stacking. Until the run
   is done every face is a tile of its own; a caller that waits gets the stacks. What a run found is kept for the next: a stack
-  whose faces are all still there stays as it is, a new face joins the stack it fits or is compared with the faces that have no stack, faces already compared with each other are not
+  whose faces are all still there stays as it is (whatever they reject or are suggested), a new face joins the stack it fits or is compared with the faces that have no stack, faces already compared with each other are not
   compared again, a stack that lost a face is looked at again, and another bar starts afresh.
 - *Every pair is compared,* however large the library is, so no pair of look-alikes goes unseen. Each face in turn is compared with every
   face that has no stack yet, but for the ones before it: they looked at it already. The run takes 256 faces at a time past 64
@@ -1027,9 +1043,9 @@ the view; a second click, or the first on a face with no suggestion, removes the
 is therefore gone in two clicks without leaving the gallery. The removal is catalog only (the sidecar is never rewritten),
 and the background scan does not detect the box again: a photo that lost its last face box is remembered as searched.
 
-A closed stack without a suggestion has no cross (the first click would remove the face boxes of every face in it, none of them
-on screen), and the Delete key on it removes nothing and says why. A closed stack with a suggestion has the cross: it rejects the
-name for every face of it, and removes nothing. Open the stack and every face of it is a single tile: its cross rejects the
+On a closed stack the cross acts for every face of it: with a suggestion it rejects the name for all of them and removes nothing;
+without one it removes the face boxes of all of them, in one undo step, and a message says how many. The Delete key on a closed
+stack without a suggestion removes nothing and says why. Open the stack and every face of it is a single tile: its cross rejects the
 suggestion shown, or removes the face's box when none is shown, for that face alone, and Delete on the selected open stack removes
 all its boxes in one undo step. There is no taking a face out of a stack: the cross says this picture is not this person, and a
 face that rejected a name is never in a stack suggesting it.
@@ -1096,7 +1112,7 @@ Where a command below takes a person's `name`, it takes their `personId` instead
 
 All of this is reachable from the control channel, the CLI and MCP: `faces.models.list`, `faces.models.inspect {path}`,
 `faces.models.install {path, acknowledged: true, activate?}`, `faces.models.download {id, acknowledged: true}` (then `faces.models.downloads`, which also installs what has arrived, and `faces.models.downloadCancel {id}`), `faces.models.remove {id}`, `faces.models.select {id}`,
-`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}`, `faces.suggestionSetting {wait?}` (the bar and margin suggestions are shown at, the known share and what is expected of them, and whether they were worked out from the library or are the model's own; has a run made when it is needed and waits for it, unless `wait` is `false`), `faces.magnets {wait?}` (the named faces left out of suggesting because they attract strangers, each with its person and why; has a run made when it is needed, unless `wait` is `false`), `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "view"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "view"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?, budgetMs?, moreOnly?}` (a person's faces and the unnamed faces that look like them; with a matching budget of 1–20 ms in `budgetMs`, suggestions arrive as faces are compared: poll until `complete`, `matching` counts the progress, and `moreOnly` leaves out the confirmed list the caller already holds; `scope: "view"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "view"` only those in the People view's photos, first the stacks without a suggestion of at least 20 faces (always in the list), then the most confident suggestions, then the smaller stacks without a suggestion (one entry each: `stack: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}`, its faces the most typical first, each as one short array (its box and the box to show it by), shown by the first; `total` still counts faces, `stacks` the stacks and `stackBar` the bar two faces had to reach to stack, null until a run has finished; a stack of faces that share a suggestion is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet; with suggested names; `wait: false` answers at once with the best order there is and says in `ordering` whether a better one is on its way), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
+`faces.enable {enabled?}`, `faces.detect {ids?, apply?}`, `faces.index {budgetMs?, ids?}`, `faces.pump` (what the app calls every frame), `faces.suggest {ids?, threshold?, margin?}` (who the unnamed faces of some photos may be; a face in a stack has the stack's suggestion and says `stacked: true`, unless a bar or margin is given), `faces.suggestionSetting {wait?}` (the bar and margin suggestions are shown at, the known share and what is expected of them, and whether they were worked out from the library or are the model's own; has a run made when it is needed and waits for it, unless `wait` is `false`), `faces.magnets {wait?}` (the named faces left out of suggesting because they attract strangers, each with its person and why; has a run made when it is needed, unless `wait` is `false`), `faces.rank {id?, index}` (every named person ranked by likeness to one face, read-only, never embeds), `faces.people {scope?}` (the Named People cards and `hidden`, the faces they leave out; `scope: "view"` limits them to the People view's photos, as for `faces.evaluate`'s `scope: "view"`; `view.people` reports how many cards it shows), `faces.person {name, more?, scope?, varied?, budgetMs?, moreOnly?}` (a person's faces and the unnamed faces that look like them; with a matching budget of 1–20 ms in `budgetMs`, suggestions arrive as faces are compared: poll until `complete`, `matching` counts the progress, and `moreOnly` leaves out the confirmed list the caller already holds; `scope: "view"` limits them to the People view's photos; `varied: N` puts the N most varied confirmed faces first), `faces.unnamed {limit?, scope?, wait?}` (every unnamed face, or with `scope: "view"` only those in the People view's photos, first the stacks without a suggestion of at least 20 faces (always in the list), then the most confident suggestions, then the smaller stacks without a suggestion (one entry each: `stack: {count, faces: [[photo, index, x0, y0, x1, y1, viewX0, viewY0, viewX1, viewY1]]}`, its faces the most typical first, each as one short array (its box and the box to show it by), shown by the first; `total` still counts faces, `stacks` the stacks and `stackBar` the bar two faces had to reach to stack, null until a run has finished; a stack that is suggested a name, from the mean of its faces' scores, is one entry among the suggested faces, with that `suggestion`), then the look-alikes together, then the faces not embedded yet; with suggested names; `wait: false` answers at once with the best order there is and says in `ordering` whether a better one is on its way), `faces.setName {id?, index, name}`, `faces.nameFaces {faces: [{photo, index, name?}], name?}` (name many at once, a name each or one for all, one undo step), `faces.reject {faces: [{photo, index, name?}], name?, clearName?}` (reject a name for many faces, a name each or one for all, one undo step; `clearName` also clears the name of a face that is called the rejected name; replies `{rejected, cleared, skipped, photos}`, a face called the rejected name being left alone (counted in `skipped`) unless `clearName` is true; `faces.rank` marks each name a face rejected with `rejected: true`), `faces.removeBoxes {faces: [{photo, index}]}` (remove the face boxes of many faces, across photos and several on one photo, one undo step; replies `{removed, photos}`; boxes that are missing or are not faces are skipped), `faces.renamePerson {from, to, merge?}` (rename every in-library face of one person, or merge two when `merge` is true, one undo step) and `faces.evaluate`. `acknowledged` must be `true`: the caller has shown the user the terms and the user agreed. Installing makes the model the one in use and switches recognition on unless `activate` is `false`.
 
 ## Find Blemishes
 

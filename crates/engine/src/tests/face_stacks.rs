@@ -383,7 +383,7 @@ fn after_another_scope_a_stack_the_old_run_found_shows_only_the_faces_in_scope_a
     let _ = std::fs::remove_dir_all(&d);
 }
 
-// ---- stacks of faces that share a suggested name ----
+// ---- stacks with a suggested name ----
 
 /// Ann is `e0` and Bob 50 degrees away, both named in photo `a`; photo `b` holds the unnamed faces `faces` in order (the `i`th
 /// at `x = 0.1 * (i + 1)`), each given by its non-zero components.
@@ -431,31 +431,98 @@ fn entry_of(r: &Value, key: Key) -> (Vec<Key>, Option<String>) {
 const NEAR_ANN: [(usize, f32); 2] = [(0, 0.985), (1, 0.174)];
 const NEAR_BOB: [(usize, f32); 2] = [(0, 0.643), (1, 0.766)];
 
+/// What `faces.suggest` (the loupe) says of the first `count` faces of `photo`; `alone`: each by itself, at the model's own setting.
+fn loupe(s: &mut Session, photo: PhotoId, count: usize, alone: bool) -> Vec<Option<String>> {
+    let mut p = json!({"ids": [photo.0], "budgetMs": 0});
+    if alone {
+        p["threshold"] = json!(0.45);
+        p["margin"] = json!(0.06);
+    }
+    let r = s.execute("faces.suggest", &p).unwrap();
+    let faces = r["photos"][0]["faces"].as_array().unwrap();
+    faces.iter().take(count).map(|f| f["suggestion"]["name"].as_str().map(str::to_string)).collect()
+}
+
+/// The faces of the entry that holds the face `i` of `photo`, in order, and its suggestion.
+fn together(r: &Value, photo: PhotoId, i: u64) -> (Vec<u64>, Option<String>) {
+    let (faces, name) = entry_of(r, (photo.0, i));
+    let mut faces: Vec<u64> = faces.into_iter().map(|(_, i)| i).collect();
+    faces.sort_unstable();
+    (faces, name)
+}
+
+/// Near-identical faces that look `like` much like Ann each, the rest of them being `axis`.
+fn burst(axis: usize, like: &[f32]) -> Vec<Vec<(usize, f32)>> {
+    like.iter().enumerate().map(|(i, c)| vec![(0, *c), (axis, (0.96 - c * c).sqrt()), (axis + 1 + i, 0.2)]).collect()
+}
+
 #[test]
-fn faces_with_the_same_suggestion_are_a_stack_that_carries_it_and_faces_with_different_suggestions_never_share_one() {
-    let (mut s, d, [_, b]) = suggested(
-        "stacks-sg-names",
-        &[
-            &[NEAR_ANN[0], NEAR_ANN[1], (20, 0.02)],
-            &[NEAR_BOB[0], NEAR_BOB[1], (21, 0.02)],
-            &[NEAR_ANN[0], NEAR_ANN[1], (20, 0.03)],
-            &[NEAR_BOB[0], NEAR_BOB[1], (21, 0.03)],
-        ],
-        &[],
-    );
+fn near_identical_faces_get_one_suggestion_together_from_the_mean_of_their_scores_in_the_loupe_too() {
+    // (a name takes a score of 0.45) the first three have a mean of 0.47, the next three of 0.43; the last face is like nobody
+    let mut faces = burst(20, &[0.52, 0.47, 0.41]);
+    faces.extend(burst(30, &[0.47, 0.40, 0.41]));
+    faces.push(vec![(50, 1.0)]);
+    let refs: Vec<&[(usize, f32)]> = faces.iter().map(Vec::as_slice).collect();
+    let (mut s, d, [_, p]) = suggested("stacks-sg-mean", &refs, &[]);
+    let ann = || Some("Ann".to_string());
+    let alone = [ann(), ann(), None, ann(), None, None];
+    assert_eq!(loupe(&mut s, p, 6, false), alone, "before any run every face goes by itself");
     let r = settle(&mut s);
-    let (ann, ann_name) = entry_of(&r, (b.0, 0));
-    let (bob, bob_name) = entry_of(&r, (b.0, 1));
-    let sorted = |mut v: Vec<Key>| {
-        v.sort_unstable();
-        v
-    };
-    assert_eq!((sorted(ann), ann_name.as_deref()), (vec![(b.0, 0), (b.0, 2)], Some("Ann")), "{r}");
-    assert_eq!((sorted(bob), bob_name.as_deref()), (vec![(b.0, 1), (b.0, 3)], Some("Bob")), "{r}");
-    assert_eq!(r["stacks"], 2, "{r}");
+    assert_eq!(together(&r, p, 2), (vec![0, 1, 2], ann()), "the third would get no name alone: {r}");
+    assert_eq!(together(&r, p, 3), (vec![3, 4, 5], None), "the first of these would get one alone: {r}");
+    let score = r["faces"].as_array().unwrap().iter().find(|f| f["stack"].is_object() && !f["suggestion"].is_null()).unwrap();
+    assert!((score["suggestion"]["score"].as_f64().unwrap() - 0.4667).abs() < 0.001, "{score}");
+    let stacked = [ann(), ann(), ann(), None, None, None];
+    assert_eq!(loupe(&mut s, p, 6, false), stacked);
+    assert_eq!(loupe(&mut s, p, 6, true), alone, "a setting the caller gives is tried on each face");
+    // the library changed since: until the next run each goes by itself again
+    s.execute("faces.setName", &json!({"id": p.0, "index": 6, "name": "Cy"})).unwrap();
+    assert_eq!(loupe(&mut s, p, 6, false), alone);
+    settle(&mut s);
+    assert_eq!(loupe(&mut s, p, 6, false), stacked);
     let _ = std::fs::remove_dir_all(&d);
 }
 
+#[test]
+fn faces_that_would_be_suggested_different_names_are_one_stack_with_the_name_of_their_mean() {
+    let (mut s, d, [_, p]) = suggested(
+        "stacks-sg-names",
+        &[&[NEAR_ANN[0], NEAR_ANN[1], (20, 0.02)], &[NEAR_BOB[0], NEAR_BOB[1], (21, 0.02)], &[NEAR_ANN[0], NEAR_ANN[1], (20, 0.03)]],
+        &[],
+    );
+    let names = |n: [&str; 3]| n.map(|n| Some(n.to_string())).to_vec();
+    assert_eq!(loupe(&mut s, p, 3, true), names(["Ann", "Bob", "Ann"]));
+    let r = settle(&mut s);
+    assert_eq!(together(&r, p, 1), (vec![0, 1, 2], Some("Ann".into())), "{r}");
+    assert_eq!(loupe(&mut s, p, 3, false), names(["Ann", "Ann", "Ann"]));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_face_that_rejects_the_stacks_name_leaves_it_and_the_others_keep_it() {
+    let faces: Vec<Vec<(usize, f32)>> = (0..5).map(|i| vec![NEAR_ANN[0], NEAR_ANN[1], (20 + i, 0.02)]).collect();
+    let refs: Vec<&[(usize, f32)]> = faces.iter().map(Vec::as_slice).collect();
+    let (mut s, d, [_, p]) = suggested("stacks-sg-leaves", &refs, &[]);
+    let (ann, bob) = (Some("Ann".to_string()), Some("Bob".to_string()));
+    assert_eq!(together(&settle(&mut s), p, 0), (vec![0, 1, 2, 3, 4], ann.clone()));
+    let reject = |s: &mut Session, i: usize| {
+        s.execute("faces.reject", &json!({"faces": [{"photo": p.0, "index": i}], "name": "Ann"})).unwrap();
+        let r = settle(s);
+        assert_eq!((s.faces.arrange.stack_new, s.faces.arrange.stack_compared), (0, 0), "they look the same, so nothing is compared again");
+        r
+    };
+    let r = reject(&mut s, 1);
+    assert_eq!(together(&r, p, 0), (vec![0, 2, 3, 4], ann.clone()), "{r}");
+    assert_eq!(together(&r, p, 1), (vec![1], bob.clone()), "by itself, with the next name it looks like: {r}");
+    // those that rejected it are still near-identical
+    let r = reject(&mut s, 3);
+    assert_eq!(together(&r, p, 0), (vec![0, 2, 4], ann.clone()), "{r}");
+    assert_eq!(together(&r, p, 3), (vec![1, 3], bob.clone()), "{r}");
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(together(&settle(&mut s), p, 0), (vec![0, 1, 2, 3, 4], ann));
+    let _ = std::fs::remove_dir_all(&d);
+}
 #[test]
 fn a_face_that_rejected_a_name_is_never_in_a_stack_suggesting_it() {
     let same = |extra: f32| -> Vec<(usize, f32)> { vec![NEAR_ANN[0], NEAR_ANN[1], (20, extra)] };
@@ -472,7 +539,7 @@ fn a_face_that_rejected_a_name_is_never_in_a_stack_suggesting_it() {
 }
 
 #[test]
-fn a_stack_with_a_suggestion_sorts_among_the_suggested_faces_by_the_score_of_its_representative() {
+fn a_stack_with_a_suggestion_sorts_among_the_suggested_faces_by_its_score() {
     // three faces near Ann, 0.95, 0.75 and 0.62 alike her, none alike another (their other parts are apart): the 0.75 ones are two
     let (mut s, d, [_, p]) = suggested(
         "stacks-sg-order",

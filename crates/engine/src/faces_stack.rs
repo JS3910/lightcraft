@@ -1,6 +1,6 @@
-//! Stacks of the Unnamed faces: faces without a suggestion that are virtually certain to be the same person, shown as one
-//! tile. Computed, never stored: a stack is the result of stacking the unnamed faces as they are now, and it becomes a
-//! person only when it is named (the name goes onto each face box, as for any face).
+//! Stacks of the Unnamed faces: faces that are virtually certain to be the same person, whatever name each of them would be
+//! suggested, shown as one tile. Computed, never stored: a stack is the result of stacking the unnamed faces as they are now, and
+//! it becomes a person only when it is named (the name goes onto each face box, as for any face).
 //!
 //! Nothing here touches the session; [`crate::faces_arrange::arrange`] calls it on the thread of the run that puts the
 //! Unnamed faces in order, so it is cancellable and reports in that run's activity row.
@@ -205,7 +205,7 @@ pub(crate) fn bar_from(bins: &[u64]) -> f32 {
 #[derive(Default)]
 pub(crate) struct StackState {
     bar: u32,
-    /// The stacks, each as (face, stamp) of its faces.
+    /// The stacks, each as (face, [`Face::look`]) of its faces: what a face rejects does not matter here.
     stacks: Vec<Vec<(Key, u64)>>,
     /// The faces that were looked at against every other face without a stack (and found no stack).
     seen: HashSet<(Key, u64)>,
@@ -246,23 +246,6 @@ impl<'a> Work<'a> {
         let odd = members.iter().rev().position(|m| !matching::cosine(self.embedding(*m), e).is_some_and(|s| s >= self.bar));
         self.compared.fetch_add(odd.map_or(members.len(), |i| i + 1), Ordering::Relaxed);
         odd.is_none()
-    }
-
-    /// The mean of the faces' embeddings, as a unit vector (`None` when they are not of one length).
-    fn centroid(&self, members: &[usize]) -> Option<Vec<f32>> {
-        let dim = self.faces.get(*members.first()?)?.embedding.len();
-        let mut sum = vec![0f32; dim];
-        for m in members {
-            let e = &self.faces.get(*m)?.embedding;
-            if e.len() != dim {
-                return None;
-            }
-            for (s, x) in sum.iter_mut().zip(e.iter()) {
-                *s += x;
-            }
-        }
-        let norm = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
-        (norm.is_finite() && norm > 1e-9).then(|| sum.into_iter().map(|x| x / norm).collect())
     }
 
     /// For each of `from` the places in `among` that reach the bar against it, the most alike first (ties: the lower place), by
@@ -323,8 +306,12 @@ impl<'a> Work<'a> {
     /// reaches the bar against every face of a stack reaches it against the stack's centre too (the centre is their mean), so the
     /// centre tells which stacks are worth comparing face by face. `None` when cancelled.
     fn join(&self, stacks: &mut [Vec<usize>], fresh: &[usize]) -> Option<Vec<usize>> {
-        let open: Vec<(usize, Vec<f32>)> =
-            stacks.iter().enumerate().filter(|(_, m)| m.len() < MAX_STACK).filter_map(|(s, m)| Some((s, self.centroid(m)?))).collect();
+        let open: Vec<(usize, Vec<f32>)> = stacks
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.len() < MAX_STACK)
+            .filter_map(|(s, m)| Some((s, centroid(m.iter().map(|m| self.embedding(*m)))?)))
+            .collect();
         let centres: Vec<&[f32]> = open.iter().map(|(_, c)| &c[..]).collect();
         let before: Vec<usize> = stacks.iter().map(Vec::len).collect();
         let (mut left, mut rest, mut size) = (Vec::new(), fresh, BLOCK);
@@ -433,7 +420,7 @@ pub(crate) fn stack(state: &mut StackState, faces: &[&Face], bar: f32, cancel: &
     let cold = state.bar != bar.to_bits();
     let mut stacks: Vec<Vec<usize>> = Vec::new();
     if !cold {
-        let at: HashMap<(Key, u64), usize> = faces.iter().enumerate().map(|(i, f)| ((f.key(), f.stamp), i)).collect();
+        let at: HashMap<(Key, u64), usize> = faces.iter().enumerate().map(|(i, f)| ((f.key(), f.look), i)).collect();
         for old in &state.stacks {
             let members: Vec<usize> = old.iter().filter_map(|m| at.get(m).copied()).collect();
             if members.len() == old.len() {
@@ -443,8 +430,7 @@ pub(crate) fn stack(state: &mut StackState, faces: &[&Face], bar: f32, cancel: &
     }
     let stacked: HashSet<usize> = stacks.iter().flatten().copied().collect();
     let free: Vec<usize> = (0..faces.len()).filter(|i| !stacked.contains(i)).collect();
-    let fresh: Vec<usize> =
-        free.iter().copied().filter(|i| cold || faces.get(*i).is_none_or(|f| !state.seen.contains(&(f.key(), f.stamp)))).collect();
+    let fresh: Vec<usize> = free.iter().copied().filter(|i| cold || faces.get(*i).is_none_or(|f| !state.seen.contains(&(f.key(), f.look)))).collect();
     let new_count = fresh.len();
     // new faces join the stacks they fit
     let left = if stacks.is_empty() || fresh.is_empty() { fresh } else { w.join(&mut stacks, &fresh)? };
@@ -457,28 +443,43 @@ pub(crate) fn stack(state: &mut StackState, faces: &[&Face], bar: f32, cancel: &
     }
     progress(faces.len());
     for members in &mut stacks {
-        order_typical_first(&w, members);
+        typical_first(faces, members);
     }
     stacks.sort_by(|a, b| b.len().cmp(&a.len()).then(a.first().cmp(&b.first())));
     let stacked: HashSet<usize> = stacks.iter().flatten().copied().collect();
     state.bar = bar.to_bits();
-    state.stacks = stacks.iter().map(|m| m.iter().filter_map(|i| faces.get(*i).map(|f| (f.key(), f.stamp))).collect()).collect();
-    state.seen = (0..faces.len()).filter(|i| !stacked.contains(i)).filter_map(|i| faces.get(i).map(|f| (f.key(), f.stamp))).collect();
+    state.stacks = stacks.iter().map(|m| m.iter().filter_map(|i| faces.get(*i).map(|f| (f.key(), f.look))).collect()).collect();
+    state.seen = (0..faces.len()).filter(|i| !stacked.contains(i)).filter_map(|i| faces.get(i).map(|f| (f.key(), f.look))).collect();
     state.last_compared = w.compared.load(Ordering::Relaxed);
     state.last_new = new_count;
     Some(stacks)
 }
 
-/// `members` put with the face closest to the stack's centre first (ties: the lower index).
-fn order_typical_first(w: &Work, members: &mut [usize]) {
-    let centre = w.centroid(members);
-    let closeness = |m: &usize| -> f32 {
-        match (centre.as_deref(), w.faces.get(*m)) {
-            (Some(c), Some(f)) => matching::cosine(&f.embedding, c).unwrap_or(-1.0),
-            _ => -1.0,
+/// The mean of the embeddings `of` some faces, as a unit vector (`None` when they are not of one length).
+fn centroid<'a>(of: impl Iterator<Item = &'a [f32]>) -> Option<Vec<f32>> {
+    let mut sum: Option<Vec<f32>> = None;
+    for e in of {
+        let sum = sum.get_or_insert_with(|| vec![0f32; e.len()]);
+        if e.len() != sum.len() {
+            return None;
         }
-    };
-    members.sort_by(|a, b| closeness(b).total_cmp(&closeness(a)).then(a.cmp(b)));
+        for (s, x) in sum.iter_mut().zip(e) {
+            *s += x;
+        }
+    }
+    let sum = sum?;
+    let norm = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
+    (norm.is_finite() && norm > 1e-9).then(|| sum.into_iter().map(|x| x / norm).collect())
+}
+
+/// The faces `members` of a stack (places in `faces`) put with the one closest to the stack's centre first (ties: the lower place).
+pub(crate) fn typical_first<F: std::borrow::Borrow<Face>>(faces: &[F], members: &mut [usize]) {
+    let embedding = |m: &usize| faces.get(*m).map_or(&[][..], |f| &f.borrow().embedding[..]);
+    let Some(centre) = centroid(members.iter().map(embedding)) else { return members.sort_unstable() };
+    let closeness = |m: &usize| matching::cosine(embedding(m), &centre).unwrap_or(-1.0);
+    let mut ranked: Vec<(f32, usize)> = members.iter().map(|m| (closeness(m), *m)).collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    members.iter_mut().zip(ranked).for_each(|(m, (_, ranked))| *m = ranked);
 }
 
 #[cfg(test)]

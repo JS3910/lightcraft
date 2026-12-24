@@ -252,16 +252,24 @@ fn face_calibration_cost() {
 #[ignore = "timing harness: run it in a release build and read the printed times"]
 fn face_setting_cost() {
     for skewed in [false, true] {
-        time_setting(skewed);
+        time_setting(skewed, false);
     }
 }
 
-fn time_setting(skewed: bool) {
+/// The same library with its unnamed faces in shoots of eight near-identical ones: what stacking them all in one pool costs, and
+/// suggesting a name for each stack; beside it, what stacking them apart by the name each would be suggested costs.
+#[test]
+#[ignore = "timing harness: run it in a release build and read the printed times"]
+fn face_together_cost() {
+    time_setting(true, true);
+}
+
+fn time_setting(skewed: bool, shoots: bool) {
     use std::sync::atomic::AtomicBool;
 
     use lightcraft_catalog::{Op, Photo, Source};
 
-    use crate::faces_arrange::{Ask, Settings, State};
+    use crate::faces_arrange::{Ask, Scores, Settings, State, stacks, suggest};
     use crate::faces_magnets::find;
     use crate::faces_setting::work_out;
 
@@ -271,7 +279,12 @@ fn time_setting(skewed: bool) {
     s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let centres: Vec<Vec<f32>> = (0..people * 3 + 5).map(|_| unit((0..DIM).map(|_| rng.next()).collect())).collect();
+    let mut shoot = Vec::new();
     let mut faces = (0..named + unnamed).map(|i| {
+        if shoots && i > named && i % 8 != 0 {
+            let v: &Vec<f32> = &shoot;
+            return (region_at(i % 2, None), unit(v.iter().map(|x| x + 0.25 * rng.next() * 0.2).collect()));
+        }
         // (a tenth of the unnamed faces are of the named people)
         let one = if skewed { (people as f64 * f64::from(rng.next() + 0.5).powi(3)) as usize % people } else { i % people };
         let who = if i < named || i % 10 == 0 { one } else { people + i % (people * 2) };
@@ -283,6 +296,7 @@ fn time_setting(skewed: bool) {
             None => centres[who].clone(),
         };
         let v = unit(like.iter().map(|x| x + 0.5 * rng.next() * 0.2).collect());
+        shoot.clone_from(&v);
         (region_at(i % 2, (i < named).then(|| format!("Person {who}"))), v)
     });
     let mut last = None;
@@ -299,12 +313,13 @@ fn time_setting(skewed: bool) {
         last = Some(id);
     }
     let (mut state, quiet) = (State::default(), AtomicBool::new(false));
+    let mut apart: Vec<crate::faces_stack::StackState> = Vec::new();
     println!("{named} named faces of {people} people (skewed: {skewed}), {unnamed} unnamed, {} threads:", rayon::current_num_threads());
     let mut run = |s: &mut Session, what: &str| {
         let started = Instant::now();
         let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
         let listing = started.elapsed();
-        let ask = Ask::new(Settings { model: 1, threshold: 0.55, margin: 0.06 }, library, Some(Vec::new()));
+        let ask = Ask::new(Settings { model: 1, threshold: 0.55, margin: 0.06 }, library, (!shoots).then(Vec::new));
         let started = Instant::now();
         let input = ask.input();
         let laid_out = started.elapsed();
@@ -327,6 +342,35 @@ fn time_setting(skewed: bool) {
             shown.settings.margin,
             shown.measured,
             magnets.found.magnets.len()
+        );
+        if !shoots {
+            return;
+        }
+        // as it was: the faces nobody is suggested for, and those suggested each person, stacked apart
+        let mut pools: Vec<Vec<&crate::faces_arrange::Face>> = vec![Vec::new(); input.people.len() + 1];
+        for (i, (face, b)) in input.faces.iter().zip(&best).enumerate() {
+            let pool = magnets.suggestion(i, b, shown.settings).map_or(input.people.len(), |c| c.person);
+            pools[pool].push(face);
+        }
+        let bar = state.calibration.bar(&input.people, &quiet).expect("not cancelled");
+        let started = Instant::now();
+        apart.resize_with(pools.len(), Default::default);
+        let was: usize = pools
+            .iter()
+            .zip(&mut apart)
+            .map(|(p, kept)| crate::faces_stack::stack(kept, p, bar, &quiet, &|_| {}).expect("not cancelled").len())
+            .sum();
+        let as_it_was = started.elapsed();
+        let started = Instant::now();
+        let found = stacks(&mut state, &input, &quiet, &|_| {}).expect("not cancelled");
+        let stacking = started.elapsed();
+        let started = Instant::now();
+        let names = suggest(&state, &input, &Scores { best }, &magnets, &found, shown.settings, &quiet).expect("not cancelled");
+        println!(
+            "        stacked apart by suggestion {as_it_was:.2?} ({was} stacks); in one pool {stacking:.2?} ({} stacks), a name for each {:.2?} ({} faces suggested one)",
+            found.groups.len(),
+            started.elapsed(),
+            names.by_face.iter().flatten().count()
         );
     };
     run(&mut s, "first");

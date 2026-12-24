@@ -11,7 +11,12 @@
 //!
 //! A run ([`arrange`]) is six steps, each with a result of its own that the next ones read: [`score`] (the best people
 //! of each face), [`shown_setting`] (how strict to be, [`crate::faces_setting`]), [`faces_magnets::find`] (the named faces not
-//! to suggest by), [`suggest`] (a name for each face, or none), [`stacks`] and [`look_alikes`] (the order of the rest).
+//! to suggest by), [`stacks`] (the near-identical faces), [`suggest`] (a name for each stack and each other face, or none) and
+//! [`look_alikes`] (the order of the rest).
+//!
+//! The faces of a stack are suggested one name together: a person's score is the mean of the faces' scores against them
+//! ([`Together`]). The few people kept for each face are not enough for that, since the person who is best on the whole need not
+//! be among the best of every face; the bounds tell when somebody else has to be scored.
 //!
 //! Nothing here touches the session, so [`arrange`] runs on a thread of its own ([`crate::cmd`]'s `faces.unnamed`).
 
@@ -132,6 +137,8 @@ pub(crate) struct Face {
     pub ord: u32,
     /// What the face's own score depends on besides the named faces: its box, its embedding and its rejections.
     pub stamp: u64,
+    /// What it looks like: another value for another embedding, whatever it rejects.
+    pub look: u64,
     pub embedding: Arc<[f32]>,
     /// The names it rejected, trimmed and lower-cased.
     rejected: Vec<String>,
@@ -143,7 +150,8 @@ impl Face {
     pub fn new(photo: u64, bits: [u64; 4], ord: u32, embedding: Arc<[f32]>, rejected: &[String]) -> Face {
         let rejected: Vec<String> = rejected.iter().map(|r| r.trim().to_lowercase()).collect();
         let stamp = fingerprint(&(bits, &rejected, head_bits(&embedding)));
-        Face { photo, rect: bits, ord, stamp, embedding, rejected, hidden: false }
+        let look = fingerprint(&head_bits(&embedding));
+        Face { photo, rect: bits, ord, stamp, look, embedding, rejected, hidden: false }
     }
 
     /// A named face as if nobody had named it. Itself and the other faces of its photo are not what it is compared with.
@@ -300,6 +308,113 @@ impl Best {
     /// The best person when the bars say so: what [`matching::suggest`] says of the two.
     pub fn suggestion(&self, settings: Settings) -> Option<Candidate> {
         self.first.filter(|first| matching::passes(first.score, self.second.map(|c| c.score), settings.threshold, settings.margin))
+    }
+}
+
+/// How far a score may be off by rounding: the bounds of [`Together`] are sums taken in another order than the scores.
+const ROUNDING: f64 = 1e-5;
+
+/// Scores faces together: what the faces of a stack are suggested. A person's score is the mean of the scores of the faces that
+/// did not reject them. It reads what a [`Scorer`] kept of each face, and gives what scoring every face against everybody gives.
+pub(crate) struct Together<'a> {
+    scorer: &'a Scorer,
+    people: &'a [Person],
+    /// Everybody, in the order of `people`, without the faces that are left out.
+    crowd: Vec<Crowd<'a>>,
+    /// The place in `people` of each person the scorer knows, and of each name a face can reject.
+    at: HashMap<u32, usize>,
+    named: HashMap<&'a str, Vec<usize>>,
+    /// The people who have any of the faces that are left out: what was kept is too high for them.
+    fewer: HashSet<usize>,
+}
+
+impl<'a> Together<'a> {
+    /// `scorer` was just asked about these very `people`. Leaving out the named faces `left_out` must not raise anyone's score (it
+    /// cannot while two faces are left of each).
+    pub fn new(scorer: &'a Scorer, people: &'a [Person], left_out: &HashSet<Key>) -> Together<'a> {
+        // (0 is nobody's number)
+        let pid = |p: &Person| scorer.pids.get(&p.key).copied().unwrap_or_default();
+        let crowd: Vec<Crowd> = people.iter().map(|p| Crowd::new(pid(p), p, left_out)).collect();
+        let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, c) in crowd.iter().enumerate() {
+            named.entry(c.key).or_default().push(i);
+        }
+        let at = crowd.iter().enumerate().map(|(i, c)| (c.pid, i)).collect();
+        let fewer = people.iter().enumerate().filter(|(_, p)| p.has_any(left_out)).map(|(i, _)| i).collect();
+        Together { scorer, people, crowd, at, named, fewer }
+    }
+
+    /// What was kept of `face`: its best people, and what nobody else's score is above (`None`: nobody else has one).
+    fn kept(&self, face: &Face) -> (&'a [(u32, f32)], Option<f32>) {
+        match self.scorer.entries.get(&face.key()).filter(|e| e.stamp == face.stamp) {
+            // (those dropped from a tie score what the last one kept does)
+            Some(e) if e.stale => (&e.top, e.top.last().map(|(_, s)| *s)),
+            Some(e) => (&e.top, e.bound),
+            None => (&[], Some(1.0)),
+        }
+    }
+
+    /// The score of the person at `place` against `faces`.
+    fn score(&self, faces: &[&Face], place: usize) -> Option<Candidate> {
+        let c = self.crowd.get(place)?;
+        let of = |face: &&Face| {
+            let kept = || self.kept(face).0.iter().find(|(pid, _)| *pid == c.pid).map(|(_, s)| *s);
+            if self.fewer.contains(&place) { c.score(face) } else { kept().or_else(|| c.score(face)) }
+        };
+        let (sum, n) = faces.iter().filter_map(of).fold((0f64, 0usize), |(sum, n), s| (sum + f64::from(s), n + 1));
+        (n > 0).then(|| Candidate { person: place, score: (sum / n as f64) as f32 })
+    }
+
+    /// Who `faces` are suggested to be together at `settings`: the person with the best score, when the bars say so.
+    ///
+    /// The people who may score highest are scored first, until the rest cannot change the answer.
+    pub fn suggestion(&self, faces: &[&Face], settings: Settings) -> Option<Candidate> {
+        // at most this is the score of somebody none of the faces has among its best and none rejected (as a sum and a count) ...
+        let mut others = (0f64, 0usize);
+        // ... and this is what it differs by for the people one of them has or rejected
+        let mut differs: HashMap<usize, (f64, isize)> = HashMap::new();
+        for face in faces {
+            let (top, rest) = self.kept(face);
+            let (rest, counts) = rest.map_or((0.0, 0), |r| (f64::from(r), 1));
+            others = (others.0 + rest, others.1 + counts as usize);
+            for (place, score) in top.iter().filter_map(|(pid, s)| Some((*self.at.get(pid)?, f64::from(*s)))) {
+                let d = differs.entry(place).or_default();
+                *d = (d.0 + score - rest, d.1 + 1 - counts);
+            }
+            let rejected: HashSet<usize> = face.rejected.iter().filter_map(|r| self.named.get(r.as_str())).flatten().copied().collect();
+            for place in rejected {
+                let d = differs.entry(place).or_default();
+                *d = (d.0 - rest, d.1 - counts);
+            }
+        }
+        let mean = |sum: f64, n: usize| (n > 0).then(|| sum / n as f64 + ROUNDING);
+        // each person with the highest their score can be; no place: everybody else
+        let mut most: Vec<(Option<usize>, f64)> = differs
+            .iter()
+            .filter_map(|(place, (sum, n))| Some((Some(*place), mean(others.0 + sum, others.1.saturating_add_signed(*n))?)))
+            .chain(mean(others.0, others.1).map(|m| (None, m)))
+            .collect();
+        most.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+
+        let name = |c: &Candidate| self.people.get(c.person).map(|p| p.shown.as_str());
+        let mut best = Best::default();
+        for (who, most) in most {
+            let score = |c: Option<Candidate>| c.map_or(f64::NEG_INFINITY, |c| f64::from(c.score));
+            let (first, second) = (score(best.first), score(best.second));
+            let nobody_passes = first.max(most) < f64::from(settings.threshold);
+            if nobody_passes || second > most || first - most > f64::from(settings.margin) + ROUNDING {
+                break;
+            }
+            let scored: Vec<Candidate> = match who {
+                Some(place) => self.score(faces, place).into_iter().collect(),
+                None => (0..self.crowd.len()).into_par_iter().filter(|p| !differs.contains_key(p)).filter_map(|p| self.score(faces, p)).collect(),
+            };
+            let mut ranked: Vec<Candidate> = [best.first, best.second].into_iter().flatten().chain(scored).collect();
+            ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| name(a).cmp(&name(b))));
+            let mut ranked = ranked.into_iter();
+            best = Best { first: ranked.next(), second: ranked.next() };
+        }
+        best.suggestion(settings)
     }
 }
 
@@ -497,10 +612,8 @@ pub(crate) struct State {
     pub hidden: Scorer,
     /// The highest similarity between two people, for the stacking bar.
     pub calibration: crate::faces_stack::Calibration,
-    /// The stacks of the faces without a suggestion, as the last run left them.
+    /// The near-identical faces, as the last run left them (before any left for the name it rejected).
     pub stacks: crate::faces_stack::StackState,
-    /// The stacks of the faces suggested a name, a state for each name (faces suggested different names never share a stack).
-    pub named_stacks: HashMap<String, crate::faces_stack::StackState>,
     /// A fingerprint of the faces in look-alike order, and their order: reused while those are the same faces.
     chain_of: u64,
     chain: Vec<Key>,
@@ -554,11 +667,11 @@ pub(crate) struct Input {
 
 /// What a run worked out.
 pub(crate) struct Output {
-    /// A face to the stamp it was scored at, its suggested name and the score.
+    /// A face to the stamp it was scored at, its suggested name and the score (its stack's, when it is in one).
     pub suggestions: HashMap<Key, (u64, String, f32)>,
     /// The faces without a suggestion and in no stack (the first [`MAX_ARRANGED`]) in look-alike order.
     pub chain: Vec<Key>,
-    /// The stacks of faces without a suggestion, the biggest first: each face with the stamp it was stacked at, the most typical first.
+    /// The stacks, the biggest first: each face with the stamp it was stacked at, the most typical first.
     pub stacks: Vec<Vec<(Key, u64)>>,
     /// The bar the stacks were made at.
     pub bar: f32,
@@ -582,12 +695,8 @@ pub(crate) struct Scores {
     pub best: Vec<Best>,
 }
 
-/// The fourth step's result: who each face is suggested to be, in the order of [`Input::faces`].
-pub(crate) struct Suggestions {
-    pub by_face: Vec<Option<Candidate>>,
-}
-
-/// The fifth step's result. Faces are given by their place in [`Input::faces`].
+/// The fourth step's result: the near-identical faces, whatever they are suggested. Faces are given by their place in
+/// [`Input::faces`].
 pub(crate) struct Stacks {
     /// The faces of each stack, the most typical first.
     pub groups: Vec<Vec<usize>>,
@@ -598,6 +707,14 @@ pub(crate) struct Stacks {
     pub compared: usize,
 }
 
+/// The fifth step's result: who each face is suggested to be, and the stacks as they are shown. Faces are given by their place in
+/// [`Input::faces`].
+pub(crate) struct Suggestions {
+    /// The faces of a stack all have the stack's.
+    pub by_face: Vec<Option<Candidate>>,
+    /// The faces of each stack, the most typical first; the biggest stack first. No face rejected its stack's suggestion.
+    pub stacks: Vec<Vec<usize>>,
+}
 /// The last step's result: the faces without a suggestion and in no stack, look-alikes next to each other.
 pub(crate) struct LookAlikes {
     pub order: Vec<Key>,
@@ -625,48 +742,100 @@ fn shown_setting(state: &mut State, input: &Input, scores: &Scores, cancel: &Ato
     Some(work_out(input.settings, &input.people, &hidden, &scores.best))
 }
 
-/// Step 4: a name for each face whose best person passes, with every named face and without the magnets (step 3,
-/// [`faces_magnets::find`]).
-fn suggest(scores: &Scores, magnets: &Magnets, settings: Settings) -> Suggestions {
-    Suggestions { by_face: scores.best.iter().enumerate().map(|(i, b)| magnets.suggestion(i, b, settings)).collect() }
+/// Step 4: faces that are virtually certain to be one person are one stack, whatever name each of them would be suggested.
+/// `progress` is told how many faces are done. `None` when cancelled.
+pub(crate) fn stacks(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &dyn Fn(usize)) -> Option<Stacks> {
+    let bar = state.calibration.bar(&input.people, cancel)?;
+    let faces: Vec<&Face> = input.view.iter().filter_map(|i| input.faces.get(*i)).collect();
+    let found = crate::faces_stack::stack(&mut state.stacks, &faces, bar, cancel, progress)?;
+    let groups = found.into_iter().map(|s| s.into_iter().filter_map(|i| input.view.get(i).copied()).collect()).collect();
+    Some(Stacks { groups, bar, new: state.stacks.last_new, compared: state.stacks.last_compared })
 }
 
-/// Step 5: faces that are virtually certain to be one person are one stack. The faces without a suggestion are stacked among
-/// themselves, and so are the faces suggested one name, under the same bar and the same no-chaining rule. `progress` is told how
-/// many faces are done. `None` when cancelled.
-fn stacks(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &AtomicBool, progress: &dyn Fn(usize)) -> Option<Stacks> {
-    let mut plain: Vec<usize> = Vec::new();
-    let mut named: std::collections::BTreeMap<&str, Vec<usize>> = std::collections::BTreeMap::new();
-    for &i in &input.view {
-        match suggestions.by_face.get(i).copied().flatten().and_then(|c| input.people.get(c.person)) {
-            Some(person) => named.entry(&person.shown).or_default().push(i),
-            None => plain.push(i),
+/// Step 5: a name for each face and each stack whose best person passes, with every named face and without the magnets (step 3,
+/// [`faces_magnets::find`]). `None` when cancelled.
+pub(crate) fn suggest(
+    state: &State,
+    input: &Input,
+    scores: &Scores,
+    magnets: &Magnets,
+    stacks: &Stacks,
+    settings: Settings,
+    cancel: &AtomicBool,
+) -> Option<Suggestions> {
+    let mut by_face: Vec<Option<Candidate>> = scores.best.iter().enumerate().map(|(i, b)| magnets.suggestion(i, b, settings)).collect();
+    let left_out = magnets.found.keys();
+    let all = Together::new(&state.scorer, &input.people, &HashSet::new());
+    let without = (!left_out.is_empty() && !stacks.groups.is_empty()).then(|| Together::new(&state.scorer, &input.people, &left_out));
+    let name = |members: &[usize]| {
+        let faces: Vec<&Face> = members.iter().filter_map(|i| input.faces.get(*i)).collect();
+        let had = all.suggestion(&faces, settings)?;
+        match &without {
+            // (whoever has no magnet keeps their score, and nobody else's rises)
+            Some(without) if without.fewer.contains(&had.person) => {
+                faces_magnets::no_handover(Some(had), without.suggestion(&faces, settings), |a, b| a.person == b.person)
+            }
+            _ => Some(had),
+        }
+    };
+    let split = |stack: &Vec<usize>| if cancel.load(Ordering::Relaxed) { Vec::new() } else { split_by_rejection(input, stack, &name) };
+    let mut shown: Vec<(Vec<usize>, Option<Candidate>)> = stacks.groups.par_iter().flat_map_iter(split).collect();
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    // (a face that is left alone has the suggestion it gets by itself)
+    shown.retain(|(members, _)| members.len() >= 2);
+    shown.sort_by(|(a, _), (b, _)| b.len().cmp(&a.len()).then(a.first().cmp(&b.first())));
+    for (members, suggestion) in &shown {
+        for i in members {
+            if let Some(s) = by_face.get_mut(*i) {
+                *s = *suggestion;
+            }
         }
     }
-    let bar = state.calibration.bar(&input.people, cancel)?;
-    let mut out = Stacks { groups: Vec::new(), bar, new: 0, compared: 0 };
-    let mut before = 0;
-    let mut pool = |kept: &mut crate::faces_stack::StackState, places: &[usize]| -> Option<()> {
-        let faces: Vec<&Face> = places.iter().filter_map(|i| input.faces.get(*i)).collect();
-        let found = crate::faces_stack::stack(kept, &faces, bar, cancel, &|done| progress(before + done))?;
-        before += faces.len();
-        out.groups.extend(found.into_iter().map(|s| s.into_iter().filter_map(|i| places.get(i).copied()).collect::<Vec<_>>()));
-        out.new += kept.last_new;
-        out.compared += kept.last_compared;
-        Some(())
-    };
-    pool(&mut state.stacks, &plain)?;
-    for (name, places) in &named {
-        pool(state.named_stacks.entry((*name).to_string()).or_default(), places)?;
-    }
-    state.named_stacks.retain(|name, _| named.contains_key(name.as_str()));
-    Some(out)
+    Some(Suggestions { by_face, stacks: shown.into_iter().map(|(members, _)| members).collect() })
 }
 
+/// `stack` with what `name` suggests for it. Faces that rejected that name leave, and are a stack of their own again (they are still
+/// near-identical); the name has to be the suggestion of those that stay, else they all stay together without one.
+fn split_by_rejection(input: &Input, stack: &[usize], name: &dyn Fn(&[usize]) -> Option<Candidate>) -> Vec<(Vec<usize>, Option<Candidate>)> {
+    let (mut out, mut left) = (Vec::new(), stack.to_vec());
+    while !left.is_empty() {
+        let (mut stay, mut leave) = (left.clone(), Vec::new());
+        let suggestion = loop {
+            let Some(c) = name(&stay) else { break None };
+            let key = input.people.get(c.person).map_or("", |p| p.key.trim());
+            let (reject, keep): (Vec<usize>, Vec<usize>) = stay.iter().partition(|i| input.faces.get(**i).is_some_and(|f| f.rejects(key)));
+            if reject.is_empty() {
+                break Some(c);
+            }
+            // (cannot be: the score is that of the faces that did not reject them)
+            if keep.is_empty() {
+                break None;
+            }
+            leave.extend(reject);
+            stay = keep;
+        };
+        if suggestion.is_none() {
+            if left.len() < stack.len() {
+                crate::faces_stack::typical_first(&input.faces, &mut left);
+            }
+            out.push((left, None));
+            break;
+        }
+        if stay.len() < stack.len() {
+            crate::faces_stack::typical_first(&input.faces, &mut stay);
+        }
+        out.push((stay, suggestion));
+        leave.sort_unstable();
+        left = leave;
+    }
+    out
+}
 /// Step 6: put the faces without a suggestion and in no stack (the first [`MAX_ARRANGED`]) next to their look-alikes. `None`
 /// when cancelled.
-fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, stacks: &Stacks, cancel: &AtomicBool) -> Option<LookAlikes> {
-    let stacked: std::collections::HashSet<usize> = stacks.groups.iter().flatten().copied().collect();
+fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, cancel: &AtomicBool) -> Option<LookAlikes> {
+    let stacked: HashSet<usize> = suggestions.stacks.iter().flatten().copied().collect();
     let left: Vec<&Face> = input
         .view
         .iter()
@@ -684,7 +853,7 @@ fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, stac
     Some(LookAlikes { order: state.chain.clone(), reused })
 }
 
-/// A run: score the faces, suggest names, make stacks and put the rest in look-alike order. `None` when `cancel` was set. Run
+/// A run: score the faces, make stacks, suggest names and put the rest in look-alike order. `None` when `cancel` was set. Run
 /// it inside the rayon pool it should use.
 pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Output> {
     let sample = Sample::of(&input.people, input.faces.len());
@@ -697,9 +866,9 @@ pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, pro
     let scores = score(state, input, cancel, &|done, _| step(done))?;
     let shown = shown_setting(state, input, &scores, cancel, &|done, _| step(unnamed + done))?;
     let magnets = faces_magnets::find(&state.scorer, input, &scores.best, cancel)?;
-    let suggestions = suggest(&scores, &magnets, shown.settings);
-    let stacks = stacks(state, input, &suggestions, cancel, &|done| step(unnamed + hidden + done))?;
-    let chain = look_alikes(state, input, &suggestions, &stacks, cancel)?;
+    let stacks = stacks(state, input, cancel, &|done| step(unnamed + hidden + done))?;
+    let suggestions = suggest(state, input, &scores, &magnets, &stacks, shown.settings, cancel)?;
+    let chain = look_alikes(state, input, &suggestions, cancel)?;
     let named = input.view.iter().filter_map(|i| {
         let (face, c) = (input.faces.get(*i)?, suggestions.by_face.get(*i).copied().flatten()?);
         Some((face.key(), (face.stamp, input.people.get(c.person)?.shown.clone(), c.score)))
@@ -708,7 +877,7 @@ pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, pro
     Some(Output {
         suggestions: named.collect(),
         chain: chain.order,
-        stacks: stacks.groups.iter().map(|s| s.iter().filter_map(with_stamp).collect()).collect(),
+        stacks: suggestions.stacks.iter().map(|s| s.iter().filter_map(with_stamp).collect()).collect(),
         bar: stacks.bar,
         stack_new: stacks.new,
         stack_compared: stacks.compared,
@@ -864,6 +1033,14 @@ impl Jobs {
     /// Whether [`Jobs::shown`] and [`Jobs::magnets`] are for the library as it is.
     pub fn is_setting_current(&self, settings: Settings, library: &LibraryFaces) -> bool {
         self.last.as_ref().and_then(|l| l.setting).is_some_and(|(sig, _, _)| sig == Ask::setting_sig(settings, library))
+    }
+
+    /// What the last run suggests for the stack that the face `key` is in (its name and score, or nothing). `None` when it put the
+    /// face, as it is now (`stamp`), in no stack: the face goes by itself then.
+    pub fn stack_suggestion(&self, key: &Key, stamp: u64) -> Option<Option<(&str, f32)>> {
+        let last = self.last.as_ref()?;
+        last.stack_of.get(key).filter(|s| s.stamp == stamp)?;
+        Some(last.suggestions.get(key).filter(|(was, _, _)| *was == stamp).map(|(_, name, score)| (name.as_str(), *score)))
     }
 
     /// The photos the last run put in order: a run that is only for the setting keeps to them, so that the order on the screen
@@ -1044,7 +1221,7 @@ impl Jobs {
                     Some(score) => slots.push(Slot::suggested(score, *only)),
                     None => slots.push(Slot { chain: ALONE, ..Slot::new(Group::LookAlike, *only) }),
                 },
-                // a stack with a suggestion (all its faces share it) sorts among the suggested faces by its representative's score;
+                // a stack with a suggestion (all its faces share it) sorts among the suggested faces by its score;
                 // with `stacks_first` every stack goes ahead of the single faces, the biggest first, then by that score
                 [first, ..] => {
                     let size_order = usize::MAX - places.len();
@@ -1449,6 +1626,99 @@ mod tests {
         }
     }
 
+    /// Scored together from scratch: the person with the best mean of the faces' scores against them, a face counting for nobody it
+    /// rejected, when that passes.
+    fn reference_together(people: &[Person], faces: &[&Face], left_out: &HashSet<Key>, settings: Settings) -> Option<(usize, f32)> {
+        let mut means: Vec<(usize, f64)> = Vec::new();
+        for (i, p) in people.iter().enumerate() {
+            let theirs = p.without(left_out).1;
+            let scores: Vec<f64> = faces
+                .iter()
+                .filter(|f| !f.rejected.contains(&p.key))
+                .map(|f| {
+                    let mut c: Vec<f32> = theirs.iter().map(|e| f.embedding.iter().zip(*e).map(|(x, y)| x * y).sum()).collect();
+                    c.sort_by(|a, b| b.total_cmp(a));
+                    f64::from(c[0] + c[1]) / 2.0
+                })
+                .collect();
+            if !scores.is_empty() {
+                means.push((i, scores.iter().sum::<f64>() / scores.len() as f64));
+            }
+        }
+        means.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let (best, next) = (*means.first()?, means.get(1).map_or(f64::NEG_INFINITY, |n| n.1));
+        (best.1 >= f64::from(settings.threshold) && best.1 - next >= f64::from(settings.margin)).then_some((best.0, best.1 as f32))
+    }
+
+    #[test]
+    fn faces_scored_together_get_what_scoring_each_against_everybody_gives_also_someone_kept_for_none_of_them() {
+        let dim = 12;
+        let (mut suggested, mut not_kept, mut nobody) = (0, 0, 0);
+        for seed in 1..=60u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let near = |rng: &mut Rng, centre: &[f32], much: f32| -> Arc<[f32]> {
+                let other = rng.unit(dim);
+                let v: Vec<f32> = centre.iter().zip(other.iter()).map(|(x, y)| x + much * y).collect();
+                let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+                v.iter().map(|x| x / n).collect()
+            };
+            // thirty people with four faces each, who all look somewhat like the faces
+            let centre = rng.unit(dim);
+            let (mut people, mut named) = (Vec::new(), Vec::new());
+            for i in 0..30u64 {
+                let who = near(&mut rng, &centre, 1.0);
+                let mut p = Person::new(format!("p{i:02}"), format!("P{i:02}"));
+                for k in 0..4 {
+                    let at = (1000 + i * 10 + k, [0; 4], 0);
+                    p.add("", at, near(&mut rng, &who, 0.5));
+                    named.push(at);
+                }
+                people.push(p);
+            }
+            let faces: Vec<Face> = (0..40)
+                .map(|id| {
+                    let rejected: Vec<String> = (0..rng.below(3)).map(|_| format!("P{:02}", rng.below(30))).collect();
+                    Face::new(id, [0; 4], 0, near(&mut rng, &centre, 1.2), &rejected)
+                })
+                .collect();
+            let mut scorer = Scorer::default();
+            scorer.best(1, &people, &faces, &AtomicBool::new(false), &|_, _| {}).expect("not cancelled");
+            // one face of some of the people is left out
+            let some: HashSet<Key> = (0..8).map(|i| named[i * 4]).collect();
+            for (threshold, margin) in [(0.5, 0.0), (0.6, 0.01), (0.7, 0.03)] {
+                let settings = Settings { model: 1, threshold, margin };
+                for size in [2, 3, 5, 12] {
+                    let mut group: Vec<&Face> = Vec::new();
+                    while group.len() < size {
+                        let f = &faces[rng.below(faces.len())];
+                        if !group.iter().any(|g| g.photo == f.photo) {
+                            group.push(f);
+                        }
+                    }
+                    for left_out in [&HashSet::new(), &some] {
+                        let got = Together::new(&scorer, &people, left_out).suggestion(&group, settings);
+                        let want = reference_together(&people, &group, left_out, settings);
+                        match (got, want) {
+                            (None, None) => nobody += 1,
+                            (Some(got), Some((person, score))) => {
+                                assert!(got.person == person && (got.score - score).abs() < 1e-5, "seed {seed}: {got:?}, {person} at {score}");
+                                suggested += 1;
+                                let pid = scorer.pids[&people[person].key];
+                                let kept = |f: &&Face| scorer.entries[&f.key()].top.iter().any(|(p, _)| *p == pid);
+                                not_kept += usize::from(!group.iter().all(kept));
+                            }
+                            other => panic!("seed {seed}, {size} faces at {threshold}, {margin}: {other:?}"),
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            suggested > 50 && not_kept > 50 && nobody > 50,
+            "{suggested} suggested, {not_kept} of them not kept for every face, {nobody} without"
+        );
+    }
+
     #[test]
     fn a_change_scores_only_the_people_whose_faces_changed() {
         let mut rng = Rng(7);
@@ -1530,8 +1800,8 @@ mod tests {
         let mut w = World::default();
         let ann = rng.unit(16);
         w.named.push(Named { name: "Ann".into(), id: 1, embedding: ann.clone() });
-        // a pool of faces suggested Ann and one of faces nobody is suggested for
-        for id in 2..42 {
+        // (more faces than are looked at in one go)
+        for id in 2..602 {
             let embedding = if id % 2 == 0 { ann.clone() } else { rng.unit(16) };
             w.loose.push(Loose { id, rect: 0, embedding, rejected: Vec::new() });
         }
@@ -1541,8 +1811,8 @@ mod tests {
         arrange(&mut State::default(), &input, &AtomicBool::new(false), &note).expect("not cancelled");
         let told = told.into_inner().unwrap();
         assert!(told.windows(2).all(|w| w[0].0 <= w[1].0), "{told:?}");
-        assert!(told.iter().any(|(done, all)| done * 2 > *all && done < all), "the stacking is told between its pools: {told:?}");
-        assert_eq!(told.last(), Some(&(40, 40)));
+        assert!(told.iter().any(|(done, all)| done * 2 > *all && done < all), "the stacking is told while it goes on: {told:?}");
+        assert_eq!(told.last(), Some(&(600, 600)));
     }
 
     #[test]

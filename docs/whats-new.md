@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Near-identical unnamed faces get one suggestion together
+- A stack now holds all the near-identical faces, also when LightCraft would suggest different names for some of them, or none. The
+  whole stack gets one suggestion, or none, from how much its faces look like each person on average. One odd shot no longer
+  gets a name of its own, and a poor shot gets the name of the others.
+- The loupe and the name box show the same name for each face of the stack.
+- Reject the name for one face of an open stack, and that face leaves it; the others keep the name.
+- `faces.suggest` says with `stacked` whether a face has its stack's suggestion.
+
 ### One odd named face no longer attracts strangers
 - A face you named that looks unlike the rest of its person (lying down, in profile, boxed or named wrongly) could have hundreds of
   strangers suggested as that person. LightCraft now finds such faces and leaves them out of suggesting. They keep their name and

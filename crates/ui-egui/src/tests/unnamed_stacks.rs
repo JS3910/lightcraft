@@ -524,6 +524,12 @@ fn the_tiles_on_screen_keep_their_places_when_a_stack_forms_grows_and_is_named()
     );
     assert_eq!(grown[..at], formed[..at], "the tiles before it did not move");
 
+    // --- it is suggested a name: the engine now lists it first, and on the screen nothing moves
+    assert!(ids(&grown).iter().position(|i| *i == head) > Some(0), "the stack is not the first tile");
+    put(&mut h, p0, 0.1, unit(&[(13, 1.0)]));
+    look_again(&mut h, "suggested", |l| l.faces.iter().any(|f| f.is_stack() && f.suggestion.as_deref() == Some("Ann Lee")));
+    assert_eq!(grid(&mut h), grown);
+
     // --- it is named: the stack leaves and the tiles after it move up one place
     let stack_at = ids(&grown).iter().position(|i| *i == head).unwrap();
     ok(&mut h, "ui.clickWidget", json!({"id": head.replace("unnamed-face:", "unnamed-name:")}));
