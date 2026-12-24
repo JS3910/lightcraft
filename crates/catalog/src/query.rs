@@ -5,7 +5,7 @@ use std::cmp::Ordering::Equal;
 use serde::{Deserialize, Serialize};
 
 use crate::person_ref::{is_in, is_same, name_in};
-use crate::{AlbumId, Catalog, ColorLabel, Flag, MediaKind, PersonRef, Photo, PhotoId};
+use crate::{AlbumId, Catalog, ColorLabel, Flag, MediaKind, PersonId, PersonRef, Photo, PhotoId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -443,11 +443,13 @@ impl Filter {
         self.people_all &= self.people.len() > 1;
     }
 
-    /// The filter for finding more photos of the person called `name`: what asks for them is left out, and everyone else who
-    /// is required stays. Of several people any of whom will do, all are left out (a photo with `name` passes anyway).
-    pub fn without_person(&self, cat: &Catalog, name: &str) -> Filter {
-        let name = PersonRef::from(name);
-        let theirs = |who: &PersonRef| is_same(&name, &PersonRef::Name(cat.name_of(who)));
+    /// The filter for finding more photos of `person`: what asks for them is left out, and everyone else who
+    /// is required stays. Of several people any of whom will do, all are left out (a photo with `person` passes anyway).
+    pub fn without_person(&self, cat: &Catalog, person: PersonId) -> Filter {
+        let theirs = |who: &PersonRef| match who {
+            PersonRef::Id(id) => *id == person,
+            PersonRef::Name(name) => cat.person_named(name) == Some(person),
+        };
         let mut f = self.clone();
         f.person = f.person.filter(|who| !theirs(who));
         if f.people.iter().any(theirs) {
@@ -1152,8 +1154,7 @@ impl Catalog {
 
     /// The people named on faces in the library (MWG regions read from XMP): how many photos each
     /// appears in and the photo showing their largest face (for a card's picture). Most photos first,
-    /// then by name. Names that differ only in case are one person, shown as first seen (by the lowest photo id); a person
-    /// twice in one photo counts once.
+    /// then by name. A person twice in one photo counts once.
     pub fn people(&self) -> Vec<Person> {
         self.people_in(&Filter::default())
     }
@@ -1176,32 +1177,27 @@ impl Catalog {
     }
 
     fn people_of<P: AsRef<Photo>>(photos: impl Iterator<Item = P>) -> Vec<Person> {
-        let mut m: std::collections::HashMap<String, (Person, f64, PhotoId)> = Default::default();
+        let mut m: std::collections::HashMap<PersonId, (Person, f64)> = Default::default();
         for p in photos {
             let p = p.as_ref();
-            let mut seen: Vec<String> = Vec::new();
+            let mut seen: Vec<PersonId> = Vec::new();
             for r in p.meta.regions.iter().filter(|r| r.kind == lightcraft_meta::RegionKind::Face) {
-                let Some(name) = r.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) else { continue };
-                let key = name.to_lowercase();
+                // (whoever has an id has a name, spelled the same on every face)
+                let (Some(id), Some(name)) = (r.person, &r.name) else { continue };
                 // the face's size in pixels of the photo
                 let area = (r.rect.x1 - r.rect.x0) * (r.rect.y1 - r.rect.y0) * p.width as f64 * p.height as f64;
-                let (person, best, spelled_in) = m
-                    .entry(key.clone())
-                    .or_insert_with(|| (Person { id: r.person, name: name.to_string(), count: 0, photo: p.id, face: r.rect }, area, p.id));
-                // the spelling is the lowest photo id's, so the order the photos come in does not change it
-                if p.id < *spelled_in {
-                    (person.name, *spelled_in) = (name.to_string(), p.id);
-                }
-                if !seen.contains(&key) {
+                let (person, best) =
+                    m.entry(id).or_insert_with(|| (Person { id: Some(id), name: name.clone(), count: 0, photo: p.id, face: r.rect }, area));
+                if !seen.contains(&id) {
                     person.count += 1;
-                    seen.push(key);
+                    seen.push(id);
                 }
                 if area > *best || (area == *best && p.id < person.photo) {
                     (person.photo, person.face, *best) = (p.id, r.rect, area);
                 }
             }
         }
-        let mut v: Vec<Person> = m.into_values().map(|(p, _, _)| p).collect();
+        let mut v: Vec<Person> = m.into_values().map(|(p, _)| p).collect();
         v.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
         v
     }
@@ -1211,7 +1207,7 @@ impl Catalog {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Person {
     /// Always there for a face the catalog holds.
-    pub id: Option<crate::PersonId>,
+    pub id: Option<PersonId>,
     pub name: String,
     /// Photos they appear in.
     pub count: usize,

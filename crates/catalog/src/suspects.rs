@@ -138,7 +138,7 @@ impl Suspects {
 
 /// The key of the named face at `index` of the photo's regions; `None` for any other region.
 pub fn named_face_key(photo: &Photo, index: usize) -> Option<FaceKey> {
-    let named = |r: &&Region| r.kind == RegionKind::Face && r.name.is_some();
+    let named = |r: &&Region| r.kind == RegionKind::Face && r.person.is_some();
     let bits = |r: &Region| [r.rect.x0, r.rect.y0, r.rect.x1, r.rect.y1].map(f64::to_bits);
     let own = bits(photo.meta.regions.get(index).filter(named)?);
     let before = photo.meta.regions.iter().take(index).filter(named).filter(|r| bits(r) == own).count();

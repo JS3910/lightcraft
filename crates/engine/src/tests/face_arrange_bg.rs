@@ -398,6 +398,69 @@ fn a_change_costs_what_it_changed_and_the_runs_hand_what_they_kept_to_the_next()
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Nobody's faces change with a name: the order of the last run stands, and every answer has the new name at once.
+#[test]
+fn a_rename_and_its_undo_score_nothing_and_every_answer_has_the_new_name_at_once() {
+    let (mut s, d, [a, b, c]) = library("bg-rename");
+    // photo c: two faces like Ann that are alike enough for a stack; the face of photo b has rejected her
+    s.faces.index.insert(c.0, &region(0.1, None).rect, unit64(&[(0, 0.7), (8, 0.71)]));
+    s.faces.index.insert(c.0, &region(0.5, None).rect, unit64(&[(0, 0.69), (8, 0.72)]));
+    s.execute("faces.reject", &json!({"faces": [{"photo": b.0, "index": 0}], "name": "Ann"})).unwrap();
+    let before = settled(&mut s);
+    assert_eq!(before["stacks"], 1, "{before}");
+    let ann = s.catalog.person_named("Ann").unwrap();
+    let runs = taken(&s);
+    let shows = |s: &mut Session, name: &str| {
+        let now = ask(s, false);
+        assert_eq!((now["complete"].clone(), now["ordering"].clone(), taken(s)), (json!(true), json!(false), runs), "{name}: no run");
+        assert_eq!((keys(&now), rows(s)), (keys(&before), 0), "{name}: the order is the one there was");
+        let who = json!([name, ann]);
+        let said = |v: &Value| json!([v["name"], v["personId"]]);
+        let listed = |photo: PhotoId, index: u64| super::face_recognize::entry_listing(&now, photo.0, index).unwrap()["suggestion"].clone();
+        assert_eq!((said(&listed(a, 2)), said(&listed(c, 0))), (who.clone(), who.clone()), "a face and a stack: {now}");
+        assert_eq!(listed(b, 0), Value::Null, "{name}: who was rejected stays rejected");
+        let r = s.execute("faces.suggest", &json!({"ids": [a.0, b.0, c.0], "budgetMs": 0})).unwrap();
+        let faces: Vec<&Value> = r["photos"].as_array().unwrap().iter().flat_map(|p| p["faces"].as_array().unwrap()).collect();
+        let suggested: Vec<Value> = faces.iter().filter(|f| !f["suggestion"].is_null()).map(|f| said(&f["suggestion"])).collect();
+        assert_eq!(suggested, vec![who.clone(); 3], "{r}");
+        assert_eq!(faces.iter().filter(|f| f["stacked"] == true).count(), 2, "{name}: the stack is still known: {r}");
+        let rank = s.execute("faces.rank", &json!({"id": b.0, "index": 0})).unwrap();
+        let rejected: Vec<Value> = rank["ranking"].as_array().unwrap().iter().filter(|r| r["rejected"] == true).map(said).collect();
+        assert_eq!(rejected, vec![who], "{rank}");
+        assert_eq!(s.execute("faces.magnets", &json!({"wait": false})).unwrap()["complete"], true);
+    };
+    shows(&mut s, "Ann");
+    // (another name, and another spelling of the one there was)
+    for (from, to) in [("Ann", "Zoe"), ("Zoe", "ZOE")] {
+        s.execute("faces.renamePerson", &json!({"from": from, "to": to})).unwrap();
+        shows(&mut s, to);
+    }
+    for name in ["Zoe", "Ann"] {
+        s.execute("edit.undo", &json!({})).unwrap();
+        shows(&mut s, name);
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Combining two people does move faces: that is worked out again, for those two only, and so is its undo.
+#[test]
+fn combining_two_people_scores_those_two_and_undo_gives_back_what_there_was() {
+    let (mut s, d, [_, b, c]) = library("bg-combine");
+    // photo c holds two more people, who have no part in it
+    set_regions(&mut s, c, vec![region(0.1, Some("Cy")), region(0.5, Some("Di"))]);
+    let before = s.execute("faces.unnamed", &json!({})).unwrap();
+    let unnamed = before["total"].as_u64().unwrap() as usize;
+    assert_eq!(suggestion(&before, b, 0).as_deref(), Some("Ann"));
+    s.execute("faces.renamePerson", &json!({"from": "Ann", "to": "Bob", "merge": true})).unwrap();
+    let combined = s.execute("faces.unnamed", &json!({})).unwrap();
+    assert_eq!(s.faces.arrange.last_scored, unnamed * 2, "each face against Ann, who has gone, and Bob");
+    assert_eq!(suggestion(&combined, b, 0), None, "Bob's two faces are unlike each other, and the face is like one of them");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(s.execute("faces.unnamed", &json!({})).unwrap(), before);
+    assert_eq!(s.faces.arrange.last_scored, unnamed * 2);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// What scoring every face against every named person from scratch suggests for each unnamed face: the order the
 /// suggestion code used before there was a background job, and the figures to compare with.
 fn from_scratch(s: &Session, threshold: f32) -> Vec<((u64, usize), Option<(String, f32)>)> {
@@ -419,7 +482,7 @@ fn from_scratch(s: &Session, threshold: f32) -> Vec<((u64, usize), Option<(Strin
             let keys: Vec<String> = rejected.iter().map(|r| r.trim().to_lowercase()).collect();
             let kept: Vec<(&str, &[f32])> = refs.iter().filter(|(n, _)| !keys.contains(&n.trim().to_lowercase())).copied().collect();
             let x = matching::suggest(&matching::rank(&e, &kept), threshold, 0.06);
-            ((p, i), x.map(|x| (x.name, x.score)))
+            ((p, i), x.map(|x| (x.person.to_string(), x.score)))
         })
         .collect();
     out.sort_by_key(|(k, _)| *k);

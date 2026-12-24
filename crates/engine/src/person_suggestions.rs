@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use lightcraft_catalog::PersonId;
 use lightcraft_faces::matching::cosine;
 use lightcraft_geom::Rect;
 use rayon::prelude::*;
@@ -78,7 +79,7 @@ struct TakenUp {
 }
 
 pub(crate) struct Suggestions {
-    pub name: String,
+    pub person: PersonId,
     pub tag: String,
     pub index_edits: u64,
     pub stamp: Option<(u64, u64)>,
@@ -107,9 +108,9 @@ pub(crate) struct Suggestions {
 }
 
 impl Suggestions {
-    pub fn new(name: String, tag: String) -> Self {
+    pub fn new(person: PersonId, tag: String) -> Self {
         Self {
-            name,
+            person,
             tag,
             index_edits: 0,
             stamp: None,
@@ -383,14 +384,14 @@ fn same_face(a: &Face, b: &Face) -> bool {
     a.rect == b.rect && Arc::ptr_eq(&a.embedding, &b.embedding)
 }
 
-/// What a person's job is written as ([`Suggestions::encode`]): `"LCFM"`, the version, then (little-endian) the model tag and
-/// the person's key (each a `u16` length and the bytes), the gallery (`u32` count, then per face its photo `u64`, region
+/// What a person's job is written as ([`Suggestions::encode`]): `"LCFM"`, the version, then (little-endian) the model tag (a
+/// `u16` length and the bytes), the person's id `u64`, the gallery (`u32` count, then per face its photo `u64`, region
 /// `u32` and embedding hash `u64`, in the job's order) and the candidates (`u32` count, then per face its photo, region and
 /// hash, how many of the gallery's faces it was compared with `u32`, the best score left out `f32` (NaN: none), and its
 /// closest gallery faces, a `u8` count of at most two and each one's place in the gallery `u32` and score `f32`), and last a
 /// `u64` hash of everything before it ([`bytes_hash`]), so that a damaged file is refused rather than read as other scores.
 const MAGIC: &[u8; 4] = b"LCFM";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 /// The closest gallery faces kept of each candidate in the file: the two its score is the mean of. The spares
 /// [`BestTwo`] keeps in memory are folded into the best score left out, so a candidate whose best face is taken away after
 /// a load is compared again rather than ranked by a spare it no longer has.
@@ -501,11 +502,10 @@ impl Suggestions {
         let mut out = Vec::with_capacity(64 + self.gallery.len() * 20 + self.candidates.len() * 45);
         out.extend_from_slice(MAGIC);
         out.push(VERSION);
-        for text in [&self.tag, &self.name] {
-            let text = text.as_bytes().get(..usize::from(u16::MAX)).unwrap_or(text.as_bytes());
-            out.extend_from_slice(&(text.len() as u16).to_le_bytes());
-            out.extend_from_slice(text);
-        }
+        let tag = self.tag.as_bytes().get(..usize::from(u16::MAX)).unwrap_or(self.tag.as_bytes());
+        out.extend_from_slice(&(tag.len() as u16).to_le_bytes());
+        out.extend_from_slice(tag);
+        out.extend_from_slice(&self.person.0.to_le_bytes());
         let face = |out: &mut Vec<u8>, f: &Face, hash: u64| {
             out.extend_from_slice(&f.key.0.to_le_bytes());
             out.extend_from_slice(&u32::try_from(f.key.1).unwrap_or(u32::MAX).to_le_bytes());
@@ -551,20 +551,20 @@ impl Suggestions {
         out
     }
 
-    /// The job [`Suggestions::encode`] wrote for `name` with model `tag`, fitted to the person's faces now (`gallery`) and the
+    /// The job [`Suggestions::encode`] wrote for `person` with model `tag`, fitted to the person's faces now (`gallery`) and the
     /// faces they may be (`candidates`): a face is the one written only when it is at the same photo and region and its
     /// embedding hashes the same. The faces the gallery had then and has no longer are taken out by the next
     /// [`Suggestions::refresh`], with what they did to each candidate's score, and the faces it has gained since are compared
     /// then; a candidate not written is compared from the start. `None` for a file of another person, model or version, or one
     /// that is damaged. The job comes back without a stamp and with every candidate in scope: the caller sets its scope and
     /// refreshes it with the same faces before using it.
-    pub fn decode(bytes: &[u8], name: &str, tag: &str, gallery: &[Face], candidates: &[Face]) -> Option<Suggestions> {
+    pub fn decode(bytes: &[u8], person: PersonId, tag: &str, gallery: &[Face], candidates: &[Face]) -> Option<Suggestions> {
         let (bytes, check) = bytes.split_last_chunk::<8>()?;
         if bytes_hash(bytes) != u64::from_le_bytes(*check) {
             return None;
         }
         let mut r = Reader(bytes.strip_prefix(MAGIC.as_slice())?);
-        if r.u8()? != VERSION || r.text()? != tag || r.text()? != name {
+        if r.u8()? != VERSION || r.text()? != tag || r.u64()? != person.0 {
             return None;
         }
         let now: HashMap<Key, &Face> = gallery.iter().map(|f| (f.key, f)).collect();
@@ -599,7 +599,7 @@ impl Suggestions {
         }
         kept.sort_by_key(|c| c.face.key);
         kept.dedup_by_key(|c| c.face.key);
-        let mut job = Suggestions::new(name.to_string(), tag.to_string());
+        let mut job = Suggestions::new(person, tag.to_string());
         job.gallery = then;
         job.candidates = kept;
         job.next = job.candidates.iter().position(|c| c.compared < job.gallery.len()).unwrap_or(job.candidates.len());
@@ -611,6 +611,8 @@ impl Suggestions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ANN: PersonId = PersonId(1);
 
     fn face(id: u64, embedding: Arc<[f32]>) -> Face {
         Face { key: (id, 0), rect: Rect { x0: 0.1, y0: 0.1, x1: 0.5, y1: 0.5 }, view: Rect { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }, embedding }
@@ -628,7 +630,7 @@ mod tests {
         };
         let embeddings: Vec<Arc<[f32]>> = (0..80).map(|_| (0..8).map(|_| (rng() % 2001) as f32 / 1000.0 - 1.0).collect::<Vec<_>>().into()).collect();
         let mut named: Vec<bool> = (0..embeddings.len()).map(|i| i < 12).collect();
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         for step in 0..60u64 {
             for _ in 0..1 + rng() % 3 {
                 let at = rng() % named.len();
@@ -682,7 +684,7 @@ mod tests {
         let pick = |embeddings: &[Arc<[f32]>], named: &[bool], want: bool| -> Vec<Face> {
             embeddings.iter().zip(named).enumerate().filter(|(_, (_, n))| **n == want).map(|(i, (e, _))| face(i as u64, e.clone())).collect()
         };
-        let mut job = Suggestions::new("ann".into(), "model@1".into());
+        let mut job = Suggestions::new(ANN, "model@1".into());
         job.refresh(pick(&embeddings, &named, true), pick(&embeddings, &named, false), (0, 0));
         for step in 1..40u64 {
             // part-way or complete, it is written
@@ -700,7 +702,7 @@ mod tests {
                 embeddings[at] = random(&mut rng);
             }
             let (gallery, candidates) = (pick(&embeddings, &named, true), pick(&embeddings, &named, false));
-            job = Suggestions::decode(&bytes, "ann", "model@1", &gallery, &candidates).unwrap_or_else(|| panic!("step {step}: read back"));
+            job = Suggestions::decode(&bytes, ANN, "model@1", &gallery, &candidates).unwrap_or_else(|| panic!("step {step}: read back"));
             assert!(!job.dirty, "what was read back is what the file holds");
             let unnamed = candidates.len();
             job.refresh(gallery, candidates, (step, 0));
@@ -710,8 +712,8 @@ mod tests {
         }
         let bytes = job.encode();
         let (gallery, candidates) = (pick(&embeddings, &named, true), pick(&embeddings, &named, false));
-        assert!(Suggestions::decode(&bytes, "bob", "model@1", &gallery, &candidates).is_none(), "another person's file");
-        assert!(Suggestions::decode(&bytes, "ann", "model@2", &gallery, &candidates).is_none(), "another model's file");
+        assert!(Suggestions::decode(&bytes, PersonId(2), "model@1", &gallery, &candidates).is_none(), "another person's file");
+        assert!(Suggestions::decode(&bytes, ANN, "model@2", &gallery, &candidates).is_none(), "another model's file");
     }
 
     /// What was compared in one view is kept for the others: a view of other photos, or of overlapping ones, compares only the
@@ -731,7 +733,7 @@ mod tests {
         // (photos 4..16, 12..28 and 28..40: the first two overlap, the third is apart)
         let view = |from: u64, to: u64| Some((from..to).collect::<HashSet<u64>>());
         let waiting = |job: &Suggestions| job.candidates.iter().filter(|c| c.compared < job.gallery.len()).count();
-        let mut job = Suggestions::new("ann".into(), "m".into());
+        let mut job = Suggestions::new(ANN, "m".into());
         let mut stamp = 0;
         let mut look = |job: &mut Suggestions, named: usize, scope: Option<HashSet<u64>>| {
             stamp += 1;
@@ -754,7 +756,7 @@ mod tests {
         assert_eq!(look(&mut job, named, None), 35 - 12, "the whole library: every face but the third view's, for that one face");
         let bytes = job.encode();
         for scope in [view(20, 30), None] {
-            let mut back = Suggestions::decode(&bytes, "ann", "m", &gallery(named), &candidates(named)).unwrap();
+            let mut back = Suggestions::decode(&bytes, ANN, "m", &gallery(named), &candidates(named)).unwrap();
             back.in_scope = scope.clone();
             back.refresh(gallery(named), candidates(named), (99, 0));
             assert!(back.complete(), "read back, any view is complete as it opens");
@@ -775,13 +777,13 @@ mod tests {
             .collect();
         let gallery = || looks.iter().take(4).enumerate().map(|(i, e)| face(i as u64, e.clone())).collect::<Vec<_>>();
         let candidates = || looks.iter().enumerate().skip(4).map(|(i, e)| face(i as u64, e.clone())).collect::<Vec<_>>();
-        let mut job = Suggestions::new("ann".into(), "m".into());
+        let mut job = Suggestions::new(ANN, "m".into());
         job.refresh(gallery(), candidates(), (1, 0));
         job.step(None);
         let bytes = job.encode();
         let refs: Vec<&[f32]> = looks.iter().take(4).map(|e| &e[..]).collect();
         let check = |damaged: &[u8], what: &str| {
-            if let Some(mut job) = Suggestions::decode(damaged, "ann", "m", &gallery(), &candidates()) {
+            if let Some(mut job) = Suggestions::decode(damaged, ANN, "m", &gallery(), &candidates()) {
                 job.refresh(gallery(), candidates(), (2, 0));
                 job.step(None);
                 scores_as_from_scratch(&job, &refs, 8, what);
@@ -804,7 +806,7 @@ mod tests {
         let embedding: Arc<[f32]> = Arc::from([1.0, 0.0]);
         let gallery = || (0..100).map(|i| face(i, embedding.clone())).collect();
         let candidates = |count| (1000..1000 + count).map(|i| face(i, embedding.clone())).collect();
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh_incremental(gallery(), candidates(10), (1, 1));
         let mut first_published = None;
         let mut completed = None;
@@ -845,7 +847,7 @@ mod tests {
     #[test]
     fn synchronous_query_can_include_deferred_faces_before_the_active_pass_finishes() {
         let embedding: Arc<[f32]> = Arc::from([1.0, 0.0]);
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh_incremental(vec![face(1, embedding.clone())], vec![face(10, embedding.clone())], (1, 1));
         job.refresh_incremental(vec![face(1, embedding.clone())], vec![face(10, embedding.clone()), face(11, embedding.clone())], (1, 2));
         assert_eq!(job.progress().1, 1, "the active cohort stays fixed");
@@ -861,7 +863,7 @@ mod tests {
     fn budgeted_scores_equal_original_matching_and_keep_tie_order() {
         let gallery: Vec<Arc<[f32]>> = vec![Arc::from([1.0, 0.0]), Arc::from([0.8, 0.6]), Arc::from([0.6, 0.8])];
         let refs: Vec<_> = gallery.iter().map(|e| ("person", e.as_ref())).collect();
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh(
             gallery.iter().enumerate().map(|(i, e)| face(i as u64, e.clone())).collect(),
             vec![face(10, Arc::from([0.0, 1.0])), face(9, Arc::from([0.0, 1.0]))],
@@ -885,7 +887,7 @@ mod tests {
         let a: Arc<[f32]> = Arc::from([1.0, 0.0]);
         let b: Arc<[f32]> = Arc::from([0.8, 0.6]);
         let c: Arc<[f32]> = Arc::from([0.6, 0.8]);
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh(vec![face(1, a.clone())], vec![face(2, b.clone()), face(3, c.clone())], (1, 1));
         job.step(None);
         // Newly confirmed example sorts before the old one: the cached gallery order must survive.
@@ -936,7 +938,7 @@ mod tests {
             assert!(ranked.is_disjoint(&rescoring), "{ranked:?} {rescoring:?}");
             ranked.union(&rescoring).copied().collect()
         };
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh(vec![face(1, a.clone())], candidates(&[]), (1, 1));
         job.step(None);
         let before: HashMap<u64, f32> = job.results(-1.0, 100).into_iter().map(|(f, s)| (f.key.0, s)).collect();
@@ -985,7 +987,7 @@ mod tests {
     fn scanning_can_extend_an_in_progress_job_without_restarting_old_pairs() {
         let a: Arc<[f32]> = Arc::from([1.0, 0.0]);
         let b: Arc<[f32]> = Arc::from([0.8, 0.6]);
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh(vec![face(1, a.clone()), face(2, b.clone())], vec![face(3, a.clone())], (1, 1));
         job.compare_next();
         job.refresh(vec![face(1, a.clone()), face(2, b.clone())], vec![face(3, a.clone()), face(4, b)], (1, 2));
@@ -998,7 +1000,7 @@ mod tests {
     #[test]
     fn invalid_examples_match_reference_filtering_and_empty_galleries_finish() {
         let examples: Vec<Arc<[f32]>> = vec![Arc::from([f32::NAN, 0.0]), Arc::from([1.0]), Arc::from([0.8, 0.6])];
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh(examples.iter().enumerate().map(|(i, e)| face(i as u64, e.clone())).collect(), vec![face(10, Arc::from([1.0, 0.0]))], (0, 0));
         job.step(None);
         let refs: Vec<_> = examples.iter().map(|e| ("person", e.as_ref())).collect();
@@ -1019,7 +1021,7 @@ mod tests {
             .collect();
         let queries: Vec<Arc<[f32]>> = vec![Arc::from([1.0, 0.0]), Arc::from([0.0, 1.0]), Arc::from([0.8, 0.6])];
         for mask in 0..1024 {
-            let mut job = Suggestions::new("person".into(), "model".into());
+            let mut job = Suggestions::new(ANN, "model".into());
             let candidates = || queries.iter().enumerate().map(|(i, e)| face(100 + i as u64, e.clone())).collect();
             job.refresh(examples.iter().enumerate().map(|(i, e)| face(i as u64, e.clone())).collect(), candidates(), (1, 1));
             for _ in 0..mask % 40 {
@@ -1054,7 +1056,7 @@ mod tests {
         let a: Arc<[f32]> = Arc::from([1.0, 0.0]);
         let b: Arc<[f32]> = Arc::from([0.0, 1.0]);
         let c: Arc<[f32]> = Arc::from([0.8, 0.6]);
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh(vec![face(1, a.clone()), face(2, b.clone()), face(3, c.clone())], vec![face(10, a.clone()), face(11, b.clone())], (1, 1));
         job.step(None);
         job.refresh(vec![face(1, a.clone()), face(3, c.clone())], vec![face(10, a.clone()), face(11, b.clone()), face(2, b.clone())], (2, 1));
@@ -1075,7 +1077,7 @@ mod tests {
         }
         // Remove an unvisited example from an unfinished candidate; the prefix cursor follows
         // surviving examples, rather than skipping or comparing the same example twice.
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh(vec![face(1, a.clone()), face(2, b.clone()), face(3, c.clone())], vec![face(10, a.clone())], (1, 1));
         job.compare_next();
         job.refresh(vec![face(1, a.clone()), face(3, c)], vec![face(10, a)], (2, 1));
@@ -1089,7 +1091,7 @@ mod tests {
         let ordinary: Arc<[f32]> = Arc::from([0.0, 1.0]);
         let removed: Arc<[f32]> = Arc::from([1.0, 0.0]);
         let gallery = || (0..6999).map(|id| face(id, ordinary.clone())).chain(std::iter::once(face(6999, removed.clone()))).collect();
-        let mut job = Suggestions::new("person".into(), "model".into());
+        let mut job = Suggestions::new(ANN, "model".into());
         job.refresh(gallery(), vec![face(10_000, removed.clone())], (1, 1));
         job.step(None);
         assert_eq!(job.results(-1.0, 100)[0].1, 0.5);

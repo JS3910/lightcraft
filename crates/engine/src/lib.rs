@@ -137,7 +137,7 @@ pub use cmd::filters::PersonMove;
 pub use cmd::{CommandInfo, CommandSpec, command_specs, find_command};
 pub use errors::{AiModel, ErrorKind};
 pub use fonts::{CRAFT_FONTS, CraftFont};
-use lightcraft_catalog::{Catalog, CatalogError, Filter, Op, PersonRef, PhotoId, Sort};
+use lightcraft_catalog::{Catalog, CatalogError, Filter, Op, PersonId, PersonRef, PhotoId, Sort};
 use lightcraft_develop::DevelopSettings;
 pub use media::{OriginalKeys, RenderJob, SourceLevel};
 use serde_json::Value;
@@ -554,7 +554,7 @@ pub struct Session {
     /// The minute used for a cached view whose rules depend on the session clock.
     visible_clock_minute: Option<String>,
     /// [`Self::people_view_photos_for_more`] for the generation of [`Self::visible`] it was worked out from and the person.
-    more_photos: Option<(u64, String, Vec<PhotoId>)>,
+    more_photos: Option<(u64, PersonId, Vec<PhotoId>)>,
     /// A view holds the photos it shows until it is refreshed (`library.holdView`): an edit that makes a photo stop
     /// matching a smart album's rules, Picks or the filter bar leaves it where it is. Off: the photo goes at once.
     pub hold_view: bool,
@@ -3290,16 +3290,15 @@ impl Session {
         format!("{:?}|{:?}|{:?}|{:?}", self.source, self.filter, self.browse, self.library_folder)
     }
 
-    /// [`Session::people_view_photos`] for More on the page of `person`: a person filter naming that same person (trimmed,
-    /// any capitalization) is left out, so filtering to someone still shows the faces that might be them; every other
+    /// [`Session::people_view_photos`] for More on the page of `person`: a person filter for that same person is
+    /// left out, so filtering to someone still shows the faces that might be them; every other
     /// filter, and a person filter naming anyone else, still applies (see `Filter::without_person` for several people). With that exception the photos are the view's with the
     /// person filter left out: the same question asked by [`Self::query_view`], so a held view holds the same photos here
     /// as in the grid (the photos it holds are those it showed, which the person filter may have narrowed: a held photo
     /// that only the person filter had left out is not among them). Worked out again when the grid's photos change.
     pub fn people_view_photos_for_more(&mut self, person: impl Into<PersonRef>) -> Vec<PhotoId> {
-        let name = self.catalog.name_of(&person.into());
-        let key = name.trim().to_lowercase();
-        let filter = self.filter.without_person(&self.catalog, &name);
+        let Some(person) = self.catalog.person_meant(&person.into()) else { return self.people_view_photos() };
+        let filter = self.filter.without_person(&self.catalog, person);
         if filter == self.filter {
             return self.people_view_photos();
         }
@@ -3310,7 +3309,7 @@ impl Session {
         self.visible();
         if let Some((generation, of, ids)) = &self.more_photos
             && *generation == self.visible_gen
-            && *of == key
+            && *of == person
         {
             return ids.clone();
         }
@@ -3321,7 +3320,7 @@ impl Session {
         let held = self.base.as_ref().map(|(_, _, ids)| ids.as_slice()).zip(within.as_ref());
         let mut ids = self.query_view(&f, held);
         ids.retain(|id| self.catalog.photo(*id).is_some_and(|p| p.in_library()));
-        self.more_photos = Some((self.visible_gen, key, ids.clone()));
+        self.more_photos = Some((self.visible_gen, person, ids.clone()));
         ids
     }
 
