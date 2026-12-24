@@ -3,7 +3,7 @@ use craft::ui::menu::Menu;
 use craft::ui::style::TypeRole;
 
 use super::albums::top_level_drop_target;
-use super::people::{adopt_person_drag, new_person_folder, people_top_level_drop};
+use super::people::{new_person_folder, people_top_level_drop};
 use super::rows::{
     AlbumDrag, MenuAt, ROW_HEIGHT, SectionDrag, SideEvent, SideRow, SideSpec, entry, heading_gutter, heading_height, host_menu, measuring, rule,
     side_list, tree_label_lead,
@@ -160,7 +160,6 @@ pub(crate) fn adopt_drags(app: &mut LightcraftApp, ui: &egui::Ui) {
     if app.drawing_offscreen {
         return;
     }
-    adopt_person_drag(app, ui);
     let ctx = ui.ctx();
     let down = ui.input(|i| i.pointer.primary_down());
     let (section, album) = (craft::ui::runtime::drag::active::<SectionDrag>(ctx), craft::ui::runtime::drag::active::<AlbumDrag>(ctx));

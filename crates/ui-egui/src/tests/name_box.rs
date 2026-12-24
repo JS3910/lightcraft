@@ -99,7 +99,7 @@ fn suggest(h: &mut Headless, id: PhotoId, by_index: &[(usize, Option<&str>, &[(&
     for (i, suggestion, candidates) in by_index {
         hints.by_index.insert(
             *i,
-            Hint { suggestion: suggestion.map(|s| (s.to_string(), 0.8)), candidates: candidates.iter().map(|(n, s)| (n.to_string(), *s)).collect() },
+            Hint { suggestion: suggestion.map(|s| (s.into(), 0.8)), candidates: candidates.iter().map(|(n, s)| (n.to_string(), *s)).collect() },
         );
     }
     h.app.caches.faces_active = true;

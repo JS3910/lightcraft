@@ -57,7 +57,13 @@ pub(super) fn page_now(h: &Headless) -> PersonPage {
 
 pub(super) fn inject(h: &mut Headless) {
     let page = page_now(h);
-    h.app.caches.person_page = Some(("Ann Lee".into(), h.app.session.catalog.revision, h.app.caches.faces_indexed, f64::MAX, Arc::new(page)));
+    h.app.caches.person_page = Some((
+        h.app.session.catalog.person_named("Ann Lee").unwrap().into(),
+        h.app.session.catalog.revision,
+        h.app.caches.faces_indexed,
+        f64::MAX,
+        Arc::new(page),
+    ));
     h.step();
     h.step();
 }
@@ -165,7 +171,7 @@ fn a_click_on_a_confirmed_picture_selects_it_and_a_double_click_opens_the_photo(
     assert_eq!((h.app.ui.view, selected(&h)), (ViewMode::People, 1));
     key(&mut h, "escape");
     assert_eq!(selected(&h), 0, "Esc clears the selection before it leaves the page");
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"));
     for _ in 0..30 {
         h.step();
     }
@@ -173,7 +179,7 @@ fn a_click_on_a_confirmed_picture_selects_it_and_a_double_click_opens_the_photo(
     assert_eq!((h.app.ui.view, h.app.session.active()), (ViewMode::Detail, Some(p1)));
     // the way back: Escape returns to the page
     key(&mut h, "escape");
-    assert_eq!((h.app.ui.view, h.app.ui.person_page.as_deref()), (ViewMode::People, Some("Ann Lee")));
+    assert_eq!((h.app.ui.view, h.app.person_page_name().as_deref()), (ViewMode::People, Some("Ann Lee")));
 }
 
 #[test]
@@ -378,7 +384,7 @@ fn escape_closes_a_name_box_on_the_page_without_leaving_it() {
     assert!(h.app.ui.name_edit.is_some());
     key(&mut h, "escape");
     assert!(h.app.ui.name_edit.is_none());
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"), "only the box closed");
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"), "only the box closed");
     assert_eq!(names(&h, p3), [None]);
 }
 

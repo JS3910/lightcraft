@@ -10,10 +10,13 @@ use craft::ui::buttons::Button;
 use craft::ui::contract::{Props as _, Show as _};
 use craft::ui::primitives::IconSpec;
 use egui::{Align2, Pos2, Rect, RichText, Sense, pos2, vec2};
+use lightcraft_catalog::PersonRef;
+use lightcraft_catalog::person_ref::is_same;
 use serde_json::{Value, json};
 
 use super::face_tile::{self, Entry, FaceTile, Gallery, Hover, Listing, STRIP_H, TileEvent};
 use crate::LightcraftApp;
+use crate::held_person::{HeldPerson, NamedPerson, with_person};
 use crate::theme::Tokens;
 use crate::widgets::register;
 use crate::widgets::register_response;
@@ -55,7 +58,7 @@ pub struct PersonPage {
 /// previous pass starts a new visit.
 #[derive(Clone, Debug, Default)]
 pub struct Rejected {
-    person: String,
+    person: Option<PersonRef>,
     pass: u64,
     /// The face and the place it had in the More list.
     faces: Vec<(Face, usize)>,
@@ -63,11 +66,11 @@ pub struct Rejected {
 
 impl Rejected {
     /// The page of `person` is drawn in egui pass `pass`: a visit that went by in between, or another person, starts afresh.
-    pub fn visit(&mut self, person: &str, pass: u64) {
-        if pass > self.pass.saturating_add(1) || self.person.trim().to_lowercase() != person.trim().to_lowercase() {
+    pub fn visit(&mut self, person: &PersonRef, pass: u64) {
+        if pass > self.pass.saturating_add(1) || !self.person.as_ref().is_some_and(|was| is_same(was, person)) {
             self.faces.clear();
         }
-        self.person = person.to_string();
+        self.person = Some(person.clone());
         self.pass = pass;
     }
 
@@ -157,8 +160,9 @@ const MORE: usize = 1000;
 
 /// What the page asks `faces.person` for: the People view's photos, as many look-alikes as the engine gives, and as many
 /// varied faces first as three rows of the widest window hold (so a window change never needs the engine again).
-pub fn request(name: &str) -> Value {
-    json!({"name": name, "scope": "view", "more": MORE, "varied": ROWS * super::people::columns(WIDEST, SMALLEST_EDGE)})
+pub fn request(who: &PersonRef) -> Value {
+    let params = json!({"scope": "view", "more": MORE, "varied": ROWS * super::people::columns(WIDEST, SMALLEST_EDGE)});
+    with_person(params, who, "personId", "name")
 }
 
 /// How the Confirmed section is laid out during one visit to a person's page: whether it is open, how many tiles a row has,
@@ -166,7 +170,7 @@ pub fn request(name: &str) -> Value {
 /// egui pass starts a new visit, and the section is closed again.
 #[derive(Clone, Debug, Default)]
 pub struct ConfirmedRows {
-    person: String,
+    person: Option<PersonRef>,
     pass: u64,
     /// "Show all" was pressed.
     pub expanded: bool,
@@ -183,12 +187,12 @@ pub struct ConfirmedRows {
 
 impl ConfirmedRows {
     /// The page of `person` is drawn in egui pass `pass`. Whether that starts a new visit.
-    pub fn visit(&mut self, person: &str, pass: u64) -> bool {
-        let new = pass > self.pass.saturating_add(1) || self.person.trim().to_lowercase() != person.trim().to_lowercase();
+    pub fn visit(&mut self, person: &PersonRef, pass: u64) -> bool {
+        let new = pass > self.pass.saturating_add(1) || !self.person.as_ref().is_some_and(|was| is_same(was, person));
         if new {
             *self = Self::default();
         }
-        self.person = person.to_string();
+        self.person = Some(person.clone());
         self.pass = pass;
         new
     }
@@ -344,25 +348,25 @@ fn keep_more(old: &[Face], new: &[Face], complete: bool, shown: super::unnamed::
     placed.faces.iter().filter_map(|f| by.get(&(f.photo, f.index)).map(|f| (*f).clone())).collect()
 }
 
-/// The page for `name`, asked for again only when the catalog changed, or (while the scan runs) at most once a second
+/// The page for `who`, asked for again only when the catalog changed, or (while the scan runs) at most once a second
 /// as it learns more faces. During a visit the More faces on the screen keep their places ([`keep_more`]); `new_visit` starts
 /// with the engine's order.
-fn page_for(app: &mut LightcraftApp, name: &str, now: f64, new_visit: bool) -> Arc<PersonPage> {
+fn page_for(app: &mut LightcraftApp, who: &PersonRef, now: f64, new_visit: bool) -> Arc<PersonPage> {
     if new_visit && std::mem::take(&mut app.caches.more_seen).kept {
         app.caches.person_page = None;
     }
     let (rev, indexed) = (app.session.catalog.revision, app.session.face_index_generation());
     if let Some((n, r, i, at, page)) = &app.caches.person_page
-        && n == name
+        && n == who
         && *r == rev
         && !page.updating
         && ((*i == indexed && page.pending == 0) || now - *at < 1.0)
     {
         return page.clone();
     }
-    let previous = app.caches.person_page.as_ref().filter(|(n, r, i, _, page)| n == name && *r == rev && (page.updating || *i == indexed));
+    let previous = app.caches.person_page.as_ref().filter(|(n, r, i, _, page)| n == who && *r == rev && (page.updating || *i == indexed));
     let retained = previous.map(|(_, _, i, _, page)| (*i, page.clone()));
-    let mut query = request(name);
+    let mut query = request(who);
     query["budgetMs"] = json!(4);
     query["moreOnly"] = json!(retained.is_some());
     let v = app.session.execute("faces.person", &query).unwrap_or(Value::Null);
@@ -377,7 +381,7 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64, new_visit: bool) -> A
         indexed
     };
     if let Some((n, _, _, _, old)) = &app.caches.person_page
-        && n == name
+        && n == who
         && !old.more.is_empty()
         && (!old.updating || app.caches.more_seen.kept)
         && let Some(shown) = app.caches.more_seen.shown
@@ -390,7 +394,7 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64, new_visit: bool) -> A
         app.caches.more_seen.kept = true;
     }
     let page = Arc::new(page);
-    app.caches.person_page = Some((name.to_string(), rev, confirmed_indexed, now, page.clone()));
+    app.caches.person_page = Some((who.clone(), rev, confirmed_indexed, now, page.clone()));
     page
 }
 
@@ -402,10 +406,10 @@ fn at_or_above(more: &[&Face], face: face_tile::FaceKey) -> Vec<(u64, usize)> {
     more.iter().enumerate().filter(|(i, f)| *i <= at || f.score == score).map(|(_, f)| (f.photo, f.index)).collect()
 }
 
-fn confirm_above(app: &mut LightcraftApp, ctx: &egui::Context, name: &str, more: &[&Face], face: face_tile::FaceKey) {
+fn confirm_above(app: &mut LightcraftApp, ctx: &egui::Context, who: &PersonRef, more: &[&Face], face: face_tile::FaceKey) {
     let faces: Vec<Value> = at_or_above(more, face).into_iter().map(|(photo, index)| json!({"photo": photo, "index": index})).collect();
     if !faces.is_empty()
-        && let Err(error) = app.run("faces.nameFaces", json!({"faces": faces, "name": name}))
+        && let Err(error) = app.run("faces.nameFaces", with_person(json!({"faces": faces}), who, "personId", "name"))
     {
         app.toast_error(ctx, error);
     }
@@ -423,8 +427,8 @@ pub struct Lists {
     pub visible: usize,
 }
 
-/// `page` of the person `name` as the galleries show it.
-pub fn lists(app: &LightcraftApp, page: &PersonPage, name: &str) -> Lists {
+/// `page` of `person` as the galleries show it.
+pub fn lists(app: &LightcraftApp, page: &PersonPage, person: &NamedPerson) -> Lists {
     let confirmed = app.ui.rejected_confirmed.put_back(&app.ui.person_rows.order(&page.confirmed));
     let more = app.ui.rejected_faces.put_back(&page.more);
     let entries = |faces: &[Face], rejected: &Rejected| -> Vec<Entry> {
@@ -432,7 +436,7 @@ pub fn lists(app: &LightcraftApp, page: &PersonPage, name: &str) -> Lists {
             .iter()
             .map(|f| Entry {
                 key: (f.photo, f.index),
-                suggestion: (!rejected.contains((f.photo, f.index))).then(|| name.to_string()),
+                suggestion: (!rejected.contains((f.photo, f.index))).then(|| person.clone()),
                 members: Vec::new(),
             })
             .collect()
@@ -466,15 +470,15 @@ pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, l
 }
 
 /// The Delete key on the open page: reject the selected faces, as the reject button on one of them does. Whether it did.
-pub(crate) fn reject_selected(app: &mut LightcraftApp, ctx: &egui::Context, name: &str) -> bool {
+pub(crate) fn reject_selected(app: &mut LightcraftApp, ctx: &egui::Context, person: &HeldPerson) -> bool {
     let Some(gallery) = app.ui.face_gallery.clone() else { return false };
     let (Gallery::Confirmed(n) | Gallery::More(n)) = &gallery else { return false };
-    let Some(face) = app.ui.unnamed_selected.iter().min().copied().filter(|_| n == name) else { return false };
+    let Some(face) = app.ui.unnamed_selected.iter().min().copied().filter(|_| n == person.who()) else { return false };
     let Some((cached, _, _, _, page)) = &app.caches.person_page else { return false };
-    if cached != name {
+    if cached != person.who() {
         return false;
     }
-    let lists = lists(app, &page.clone(), name);
+    let lists = lists(app, &page.clone(), &person.named(&app.session.catalog));
     reject(app, ctx, &gallery, &lists, face, face_tile::By::Key);
     true
 }
@@ -485,13 +489,13 @@ pub(crate) fn handle_bulk_key(app: &mut LightcraftApp, ctx: &egui::Context) -> b
     if app.ui.view != crate::state::ViewMode::People || app.ui.dialog.is_some() || ctx.text_edit_focused() {
         return false;
     }
-    let Some(name) = app.ui.person_page.clone() else { return false };
+    let Some(person) = app.ui.person_page.clone() else { return false };
     if !ctx.input(|i| i.modifiers == egui::Modifiers::NONE && i.key_pressed(egui::Key::A)) {
         return false;
     }
 
-    let Some((cached_name, cached_revision, _, _, page)) = &app.caches.person_page else { return false };
-    if *cached_name != name || *cached_revision != app.session.catalog.revision {
+    let Some((cached, cached_revision, _, _, page)) = &app.caches.person_page else { return false };
+    if cached != person.who() || *cached_revision != app.session.catalog.revision {
         return false;
     }
     let page = page.clone();
@@ -514,23 +518,28 @@ pub(crate) fn handle_bulk_key(app: &mut LightcraftApp, ctx: &egui::Context) -> b
         });
     let Some(target) = target else { return false };
     let more: Vec<&Face> = page.more.iter().filter(|f| !app.ui.rejected_faces.contains((f.photo, f.index))).collect();
-    confirm_above(app, ctx, &name, &more, (target.photo, target.index));
+    confirm_above(app, ctx, person.who(), &more, (target.photo, target.index));
     true
 }
 
-pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
+pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, person: &HeldPerson) {
+    let who = person.who();
     let t = Tokens::get(ui.ctx());
     let now = ui.input(|i| i.time);
     let pass = ui.ctx().cumulative_pass_nr();
-    app.ui.rejected_faces.visit(name, pass);
-    app.ui.rejected_confirmed.visit(name, pass);
-    let new_visit = app.ui.person_rows.visit(name, pass);
-    let page = page_for(app, name, now, new_visit);
+    app.ui.rejected_faces.visit(who, pass);
+    app.ui.rejected_confirmed.visit(who, pass);
+    let new_visit = app.ui.person_rows.visit(who, pass);
+    let page = page_for(app, who, now, new_visit);
     app.ui.person_rows.see(&page.confirmed);
     if page.updating {
         ui.ctx().request_repaint();
     }
-    let shown_name = if page.name.is_empty() { name.to_string() } else { page.name.clone() };
+    let mut shown = person.named(&app.session.catalog);
+    if !page.name.is_empty() {
+        shown.name = page.name.clone();
+    }
+    let shown_name = shown.name.clone();
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
     ui.add_space(gap.item);
     ui.horizontal(|ui| {
@@ -555,7 +564,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
             register_response("person:rename", rename.response.rect, &rename.response);
         }
         if real_pass && rename.clicked() {
-            super::people::open_rename(app, &shown_name);
+            super::people::open_rename(app, &shown);
         }
         // photos, as on their card: a photo with two faces of theirs counts once
         ui.label(RichText::new(super::people::photo_count_text(page.total)).color(t.text_dim));
@@ -573,7 +582,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 register_response("person:photos", response.rect, &response);
             }
             if real_pass && clicked {
-                super::people::leave_for_photos(app, Some(&shown_name), true);
+                super::people::leave_for_photos(app, Some(person), true);
                 // (from the People view, the grid toggle goes back to the grid last on show)
                 let _ = app.run("view.gridToggle", json!({}));
             }
@@ -591,7 +600,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         return;
     }
     // the faces rejected on this visit stay where they were, as question marks
-    let mut lists = lists(app, &page, &shown_name);
+    let mut lists = lists(app, &page, &shown);
     let more: Vec<&Face> = lists.more.iter().collect();
     // (what "all above" and the A key may confirm: the faces with a suggestion left)
     let suggested: Vec<&Face> = more.iter().copied().filter(|f| !app.ui.rejected_faces.contains((f.photo, f.index))).collect();
@@ -615,7 +624,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     let ppp = ui.ctx().pixels_per_point();
     let edge = super::people::tile_edge(app.ui.thumb_size);
     let tile_h = edge + STRIP_H;
-    let (confirmed_gallery, more_gallery) = (Gallery::Confirmed(shown_name.clone()), Gallery::More(shown_name.clone()));
+    let (confirmed_gallery, more_gallery) = (Gallery::Confirmed(who.clone()), Gallery::More(who.clone()));
     let (confirmed_entries, more_entries) = (&lists.confirmed_entries, &lists.more_entries);
     // what was selected and has since been named, hidden or removed is no longer selected
     face_tile::retain_present(app, &more_gallery, &more_entries.iter().map(|e| e.key).collect());
@@ -718,19 +727,19 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
         match what {
             TileEvent::Open => {
                 // their photos, with the one clicked open; a More face is not named as them yet, so that filter would hide its photo
-                super::people::leave_for_photos(app, Some(&shown_name), matches!(gallery, Gallery::Confirmed(_)));
+                super::people::leave_for_photos(app, Some(person), matches!(gallery, Gallery::Confirmed(_)));
                 let _ = app.run("library.select", json!({"ids": [f.photo], "active": f.photo}));
                 let _ = app.run("view.detail", json!({}));
                 // Escape comes back to this page; the People button to everyone, with this person next to its title
-                app.ui.person_from = Some((Some(shown_name.clone()), f.photo));
-                app.ui.last_person = Some(shown_name.clone());
+                app.ui.person_from = Some((Some(person.clone()), f.photo));
+                app.ui.last_person = Some(person.clone());
                 app.ui.person_page = None;
             }
             TileEvent::Confirm => {
                 // on a selected tile the whole selection is confirmed, each face as the person; else this face alone
                 face_tile::confirm_own(app, ui.ctx(), &gallery, &lists.more_entries, (f.photo, f.index));
             }
-            TileEvent::ConfirmAbove => confirm_above(app, ui.ctx(), &shown_name, &suggested, (f.photo, f.index)),
+            TileEvent::ConfirmAbove => confirm_above(app, ui.ctx(), who, &suggested, (f.photo, f.index)),
             TileEvent::Hide => reject(app, ui.ctx(), &gallery, &lists, (f.photo, f.index), face_tile::By::Cross),
             _ => {}
         }
@@ -888,7 +897,7 @@ mod tests {
     fn a_rejected_face_goes_back_where_it_was_until_the_page_is_left() {
         let face = |photo| Face { photo, index: 0, rect: lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }, score: 0.5 };
         let mut rejected = Rejected::default();
-        rejected.visit("Ann", 10);
+        rejected.visit(&"Ann".into(), 10);
         rejected.remember(&face(3), 2);
         rejected.remember(&face(3), 0);
         let engine = [face(1), face(2), face(4)];
@@ -900,12 +909,12 @@ mod tests {
         rejected.remember(&face(9), 50);
         assert_eq!(rejected.put_back(&[]).iter().map(|f| f.photo).collect::<Vec<_>>(), [3, 9]);
         // the next pass is the same visit; one that went by without the page, or another person, starts a new one
-        rejected.visit(" ann ", 11);
+        rejected.visit(&" ann ".into(), 11);
         assert!(rejected.contains((3, 0)));
-        rejected.visit("Ann", 14);
+        rejected.visit(&"Ann".into(), 14);
         assert!(!rejected.contains((3, 0)), "the page was not drawn in between");
         rejected.remember(&face(3), 0);
-        rejected.visit("Bob", 15);
+        rejected.visit(&"Bob".into(), 15);
         assert!(!rejected.contains((3, 0)));
     }
 
@@ -935,7 +944,7 @@ mod tests {
     fn forgetting_removed_faces_moves_the_later_ones_of_their_photos_up_with_their_places() {
         let face = |photo, index| Face { photo, index, rect: lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }, score: 0.5 };
         let mut rejected = Rejected::default();
-        rejected.visit("Ann", 1);
+        rejected.visit(&"Ann".into(), 1);
         rejected.remember(&face(1, 0), 0);
         rejected.remember(&face(1, 1), 1);
         rejected.remember(&face(2, 0), 2);

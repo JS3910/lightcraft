@@ -144,14 +144,14 @@ fn a_person_with_no_named_faces_in_these_photos_keeps_their_page_and_it_says_so(
     // Ann Lee is named only in photo 0: the page stays open when the source has not got that photo
     let album = album_of(&mut h, "Elsewhere", &[p1]);
     show_album(&mut h, album);
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"), "the page stays open across a source change");
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"), "the page stays open across a source change");
     assert!(said(&h, "Ann Lee has no named faces in these photos."), "{:?}", h.painted_text());
     assert!(!said(&h, "No faces by that name"), "she is named in the library");
     // and across a filter change
     run(&mut h, "library.filter", json!({"text": "a"}));
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"), "the page stays open across a filter change");
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"), "the page stays open across a filter change");
     run(&mut h, "library.filter", json!({"rating": 3, "ratingOp": "atLeast"}));
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"), "and across another filter");
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"), "and across another filter");
     // a person nobody has named has no page to keep
     run(&mut h, "view.person", json!({"name": "Nobody At All"}));
     assert!(said(&h, "No faces by that name"), "{:?}", h.painted_text());
@@ -214,7 +214,7 @@ fn hold_on_the_page(h: &mut Headless, photos: &[PhotoId], p1: PhotoId) {
         h.app.ui.rejected_confirmed.remember(&face(*p, 0), 0);
     }
     h.app.ui.rejected_faces.remember(&face(p1, 1), 0);
-    h.app.ui.face_gallery = Some(Gallery::Confirmed("Ann Lee".into()));
+    h.app.ui.face_gallery = Some(Gallery::Confirmed(h.app.session.catalog.person_named("Ann Lee").unwrap().into()));
     h.step();
     h.step();
     // the name box on the first of them, opened as a click on its strip does
@@ -254,11 +254,11 @@ fn on_a_persons_page_changing_the_source_or_a_filter_clears_what_it_holds_and_th
     let album = album_of(&mut h, "Some", &[p0, p1, p2]);
     show_album(&mut h, album);
     assert!(nothing_held_on_the_page(&h), "a source change clears the selection, the rejections and the name box");
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"));
     hold_on_the_page(&mut h, &[p0, p1, p2], p1);
     run(&mut h, "library.filter", json!({"text": "a"}));
     assert!(nothing_held_on_the_page(&h), "and so does a filter change");
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"));
 }
 
 #[test]
@@ -277,7 +277,7 @@ fn on_a_persons_page_an_edit_that_drops_a_photo_removes_only_its_faces_from_what
     run(&mut h, "album.removePhotos", json!({"id": album, "ids": [p2.0]}));
     assert!(h.app.ui.name_edit.is_none());
     assert!(h.app.ui.rejected_confirmed.contains((p0.0, 0)));
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ann Lee"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ann Lee"));
 }
 
 #[test]
@@ -615,7 +615,7 @@ fn an_edit_on_a_persons_page_keeps_the_selection_and_name_box_of_their_more_face
     assert!(more.contains(&p1) && more.contains(&p2), "{more:?}");
     h.app.ui.unnamed_selected.insert((p1.0, 0));
     h.app.ui.unnamed_selected.insert((p2.0, 0));
-    h.app.ui.face_gallery = Some(Gallery::More("Ann Lee".into()));
+    h.app.ui.face_gallery = Some(Gallery::More(h.app.session.catalog.person_named("Ann Lee").unwrap().into()));
     // one of them is confirmed as Ann (the catalog changed): what the page held of the other stays
     h.app.session.execute("faces.nameFaces", &json!({"faces": [{"photo": p1.0, "index": 0}], "name": "Ann Lee"})).unwrap();
     crate::panels::people::drop_left_photos(&mut h.app);

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::face_tile::{self, Entry, FaceKey, FaceTile, Gallery, Hover, Listing, TileEvent};
 use crate::LightcraftApp;
+use crate::held_person::NamedPerson;
 use crate::theme::Tokens;
 use crate::widgets::register;
 use craft::theme::TypeRole;
@@ -41,7 +42,7 @@ pub struct UnnamedFace {
     /// embeds the face.
     pub rect: lightcraft_geom::Rect,
     pub view: lightcraft_geom::Rect,
-    pub suggestion: Option<String>,
+    pub suggestion: Option<NamedPerson>,
     /// A stack: all its faces, the most typical first (the representative is the first), at least two. Empty for a single face.
     pub stack: Vec<StackFace>,
     /// There is hardly a recognisable face in the box (for a stack, in that of its most typical face): it comes after all others.
@@ -127,7 +128,7 @@ fn face_of(v: &Value) -> Option<UnnamedFace> {
         index: usize::try_from(v["index"].as_u64()?).ok()?,
         rect: rect_of(&v["rect"]).or_else(|| rect_of(&v["view"]))?,
         view: rect_of(&v["view"]).or_else(|| rect_of(&v["rect"]))?,
-        suggestion: v["suggestion"]["name"].as_str().map(str::to_string),
+        suggestion: NamedPerson::of_answer(&v["suggestion"]),
         stack: stack_faces(&v["stack"]["faces"]),
         last: v["last"] == true,
     })
@@ -991,13 +992,13 @@ fn selection_order(list: &Unnamed, rejected: &super::person::Rejected, open: &st
 /// One tile of the list as the name box and the selection see it: its face (a stack's first), the name on its strip, and for a
 /// stack the faces it holds.
 fn entry(f: &UnnamedFace, rejected: &super::person::Rejected) -> Entry {
-    Entry { key: (f.photo, f.index), suggestion: shown(f, rejected).map(str::to_string), members: if f.is_stack() { f.keys() } else { Vec::new() } }
+    Entry { key: (f.photo, f.index), suggestion: shown(f, rejected).cloned(), members: if f.is_stack() { f.keys() } else { Vec::new() } }
 }
 
 /// The name on a face's strip: its suggestion, unless it was rejected during this visit (nothing new is offered straight
 /// after a rejection; a closed stack's suggestion was rejected when any of its faces was).
-fn shown<'a>(f: &'a UnnamedFace, rejected: &super::person::Rejected) -> Option<&'a str> {
-    f.suggestion.as_deref().filter(|_| !f.keys().iter().any(|k| rejected.contains(*k)))
+fn shown<'a>(f: &'a UnnamedFace, rejected: &super::person::Rejected) -> Option<&'a NamedPerson> {
+    f.suggestion.as_ref().filter(|_| !f.keys().iter().any(|k| rejected.contains(*k)))
 }
 
 /// Reject on a tile, or the Delete key with any selected face as `face`: the faces whose names were rejected stay in place
@@ -1123,7 +1124,7 @@ mod tests {
 
     fn face(photo: u64, index: usize, suggestion: Option<&str>) -> UnnamedFace {
         let whole = lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 };
-        UnnamedFace { photo, index, rect: whole, view: whole, suggestion: suggestion.map(str::to_string), stack: Vec::new(), last: false }
+        UnnamedFace { photo, index, rect: whole, view: whole, suggestion: suggestion.map(Into::into), stack: Vec::new(), last: false }
     }
 
     #[test]
@@ -1588,7 +1589,7 @@ mod tests {
         let l = Unnamed { faces: vec![face(1, 0, None), head], total: 4, ..list(&[]) };
         let open: std::collections::HashSet<FaceKey> = [(3, 0), (4, 0), (5, 0)].into_iter().collect();
         let mut rejected = super::super::person::Rejected::default();
-        let named = |o: &Vec<Entry>| o.iter().map(|e| (e.key.0, e.suggestion.clone())).collect::<Vec<_>>();
+        let named = |o: &Vec<Entry>| o.iter().map(|e| (e.key.0, e.suggestion.as_deref().map(str::to_string))).collect::<Vec<_>>();
         let jane = |s: &str| Some(s.to_string());
         // closed: one entry for the stack, holding its faces
         let closed = entries(&l, &rejected);

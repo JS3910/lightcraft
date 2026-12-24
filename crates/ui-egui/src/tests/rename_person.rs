@@ -103,9 +103,12 @@ fn rename_person_from_the_card_and_the_page() {
     assert!(h.app.ui.dialog.is_none(), "{:?}", h.app.ui.dialog);
     assert!(stored(&h, ids[0]).iter().all(|n| n.as_deref() == Some("Ada Lovelace")));
     assert_eq!(stored(&h, ids[1])[0].as_deref(), Some("Ada Lovelace"));
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Ada Lovelace"));
-    assert_eq!(h.app.ui.last_person.as_deref(), Some("Ada Lovelace"));
-    assert_eq!(h.app.ui.person_from.as_ref().and_then(|(n, _)| n.as_deref()), Some("Ada Lovelace"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Ada Lovelace"));
+    assert_eq!(h.app.ui.last_person.as_ref().map(|p| p.named(&h.app.session.catalog).name).as_deref(), Some("Ada Lovelace"));
+    assert_eq!(
+        h.app.ui.person_from.as_ref().and_then(|(p, _)| p.as_ref()).map(|p| p.named(&h.app.session.catalog).name).as_deref(),
+        Some("Ada Lovelace")
+    );
     assert_eq!(h.app.session.filter.people_shown(&h.app.session.catalog), ["Ada Lovelace"]);
     h.app.session.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(stored(&h, ids[0]), vec![Some("Jane Doe".into()), Some("Jane Doe".into())]);
@@ -132,7 +135,7 @@ fn rename_person_asks_before_merging() {
     click(&mut h, "button:dialogOk");
     assert!(h.app.ui.dialog.is_none());
     assert_eq!(stored(&h, ids[0])[0].as_deref(), Some("John Roe"));
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("John Roe"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("John Roe"));
     let names: Vec<String> = h.app.session.catalog.people().into_iter().map(|p| p.name).collect();
     assert_eq!(names, vec!["John Roe".to_string()]);
     h.app.session.execute("edit.undo", &json!({})).unwrap();
@@ -168,7 +171,7 @@ fn escape_returns_to_the_person_page_until_the_loupe_is_left() {
     assert_ne!(h.app.session.active(), Some(ids[0]), "stepped to another photo");
     escape(&mut h);
     assert_eq!(h.app.ui.view, crate::state::ViewMode::People);
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Jane Doe"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Jane Doe"));
 
     open(&mut h);
     let _ = h.app.run("view.photoGrid", json!({}));

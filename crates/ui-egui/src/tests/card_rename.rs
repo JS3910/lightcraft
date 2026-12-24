@@ -67,7 +67,7 @@ fn a_click_on_the_name_opens_the_box_with_the_name_selected_and_a_click_on_the_p
     let (mut h, _) = people();
     ok(&mut h, "ui.clickWidget", json!({"id": "personName:Jane Doe"}));
     let edit = h.app.ui.card_name.as_ref().expect("the name box is open");
-    assert_eq!((edit.from.as_str(), edit.input.text.as_str()), ("Jane Doe", "Jane Doe"));
+    assert_eq!((edit.person.named(&h.app.session.catalog).name.as_str(), edit.input.text.as_str()), ("Jane Doe", "Jane Doe"));
     assert_eq!(h.app.ui.person_page, None, "the page did not open");
     // typing replaces the selected name
     ok(&mut h, "ui.text", json!({"text": "Ada"}));
@@ -75,7 +75,7 @@ fn a_click_on_the_name_opens_the_box_with_the_name_selected_and_a_click_on_the_p
     ok(&mut h, "ui.key", json!({"key": "escape"}));
     assert!(h.app.ui.card_name.is_none());
     ok(&mut h, "ui.clickWidget", json!({"id": "person:Jane Doe"}));
-    assert_eq!(h.app.ui.person_page.as_deref(), Some("Jane Doe"));
+    assert_eq!(h.app.person_page_name().as_deref(), Some("Jane Doe"));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_new_name_renames_every_face_in_one_undo_step_and_the_page_and_filter_follow
     assert_eq!(names(&h, ids[0]), vec![n("Ada Lovelace"), n("Ada Lovelace")]);
     assert_eq!(names(&h, ids[1])[0], n("Ada Lovelace"));
     assert_eq!(h.app.session.undo.len(), undo + 1);
-    assert_eq!(h.app.ui.last_person.as_deref(), Some("Ada Lovelace"));
+    assert_eq!(h.app.ui.last_person.as_ref().map(|p| p.named(&h.app.session.catalog).name).as_deref(), Some("Ada Lovelace"));
     assert_eq!(h.app.session.filter.people_shown(&h.app.session.catalog), ["Ada Lovelace"]);
     h.app.session.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("Jane Doe")]);
@@ -111,15 +111,13 @@ fn another_persons_name_asks_first_and_combine_merges_in_one_undo_step() {
     let undo = h.app.session.undo.len();
     ok(&mut h, "ui.clickWidget", json!({"id": "personName:Jane Doe"}));
     typed(&mut h, "john roe");
-    let Some(Dialog::CombinePeople { from, to }) = &h.app.ui.dialog else { panic!("{:?}", h.app.ui.dialog) };
+    let Some(Dialog::CombinePeople { from, to, .. }) = &h.app.ui.dialog else { panic!("{:?}", h.app.ui.dialog) };
     assert_eq!((from.as_str(), to.as_str()), ("Jane Doe", "John Roe"));
     assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("Jane Doe")], "nothing changes before Combine");
     assert_eq!(h.app.session.undo.len(), undo);
-    assert_eq!(
-        (crate::dialogs::person_photos(&h.app.session.catalog, "Jane Doe"), crate::dialogs::person_photos(&h.app.session.catalog, "john roe")),
-        (2, 1),
-        "the dialog counts photos, as the cards do: her two faces in one photo count once"
-    );
+    let cat = &h.app.session.catalog;
+    let photos = |name| crate::dialogs::person_photos(cat, cat.person_named(name).unwrap());
+    assert_eq!((photos("Jane Doe"), photos("john roe")), (2, 1), "the dialog counts photos, as the cards do: her two faces in one photo count once");
     ok(&mut h, "ui.clickWidget", json!({"id": "button:dialogOk"}));
     assert!(h.app.ui.dialog.is_none());
     assert_eq!(names(&h, ids[0]), vec![n("John Roe"), n("John Roe")]);

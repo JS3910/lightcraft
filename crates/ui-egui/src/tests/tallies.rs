@@ -52,8 +52,8 @@ fn shown(a: &mut LightcraftApp) -> String {
 /// The same tallies made from every photo.
 fn fresh(a: &LightcraftApp) -> String {
     let cat = &a.session.catalog;
-    let mut people: Vec<(String, usize)> = cat.people().into_iter().map(|p| (p.name, p.count)).collect();
-    people.sort_by_key(|(name, _)| name.to_lowercase());
+    let mut people: Vec<_> = cat.people().into_iter().map(|p| (p.id.unwrap(), p.name, p.count)).collect();
+    people.sort_by_key(|(_, name, _)| name.to_lowercase());
     format!(
         "{:?}\n{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
         cat.folder_tree(),

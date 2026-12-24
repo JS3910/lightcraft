@@ -38,7 +38,8 @@ use folders::{folder_rows, listed_folders, reveal_chosen};
 use keywords::keyword_rows;
 pub(crate) use local::{fs_cached, fs_cached_running, local_listing_pending, observe_browse, reset_local_listing_pending, same_folder};
 use local::{local_now, local_rows};
-pub use people::person_drag_feedback;
+pub(crate) use people::forget_people_rows;
+pub use people::{PeopleRow, person_drag_feedback};
 use people::{people_at_top, people_rows};
 pub(crate) use rows::disclosure_name;
 #[cfg(test)]

@@ -401,7 +401,7 @@ fn the_loupe_shows_what_a_stack_is_suggested_when_the_order_is_there() {
     }
     let suggested = |h: &mut Headless| {
         let hints = crate::panels::faces::hints_for(&mut h.app, photo.0).expect("recognition is on");
-        [0, 1].map(|i| hints.by_index.get(&i).and_then(|hint| hint.suggestion.clone()).map(|(name, _)| name))
+        [0, 1].map(|i| hints.by_index.get(&i).and_then(|hint| hint.suggestion.clone()).map(|(person, _)| person.name))
     };
     let ann = Some("Ann".to_string());
     hold.store(true, Ordering::Relaxed);
@@ -446,7 +446,7 @@ fn the_loupe_drops_a_suggestion_the_librarys_own_setting_no_longer_makes() {
     h.app.session.test_face_embedding(photo, &region(x(23), None).rect, unit(&[(0, 0.5), (63, 0.87)]));
     let suggested = |h: &mut Headless| {
         let hints = crate::panels::faces::hints_for(&mut h.app, photo.0).expect("recognition is on");
-        hints.by_index.get(&23).and_then(|hint| hint.suggestion.clone()).map(|(name, _)| name)
+        hints.by_index.get(&23).and_then(|hint| hint.suggestion.clone()).map(|(person, _)| person.name)
     };
     assert_eq!(frames_until(&mut h, 200, |h| h.app.caches.faces_active).map(|_| ()), Some(()));
     assert_eq!(suggested(&mut h).as_deref(), Some("Person 0"), "at the model's own setting");

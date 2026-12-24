@@ -15,6 +15,7 @@ use egui::RichText;
 use serde_json::{Value, json};
 
 use crate::LightcraftApp;
+use crate::held_person::NamedPerson;
 use crate::panels::settings::{check, heading, hint};
 use crate::progress::BACKGROUND_REFRESH;
 use crate::theme::Tokens;
@@ -650,7 +651,8 @@ pub fn install(app: &mut LightcraftApp, path: &str, info: &Value, accepted: bool
 /// person ranked by likeness (`faces.rank`), best first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hint {
-    pub suggestion: Option<(String, f32)>,
+    pub suggestion: Option<(NamedPerson, f32)>,
+    /// (for the name box, where a name is typed)
     pub candidates: Vec<(String, f32)>,
 }
 
@@ -673,13 +675,14 @@ pub fn hints_for(app: &mut LightcraftApp, photo: u64) -> Option<std::sync::Arc<H
         return Some(h.clone());
     }
     let answer = app.session.execute("faces.suggest", &json!({"ids": [photo], "budgetMs": 0})).ok()?;
+    let suggested = |v: &Value| Some((NamedPerson::of_answer(v)?, v["score"].as_f64()? as f32));
     let pair = |v: &Value| Some((v["name"].as_str()?.to_string(), v["score"].as_f64()? as f32));
     let mut hints = Hints::default();
     for f in answer["photos"][0]["faces"].as_array().into_iter().flatten() {
         let Some(index) = f["index"].as_u64().and_then(|i| usize::try_from(i).ok()) else { continue };
         hints.by_index.insert(
             index,
-            Hint { suggestion: pair(&f["suggestion"]), candidates: f["candidates"].as_array().into_iter().flatten().filter_map(pair).collect() },
+            Hint { suggestion: suggested(&f["suggestion"]), candidates: f["candidates"].as_array().into_iter().flatten().filter_map(pair).collect() },
         );
     }
     // who each face (named or not) looks like, every named person ranked: the name box lists and completes by it

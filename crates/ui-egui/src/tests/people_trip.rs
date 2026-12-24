@@ -38,7 +38,7 @@ fn rect(h: &mut Headless, id: &str) -> Option<[f64; 2]> {
 }
 
 fn at(h: &Headless) -> (ViewMode, Option<String>) {
-    (h.app.ui.view, h.app.ui.person_page.clone())
+    (h.app.ui.view, h.app.person_page_name())
 }
 
 /// Ann Lee's page: she has 60 faces in the first photo and one in the second; the third holds an unnamed face only.

@@ -3,9 +3,11 @@ use super::{
     Color32, DevelopSettings, Gesture, LightcraftApp, MaskShape, Point, Pos2, Rect, Sense, Stroke, StrokeKind, Tokens, ToolOverlay, adjusting, json,
     overlay_shown, pos2, register, vec2,
 };
+use crate::held_person::NamedPerson;
 use crate::panels::masking::controls::Hit;
 use crate::state::RegionTarget;
 use craft::theme::TypeRole;
+use lightcraft_catalog::PersonRef;
 
 /// What the user did to a face box this frame.
 pub(super) enum RegionEdit {
@@ -13,10 +15,10 @@ pub(super) enum RegionEdit {
     Remove(usize),
     /// A handle drag ended: the region's new box (normalized, upright frame).
     Resize(usize, lightcraft_geom::Rect),
-    /// A name was typed or picked for the face.
-    Name(usize, String),
+    /// The face is this person: a name that was typed or picked, or the suggested person confirmed.
+    Name(usize, PersonRef),
     /// The reject icon on a suggested name was pressed: the face is not this person.
-    Reject(usize, String),
+    Reject(usize, PersonRef),
     /// The name box's offer to set up face recognition was pressed.
     SetUp,
 }
@@ -539,7 +541,7 @@ fn layout_labels(
             let hint = regions.hints.and_then(|h| h.by_index.get(&index));
             let (text, color, fill_alpha, invitation) = match (&r.name, hint.and_then(|h| h.suggestion.as_ref())) {
                 (Some(n), _) => (n.clone(), t.photo_text, 235, false),
-                (None, Some((n, _))) if is_face => (format!("{n}?"), t.photo_text_dim, 200, false),
+                (None, Some((n, _))) if is_face => (format!("{}?", n.name), t.photo_text_dim, 200, false),
                 (None, None) if is_face && !dragging => (crate::i18n::tr("Add name").to_string(), t.photo_text_dim, 190, true),
                 _ => return None,
             };
@@ -817,7 +819,7 @@ const ICON: f32 = 14.0;
 const ICON_GAP: f32 = 6.0;
 
 /// The suggestion a face's label offers: only an unnamed face has one.
-fn suggested_name(r: &lightcraft_meta::Region, hint: Option<&crate::panels::faces::Hint>) -> Option<String> {
+fn suggested_name(r: &lightcraft_meta::Region, hint: Option<&crate::panels::faces::Hint>) -> Option<NamedPerson> {
     let unnamed_face = r.name.is_none() && r.kind == lightcraft_meta::RegionKind::Face;
     hint.and_then(|h| h.suggestion.as_ref()).filter(|_| unnamed_face).map(|(n, _)| n.clone())
 }
@@ -831,16 +833,16 @@ fn label_padding(suggested: bool) -> (egui::Vec2, f32) {
 /// A check (accept) to the left of the name and a circle with a slash (reject) to its right, inside the label.
 /// Both are drawn here as strokes. Returns what a press on one means; the label's own click (the name box) is laid
 /// out before, so the icons win an overlapping press.
-fn suggestion_icons(ui: &egui::Ui, p: &egui::Painter, label: Rect, pad: egui::Vec2, (index, name): (usize, String)) -> Option<RegionEdit> {
+fn suggestion_icons(ui: &egui::Ui, p: &egui::Painter, label: Rect, pad: egui::Vec2, (index, name): (usize, NamedPerson)) -> Option<RegionEdit> {
     let mut edit = None;
     let y = label.center().y;
     let slots = [(label.left() + pad.x + ICON / 2.0, true), (label.right() - pad.x - ICON / 2.0, false)];
     for (x, accept) in slots {
         let area = Rect::from_center_size(pos2(x, y), vec2(ICON + 4.0, ICON + 6.0));
         let (id, tip) = if accept {
-            ("regionAccept", crate::i18n::tr_format!("Name this face {name}", name = name))
+            ("regionAccept", crate::i18n::tr_format!("Name this face {name}", name = name.name))
         } else {
-            ("regionReject", crate::i18n::tr_format!("This face is not {name} (undo with Edit ▸ Undo)", name = name))
+            ("regionReject", crate::i18n::tr_format!("This face is not {name} (undo with Edit ▸ Undo)", name = name.name))
         };
         let resp = ui.interact(area, egui::Id::unique((id, index)), Sense::click());
         crate::widgets::announce(&resp, tip.clone());
@@ -862,7 +864,7 @@ fn suggestion_icons(ui: &egui::Ui, p: &egui::Painter, label: Rect, pad: egui::Ve
             p.line_segment([c + vec2(-d, d), c + vec2(d, -d)], stroke);
         }
         if resp.on_hover_text(tip).clicked() {
-            edit = Some(if accept { RegionEdit::Name(index, name.clone()) } else { RegionEdit::Reject(index, name.clone()) });
+            edit = Some(if accept { RegionEdit::Name(index, name.who()) } else { RegionEdit::Reject(index, name.who()) });
         }
     }
     edit
@@ -876,7 +878,7 @@ fn open_name_edit(
     hints: Option<&crate::panels::faces::Hints>,
 ) -> crate::state::NameEdit {
     let current = photo.meta.regions.get(index).and_then(|r| r.name.clone());
-    let suggestion = hints.and_then(|h| h.by_index.get(&index)).and_then(|h| h.suggestion.as_ref()).map(|(n, _)| n.clone());
+    let suggestion = hints.and_then(|h| h.by_index.get(&index)).and_then(|h| h.suggestion.as_ref()).map(|(n, _)| n.name.clone());
     let start = current.clone().or(suggestion).unwrap_or_default();
     crate::state::NameEdit {
         photo: photo.id.0,
@@ -928,9 +930,9 @@ fn end_name_edit(
             let back = editing.as_ref().is_some_and(|e| e.return_to_box);
             *editing = neighbour_face(photo, index, step)
                 .map(|to| crate::state::NameEdit { return_to_box: back, ..open_name_edit(ui.ctx(), photo, to, hints) });
-            return save.map(|name| RegionEdit::Name(index, name));
+            return save.map(|name| RegionEdit::Name(index, PersonRef::Name(name)));
         }
-        Outcome::Save(name) if same => Some(RegionEdit::Name(index, name)),
+        Outcome::Save(name) if same => Some(RegionEdit::Name(index, PersonRef::Name(name))),
         Outcome::Save(_) | Outcome::Move { .. } | Outcome::Cancel | Outcome::Untouched => None,
     };
     if let Some(e) = editing.take() {
@@ -2743,7 +2745,7 @@ mod region_drag_tests {
             ..Default::default()
         };
         let mut hints = crate::panels::faces::Hints::default();
-        hints.by_index.insert(0, crate::panels::faces::Hint { suggestion: Some(("Ann Lee".to_string(), 0.8)), candidates: Vec::new() });
+        hints.by_index.insert(0, crate::panels::faces::Hint { suggestion: Some(("Ann Lee".into(), 0.8)), candidates: Vec::new() });
         let mut editing = None;
         let run = |photo: &lightcraft_catalog::Photo, events: &[egui::Event], editing: &mut Option<crate::state::NameEdit>| -> Option<RegionEdit> {
             let mut edit = None;
@@ -2778,9 +2780,9 @@ mod region_drag_tests {
         // the box is at 80..160 px; its label is centred above it
         photo.meta.regions = vec![region(None)];
         let accept = click(&photo, pos2(80.0, 60.0), &mut editing);
-        assert!(matches!(&accept, Some(RegionEdit::Name(0, n)) if n == "Ann Lee"), "the check names the face with the suggestion");
+        assert!(matches!(&accept, Some(RegionEdit::Name(0, n)) if *n == "Ann Lee".into()), "the check names the face with the suggestion");
         let reject = click(&photo, pos2(160.0, 60.0), &mut editing);
-        assert!(matches!(&reject, Some(RegionEdit::Reject(0, n)) if n == "Ann Lee"), "the circle with a slash rejects it");
+        assert!(matches!(&reject, Some(RegionEdit::Reject(0, n)) if *n == "Ann Lee".into()), "the circle with a slash rejects it");
         assert!(editing.is_none());
         click(&photo, pos2(120.0, 60.0), &mut editing);
         assert!(editing.is_some(), "a click on the name opens the name box");

@@ -96,10 +96,21 @@ pub(crate) fn names_to_save(s: &Session) -> Vec<String> {
     s.filter_presets.iter().flat_map(|p| p.filter.people_meant()).map(|who| s.catalog.name_of(&who)).collect()
 }
 
-/// What a combine of two people changed in the filters outside the catalog, each before and after it. The undo step carries
-/// it, and puts back only what is still as the step left it.
+/// Two people became one, or that was undone: the faces of `from` are now `to`'s. Whoever holds on to a person outside the
+/// session (a window with somebody's page open) follows it ([`Session::take_person_moves`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PersonMove {
+    pub from: PersonId,
+    pub to: PersonId,
+    /// An undo: only what had been `to`'s before goes back to them, and what was `from`'s all along stays.
+    pub back: bool,
+}
+
+/// What a combine of two people changed outside the catalog: who became whom, and the filters that asked for them, each
+/// before and after it. The undo step carries it, and puts back only what is still as the step left it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PeopleSwap {
+    people: PersonMove,
     filters: Vec<(Holder, Filter, Filter)>,
 }
 
@@ -111,12 +122,12 @@ enum Holder {
 }
 
 impl PeopleSwap {
-    /// What putting `to` in the place of `from` everywhere changes; `None` when nothing means `from`.
-    pub(crate) fn new(s: &Session, from: PersonId, to: PersonId) -> Option<Self> {
+    /// What putting `to` in the place of `from` everywhere changes.
+    pub(crate) fn new(s: &Session, from: PersonId, to: PersonId) -> Self {
         let view = std::iter::once(&s.filter).chain(&s.shelved_filter).map(|f| (Holder::View, f));
         let presets = s.filter_presets.iter().map(|p| (Holder::Preset(p.name.clone()), &p.filter));
-        let filters: Vec<_> = view.chain(presets).filter_map(|(holder, f)| Some((holder, f.clone(), f.with_person_replaced(from, to)?))).collect();
-        (!filters.is_empty()).then_some(PeopleSwap { filters })
+        let filters = view.chain(presets).filter_map(|(holder, f)| Some((holder, f.clone(), f.with_person_replaced(from, to)?))).collect();
+        PeopleSwap { people: PersonMove { from, to, back: false }, filters }
     }
 
     /// Makes the change; what takes it back.
@@ -132,7 +143,9 @@ impl PeopleSwap {
             }
             back.push((holder, to, from));
         }
-        PeopleSwap { filters: back }
+        let PersonMove { from, to, back: undone } = self.people;
+        s.person_moves.push(self.people);
+        PeopleSwap { people: PersonMove { from: to, to: from, back: !undone }, filters: back }
     }
 }
 

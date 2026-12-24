@@ -206,7 +206,7 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
             Some(Op::SetAlbumRules { id: a.id, rules })
         };
         ops.extend(s.catalog.albums().filter_map(changed));
-        swap = PeopleSwap::new(s, person, goes_to);
+        swap = Some(PeopleSwap::new(s, person, goes_to));
     }
     s.prepare_people_save(&ops)?;
     s.commit(if other { "Merge People" } else { "Rename Person" }, Op::Batch { ops })?;

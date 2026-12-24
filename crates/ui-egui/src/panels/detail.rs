@@ -10,6 +10,7 @@ use lightcraft_pipeline::geometry::Frame;
 use serde_json::json;
 
 use crate::LightcraftApp;
+use crate::held_person::with_person;
 use crate::render::Slot;
 use crate::state::{BeforeAfter, RightPanel, ToolOverlay, Zoom};
 use crate::theme::Tokens;
@@ -621,11 +622,11 @@ fn face_boxes(
                 Err(e) => app.toast_error(ui.ctx(), e),
             }
         }
-        Some(RegionEdit::Name(index, name)) => {
+        Some(RegionEdit::Name(index, who)) => {
             // (the box has closed or moved to the next face itself) nothing to store when the face already has exactly this
             let has = photo.meta.regions.get(index).and_then(|r| r.name.as_deref()).unwrap_or("");
-            if has != name
-                && let Err(error) = app.run("faces.setName", json!({"id": id.0, "index": index, "name": name}))
+            if who != has.into()
+                && let Err(error) = app.run("faces.setName", with_person(json!({"id": id.0, "index": index}), &who, "personId", "name"))
             {
                 app.toast_error(ui.ctx(), error);
             }
@@ -633,9 +634,10 @@ fn face_boxes(
                 masks::remember_face(ui.ctx(), current, index);
             }
         }
-        Some(RegionEdit::Reject(index, name)) => {
+        Some(RegionEdit::Reject(index, who)) => {
             app.ui.quiet_faces.insert((id.0, index));
-            let _ = app.run("faces.reject", json!({"faces": [{"photo": id.0, "index": index, "name": name}]}));
+            let face = with_person(json!({"photo": id.0, "index": index}), &who, "personId", "name");
+            let _ = app.run("faces.reject", json!({"faces": [face]}));
             if let Some(current) = app.session.catalog.photo(id) {
                 masks::remember_face(ui.ctx(), current, index);
             }

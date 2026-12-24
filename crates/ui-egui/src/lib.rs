@@ -34,6 +34,7 @@ mod focus_scan;
 mod frame_rate;
 pub mod generation;
 pub mod headless;
+pub mod held_person;
 pub mod i18n;
 pub mod icons;
 pub mod lens_db;
@@ -458,6 +459,8 @@ pub struct LightcraftApp {
     pub(crate) review_pending_listed: Option<lightcraft_engine::import::ListedFolders>,
     /// The library generation the window title and the recent list were last updated for.
     pub shown_library: Option<u64>,
+    /// The library generation whose people the window holds on to ([`held_person`]).
+    pub(crate) people_library: u64,
     /// A background export in progress.
     pub export: Option<export_task::ExportTask>,
     /// Image exports asked for while `export` runs, started in turn after it (issue #2965).
@@ -821,8 +824,8 @@ pub struct Caches {
     pub face_hints: Option<(u64, u64, u64, std::sync::Arc<panels::faces::Hints>)>,
     /// The setting the suggestions are shown at, as `faces.pump` last said.
     pub faces_suggesting: serde_json::Value,
-    /// The open person page: (name, catalog revision, faces indexed, when it was asked for, the page).
-    pub person_page: Option<(String, u64, u64, f64, std::sync::Arc<panels::person::PersonPage>)>,
+    /// The open person page: (who, catalog revision, faces indexed, when it was asked for, the page).
+    pub person_page: Option<(lightcraft_catalog::PersonRef, u64, u64, f64, std::sync::Arc<panels::person::PersonPage>)>,
     /// The unnamed faces: what there was to know when they were asked for, and the list.
     pub unnamed: Option<(panels::unnamed::Asked, std::sync::Arc<panels::unnamed::Unnamed>)>,
     /// How the unnamed faces list lies on the screen (the tiles above the window and those partly in it), as last drawn:
