@@ -27,7 +27,8 @@ fn undo(h: &mut Headless) {
 }
 
 fn rejects(h: &Headless, id: PhotoId, i: usize) -> Vec<String> {
-    h.app.session.catalog.photo(id).unwrap().meta.regions[i].rejected.clone()
+    let cat = &h.app.session.catalog;
+    cat.rejected_names(&cat.photo(id).unwrap().meta.regions[i])
 }
 
 fn press(h: &mut Headless, key: &str) {
@@ -183,7 +184,7 @@ fn rejecting_a_mixed_selection_of_unnamed_faces_clears_suggestions_first_then_re
     let after_first: Vec<_> = [p0, p1, p2].iter().map(|id| h.app.session.catalog.photo(*id).unwrap().meta.regions.clone()).collect();
     assert_eq!(after_first[0], before[0]);
     assert_eq!(after_first[1].len(), 2, "every box back");
-    assert_eq!((after_first[1][1].rejected.clone(), after_first[1][0].rejected.clone()), (vec!["Zed".to_string()], vec!["Ann Lee".to_string()]));
+    assert_eq!((rejects(&h, p1, 1), rejects(&h, p1, 0)), (vec!["Zed".to_string()], vec!["Ann Lee".to_string()]));
     undo(&mut h);
     let restored: Vec<_> = [p0, p1, p2].iter().map(|id| h.app.session.catalog.photo(*id).unwrap().meta.regions.clone()).collect();
     assert_eq!(restored, before, "one more undo: as before the first reject");

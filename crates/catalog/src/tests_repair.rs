@@ -287,6 +287,55 @@ fn a_repair_forgets_what_was_worked_out_from_the_albums() {
     assert!(c.keeps_written_order(), "the loop the repair left is seen");
 }
 
+/// A rejected person or a member of a folder whom the people table lost can't be told any more: taken out and reported, in the
+/// log too. One who still has a face is there again, and nothing is lost.
+#[test]
+fn people_lost_from_the_table_leave_rejections_and_folders_with_a_word() {
+    use lightcraft_meta::Region;
+    let (mut c, ids) = sound();
+    let mut meta = c.photo(ids[0]).unwrap().meta.clone();
+    meta.regions = vec![
+        Region { name: Some("Ann".into()), ..Default::default() },
+        Region { rejected: vec!["Ann".into(), "Bo".into(), "Cy".into()], ..Default::default() },
+    ];
+    c.apply(Op::SetMeta { id: ids[0], meta: Box::new(meta) }).unwrap();
+    let family = PersonFolder { name: "Family".into(), parent: None, people: vec!["Ann".into(), "Bo".into(), "Cy".into()] };
+    c.apply(Op::SetPersonFolder { id: 1, folder: Some(family) }).unwrap();
+    let names = |c: &Catalog| {
+        crate::tests_people::assert_in_step(c);
+        let folder = c.people_in_folder(&c.person_folders()[&1]).into_iter().map(|(_, n)| n.to_string()).collect::<Vec<_>>();
+        (c.rejected_names(&c.photo(ids[0]).unwrap().meta.regions[1]), folder)
+    };
+    let lose = |v: &mut serde_json::Value| {
+        let list = v["people"]["list"].as_object_mut().unwrap();
+        list.remove("1");
+        list.remove("2");
+    };
+    let left = vec!["Ann".to_string(), "Cy".to_string()];
+    let (fixed, report) = load_edited(&c, lose);
+    assert_eq!(names(&fixed), (left.clone(), left.clone()));
+    let says = |what: &str| report.repaired.iter().any(|r| r.contains(what));
+    assert!(
+        says("person 1 was missing: made again") && says("1 photo(s) with a face that rejected") && says("folder of people 1: 1 person"),
+        "{report:?}"
+    );
+
+    // the same edits, but in the log after the damaged snapshot
+    let files = MemStore::new();
+    let (mut j, _, _) = Journal::open(Box::new(files.clone())).unwrap();
+    j.snapshot(&c).unwrap();
+    let meta = c.photo(ids[0]).unwrap().meta.clone();
+    j.append(&[Op::SetMeta { id: ids[0], meta: Box::new(meta) }, Op::SetPersonFolder { id: 1, folder: Some(c.person_folders()[&1].clone()) }])
+        .unwrap();
+    drop(j);
+    let mut v: serde_json::Value = serde_json::from_slice(&files.get(SNAPSHOT).unwrap()).unwrap();
+    lose(&mut v["catalog"]);
+    files.set(SNAPSHOT, serde_json::to_vec(&v).unwrap());
+    let (_, fixed, report) = Journal::open(Box::new(files)).unwrap();
+    assert_eq!((report.replayed, names(&fixed)), (2, (left.clone(), left)));
+    assert_eq!(report.repaired.iter().filter(|r| r.contains("rejected a person who is missing")).count(), 2, "{:?}", report.repaired);
+}
+
 /// Ids that point to nobody and names without an id: every face ends with a person again, and whoever still has faces
 /// keeps their id where the snapshot leaves it to be told.
 #[test]

@@ -1119,7 +1119,7 @@ fn synchronizing_keeps_the_names_a_face_rejected() {
         name: None,
         person: None,
         description: None,
-        rejected: vec!["Ann".to_string()],
+        rejected: vec!["Ann".into()],
     });
     s.catalog.apply(lightcraft_catalog::Op::SetMeta { id: a, meta: Box::new(meta) }).unwrap();
     // another app saves the photo's sidecar with the face named, drawn on the same box
@@ -1131,7 +1131,7 @@ fn synchronizing_keeps_the_names_a_face_rejected() {
     assert_eq!(p.rating, 4, "the sidecar was read");
     assert_eq!(p.meta.regions.len(), 1);
     assert_eq!(p.meta.regions[0].name.as_deref(), Some("Bob"), "the file's region");
-    assert_eq!(p.meta.regions[0].rejected, ["Ann"], "the rejection is the catalog's, not the file's to erase");
+    assert_eq!(s.catalog.rejected_names(&p.meta.regions[0]), ["Ann"], "the rejection is the catalog's, not the file's to erase");
 }
 
 /// A file knows names only: a name read from one means the person of the library who has it, reading it again changes

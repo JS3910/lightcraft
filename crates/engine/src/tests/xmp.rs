@@ -3593,12 +3593,12 @@ fn rejected_names_survive_a_metadata_re_read_and_are_never_written() {
     s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
     let id = s.active().unwrap();
     let mut meta = s.catalog.photo(id).unwrap().meta.clone();
-    meta.regions[0].rejected = vec!["Ann".to_string()];
+    meta.regions[0].rejected = vec!["Ann".into()];
     s.commit("Reject", lightcraft_catalog::Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
     s.execute("photo.readMetadataFromFile", &json!({})).unwrap();
     let region = &s.catalog.photo(id).unwrap().meta.regions[0];
     assert_eq!(region.name.as_deref(), Some("Jane Doe"), "the file's region was read");
-    assert_eq!(region.rejected, ["Ann"], "the rejection is not the file's to erase");
+    assert_eq!(s.catalog.rejected_names(region), ["Ann"], "the rejection is not the file's to erase");
     // writing the photo's sidecar says nothing of them
     s.execute("library.xmpPreferences", &json!({"autoWrite": true})).unwrap();
     s.execute("photo.rate", &json!({"rating": 4})).unwrap();

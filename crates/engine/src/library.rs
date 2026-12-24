@@ -2044,6 +2044,12 @@ impl Session {
         self.prepare_upgrade(Journal::needs_snapshot_for_dng_origin)
     }
 
+    /// Check before a command stores people by id (a rejection, a folder). An unavailable upgrade must not strand later edits
+    /// in memory.
+    pub(crate) fn prepare_people_save(&mut self, ops: &[lightcraft_catalog::Op]) -> Result<()> {
+        self.prepare_upgrade(|journal| journal.needs_snapshot_for(ops))
+    }
+
     fn prepare_upgrade(&mut self, needed: impl Fn(&Journal) -> bool) -> Result<()> {
         if !self.library.as_ref().is_some_and(|lib| needed(&lib.journal)) {
             return Ok(());
