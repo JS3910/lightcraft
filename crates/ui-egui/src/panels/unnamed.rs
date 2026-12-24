@@ -129,14 +129,15 @@ fn face_of(v: &Value) -> Option<UnnamedFace> {
         rect: rect_of(&v["rect"]).or_else(|| rect_of(&v["view"]))?,
         view: rect_of(&v["view"]).or_else(|| rect_of(&v["rect"]))?,
         suggestion: NamedPerson::of_answer(&v["suggestion"]),
-        stack: stack_of(v),
+        stack: stack_faces(&v["stack"]["faces"]),
         last: v["last"] == true,
     })
 }
 
-/// The faces of the stack an entry stands for (none when it is a single face, or its stack has fewer than two faces we can read).
-fn stack_of(v: &Value) -> Vec<StackFace> {
-    let faces: Vec<StackFace> = v["stack"]["faces"]
+/// The faces of the stack an entry stands for, `faces` as the engine lists them (none when it is a single face, or its stack has fewer
+/// than two faces we can read).
+pub(super) fn stack_faces(faces: &Value) -> Vec<StackFace> {
+    let faces: Vec<StackFace> = faces
         .as_array()
         .map(|a| {
             a.iter()
@@ -728,7 +729,7 @@ fn place_settled(
 
 /// The faces of the stacks that are open in `list` in the order they had in `old`, those that joined last: the engine orders a stack
 /// by how typical its faces are, which every face that leaves changes, and the tiles on the screen must not trade places for it.
-fn keep_open_order(old: &Unnamed, list: &mut Unnamed, open: &std::collections::HashSet<FaceKey>) {
+pub(super) fn keep_open_order(old: &Unnamed, list: &mut Unnamed, open: &std::collections::HashSet<FaceKey>) {
     for f in list.faces.iter_mut().filter(|f| is_open(f, open)) {
         let spots: std::collections::HashSet<Spot> = f.stack.iter().map(|m| spot(m.photo, &m.rect)).collect();
         // (a stack that split is followed by the part that holds most of it, so it is the one it shares most faces with)
@@ -763,13 +764,18 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
     }
     let v = app
         .session
-        .execute("faces.unnamed", &json!({"scope": "view", "wait": false, "restart": restart, "stacksFirst": app.ui.unnamed_stacks_first}))
+        .execute(
+            "faces.unnamed",
+            &json!({"scope": "view", "wait": false, "restart": restart, "stacksFirst": app.ui.unnamed_stacks_first, "suggestedPeople": true}),
+        )
         .unwrap_or(Value::Null);
+    super::suggested::take_in(app, &v["suggestedPeople"]);
+    let gathering = app.caches.suggested.now.list.ordering;
     let old = app.caches.unnamed.as_ref().map(|(_, old)| old.as_ref());
     let asked = parse(&v);
     // only while an order is on its way is there one to be shown at once
     asked_now.after_edit = asked_now.shown_at_once(app.caches.unnamed.as_ref().map(|(then, _)| then), asked.ordering);
-    if asked.ordering {
+    if asked.ordering || gathering {
         // A run is going to finish a little later. Nothing else would look at its result soon: the scan's pump looks every
         // second or so when it has nothing else to do, and the window asks for a frame every few seconds. So the next frame
         // pumps, and (the caller asks for frames while the order is not complete) every 50 ms after it.
@@ -794,7 +800,7 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
     app.caches.unnamed_left = left;
     // what was selected, rejected in place or being named and has since been named (or removed, or left the view with its
     // photo) is no longer so
-    let present: std::collections::HashSet<(u64, usize)> = list.all_keys().collect();
+    let present: std::collections::HashSet<(u64, usize)> = list.all_keys().chain(app.caches.suggested.keys()).collect();
     face_tile::retain_present(app, &Gallery::Unnamed, &present);
     app.ui.rejected_unnamed.retain_present(&present);
     if app.ui.name_edit.as_ref().is_some_and(|e| !present.contains(&(e.photo, e.index))) {
@@ -854,7 +860,12 @@ pub fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed
     let p = ui.painter();
     p.text(at, Align2::LEFT_CENTER, crate::i18n::tr("Unnamed faces"), Tokens::role(ui, TypeRole::Heading), t.text);
     p.text(pos2(right, at.y), Align2::RIGHT_CENTER, count, Tokens::role(ui, TypeRole::Body), t.text_dim);
-    let sub = subtitle(list, app.caches.faces_pending);
+    let all_suggested = list.ready && list.total == 0 && app.caches.faces_pending == 0 && app.caches.suggested.keys().next().is_some();
+    let sub = if all_suggested {
+        crate::i18n::tr("All unnamed faces are in the suggested people above.").to_string()
+    } else {
+        subtitle(list, app.caches.faces_pending)
+    };
     let select_all = (!list.faces.is_empty() && !waiting).then(|| Rect::from_min_size(pos2(right - 130.0, at.y + 12.0), vec2(130.0, 22.0)));
     // nothing starts a run that stopped again by itself until a face or a name changes: Compare again offers it, left of the Stacks
     // first switch and Select all, or under the status when there are no tiles

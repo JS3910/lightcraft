@@ -45,7 +45,13 @@ pub mod face_tiles;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod faces_arrange;
 #[cfg(not(target_arch = "wasm32"))]
+mod faces_checks;
+#[cfg(not(target_arch = "wasm32"))]
+mod faces_gather;
+#[cfg(not(target_arch = "wasm32"))]
 mod faces_index;
+#[cfg(not(target_arch = "wasm32"))]
+mod faces_joining;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod faces_library;
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,6 +62,8 @@ mod faces_quality;
 pub(crate) mod faces_setting;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod faces_stack;
+#[cfg(not(target_arch = "wasm32"))]
+mod faces_suggested;
 #[cfg(not(target_arch = "wasm32"))]
 mod faces_varied;
 #[cfg(not(target_arch = "wasm32"))]

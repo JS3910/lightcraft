@@ -268,17 +268,15 @@ fn face_together_cost() {
     }
 }
 
-/// `shoots`: the unnamed faces are in shoots of near-identical ones, and the first numbers of everybody count this many times.
-fn time_setting(skewed: bool, shoots: Option<f32>) {
-    use std::sync::atomic::AtomicBool;
+/// The size of the libraries [`largest`] makes: named faces, unnamed ones, and people named.
+const LARGEST: (usize, usize, usize) = (16_000, 227_000, 180);
 
+/// A library of [`LARGEST`], its folder, and its last photo. `shoots`: the unnamed faces are in shoots of near-identical ones, and the
+/// first numbers of everybody count this many times.
+fn largest(skewed: bool, shoots: Option<f32>) -> (Session, std::path::PathBuf, lightcraft_catalog::PhotoId) {
     use lightcraft_catalog::{Op, Photo, Source};
 
-    use crate::faces_arrange::{Ask, Scores, Settings, State, stacks, suggest};
-    use crate::faces_magnets::find;
-    use crate::faces_setting::work_out;
-
-    let (named, unnamed, people) = (16_000usize, 227_000usize, 180usize);
+    let (named, unnamed, people) = LARGEST;
     let d = temp(&format!("setting-cost-{skewed}"));
     let (mut s, _) = setup(&d, DIM as u64);
     s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
@@ -318,6 +316,78 @@ fn time_setting(skewed: bool, shoots: Option<f32>) {
         s.catalog.apply(Op::AddPhoto { photo: Box::new(photo) }).unwrap();
         last = Some(id);
     }
+    drop(faces);
+    (s, d, last.expect("a photo"))
+}
+
+/// What gathering suggested people costs in the largest libraries: 16,000 named and 227,000 unnamed faces, the joining bar worked out
+/// from all of them, and the faces of a view gathered (some of the unnamed ones that are suggested nobody, in their stacks): the
+/// first time, unchanged, after one naming, and when the scan has found 2 % more. Then the same with people who look much alike.
+#[test]
+#[ignore = "timing harness: run it in a release build and read the printed times"]
+fn face_gather_cost() {
+    use std::collections::{HashMap, HashSet};
+    use std::sync::atomic::AtomicBool;
+
+    use crate::faces_arrange::{Ask, Settings, State};
+    use crate::faces_stack::{StackState, stack};
+    use crate::faces_suggested::{Gather, Jobs};
+
+    let quiet = AtomicBool::new(false);
+    for (alike, view) in [(1.0, 5_000usize), (12.0, 30_000)] {
+        let (mut s, d, last) = largest(true, Some(alike));
+        let (mut state, mut stacked, mut jobs) = (State::default(), StackState::default(), Jobs::default());
+        println!("{:?} named, unnamed, people (alike {alike}), {} threads:", LARGEST, rayon::current_num_threads());
+        // (the scan has not found the last faces yet)
+        let mut unseen: HashSet<u64> = s.catalog.photos().map(|p| p.id.0).filter(|id| id % 50 == 0 && *id != last.0).collect();
+        for (sig, what) in ["first", "unchanged", "after one naming", "2 % more faces"].into_iter().enumerate() {
+            if what == "after one naming" {
+                s.execute("faces.setName", &json!({"id": last.0, "index": 0, "name": "Person 0"})).unwrap();
+            }
+            if what == "2 % more faces" {
+                unseen.clear();
+            }
+            let library = s.faces.arrange.list(&s.catalog, &s.faces.index);
+            let mut order = Ask::new(Settings { model: 1, threshold: 0.55, margin: 0.06 }, library, None).input();
+            order.faces.retain(|f| !unseen.contains(&f.photo));
+            let best = state.scorer.best(1, &order.people, &order.faces, &quiet, &|_, _| {}).expect("not cancelled");
+            let own: HashMap<usize, usize> =
+                best.iter().enumerate().filter_map(|(i, b)| b.suggestion(order.settings).map(|c| (i, c.person))).collect();
+            let shown: Vec<usize> = (0..order.faces.len()).filter(|i| !own.contains_key(i)).take(view).collect();
+            let bar = state.calibration.bar(&order.people, &quiet).expect("not cancelled");
+            let faces: Vec<_> = shown.iter().map(|i| &order.faces[*i]).collect();
+            let mut units: Vec<Vec<usize>> = stack(&mut stacked, &faces, bar, &quiet, &|_| {}).expect("not cancelled");
+            let together: HashSet<usize> = units.iter().flatten().copied().collect();
+            units.extend((0..shown.len()).filter(|i| !together.contains(i)).map(|i| vec![i]));
+            units.iter_mut().flatten().for_each(|i| *i = shown[*i]);
+            let entries = units.len();
+            let started = Instant::now();
+            jobs.offer(sig as u64 + 1, order, Gather { units, own, stack_bar: bar });
+            jobs.start(&s.activity, true);
+            let calling = started.elapsed();
+            jobs.take_in(true);
+            println!(
+                "    {what}: {:.2?} until complete, {calling:.2?} on the calling thread; {entries} stacks and faces of {view} faces, {} comparisons, joining bar {:?}, {:?}",
+                started.elapsed(),
+                jobs.compared,
+                jobs.bar(),
+                jobs.why()
+            );
+        }
+        drop(jobs);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+fn time_setting(skewed: bool, shoots: Option<f32>) {
+    use std::sync::atomic::AtomicBool;
+
+    use crate::faces_arrange::{Ask, Scores, Settings, State, stacks, suggest};
+    use crate::faces_magnets::find;
+    use crate::faces_setting::work_out;
+
+    let (named, unnamed, people) = LARGEST;
+    let (mut s, d, last) = largest(skewed, shoots);
     let (mut state, quiet) = (State::default(), AtomicBool::new(false));
     let mut apart: Vec<crate::faces_stack::StackState> = Vec::new();
     println!(
@@ -383,7 +453,6 @@ fn time_setting(skewed: bool, shoots: Option<f32>) {
         );
     };
     run(&mut s, "first");
-    let last = last.expect("a photo");
     s.execute("faces.setName", &json!({"id": last.0, "index": 0, "name": "Person 0"})).unwrap();
     run(&mut s, "after one naming");
     run(&mut s, "unchanged");

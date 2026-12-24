@@ -28,9 +28,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use lightcraft_faces::matching;
 use rayon::prelude::*;
 
+use crate::faces_joining::BIG;
 use crate::faces_library::LibraryFaces;
 use crate::faces_magnets::{self, Found, Magnets};
 use crate::faces_setting::{Hidden, Sample, Shown, work_out};
+use crate::faces_suggested::Gather;
 
 /// A face as the runs know it: its photo, its own box (as bits) and which of the faces of that photo with the very same box
 /// it is (0 for nearly every face; an XMP import can carry two regions with one box, and they may differ in what they reject).
@@ -108,6 +110,11 @@ impl Person {
     /// The photo each of their faces is in.
     pub fn photos(&self) -> impl Iterator<Item = u64> {
         self.at.iter().map(|at| at.0)
+    }
+
+    /// Their faces as if nobody had named them.
+    pub fn unnamed(&self) -> impl Iterator<Item = Face> {
+        self.at.iter().zip(&self.faces).map(|(at, e)| Face::new(at.0, at.1, at.2, e.clone(), &[]))
     }
 
     /// Their faces that are not in `left_out`: which each is, and its embedding.
@@ -688,6 +695,8 @@ pub(crate) struct Output {
     pub hidden_scored: usize,
     /// The look-alike order of the last run was still the right one, so it was not worked out again.
     pub chain_reused: bool,
+    /// What the suggested people are gathered from ([`crate::faces_suggested`]).
+    pub gather: Gather,
 }
 
 /// The first step's result: the two people each face looks most like, in the order of [`Input::faces`].
@@ -855,6 +864,18 @@ fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, canc
     Some(LookAlikes { order: state.chain.clone(), reused })
 }
 
+/// The stacks and the single faces that are shown without a suggestion, the biggest first, with whom each face is suggested by itself
+/// at the counting setting.
+fn to_gather(input: &Input, scores: &Scores, magnets: &Magnets, stacks: &Stacks, suggestions: &Suggestions) -> Gather {
+    let free = |i: &usize| suggestions.by_face.get(*i).is_some_and(Option::is_none);
+    let mut units: Vec<Vec<usize>> = suggestions.stacks.iter().filter(|s| s.first().is_some_and(free)).cloned().collect();
+    let stacked: HashSet<usize> = suggestions.stacks.iter().flatten().copied().collect();
+    units.extend(input.view.iter().filter(|i| free(i) && !stacked.contains(i)).map(|i| vec![*i]));
+    let own = |i: &usize| Some((*i, magnets.suggestion(*i, scores.best.get(*i)?, input.settings)?.person));
+    let own = units.iter().flatten().filter_map(own).collect();
+    Gather { units, own, stack_bar: stacks.bar }
+}
+
 /// A run: score the faces, make stacks, suggest names and put the rest in look-alike order. `None` when `cancel` was set. Run
 /// it inside the rayon pool it should use.
 pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, progress: &(dyn Fn(usize, usize) + Sync)) -> Option<Output> {
@@ -876,6 +897,7 @@ pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, pro
         Some((face.key(), (face.stamp, input.people.get(c.person)?.shown.clone(), c.score)))
     });
     let with_stamp = |i: &usize| input.faces.get(*i).map(|f| (f.key(), f.stamp));
+    let gather = to_gather(input, &scores, &magnets, &stacks, &suggestions);
     Some(Output {
         suggestions: named.collect(),
         chain: chain.order,
@@ -889,6 +911,7 @@ pub(crate) fn arrange(state: &mut State, input: &Input, cancel: &AtomicBool, pro
         scored: state.scorer.last_scored,
         hidden_scored: if hidden > 0 { state.hidden.last_scored } else { 0 },
         chain_reused: chain.reused,
+        gather,
     })
 }
 
@@ -949,6 +972,8 @@ impl Drop for Running {
 struct Done {
     state: State,
     output: Option<Output>,
+    /// What it worked on.
+    input: Input,
 }
 
 /// The runs that put the Unnamed faces in order, one at a time, and what the last one worked out.
@@ -977,6 +1002,8 @@ pub(crate) struct Jobs {
     pub stack_compared: usize,
     /// The bar the last result's stacks were made at.
     pub bar: f32,
+    /// The runs that gather suggested people from what these find.
+    pub gathering: crate::faces_suggested::Jobs,
     /// Tests only: a run waits here until this is false (or half a minute has passed, so a regression fails instead of hanging).
     #[cfg(any(test, feature = "test-hooks"))]
     pub hold: Option<Arc<AtomicBool>>,
@@ -1084,7 +1111,7 @@ impl Jobs {
         self.running = None;
         self.ended = self.ended.wrapping_add(1);
         match got {
-            Ok(Done { state, output: Some(output) }) => {
+            Ok(Done { state, output: Some(output), input }) => {
                 self.state = Some(state);
                 self.stopped = None;
                 (self.last_scored, self.chain_reused) = (output.scored, output.chain_reused);
@@ -1092,8 +1119,9 @@ impl Jobs {
                 (self.stack_new, self.stack_compared, self.bar) = (output.stack_new, output.stack_compared, output.bar);
                 let setting = Some((setting_sig, output.shown, output.sample));
                 self.last = Some(Last { setting, magnets: output.magnets, ..Last::new(sig, output.suggestions, &output.chain, &output.stacks) });
+                self.gathering.offer(sig, input, output.gather);
             }
-            Ok(Done { state, output: None }) => {
+            Ok(Done { state, output: None, .. }) => {
                 self.state = Some(state);
                 self.stopped = Some(sig);
             }
@@ -1104,6 +1132,38 @@ impl Jobs {
             }
         }
         true
+    }
+
+    /// Take in the suggested people that were gathered (`block`: wait for them), and have those of the last run gathered next.
+    /// `all_threads` as in [`Jobs::start`].
+    pub fn gather(&mut self, activity: &crate::activity::Activity, block: bool, all_threads: bool) {
+        if self.gathering.take_in(block) {
+            self.ended = self.ended.wrapping_add(1);
+        }
+        self.gathering.start(activity, all_threads);
+    }
+
+    /// The faces of `listed` that are in suggested people, as places in it: the biggest group first, the most typical face of each first.
+    /// A face that has a suggestion by now is in none, and a group with fewer than [`BIG`] faces left is none.
+    fn suggested_people(&self, listed: &[Listed]) -> Vec<Vec<usize>> {
+        let suggested =
+            |f: &Listed, stamp: u64| self.last.as_ref().and_then(|l| l.suggestions.get(&f.key())).is_some_and(|(was, _, _)| *was == stamp);
+        let mut groups: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+        for (i, f) in listed.iter().enumerate() {
+            if let Some(stamp) = f.stamp
+                && let Some((group, place)) = self.gathering.place(&f.key(), stamp)
+                && !suggested(f, stamp)
+            {
+                groups.entry(group).or_default().push((place, i));
+            }
+        }
+        let mut groups: Vec<(usize, Vec<(usize, usize)>)> = groups.into_iter().filter(|(_, faces)| faces.len() >= BIG).collect();
+        groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+        let faces = |(_, mut faces): (usize, Vec<(usize, usize)>)| {
+            faces.sort_unstable();
+            faces.into_iter().map(|(_, i)| i).collect()
+        };
+        groups.into_iter().map(faces).collect()
     }
 
     /// Start a run on a thread of its own, with a row in the activity stack for as long as it runs. `all_threads`: use
@@ -1156,7 +1216,7 @@ impl Jobs {
             };
             // the row goes with the run, before the result is announced
             drop(task);
-            let _ = tx.send(Done { state, output });
+            let _ = tx.send(Done { state, output, input });
         };
         match std::thread::Builder::new().name("face-order".into()).spawn(job) {
             Ok(_) => {
@@ -1177,7 +1237,7 @@ impl Jobs {
     /// photo and region order) as they are put now: the positions in the order, which of them carry a suggestion, and
     /// whether any were put next to look-alikes.
     ///
-    /// First the stacks without a suggestion that hold at least [`BIG_STACK`] listed faces, the biggest first. Then the faces
+    /// The faces of suggested people ([`Arrangement::people`]) are left out. First the faces
     /// the last run scored at the same stamp keep their suggestion, the likeliest first. Then the stacks the last
     /// run made, the biggest first, with the faces of each that are listed (a stack with one face listed is that face alone,
     /// after the look-alikes), then the others without a suggestion in look-alike order where the last run had them in it,
@@ -1191,10 +1251,12 @@ impl Jobs {
     /// The names of the suggestions are copied for the first `limit` entries of the order only.
     pub fn arrange(&self, listed: &[Listed], limit: usize, stacks_first: bool) -> Arrangement {
         let last = self.last.as_ref();
+        let people = self.suggested_people(listed);
+        let apart: HashSet<usize> = people.iter().flatten().copied().collect();
         // the listed faces of each stack: (place in the stack, place in `listed`)
         let mut in_stack: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
         let mut slots: Vec<Slot> = Vec::with_capacity(listed.len());
-        for (place, face) in listed.iter().enumerate() {
+        for (place, face) in listed.iter().enumerate().filter(|(place, _)| !apart.contains(place)) {
             let key = face.key();
             let Some(stamp) = face.stamp else {
                 slots.push(Slot::new(Group::Unembedded, place));
@@ -1232,12 +1294,12 @@ impl Jobs {
                     let slot = match suggestion_at(*first) {
                         Some(score) if stacks_first => {
                             let mut slot = Slot::suggested(score, *first);
-                            (slot.group, slot.size_order) = (Group::BigStack, size_order);
+                            (slot.group, slot.size_order) = (Group::StackFirst, size_order);
                             slot
                         }
                         Some(score) => Slot::suggested(score, *first),
                         None => {
-                            let group = if stacks_first || places.len() >= BIG_STACK { Group::BigStack } else { Group::Stack };
+                            let group = if stacks_first { Group::StackFirst } else { Group::Stack };
                             // (after the stacks of its size with a suggestion)
                             Slot { size_order, score: f32::NEG_INFINITY, ..Slot::new(group, *first) }
                         }
@@ -1267,6 +1329,7 @@ impl Jobs {
             }
         }
         Arrangement {
+            people,
             suggested: slots.first().is_some_and(|s| s.suggested && s.group != Group::Unclear),
             look_alike: slots.iter().filter(|s| s.group == Group::LookAlike && s.chain != ALONE).count() >= 2,
             stacks: slots.iter().filter(|s| stacks.contains_key(&s.place)).count(),
@@ -1288,10 +1351,8 @@ impl Jobs {
 /// The groups the faces are put in, in the order of the groups (the first goes first).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Group {
-    /// Stacks without a suggestion of at least [`BIG_STACK`] faces, the biggest first: a person in dozens of photos is the most
-    /// worth naming, and they go ahead of everything, so that they are in the list however many faces there are. With stacks
-    /// first: every stack, the biggest first, then by the score of its suggestion.
-    BigStack,
+    /// With stacks first: every stack, the biggest first, then by the score of its suggestion.
+    StackFirst,
     /// Faces and stacks with a suggestion, the likeliest first.
     Suggested,
     /// Stacks without a suggestion, the biggest first.
@@ -1306,16 +1367,13 @@ enum Group {
     Unclear,
 }
 
-/// How many faces a stack without a suggestion has to hold to come before everything else in the list.
-pub(crate) const BIG_STACK: usize = 20;
-
 /// The place of a [`Slot`] in the look-alike order of a face that is the only one of its stack in scope: after the others.
 const ALONE: usize = usize::MAX;
 
 /// Where one tile (a face, or a stack shown by its first face) goes in the order [`Jobs::arrange`] makes.
 struct Slot {
     group: Group,
-    /// Within [`Group::BigStack`] and [`Group::Stack`]: the bigger the stack the smaller this is.
+    /// Within [`Group::StackFirst`] and [`Group::Stack`]: the bigger the stack the smaller this is.
     size_order: usize,
     /// The score of the suggestion, the highest first (negative infinity for a stack without one).
     score: f32,
@@ -1378,6 +1436,8 @@ pub(crate) enum Item {
 
 /// How the faces were put by [`Jobs::arrange`].
 pub(crate) struct Arrangement {
+    /// The faces of each suggested person, as places in the list that was asked about; they are not in `order`.
+    pub people: Vec<Vec<usize>>,
     /// What to show, in order: a face or a stack, as places in the list that was asked about.
     pub order: Vec<Item>,
     pub suggested: bool,
