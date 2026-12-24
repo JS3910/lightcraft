@@ -50,4 +50,4 @@ The filter that finds named faces that are probably wrong is labelled **Suspecte
 
 ## Suggested people
 
-The cards in the People view for groups of unnamed faces that seem to be one person nobody has named are headed **Suggested people**, and the row of the background work is **Looking for people to suggest**. Both are plain descriptive words for what they show, checked 2026-12-24 against the naming standard's names list; no trademark search was run, since no product name is used. The ids are `faces.suggestedPeople` and `faceGather`.
+The cards in the People view for groups of unnamed faces that seem to be one person nobody has named are headed **Suggested people**, and the row of the background work is **Looking for people to suggest**. Both are plain descriptive words for what they show, checked 2026-12-24 against the naming standard's names list; no trademark search was run, since no product name is used. The page of one is headed **Suggested person**, and its cross **takes a face out**, in the same plain words. The ids are `faces.suggestedPeople`, `faceGather`, `view.suggestedPerson` and `faces.takeOut`.

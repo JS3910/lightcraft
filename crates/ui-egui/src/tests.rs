@@ -163,6 +163,7 @@ mod smart_count;
 mod solo_sections;
 mod space_hand;
 mod spot_stroke;
+mod suggested_page;
 mod suggested_people;
 mod suspect_faces;
 mod switch_library;

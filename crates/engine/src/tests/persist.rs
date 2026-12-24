@@ -260,6 +260,31 @@ fn a_rejection_does_not_strand_later_edits_while_the_upgrade_waits() {
     assert_eq!(rejected(&open(&store.crash_copy(), false), 1), ["Ann", "Bo"]);
 }
 
+/// An older build would drop that a face was taken out of a suggested person, so the mark waits for the upgrade too, and is
+/// there at the next start once it was made.
+#[test]
+fn taking_a_face_out_waits_for_the_upgrade_and_outlasts_a_restart() {
+    use lightcraft_catalog::{Catalog, Op, Photo, PhotoId, Source};
+    let mut catalog = Catalog::new();
+    let mut photo = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "p.jpg", "JPEG", 8, 8, "");
+    photo.meta.regions = vec![super::face_recognize::region(0.1, None)];
+    catalog.apply(Op::AddPhoto { photo: Box::new(photo) }).unwrap();
+    let store = Flaky { snapshots_only: true, ..Default::default() };
+    let old = serde_json::to_vec(&json!({"format": "lightcraft-catalog", "version": 28, "seq": 0, "catalog": catalog})).unwrap();
+    store.files.set("catalog.snap", old);
+    store.set_failing(true);
+    let mut s = open(&store, false);
+    let is_out = |s: &Session| s.catalog.photo(PhotoId(1)).unwrap().meta.regions[0].taken_out;
+    let take_out = json!({"faces": [{"photo": 1, "index": 0}]});
+    assert!(s.execute("faces.takeOut", &take_out).is_err());
+    assert!(!is_out(&s) && s.unsaved().is_none(), "refused before anything changed");
+    store.set_failing(false);
+    s.execute("faces.takeOut", &take_out).unwrap();
+    assert!(is_out(&open(&store.crash_copy(), false)), "from the log");
+    s.execute("faces.setName", &json!({"id": 1, "index": 0, "name": "Ann"})).unwrap();
+    assert!(!is_out(&s) && !is_out(&open(&store.crash_copy(), false)), "a name clears it");
+}
+
 #[test]
 fn deferred_dng_upgrade_does_not_block_a_rating() {
     use lightcraft_catalog::{Catalog, MediaKind, Op, Photo, Source};

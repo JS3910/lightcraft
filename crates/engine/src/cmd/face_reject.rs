@@ -151,19 +151,18 @@ fn reject_faces(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"rejected": listed.len(), "cleared": cleared, "skipped": skipped.len(), "photos": photos}))
 }
 
-/// The `(photo, index)` pairs of a `faces.removeBoxes` call, checked before anything changes.
-fn box_targets(p: &Value) -> Result<Vec<(u64, usize)>> {
-    const C: &str = "faces.removeBoxes";
-    let list = p.get("faces").and_then(Value::as_array).ok_or_else(|| bad(C, "missing `faces`"))?;
+/// The `(photo, index)` pairs in `faces` of a call of `command`, checked before anything changes.
+pub(super) fn face_targets(p: &Value, command: &'static str) -> Result<Vec<(u64, usize)>> {
+    let list = p.get("faces").and_then(Value::as_array).ok_or_else(|| bad(command, "missing `faces`"))?;
     if list.is_empty() {
-        return Err(bad(C, "`faces` is empty"));
+        return Err(bad(command, "`faces` is empty"));
     }
     let mut out = Vec::with_capacity(list.len());
     for f in list {
         let (Some(photo), Some(index)) =
             (f.get("photo").and_then(Value::as_u64), f.get("index").and_then(Value::as_u64).and_then(|i| usize::try_from(i).ok()))
         else {
-            return Err(bad(C, "each face needs a `photo` and an `index`"));
+            return Err(bad(command, "each face needs a `photo` and an `index`"));
         };
         out.push((photo, index));
     }
@@ -185,7 +184,7 @@ fn mark_searched(_: &mut Session, _: u64) {}
 /// the call is refused when none exists.
 fn remove_boxes(s: &mut Session, p: &Value) -> Result<Value> {
     let mut by_photo: std::collections::BTreeMap<u64, std::collections::BTreeSet<usize>> = std::collections::BTreeMap::new();
-    for (photo, index) in box_targets(p)? {
+    for (photo, index) in face_targets(p, "faces.removeBoxes")? {
         by_photo.entry(photo).or_default().insert(index);
     }
     let (mut ops, mut removed) = (Vec::new(), 0usize);

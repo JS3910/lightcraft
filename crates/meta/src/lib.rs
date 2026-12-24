@@ -140,17 +140,21 @@ pub struct Region {
     pub person: Option<PersonId>,
     pub description: Option<String>,
     /// The people the user said this face is not, so they are never suggested for it again; never the person it is named
-    /// as. Catalog only: never written to a sidecar or a file, carried over a metadata re-read ([`carry_rejections`]), and
+    /// as. Catalog only: never written to a sidecar or a file, carried over a metadata re-read ([`carry_marks`]), and
     /// read as none from a catalog written before the field existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rejected: Vec<PersonRef>,
+    /// The user took this face out of a suggested person: it is gathered with no others again, until it is named (the
+    /// catalog clears the mark then). Catalog only and carried over like [`Self::rejected`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub taken_out: bool,
 }
 
 /// A face box with no extent, no name, no description and nothing catalogue-only: what a literal starts from
 /// (`Region { rect, name, ..Default::default() }`), so that a new catalogue-only field touches one place.
 impl Default for Region {
     fn default() -> Self {
-        Region { rect: Rect::default(), kind: RegionKind::Face, name: None, person: None, description: None, rejected: Vec::new() }
+        Region { rect: Rect::default(), kind: RegionKind::Face, name: None, person: None, description: None, rejected: Vec::new(), taken_out: false }
     }
 }
 
@@ -159,15 +163,28 @@ impl Region {
     pub fn rejects(&self, person: PersonId) -> bool {
         self.rejected.iter().any(|r| r.id() == Some(person))
     }
+
+    /// Whether the region holds something the user said of the face that only the catalog knows, which [`carry_marks`] keeps.
+    fn is_marked(&self) -> bool {
+        !self.rejected.is_empty() || self.taken_out
+    }
+
+    /// Takes the marks of `old`, the same face before, where it has none of its own.
+    fn take_marks(&mut self, old: &Region) {
+        if self.rejected.is_empty() {
+            self.rejected.clone_from(&old.rejected);
+        }
+        self.taken_out |= old.taken_out;
+    }
 }
 
-/// Keep the rejections of the regions that `new` is about to replace (a metadata re-read, a new face detection): each
-/// region of `new` that is the same box as one of `old` (intersection over union of at least a half) takes that region's
-/// rejections, when it has none of its own. Boxes are paired over all regions, the most alike first, so an unchanged box
-/// is its old self before a box beside it can be, whether or not anything was rejected for it. Rejections live in the
-/// catalog only, so neither a file nor the detector states them.
-pub fn carry_rejections(old: &[Region], new: &mut [Region]) {
-    if old.iter().all(|o| o.rejected.is_empty()) {
+/// Keep what the user said of the faces that `new` is about to replace (a metadata re-read, a new face detection): the
+/// people a face rejected, and that it was taken out of a suggested person. Each region of `new` that is the same box as
+/// one of `old` (intersection over union of at least a half) takes that region's marks, where it has none of its own.
+/// Boxes are paired over all regions, the most alike first, so an unchanged box is its old self before a box beside it
+/// can be, whether or not it is marked. The marks live in the catalog only, so neither a file nor the detector states them.
+pub fn carry_marks(old: &[Region], new: &mut [Region]) {
+    if !old.iter().any(Region::is_marked) {
         return;
     }
     let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
@@ -187,9 +204,7 @@ pub fn carry_rejections(old: &[Region], new: &mut [Region]) {
             continue;
         }
         (old_paired[i], new_paired[j]) = (true, true);
-        if new[j].rejected.is_empty() {
-            new[j].rejected = old[i].rejected.clone();
-        }
+        new[j].take_marks(&old[i]);
     }
 }
 
@@ -639,6 +654,7 @@ mod tests {
             person: None,
             description: None,
             rejected: rejected.iter().map(|s| PersonRef::from(*s)).collect(),
+            taken_out: false,
         }
     }
 
@@ -647,16 +663,25 @@ mod tests {
         let old = [face_at(0.1, &["Ann"]), face_at(0.6, &["Bob"])];
         // the file's boxes come in another order and a hair off
         let mut new = [face_at(0.61, &[]), face_at(0.11, &[])];
-        carry_rejections(&old, &mut new);
+        carry_marks(&old, &mut new);
         assert_eq!(new[0].rejected, ["Bob".into()]);
         assert_eq!(new[1].rejected, ["Ann".into()]);
+    }
+
+    #[test]
+    fn a_face_taken_out_stays_out_when_its_box_is_read_again() {
+        // (nothing is rejected here: the mark is kept for its own sake)
+        let old = [face_at(0.1, &[]), Region { taken_out: true, ..face_at(0.6, &[]) }];
+        let mut new = [face_at(0.61, &[]), face_at(0.11, &[]), face_at(0.35, &[])];
+        carry_marks(&old, &mut new);
+        assert_eq!(new.each_ref().map(|r| r.taken_out), [true, false, false]);
     }
 
     #[test]
     fn rejections_are_not_carried_to_another_box_or_given_twice() {
         let old = [face_at(0.1, &["Ann"])];
         let mut new = [face_at(0.7, &[]), face_at(0.1, &[]), face_at(0.1, &[])];
-        carry_rejections(&old, &mut new);
+        carry_marks(&old, &mut new);
         assert!(new[0].rejected.is_empty(), "a box elsewhere is another face");
         assert_eq!(new[1].rejected, ["Ann".into()]);
         assert!(new[2].rejected.is_empty(), "one old face hands its rejections to one new one");
@@ -667,16 +692,16 @@ mod tests {
         // the two boxes overlap by more than a half, and only the second face rejected a name
         let old = [face_at(0.1, &[]), face_at(0.15, &["Ann"])];
         let mut same = [face_at(0.1, &[]), face_at(0.15, &[])];
-        carry_rejections(&old, &mut same);
+        carry_marks(&old, &mut same);
         assert_eq!(same, old);
         // boxes that moved a little pair with the old box they are most like, whatever their order
         let mut moved = [face_at(0.11, &[]), face_at(0.151, &[])];
-        carry_rejections(&old, &mut moved);
+        carry_marks(&old, &mut moved);
         assert!(moved[0].rejected.is_empty());
         assert_eq!(moved[1].rejected, ["Ann".into()]);
         // a new face beside unchanged ones is nobody's old self, though it overlaps the one that rejected a name
         let mut joined = [face_at(0.17, &[]), face_at(0.1, &[]), face_at(0.15, &[])];
-        carry_rejections(&old, &mut joined);
+        carry_marks(&old, &mut joined);
         assert!(joined[0].rejected.is_empty() && joined[1].rejected.is_empty());
         assert_eq!(joined[2].rejected, ["Ann".into()]);
     }
@@ -684,7 +709,7 @@ mod tests {
     #[test]
     fn rejections_read_as_ids_or_as_the_names_of_an_older_catalog() {
         let json = serde_json::to_string(&face_at(0.1, &[])).unwrap();
-        assert!(!json.contains("rejected"), "an empty list is not written: {json}");
+        assert!(!json.contains("rejected") && !json.contains("taken_out"), "no marks, nothing written: {json}");
         let back: Region = serde_json::from_str(&json).unwrap();
         assert!(back.rejected.is_empty());
         let mut old = serde_json::to_value(&back).unwrap();

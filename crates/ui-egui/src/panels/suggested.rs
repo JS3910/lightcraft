@@ -1,6 +1,7 @@
 //! Suggested people in the People view: between the Named People and the Unnamed faces, a card for each group of unnamed faces that
-//! seem to be one person nobody has named. A card shows its most typical face and how many faces it holds; the name under it
-//! opens the name box of the face tiles, and a name goes to all its faces at once, in one undo step.
+//! seem to be one person nobody has named. A card shows its most typical face and how many faces it holds; a click on it opens a page
+//! with all of them ([`super::suggested_page`]); the name under it opens the name box of the face tiles, and a name goes to all its
+//! faces at once, in one undo step.
 //!
 //! The engine finds the groups (`faces.suggestedPeople`), on a thread of its own. They come in one answer with the Unnamed faces
 //! ([`super::unnamed::faces`]), so that no face is ever in both places. A card is an entry with a stack, as the Unnamed faces
@@ -51,7 +52,7 @@ pub struct Seen {
     resort: Option<Resort>,
 }
 
-fn parse(v: &Value) -> Suggested {
+pub(super) fn parse(v: &Value) -> Suggested {
     let card = |p: &Value| {
         let stack = stack_faces(&p["faces"]);
         let first = stack.first()?;
@@ -246,6 +247,8 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &UnnamedFace, r: Rect, pl
     let strip = Rect::from_min_max(pos2(r.left(), picture.bottom()), r.max);
     let says = announced(c.count());
     let name = crate::i18n::tr("Name…");
+    let opens =
+        host::target(ui, ("suggested", photo, index), picture, host::Target::new(says.clone()).tooltip(crate::i18n::tr("Show all of these faces")));
     let resp = host::target(
         ui,
         ("suggested-name", photo, index),
@@ -253,9 +256,7 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &UnnamedFace, r: Rect, pl
         host::Target::new(format!("{name} {says}")).tooltip(crate::i18n::tr_format!("Name all {n} faces of this person", n = c.count())),
     );
     if host::live(ui) {
-        let seen = ui.interact(picture, egui::Id::unique(("suggested", photo, index)), egui::Sense::hover());
-        seen.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &says));
-        register(ui, format!("suggested:{photo}:{index}"), picture);
+        crate::widgets::register_response(format!("suggested:{photo}:{index}"), picture, &opens);
         crate::widgets::register_response(format!("suggested-name:{photo}:{index}"), strip, &resp);
     }
     let p = ui.painter();
@@ -266,6 +267,9 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &UnnamedFace, r: Rect, pl
         p.image(tex.id(), super::layout_overlay::fit(picture, tex.size), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     super::people::count_pill(ui, picture, c.count());
+    if opens.hovered() {
+        p.rect_stroke(picture, 3.0, Stroke::new(1.0, t.text_dim), egui::StrokeKind::Outside);
+    }
     let editing = app.ui.name_edit.as_ref().is_some_and(|e| (e.photo, e.index) == (photo, index));
     p.rect_filled(strip.shrink2(vec2(0.0, 1.0)), 2.0, if editing || resp.hovered() { t.button_border } else { t.canvas });
     let shown = fit(p, name, Tokens::role(ui, TypeRole::Body), place.edge - 8.0);
@@ -276,5 +280,9 @@ fn card(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &UnnamedFace, r: Rect, pl
     {
         face_tile::open(app, ui.ctx(), e);
     }
-    face_tile::name_box_for(app, ui.ctx(), r, list)
+    let went_to = face_tile::name_box_for(app, ui.ctx(), r, list);
+    if host::live(ui) && opens.clicked() {
+        let _ = app.run("view.suggestedPerson", serde_json::json!({"photo": photo, "index": index}));
+    }
+    went_to
 }

@@ -809,6 +809,7 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             if let Some(name) = app.ui.person_page.take() {
                 app.ui.last_person = Some(name);
             }
+            crate::panels::suggested_page::close(app);
             app.ui.person_from = None;
             app.ui.view = ViewMode::People;
             let n = app
@@ -956,11 +957,14 @@ fn ui_commands_2(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             crate::panels::people::come_back(app);
             app.ui.view = ViewMode::People;
             app.ui.person_from = None;
+            crate::panels::suggested_page::close(app);
             app.ui.person_page = Some(name.clone());
             Ok(json!({"person": name, "personId": id}))
         }
+        // {photo, index}: the page of the suggested person who holds the face: all the faces gathered in it
+        "view.suggestedPerson" => crate::panels::suggested_page::open(app, p),
         "view.returnToPeople" => {
-            // back to the person's page (or the Unnamed faces) the photos being looked at were opened from
+            // back to the page (or the Unnamed faces) the photos being looked at were opened from
             if crate::panels::people::return_from_photos(app) {
                 Ok(json!({"person": app.ui.person_page}))
             } else {
@@ -2582,10 +2586,12 @@ fn view_back_command(app: &mut LightcraftApp, ctx: &egui::Context) -> Result<Val
         // Esc leaves the crop tool (the crop stays), as C does; the next Esc goes back
         panel(app, ctx, RightPanel::Crop, "Crop, Rotate, Geometry")?;
     } else if app.ui.view == ViewMode::People && crate::panels::face_tile::selection_on_page(app) {
-        // a selection on a person's page goes first; the next Esc leaves the page
+        // a selection on the page of a person, named or suggested, goes first; the next Esc leaves the page
         crate::panels::face_tile::clear_selection(app);
     } else if app.ui.view == ViewMode::People && app.ui.person_page.is_some() {
         app.ui.person_page = None;
+    } else if app.ui.view == ViewMode::People && crate::panels::suggested_page::close(app) {
+        // (the page of a suggested person was left)
     } else if matches!(app.ui.view, ViewMode::Compare | ViewMode::Survey | ViewMode::Reference) {
         app.ui.view = ViewMode::Detail;
     } else if app.ui.view == ViewMode::Detail {

@@ -12,11 +12,11 @@ use super::unnamed_ordering::{recognising, unit};
 use super::unnamed_tiles::{set_regions, step};
 use crate::headless::Headless;
 
-const T: Duration = Duration::from_secs(20);
+pub(super) const T: Duration = Duration::from_secs(20);
 
 /// A library being made up: small boxes side by side in twelve photos, whose faces are pictures of made-up people.
-struct Made {
-    h: Headless,
+pub(super) struct Made {
+    pub(super) h: Headless,
     dir: std::path::PathBuf,
     ids: Vec<PhotoId>,
     regions: Vec<Vec<Region>>,
@@ -27,7 +27,7 @@ struct Made {
 
 impl Made {
     /// With `named` people of 24 faces each.
-    fn new(test: &str, named: usize) -> Made {
+    pub(super) fn new(test: &str, named: usize) -> Made {
         let (mut h, _, _, dir) = recognising(&format!("suggested-{test}"));
         let hold = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         h.app.session.test_hold_face_gathering(Some(hold.clone()));
@@ -45,7 +45,7 @@ impl Made {
     }
 
     /// A look like nobody else's.
-    fn look(&mut self) -> Vec<f32> {
+    pub(super) fn look(&mut self) -> Vec<f32> {
         let parts: Vec<(usize, f32)> = (0..64)
             .map(|i| {
                 // (the sum of a few even numbers is near enough to a bell curve)
@@ -64,7 +64,7 @@ impl Made {
     }
 
     /// `n` pictures of `who`, each somewhat its own.
-    fn faces(&mut self, who: &[f32], n: usize, name: Option<&str>) {
+    pub(super) fn faces(&mut self, who: &[f32], n: usize, name: Option<&str>) {
         for k in 0..n {
             let own = self.look();
             let v = unit(&who.iter().zip(&own).map(|(w, o)| w + 0.6 * o).enumerate().collect::<Vec<_>>());
@@ -78,7 +78,7 @@ impl Made {
     }
 
     /// Put what was made in the library.
-    fn put(&mut self) {
+    pub(super) fn put(&mut self) {
         for (id, regions) in self.ids.clone().into_iter().zip(self.regions.clone()) {
             set_regions(&mut self.h, id, regions);
         }
@@ -99,28 +99,28 @@ impl Made {
     }
 
     /// Open the People view and wait until the suggested people are there, or known not to be.
-    fn open(&mut self) {
+    pub(super) fn open(&mut self) {
         ok(&mut self.h, "ui.set", json!({"view": "people"}));
         self.settled();
     }
 
-    fn settled(&mut self) {
+    pub(super) fn settled(&mut self) {
         self.until("never complete", |h| h.app.caches.suggested.now.list.complete && h.app.caches.unnamed.as_ref().is_some_and(|(_, l)| l.complete));
     }
 
-    fn end(self) {
+    pub(super) fn end(self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
-fn ok(h: &mut Headless, method: &str, params: serde_json::Value) {
+pub(super) fn ok(h: &mut Headless, method: &str, params: serde_json::Value) {
     let r = h.request(method, params.clone(), T);
     assert_eq!(r["ok"], true, "{method} {params}: {r}");
     step(h);
 }
 
 /// The widgets whose id starts with `prefix`, as (what follows it, left, top, bottom), top to bottom.
-fn drawn(h: &mut Headless, prefix: &str) -> Vec<(String, i64, i64, i64)> {
+pub(super) fn drawn(h: &mut Headless, prefix: &str) -> Vec<(String, i64, i64, i64)> {
     let r = h.request("ui.widgets", json!({"filter": prefix}), T);
     let n = |w: &serde_json::Value, i: usize| w["rect"][i].as_f64().unwrap_or(f64::NAN);
     let mut out: Vec<_> = r["result"]
@@ -134,15 +134,15 @@ fn drawn(h: &mut Headless, prefix: &str) -> Vec<(String, i64, i64, i64)> {
 }
 
 /// The names of the cards' faces on the screen, in order.
-fn cards(h: &mut Headless) -> Vec<String> {
+pub(super) fn cards(h: &mut Headless) -> Vec<String> {
     drawn(h, "suggested-name:").into_iter().map(|c| c.0).collect()
 }
 
-fn unnamed_total(h: &Headless) -> usize {
+pub(super) fn unnamed_total(h: &Headless) -> usize {
     h.app.caches.unnamed.as_ref().map_or(0, |(_, l)| l.total)
 }
 
-fn named(h: &Headless, name: &str) -> usize {
+pub(super) fn named(h: &Headless, name: &str) -> usize {
     h.app.session.catalog.photos().flat_map(|p| p.meta.regions.iter()).filter(|r| r.name.as_deref() == Some(name)).count()
 }
 
@@ -169,13 +169,13 @@ fn a_card_stands_between_the_named_people_and_the_unnamed_faces_and_a_name_on_it
     for _ in 0..300 {
         ok(h, "ui.key", json!({"key": "tab"}));
         let tree = h.view.accesskit.as_ref().expect("an accessibility tree");
-        if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.label().is_some_and(|l| l.contains("Suggested person"))) {
+        if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.label().is_some_and(|l| l.starts_with("Name… Suggested person"))) {
             break;
         }
     }
     let undo = h.app.session.undo.len();
     ok(h, "ui.key", json!({"key": "enter"}));
-    assert!(h.app.ui.name_edit.is_some(), "Tab reaches the card and Enter opens its name box");
+    assert!(h.app.ui.name_edit.is_some(), "Tab reaches the name and Enter opens its name box");
     ok(h, "ui.text", json!({"text": "Zed Q"}));
     ok(h, "ui.key", json!({"key": "enter"}));
     assert_eq!((named(h, "Zed Q"), h.app.session.undo.len()), (26, undo + 1), "all its faces, in one undo step");

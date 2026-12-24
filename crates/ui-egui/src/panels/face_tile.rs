@@ -43,6 +43,8 @@ pub type FaceKey = (u64, usize);
 pub enum Gallery {
     /// The People view's unnamed faces.
     Unnamed,
+    /// The faces of a suggested person, on their page.
+    Suggested,
     /// The faces already named as this person, on their page.
     Confirmed(String),
     /// The faces that look like this person, on their page.
@@ -166,10 +168,14 @@ fn claim(app: &mut LightcraftApp, gallery: &Gallery) {
     }
 }
 
-/// Is something selected in a gallery of the person page that is open?
+/// Is something selected in a gallery of the page that is open, a person's or a suggested person's?
 pub fn selection_on_page(app: &LightcraftApp) -> bool {
     let open = app.ui.person_page.as_deref();
-    let here = matches!(&app.ui.face_gallery, Some(Gallery::Confirmed(n) | Gallery::More(n)) if Some(n.as_str()) == open);
+    let here = match &app.ui.face_gallery {
+        Some(Gallery::Confirmed(n) | Gallery::More(n)) => Some(n.as_str()) == open,
+        Some(Gallery::Suggested) => app.ui.suggested_page.is_some(),
+        Some(Gallery::Unnamed) | None => false,
+    };
     here && !app.ui.unnamed_selected.is_empty()
 }
 
@@ -545,7 +551,7 @@ fn explain_buttons(picture: &egui::Response, b: &Buttons, hover: &Hover, count: 
     }
 }
 
-fn paint_picture(app: &mut LightcraftApp, ui: &egui::Ui, tile: &FaceTile, pic: Rect, ppp: f32) {
+pub(super) fn paint_picture(app: &mut LightcraftApp, ui: &egui::Ui, tile: &FaceTile, pic: Rect, ppp: f32) {
     let t = Tokens::get(ui.ctx());
     let p = ui.painter();
     p.rect_filled(pic, 3.0, t.canvas);
@@ -572,7 +578,7 @@ fn paint_count(ui: &egui::Ui, pic: Rect, count: usize, id: &str) -> Rect {
     badge
 }
 
-fn paint_selection(ui: &egui::Ui, pic: Rect, selected: bool, hovered: bool) {
+pub(super) fn paint_selection(ui: &egui::Ui, pic: Rect, selected: bool, hovered: bool) {
     let p = ui.painter();
     if selected {
         p.rect_filled(pic, 3.0, Color32::from_rgba_unmultiplied(70, 130, 255, 55));
@@ -598,10 +604,7 @@ fn paint_buttons(ui: &egui::Ui, b: &Buttons) {
         p.line_segment([check[1], check[2]], white(2.0));
     }
     if let Some((rect, _)) = &b.hide {
-        let xc: Pos2 = rect.center();
-        p.circle_filled(xc, 10.0, dark);
-        p.line_segment([pos2(xc.x - 3.5, xc.y - 3.5), pos2(xc.x + 3.5, xc.y + 3.5)], white(1.6));
-        p.line_segment([pos2(xc.x - 3.5, xc.y + 3.5), pos2(xc.x + 3.5, xc.y - 3.5)], white(1.6));
+        paint_cross(ui, *rect);
     }
     if let Some((rect, _)) = &b.above {
         p.rect_filled(*rect, 4.0, dark);
@@ -610,6 +613,15 @@ fn paint_buttons(ui: &egui::Ui, b: &Buttons) {
         p.line_segment([pos2(ac.x - 4.0, ac.y - 1.0), pos2(ac.x, ac.y - 5.0)], white(2.0));
         p.line_segment([pos2(ac.x, ac.y - 5.0), pos2(ac.x + 4.0, ac.y - 1.0)], white(2.0));
     }
+}
+
+/// The cross button in `rect`.
+pub(super) fn paint_cross(ui: &egui::Ui, rect: Rect) {
+    let (p, xc) = (ui.painter(), rect.center());
+    let white = Stroke::new(1.6, Color32::WHITE);
+    p.circle_filled(xc, 10.0, Color32::from_rgba_unmultiplied(30, 30, 30, 220));
+    p.line_segment([pos2(xc.x - 3.5, xc.y - 3.5), pos2(xc.x + 3.5, xc.y + 3.5)], white);
+    p.line_segment([pos2(xc.x - 3.5, xc.y + 3.5), pos2(xc.x + 3.5, xc.y - 3.5)], white);
 }
 
 /// Open the name box on `entry`: its name or suggestion selected, or empty.

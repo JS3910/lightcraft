@@ -3582,10 +3582,10 @@ fn a_failed_auto_write_waits_and_is_written_on_retry() {
     let _ = std::fs::remove_dir_all(&src);
 }
 
-/// Rejected names live in the catalog only: reading the photo's metadata from its sidecar replaces the regions with the
-/// file's but keeps the rejections of a box that is still there, and no sidecar the app writes ever states them.
+/// Rejected names and faces taken out of a suggested person live in the catalog only: reading the photo's metadata from its sidecar replaces the regions with the
+/// file's but keeps those of a box that is still there, and no sidecar the app writes ever states them.
 #[test]
-fn rejected_names_survive_a_metadata_re_read_and_are_never_written() {
+fn what_a_face_is_not_survives_a_metadata_re_read_and_is_never_written() {
     let src = temp_dir("rejections-reread");
     write_png(&src.join("portrait.png"), 9);
     std::fs::write(src.join("portrait.xmp"), MWG_REGIONS).unwrap();
@@ -3604,6 +3604,25 @@ fn rejected_names_survive_a_metadata_re_read_and_are_never_written() {
     s.execute("photo.rate", &json!({"rating": 4})).unwrap();
     let written = std::fs::read_to_string(src.join("portrait.xmp")).unwrap();
     assert!(!written.contains("Ann") && !written.to_lowercase().contains("reject"), "{written}");
+    let _ = std::fs::remove_dir_all(&src);
+
+    // a face without a name that the user took out of a suggested person
+    let src = temp_dir("taken-out-reread");
+    write_png(&src.join("portrait.png"), 9);
+    std::fs::write(src.join("portrait.xmp"), MWG_REGIONS.replace(r#"mwg-rs:Name="Jane Doe" "#, "")).unwrap();
+    let mut s = Session::new().with_fs();
+    s.execute("library.import", &json!({"paths": [src.to_string_lossy()]})).unwrap();
+    let id = s.active().unwrap();
+    s.execute("faces.takeOut", &json!({"faces": [{"photo": id.0, "index": 0}]})).unwrap();
+    s.execute("photo.readMetadataFromFile", &json!({})).unwrap();
+    let marked = s.catalog.photo(id).unwrap().clone();
+    assert!(marked.meta.regions[0].taken_out && marked.meta.regions[0].name.is_none(), "{:?}", marked.meta.regions);
+    // a sidecar, and the packet of an exported file, are the same with the mark and without it
+    let mut plain = (*marked).clone();
+    plain.meta.regions[0].taken_out = false;
+    assert_eq!(s.sidecar_packet_of(&marked), s.sidecar_packet_of(&plain));
+    let packet = |regions| lightcraft_meta::write_xmp(&lightcraft_meta::Metadata { regions, ..Default::default() }, None);
+    assert_eq!(packet(marked.meta.regions.clone()), packet(plain.meta.regions));
     let _ = std::fs::remove_dir_all(&src);
 }
 

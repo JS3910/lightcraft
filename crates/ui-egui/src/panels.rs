@@ -40,6 +40,7 @@ pub mod slideshow;
 pub mod spot_outline;
 pub mod strip;
 pub mod suggested;
+pub(crate) mod suggested_page;
 pub(crate) mod suspects;
 pub mod topbar;
 pub mod unnamed;

@@ -274,7 +274,7 @@ fn render_for_detection(s: &mut Session, id: PhotoId, edge: usize) -> std::resul
 }
 
 /// Put the detected `faces` in the place of the earlier detections among `regions`, but not where another region already
-/// is. A face that is found again keeps the names it was said not to be.
+/// is. A face that is found again keeps the names it was said not to be, and stays taken out of the suggested people.
 fn replace_detections(regions: &mut Vec<Region>, faces: &[Face]) {
     let (earlier, kept): (Vec<Region>, Vec<Region>) = std::mem::take(regions).into_iter().partition(is_detected);
     let mut found: Vec<Region> = faces
@@ -282,7 +282,7 @@ fn replace_detections(regions: &mut Vec<Region>, faces: &[Face]) {
         .filter(|f| !overlaps_existing(f, &kept))
         .map(|f| Region { rect: face_rect(f), kind: RegionKind::Face, name: None, description: Some(format!("{MARK}{LABEL}")), ..Default::default() })
         .collect();
-    lightcraft_meta::carry_rejections(&earlier, &mut found);
+    lightcraft_meta::carry_marks(&earlier, &mut found);
     *regions = kept;
     regions.append(&mut found);
 }
@@ -420,12 +420,14 @@ mod tests {
         let two = [face(0.10, 0.20, 0.30, 0.50), face(0.15, 0.20, 0.35, 0.50)];
         replace_detections(&mut regions, &two);
         regions[2].rejected = vec!["Ann".into()];
+        regions[2].taken_out = true;
         let before = regions.clone();
         replace_detections(&mut regions, &two);
         assert_eq!(regions, before, "the same faces found again");
         // one more face, listed first, beside them
         replace_detections(&mut regions, &[face(0.40, 0.60, 0.60, 0.90), two[0], two[1]]);
         assert_eq!(regions.iter().map(|r| r.rejected.len()).collect::<Vec<_>>(), [0, 0, 0, 1]);
+        assert_eq!(regions.iter().map(|r| r.taken_out).collect::<Vec<_>>(), [false, false, false, true]);
         assert_eq!(regions[0], drawn);
         assert_eq!(regions[3], before[2]);
     }

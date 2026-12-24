@@ -90,11 +90,12 @@ impl Made {
     /// Put what was made in the library (again, after adding to it).
     fn done(&mut self) {
         for (id, regions) in self.ids.iter().zip(&self.regions) {
-            // (a face named by a command since keeps its name)
+            // (a face named or taken out by a command since stays so)
             let mut regions = regions.clone();
             for (new, old) in regions.iter_mut().zip(&self.s.catalog.photo(*id).unwrap().meta.regions) {
                 if new.rect == old.rect {
                     new.name.clone_from(&old.name);
+                    new.taken_out = old.taken_out;
                 }
             }
             set_regions(&mut self.s, *id, regions);
@@ -314,6 +315,87 @@ fn naming_a_group_names_all_its_faces_in_one_undo_step_and_the_others_stay() {
     m.s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(groups(&m.suggested()), [set(&first), set(&second)], "one undo step brings all of them back");
     assert_eq!(m.s.execute("faces.unnamed", &json!({})).unwrap()["faces"], suggestions, "no single face's suggestion changed");
+    m.end();
+}
+
+fn listed(faces: &[Key]) -> Value {
+    json!({"faces": faces.iter().map(|(p, i)| json!({"photo": p, "index": i})).collect::<Vec<_>>()})
+}
+
+fn undo_label(s: &Session) -> Option<String> {
+    s.undo.last().map(|e| e.label.clone())
+}
+
+#[test]
+fn faces_taken_out_go_back_to_the_unnamed_faces_in_one_undo_step_and_can_stack_and_be_named_there() {
+    let mut m = Made::new("suggested-out");
+    let someone = m.rng.unit();
+    let mut theirs = m.unnamed(&someone, 28, 0.6);
+    let twins = m.unnamed(&someone, 2, 0.05);
+    theirs.extend(&twins);
+    m.done();
+    assert_eq!(groups(&m.suggested()), [set(&theirs)]);
+    let steps = m.s.undo.len();
+    // (one of them twice, a photo that is not there, and a named face)
+    let mut asked = twins.clone();
+    asked.extend([twins[0], (999_999, 0), (m.ids[0].0, 0)]);
+    let r = m.s.execute("faces.takeOut", &listed(&asked)).unwrap();
+    assert_eq!((r["takenOut"].clone(), m.s.undo.len()), (json!(2), steps + 1), "{r}");
+    // at once, without waiting for the groups to be made again
+    let now = m.s.execute("faces.suggestedPeople", &json!({"wait": false})).unwrap();
+    assert_eq!(groups(&now), [set(&theirs[..28])], "{now}");
+    assert_eq!(groups(&m.suggested()), [set(&theirs[..28])]);
+    let unnamed = m.s.execute("faces.unnamed", &json!({})).unwrap();
+    assert!(entries(&unnamed).iter().any(|e| set(e) == set(&twins)), "one stack: {unnamed}");
+    m.s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(groups(&m.suggested()), [set(&theirs)], "one undo step puts both back");
+    m.s.execute("edit.redo", &json!({})).unwrap();
+    m.s.execute("faces.nameFaces", &json!({"faces": listed(&twins)["faces"], "name": "Somebody New"})).unwrap();
+    assert!(m.grid().is_disjoint(&set(&twins)));
+    m.end();
+}
+
+#[test]
+fn a_face_taken_out_joins_no_group_again_until_it_has_been_named() {
+    let mut m = Made::new("suggested-out-stays");
+    let someone = m.rng.unit();
+    let mut theirs = m.unnamed(&someone, 30, 0.5);
+    m.done();
+    m.suggested();
+    let out = theirs.remove(0);
+    m.s.execute("faces.takeOut", &listed(&[out])).unwrap();
+    // new faces of theirs arrive
+    theirs.extend(m.unnamed(&someone, 12, 0.5));
+    m.done();
+    assert_eq!(groups(&m.suggested()), [set(&theirs)]);
+    // everything is worked out again from nothing
+    m.s.faces.arrange.reset();
+    assert_eq!(groups(&m.suggested()), [set(&theirs)]);
+    assert!(m.grid().contains(&out));
+    // named by mistake and not named again: it is as any other unnamed face
+    for name in [json!("Somebody New"), json!(null)] {
+        m.s.execute("faces.setName", &json!({"id": out.0, "index": out.1, "name": name})).unwrap();
+    }
+    theirs.push(out);
+    assert_eq!(groups(&m.suggested()), [set(&theirs)]);
+    m.end();
+}
+
+#[test]
+fn taking_out_changes_nothing_when_there_is_nothing_to_take_out() {
+    let mut m = Made::new("suggested-out-none");
+    let someone = m.rng.unit();
+    let theirs = m.unnamed(&someone, 1, 0.5);
+    m.done();
+    let named = (m.ids[0].0, 0);
+    let steps = m.s.undo.len();
+    for bad in [json!({}), json!({"faces": []}), json!({"faces": [{"photo": 1}]}), listed(&[(999_999, 0)]), listed(&[named])] {
+        assert!(m.s.execute("faces.takeOut", &bad).is_err(), "{bad}");
+    }
+    assert_eq!(m.s.undo.len(), steps);
+    m.s.execute("faces.takeOut", &listed(&theirs)).unwrap();
+    let r = m.s.execute("faces.takeOut", &listed(&theirs)).unwrap();
+    assert_eq!((r["takenOut"].clone(), m.s.undo.len()), (json!(0), steps + 1), "out already: {r}");
     m.end();
 }
 

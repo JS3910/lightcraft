@@ -830,6 +830,13 @@ fn format_28_people_get_an_id_each_in_the_upgrade() {
         assert!(journal.append(&[Op::Batch { ops: vec![op] }]).is_err());
     }
     assert!(!journal.needs_snapshot_for(&refers("Bo".into())));
+    // (nor does a face taken out of the suggested people: an older build would put it back)
+    let mut photo = (**c.photo(ids[1]).unwrap()).clone();
+    photo.meta.regions = vec![Region { taken_out: true, ..Default::default() }];
+    let meta = Op::SetMeta { id: ids[1], meta: Box::new(photo.meta.clone()) };
+    for op in [meta, Op::AddPhoto { photo: Box::new(photo) }] {
+        assert!(journal.append(&[Op::Batch { ops: vec![op] }]).is_err());
+    }
     drop(journal);
 
     let (_, upgraded, report) = Journal::open(Box::new(files.clone())).unwrap();
@@ -981,7 +988,7 @@ fn op_variants_are_versioned() {
             Op::SetAlbumPhotoOrder { .. } => 26,
         }
     }
-    /// v30: `Op::RenamePerson`, `Catalog.people` and `Region.person`, and ids in `Region.rejected`, `PersonFolder.people` and `Filter`; v28: `Op::SetPersonFolder` and `Catalog.person_folders`; v27: `Photo.dng_origin`.
+    /// v30: `Op::RenamePerson`, `Catalog.people`, `Region.person` and `Region.taken_out`, and ids in `Region.rejected`, `PersonFolder.people` and `Filter`; v28: `Op::SetPersonFolder` and `Catalog.person_folders`; v27: `Photo.dng_origin`.
     /// v26: `Album.photo_order`; v25: `Meta.film_stock`, `film_camera` and `film_lens`.
     /// v24: the `Negative` toning controls; v23: `Photo.sidecar_read_profile`; v22: `HistoryStep.start`;
     /// v21 adds `Filter.missing` to saved smart albums;

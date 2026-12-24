@@ -25,6 +25,7 @@ mod face_quality;
 mod face_recognize;
 mod face_reject;
 mod face_suspects;
+mod face_take_out;
 pub mod filters;
 mod focus;
 pub mod folder_metadata;
@@ -230,6 +231,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(face_suspects::specs());
         v.extend(face_quality::specs());
         v.extend(face_reject::specs());
+        v.extend(face_take_out::specs());
         v.extend(person_folders::specs());
         v.extend(focus::specs());
         v.extend(folder_metadata::specs());

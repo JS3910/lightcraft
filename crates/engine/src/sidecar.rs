@@ -462,9 +462,9 @@ pub fn merge_into(p: &mut Photo, sc: &SidecarData, luts: &[crate::cmd::lut_profi
             let frame = if sc.stored_regions { lightcraft_meta::RegionFrame::Stored } else { lightcraft_meta::RegionFrame::Detect };
             lightcraft_meta::upright_regions(&mut m.regions, frame, sc.regions_drawn_on, o, Some(stored));
         }
-        // rejected names are the catalog's alone, a file never states them: the boxes still there (compared once upright)
-        // keep theirs
-        lightcraft_meta::carry_rejections(&before, &mut m.regions);
+        // rejected names and faces taken out are the catalog's alone, a file never states them: the boxes still there
+        // (compared once upright) keep theirs
+        lightcraft_meta::carry_marks(&before, &mut m.regions);
         lightcraft_meta::carry_people(&before, &mut m.regions);
     }
     let merged = merge_develop(p, sc, luts, now);

@@ -66,7 +66,7 @@
 //! except that a snapshot must upgrade it before appending what its readers cannot replay:
 //! source facts before v18, measured lens shading before v20, missing-metadata smart album
 //! filters before v21, film fields (film notes, film rules and film search tokens) before v25, DNG origins before v27, and the
-//! ids of people and the filters for suspect faces in smart albums before v30.)
+//! ids of people, faces taken out of the suggested people and the filters for suspect faces in smart albums before v30.)
 //!
 //! | Version | Written by | Adds |
 //! |---|---|---|
@@ -99,7 +99,7 @@
 //! | 26 | Custom Order of an album's photos | `Op::SetAlbumPhotoOrder`, `Album.photo_order` |
 //! | 27 | raw duplicate detection after conversion | `Photo.dng_origin`, `Op::SetDngOrigin` |
 //! | 28 | folders of people (stamped 16, then 21, by earlier builds of the fork: a library in either format can hold them) | `Op::SetPersonFolder`, `Catalog.person_folders` |
-//! | 30 | people with an id (29 is not used here: upstream has a format of that number); opening an older library makes a person for each distinct name | `Catalog.people`, `Region.person`, `Op::RenamePerson`; `Region.rejected`, `PersonFolder.people` and, in smart albums, `Filter.person`, `Filter.people` and People rules hold ids where they held names |
+//! | 30 | people with an id (29 is not used here: upstream has a format of that number); opening an older library makes a person for each distinct name | `Catalog.people`, `Region.person`, `Region.taken_out`, `Op::RenamePerson`; `Region.rejected`, `PersonFolder.people` and, in smart albums, `Filter.person`, `Filter.people` and People rules hold ids where they held names |
 //!
 //! Rules:
 //! - **Bump [`VERSION`]** (and add a row above) in the change that adds an [`Op`] variant or a
@@ -176,7 +176,8 @@ const DNG_ORIGIN_FORMAT_VERSION: u32 = 27;
 /// an older reader silently drops the constraint.
 const SUSPECTS_FORMAT_VERSION: u32 = 30;
 /// The format that holds the people a face rejected, those in a folder and those a smart album asks for by id. Until a library
-/// is in it, whose id is whose is worked out again at each open, and an older reader takes names only.
+/// is in it, whose id is whose is worked out again at each open, and an older reader takes names only. It is also the first
+/// that keeps which faces were taken out of the suggested people, which an older reader silently drops.
 const PERSON_IDS_FORMAT_VERSION: u32 = 30;
 /// The catalog format this build writes (and the newest it reads). See the module docs →
 /// *Format versions*; bump it whenever an [`Op`] variant or a serialized field is added.
@@ -798,9 +799,10 @@ fn has_film_notes(meta: &crate::Meta) -> bool {
     !(meta.film_stock.is_empty() && meta.film_camera.is_empty() && meta.film_lens.is_empty())
 }
 
-/// Whether a face of the photo rejected a person by id, which only this build's format can hold.
-fn rejects_by_id(meta: &crate::Meta) -> bool {
-    meta.regions.iter().any(|r| r.rejected.iter().any(|who| who.id().is_some()))
+/// Whether a face of the photo rejected a person by id or was taken out of the suggested people, which only this build's
+/// format can hold.
+fn has_new_marks(meta: &crate::Meta) -> bool {
+    meta.regions.iter().any(|r| r.taken_out || r.rejected.iter().any(|who| who.id().is_some()))
 }
 
 /// Whether a smart album's filter tests a film field which a format-21 build ignores (it would match more photos).
@@ -1015,7 +1017,7 @@ impl Journal {
         } else if let (Some(from), None) = (older, &report.damaged) {
             // The library may go on as it is when it can't be upgraded now (the next open tries
             // again). Only ops older readers cannot replay (source facts before v18, lens shading
-            // before v20, missing-metadata filters before v21, film fields before v25, DNG origins before v27 and people by id before v30) must wait for an upgrade
+            // before v20, missing-metadata filters before v21, film fields before v25, DNG origins before v27, people by id and faces taken out before v30) must wait for an upgrade
             // ([`Journal::needs_snapshot_for`]): refusing every append would
             // leave a library whose files can't be copied (little room left) unable to save anything.
             // What is appended is this build's ops; the files kept when a later snapshot upgrades it are
@@ -1231,7 +1233,8 @@ impl Journal {
     /// Whether `ops` hold what a reader of the library's older format cannot replay, so a snapshot
     /// must upgrade it first: source facts before v18, measured lens shading before v20, smart album
     /// filters on missing metadata before v21, film notes and film rules before v25, DNG origins before v27, and people a face
-    /// rejected, a folder holds or a smart album asks for, by id, before v30 (by name they can go in the log of any format). Always false when
+    /// rejected, a folder holds or a smart album asks for, by id, and faces taken out of the suggested people, before v30 (by name
+    /// people can go in the log of any format). Always false when
     /// the library is in this build's format. Other format changes need not block writes when an
     /// upgrade is deferred.
     pub fn needs_snapshot_for(&self, ops: &[Op]) -> bool {
@@ -1245,8 +1248,8 @@ impl Journal {
         let mut pending: Vec<_> = ops.iter().collect();
         while let Some(op) = pending.pop() {
             match op {
-                Op::AddPhoto { photo } if people && rejects_by_id(&photo.meta) => return true,
-                Op::SetMeta { meta, .. } if people && rejects_by_id(meta) => return true,
+                Op::AddPhoto { photo } if people && has_new_marks(&photo.meta) => return true,
+                Op::SetMeta { meta, .. } if people && has_new_marks(meta) => return true,
                 Op::SetPersonFolder { folder: Some(f), .. } if people && f.people.iter().any(|who| who.id().is_some()) => return true,
                 Op::SetDngOrigin { .. } if origin => return true,
                 Op::AddPhoto { photo } if origin && photo.dng_origin.is_some() => return true,

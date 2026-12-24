@@ -2185,6 +2185,7 @@ mod region_drag_tests {
                 person: None,
                 description: None,
                 rejected: Vec::new(),
+                taken_out: false,
             })
             .collect();
         let mut editing = None;
@@ -2433,6 +2434,7 @@ mod region_drag_tests {
                 person: None,
                 description: None,
                 rejected: Vec::new(),
+                taken_out: false,
             })
             .collect();
         let mut against = None;
@@ -2488,6 +2490,7 @@ mod region_drag_tests {
                     person: None,
                     description: None,
                     rejected: Vec::new(),
+                    taken_out: false,
                 })
                 .collect();
             let mut rects = Vec::new();
@@ -2555,6 +2558,7 @@ mod region_drag_tests {
                     person: None,
                     description: None,
                     rejected: Vec::new(),
+                    taken_out: false,
                 })
                 .collect();
             let mut rects = Vec::new();

@@ -151,6 +151,8 @@ pub(crate) struct Face {
     rejected: Vec<String>,
     /// It is compared with the faces of other photos only.
     hidden: bool,
+    /// The user took it out of a suggested person, so it is gathered with nobody.
+    taken_out: bool,
 }
 
 impl Face {
@@ -158,12 +160,22 @@ impl Face {
         let rejected: Vec<String> = rejected.iter().map(|r| r.trim().to_lowercase()).collect();
         let stamp = fingerprint(&(bits, &rejected, head_bits(&embedding)));
         let look = fingerprint(&head_bits(&embedding));
-        Face { photo, rect: bits, ord, stamp, look, embedding, rejected, hidden: false }
+        Face { photo, rect: bits, ord, stamp, look, embedding, rejected, hidden: false, taken_out: false }
     }
 
     /// A named face as if nobody had named it. Itself and the other faces of its photo are not what it is compared with.
     fn hidden(at: Key, embedding: Arc<[f32]>) -> Face {
         Face { hidden: true, ..Face::new(at.0, at.1, at.2, embedding, &[]) }
+    }
+
+    /// The same face, with whether the user took it out of a suggested person. That is part of the stamp, so a face just taken
+    /// out is not taken for the one that was gathered.
+    pub fn taken_out(mut self, taken_out: bool) -> Face {
+        if taken_out {
+            self.stamp = fingerprint(&(self.stamp, "taken out"));
+        }
+        self.taken_out = taken_out;
+        self
     }
 
     pub fn key(&self) -> Key {
@@ -864,13 +876,21 @@ fn look_alikes(state: &mut State, input: &Input, suggestions: &Suggestions, canc
     Some(LookAlikes { order: state.chain.clone(), reused })
 }
 
-/// The stacks and the single faces that are shown without a suggestion, the biggest first, with whom each face is suggested by itself
+/// The stacks and the single faces that are shown without a suggestion, the biggest first and without the faces the user took out of a
+/// suggested person, with whom each face is suggested by itself
 /// at the counting setting.
 fn to_gather(input: &Input, scores: &Scores, magnets: &Magnets, stacks: &Stacks, suggestions: &Suggestions) -> Gather {
     let free = |i: &usize| suggestions.by_face.get(*i).is_some_and(Option::is_none);
     let mut units: Vec<Vec<usize>> = suggestions.stacks.iter().filter(|s| s.first().is_some_and(free)).cloned().collect();
     let stacked: HashSet<usize> = suggestions.stacks.iter().flatten().copied().collect();
     units.extend(input.view.iter().filter(|i| free(i) && !stacked.contains(i)).map(|i| vec![*i]));
+    if input.faces.iter().any(|f| f.taken_out) {
+        let stays = |i: &usize| input.faces.get(*i).is_some_and(|f| !f.taken_out);
+        units.iter_mut().for_each(|unit| unit.retain(stays));
+        units.retain(|unit| !unit.is_empty());
+        // (a stack that lost faces may not be bigger than the next any more; equal ones keep their order)
+        units.sort_by_key(|unit| std::cmp::Reverse(unit.len()));
+    }
     let own = |i: &usize| Some((*i, magnets.suggestion(*i, scores.best.get(*i)?, input.settings)?.person));
     let own = units.iter().flatten().filter_map(own).collect();
     Gather { units, own, stack_bar: stacks.bar }

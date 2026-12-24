@@ -7,10 +7,13 @@
   person nobody has named. A name on the card names all its faces at once, and one undo takes it back.
 - How alike the faces of a group must be follows from the faces you named, and a group that seems to mix two people is not shown.
   Those faces stay in the Unnamed faces. With too few named faces there are no cards, and the view says so.
+- A click on a card opens all its faces, the most typical first. **Name all faces…** names every one of them at once. The × on a face
+  that is someone else takes it out: it goes back to the Unnamed faces and never joins a suggested person again, until you name it. That is kept
+  in the library only, never in a sidecar or a photo.
 - It runs in the background: the row **Looking for people to suggest** shows how far it is and can be cancelled.
 - Big stacks without a suggestion no longer come first in the Unnamed faces; they come after the faces with a suggestion, as
   the small ones do.
-- `faces.suggestedPeople` gives the same groups without a window.
+- `faces.suggestedPeople` gives the same groups without a window, `faces.takeOut` takes faces out, and `view.suggestedPerson` opens the page.
 
 ### Find named faces that are probably wrong
 - **Suspected Face Mistakes** in the filter bar's People menu shows the photos with a named face that probably has the wrong name or

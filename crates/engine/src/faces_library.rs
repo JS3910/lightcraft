@@ -67,7 +67,7 @@ impl PhotoFaces {
                     Person::face_print(name, &key, e)
                 }
                 None => {
-                    let face = Face::new(photo.id.0, bits, ord, e.clone(), &catalog.rejected_names(r));
+                    let face = Face::new(photo.id.0, bits, ord, e.clone(), &catalog.rejected_names(r)).taken_out(r.taken_out);
                     let print = fingerprint(&(face.key(), face.stamp));
                     out.unnamed.push((i, face));
                     print

@@ -633,6 +633,9 @@ pub struct UiState {
     /// The person whose page the People view shows (their faces and the faces that look like them); `None`: everyone.
     #[serde(skip)]
     pub person_page: Option<String>,
+    /// The suggested person whose page the People view shows.
+    #[serde(skip)]
+    pub suggested_page: Option<crate::panels::suggested_page::Page>,
     /// The person page a photo in the loupe was opened from (`None`: the People view's unnamed faces), and that photo:
     /// Escape goes back there (not to the grid), also after stepping to other photos, until the loupe is left.
     #[serde(skip)]
@@ -1230,6 +1233,7 @@ impl Default for UiState {
             name_edit: None,
             card_name: None,
             person_page: None,
+            suggested_page: None,
             person_from: None,
             people_trip: None,
             last_person: None,

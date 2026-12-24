@@ -15,6 +15,7 @@
 //! - the people a face rejected ([`Region::rejected`]) and those in a folder ([`crate::PersonFolder::people`]) are ids of people
 //!   here, each once, and no face rejects the person it is named as. Whoever stores one may say a name instead: the person is
 //!   found by it, or made, and is without faces then;
+//! - no named face is marked as taken out of the suggested people ([`Region::taken_out`]): the name settled who it is;
 //! - so are the people a smart album asks for ([`crate::person_ref`]).
 //!
 //! An id nobody has, in one of those, only comes from damage. Opening the library takes it out of rejections and folders, lets
@@ -142,7 +143,7 @@ impl People {
 
     /// Whether the region is as the module docs say.
     fn in_step(&self, r: &Region) -> bool {
-        self.name_in_step(r) && self.are_settled(&r.rejected) && !r.person.is_some_and(|id| r.rejects(id))
+        self.name_in_step(r) && self.are_settled(&r.rejected) && !r.person.is_some_and(|id| r.rejects(id) || r.taken_out)
     }
 
     /// Whether they are ids of people here, each once.
@@ -165,9 +166,14 @@ impl People {
         });
     }
 
-    /// [`Self::settle`] for the people each region rejected, without the person it is named as.
-    fn settle_rejections(&mut self, regions: &mut [Region]) {
-        for r in regions.iter_mut().filter(|r| !r.rejected.is_empty()) {
+    /// Puts what the user said of each region right for the name it has: [`Self::settle`] for the people it rejected, without
+    /// the person it is named as, and a named one is no longer taken out of the suggested people.
+    fn settle_marks(&mut self, regions: &mut [Region]) {
+        for r in regions.iter_mut() {
+            r.taken_out &= r.person.is_none();
+            if r.rejected.is_empty() {
+                continue;
+            }
             self.settle(&mut r.rejected);
             let own = r.person.map(PersonRef::Id);
             r.rejected.retain(|who| Some(who) != own.as_ref());
@@ -259,7 +265,7 @@ impl Catalog {
             }
         }
         self.people.spell(regions);
-        self.people.settle_rejections(regions);
+        self.people.settle_marks(regions);
         undo
     }
 
@@ -376,11 +382,11 @@ impl Catalog {
                 continue;
             }
             let people = &mut self.people;
-            keeping_baseline(Arc::make_mut(p), |p| people.settle_rejections(&mut p.meta.regions));
+            keeping_baseline(Arc::make_mut(p), |p| people.settle_marks(&mut p.meta.regions));
             settled += 1;
         }
         if settled > 0 {
-            found.push(format!("{settled} photo(s) with rejected names that did not match the people: linked again"));
+            found.push(format!("{settled} photo(s) with rejected names or marks that did not match the people: put right"));
         }
         for (id, f) in &mut self.person_folders {
             if !self.people.are_settled(&f.people) {

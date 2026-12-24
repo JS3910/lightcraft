@@ -1708,6 +1708,7 @@ fn metadata_that_leaves_the_keywords_keeps_the_keyword_index() {
         person: None,
         description: None,
         rejected: Vec::new(),
+        taken_out: false,
     });
     faced.title = "Forum".into();
     let before = c.revision;

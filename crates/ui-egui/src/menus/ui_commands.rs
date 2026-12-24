@@ -110,6 +110,8 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     ("map.style5", "Map Style 5", None, ""),
     ("map.style6", "Map Style 6", None, ""),
     ("view.person", "Show Person", None, ""),
+    // a click on the picture of a suggested person's card
+    ("view.suggestedPerson", "Show Suggested Person", None, ""),
     ("view.returnToPeople", "Back to People", None, ""),
     // the switch at the top right of the Unnamed faces
     ("people.stacksFirst", "Stacks First", None, ""),

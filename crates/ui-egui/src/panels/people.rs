@@ -1,7 +1,8 @@
 //! People: a card per person named on faces (read from XMP): a close-up of their face and how many photos they are in
 //! (a small number on the picture). A click opens that person's page (`person.rs`): only their cropped faces, and the
 //! faces that look like them. Below the people, the groups of faces that seem to be somebody nobody has named
-//! (`suggested.rs`), and the faces nobody has named yet (`unnamed.rs`), to be named a group at a time.
+//! (`suggested.rs`; a click opens all the faces of one, `suggested_page.rs`), and the faces nobody has named yet
+//! (`unnamed.rs`), to be named a group at a time.
 //!
 //! Everything here works from the photos the grid shows (`Session::people_view_photos`: the source chosen in the sidebar,
 //! every filter, a held view, stacks with all their photos, library photos only): the cards (`faces.people`), the Unnamed
@@ -160,6 +161,7 @@ pub(crate) fn back_strip(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let Some(trip) = &app.ui.people_trip else { return };
     let label = match &trip.person {
         Some(name) => crate::i18n::tr_format!("Back to {name}", name = name),
+        None if app.ui.suggested_page.is_some() => crate::i18n::tr("Back to the suggested person").to_string(),
         None => crate::i18n::tr("Back to People").to_string(),
     };
     let t = Tokens::get(ui.ctx());
@@ -215,6 +217,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     follow_view(app);
     if let Some(name) = app.ui.person_page.clone() {
         return super::person::show(app, ui, &name);
+    }
+    if super::suggested_page::show(app, ui) {
+        return;
     }
     let t = Tokens::get(ui.ctx());
     let now = ui.input(|i| i.time);
@@ -439,7 +444,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 /// photos the grid shows now. Called every frame the People view is drawn.
 /// - A different question (another source, or any filter changed): nothing of the previous set may act on the new one, so
 ///   the selection, the faces rejected in place and an open name box are cleared and the lists are asked for afresh
-///   (sorted afresh). An open person's page stays open.
+///   (sorted afresh). An open person's page stays open; that of a suggested person, gathered from the previous photos, closes.
 /// - The same question with different photos (an edit took some out, or let some in): only the faces of the photos that left
 ///   are dropped from those; everything else stays.
 ///   Both lists (the Unnamed faces and an open person's page) are also asked again whenever the photos change without a catalog
@@ -461,6 +466,7 @@ pub(crate) fn follow_view(app: &mut LightcraftApp) {
             app.caches.unnamed_grid = None;
             app.caches.unnamed_resort = None;
             app.caches.suggested = Default::default();
+            super::suggested_page::close(app);
             app.caches.person_page = None;
         } else if seen != generation {
             // (a new catalog revision asks the lists again by itself: only photos that changed without one need this)
@@ -497,6 +503,7 @@ pub(crate) fn left(app: &mut LightcraftApp, pass: u64) {
     }
     let Some(trip) = &app.ui.people_trip else {
         app.caches.suggested = Default::default();
+        super::suggested_page::close(app);
         return sort_unnamed_afresh(app);
     };
     app.ui.rejected_unnamed.visit("", pass);
@@ -577,6 +584,7 @@ pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context) ->
     }
     let _ = match app.ui.person_page.clone() {
         Some(name) => super::person::reject_selected(app, ctx, &name),
+        None if app.ui.suggested_page.is_some() => super::suggested_page::take_selected_out(app, ctx),
         None => super::unnamed::reject_selected(app, ctx),
     };
     // with nothing selected the key does nothing here: it must not reach the photo delete behind the view
