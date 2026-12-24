@@ -51,7 +51,7 @@ pub use index::{file_name_index_key, folder_index_key, photo_folder_index_key};
 pub use journal::{Journal, LoadReport, PersistStats, SnapshotPolicy, SnapshotTiming};
 pub use keywords::KeywordNode;
 use lightcraft_develop::{DenoiseModelPin, DevelopSettings};
-pub use lightcraft_meta::PersonId;
+pub use lightcraft_meta::{PersonId, PersonRef};
 pub use local::{DEFAULT_FORGET_DAYS, ForgetPlan, LocalRecords, folder_of};
 pub use lock::{LibraryLock, LockError, LockOwner};
 pub use model::*;
@@ -1610,8 +1610,8 @@ impl Catalog {
     /// id it is filed under; the id counters lie past every id in use; a stack keeps only photos
     /// in the catalog, once each, and goes when fewer than two are left; an album whose parent is
     /// missing, not a folder or inside itself moves to the top level, and so does a folder of people; a photo keeps its newest
-    /// [`HISTORY_LIMIT`] History steps; every named face and its person are linked ([`people`]; a catalog from before the
-    /// people table gets one here, which is not reported). Returns what was changed (nothing, for a catalog this build
+    /// [`HISTORY_LIMIT`] History steps; every named face and its person are linked, and so are the people faces rejected and
+    /// those in folders ([`people`]; a catalog from before the people table gets one here, which is not reported). Returns what was changed (nothing, for a catalog this build
     /// wrote).
     pub fn repair(&mut self) -> Vec<String> {
         let mut changed = Vec::new();

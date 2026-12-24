@@ -732,7 +732,7 @@ impl Caches {
             let mut above: std::collections::HashMap<String, Vec<u64>> = Default::default();
             for (id, folder) in folders {
                 let all: Vec<u64> = folders.keys().copied().filter(|up| cat.person_folder_within(*id, *up)).collect();
-                above.extend(folder.people.iter().map(|name| (person_key(name), all.clone())));
+                above.extend(cat.people_in_folder(folder).into_iter().map(|(_, name)| (person_key(name), all.clone())));
             }
             for names in self.named_people(cat).photos.values() {
                 let within: std::collections::BTreeSet<u64> = names.iter().filter_map(|n| above.get(&person_key(n))).flatten().copied().collect();

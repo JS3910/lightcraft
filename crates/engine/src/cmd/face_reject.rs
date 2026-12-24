@@ -1,10 +1,11 @@
 //! `faces.reject`: say "this is not that person" for faces. A face region keeps the names rejected for it
-//! (`Region::rejected`), in the catalog only: suggestions skip them, a person's More leaves the face out, and naming the
+//! (`Region::rejected`: the ids of the people), in the catalog only: suggestions skip them, a person's More leaves the face out, and naming the
 //! face with one of them drops it. One undo step for however many faces.
 
 use std::collections::BTreeSet;
 
-use lightcraft_catalog::{Op, PhotoId};
+use lightcraft_catalog::person_folders::person_key;
+use lightcraft_catalog::{Catalog, Op, PersonRef, PhotoId};
 use lightcraft_meta::{Region, RegionKind};
 use serde_json::{Value, json};
 
@@ -28,20 +29,27 @@ struct Effect {
 }
 
 /// Reject `name` for `region`; with `clear`, a face called `name` loses its name too; without it such a face is left alone.
-fn reject(region: &mut Region, name: &str, clear: bool) -> Result<Effect> {
+fn reject(cat: &Catalog, region: &mut Region, name: &str, clear: bool) -> Result<Effect> {
     const C: &str = "faces.reject";
     let mut effect = Effect::default();
-    let called = region.name.as_deref().is_some_and(|n| n.trim().to_lowercase() == name.trim().to_lowercase());
+    let key = person_key(name);
+    let called = region.name.as_deref().is_some_and(|n| person_key(n) == key);
     if called && !clear {
         // rejecting a face's own name would leave it carrying a name it rejects
         effect.skipped = true;
         return Ok(effect);
     }
-    if !region.rejects(name) {
+    let person = cat.person_named(name);
+    // (by name: one this call has just put there)
+    let is_listed = region.rejected.iter().any(|r| match r {
+        PersonRef::Id(id) => Some(*id) == person,
+        PersonRef::Name(n) => person_key(n) == key,
+    });
+    if !is_listed {
         if region.rejected.len() >= MAX_REJECTED {
             return Err(bad(C, format!("a face keeps at most {MAX_REJECTED} rejected names")));
         }
-        region.rejected.push(name.to_string());
+        region.rejected.push(name.into());
         effect.listed = true;
     }
     if called {
@@ -116,7 +124,7 @@ fn reject_faces(s: &mut Session, p: &Value) -> Result<Value> {
         for t in faces {
             let Some(region) = meta.regions.get_mut(t.index).filter(|r| r.kind == RegionKind::Face) else { continue };
             found += 1;
-            let e = reject(region, &t.name, clear)?;
+            let e = reject(&s.catalog, region, &t.name, clear)?;
             if e.listed {
                 names += 1;
                 listed.insert((photo, t.index));
@@ -136,6 +144,7 @@ fn reject_faces(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let photos = ops.len();
     if !ops.is_empty() {
+        s.prepare_people_save(&ops)?;
         s.commit(if names == 1 { "Reject Name" } else { "Reject Names" }, Op::Batch { ops })?;
         s.skip_auto_write = true;
     }

@@ -583,7 +583,8 @@ fn naming_a_stack_with_a_suggestion_is_one_undo_step_and_rejecting_its_suggestio
     let undo = s.undo.len();
     s.execute("faces.reject", &json!({"faces": list})).unwrap();
     assert_eq!(s.undo.len(), undo + 1);
-    let rejected = |s: &Session| s.catalog.photo(p).unwrap().meta.regions.iter().filter(|r| r.rejected.iter().any(|n| n == "Ann")).count();
+    let ann = s.catalog.person_named("Ann").unwrap();
+    let rejected = |s: &Session| s.catalog.photo(p).unwrap().meta.regions.iter().filter(|r| r.rejects(ann)).count();
     assert_eq!(rejected(&s), 3, "stored on each face, as a single rejection is");
     let r = settle(&mut s);
     let (still, name) = entry_of(&r, (p.0, 0));

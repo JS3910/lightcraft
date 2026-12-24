@@ -50,6 +50,8 @@ pub(super) struct RegionContext<'a> {
     pub hints: Option<&'a crate::panels::faces::Hints>,
     /// the names to offer when a region is named
     pub people: &'a [String],
+    /// the names rejected for the face whose name box is open
+    pub rejected: &'a [String],
     pub setup: crate::panels::faces::Setup,
     /// Dragging a box's body moves it: not while a tool that works on the photo owns the drag.
     pub movable: bool,
@@ -636,7 +638,7 @@ pub(super) fn region_overlay(
     regions: &RegionContext,
     editing: &mut Option<crate::state::NameEdit>,
 ) -> Option<RegionEdit> {
-    let RegionContext { photo, orient, hints, people, setup, movable, .. } = *regions;
+    let RegionContext { photo, orient, hints, people, rejected, setup, movable, .. } = *regions;
     let t = Tokens::get(ui.ctx());
     let all = &photo.meta.regions;
     let clip = p.clip_rect();
@@ -790,7 +792,7 @@ pub(super) fn region_overlay(
         if editing_this && let Some(e) = editing.as_mut() {
             let same_face = e.check_target(Some(photo));
             let candidates = hint.filter(|_| same_face).map(|h| h.candidates.as_slice()).unwrap_or(&[]);
-            let spec = crate::name_box::NameBox { id: "faceName", candidates, people, current: r.name.as_deref(), rejected: &r.rejected, setup };
+            let spec = crate::name_box::NameBox { id: "faceName", candidates, people, current: r.name.as_deref(), rejected, setup };
             let outcome = crate::name_box::show(ui.ctx(), pos2(label.left(), label.bottom().max(rect.bottom()) + 8.0), &mut e.input, &spec);
             let face = NamedFace { photo, index, same: same_face, in_view: rect.intersects(clip), movable };
             if let Some(done) = end_name_edit(ui, &face, hints, outcome, editing) {
@@ -2197,6 +2199,7 @@ mod region_drag_tests {
                         orient: lightcraft_geom::Orientation::Normal,
                         hints: None,
                         people: &[],
+                        rejected: &[],
                         setup: crate::panels::faces::Setup::Running,
                         movable: true,
                         suspects: &Default::default(),
@@ -2439,6 +2442,7 @@ mod region_drag_tests {
                 orient: lightcraft_geom::Orientation::Normal,
                 hints: None,
                 people: &[],
+                rejected: &[],
                 setup: crate::panels::faces::Setup::Running,
                 movable: true,
                 suspects: &Default::default(),
@@ -2493,6 +2497,7 @@ mod region_drag_tests {
                     orient: lightcraft_geom::Orientation::Normal,
                     hints: None,
                     people: &[],
+                    rejected: &[],
                     setup: crate::panels::faces::Setup::Running,
                     movable: true,
                     suspects: &Default::default(),
@@ -2559,6 +2564,7 @@ mod region_drag_tests {
                     orient: lightcraft_geom::Orientation::Normal,
                     hints: None,
                     people: &[],
+                    rejected: &[],
                     setup: crate::panels::faces::Setup::Running,
                     movable: true,
                     suspects: &Default::default(),
@@ -2680,6 +2686,7 @@ mod region_drag_tests {
                         orient: lightcraft_geom::Orientation::Normal,
                         hints: None,
                         people: &[],
+                        rejected: &[],
                         setup: crate::panels::faces::Setup::Running,
                         movable: true,
                         suspects: &Default::default(),
@@ -2748,6 +2755,7 @@ mod region_drag_tests {
                         orient: lightcraft_geom::Orientation::Normal,
                         hints: Some(&hints),
                         people: &[],
+                        rejected: &[],
                         setup: crate::panels::faces::Setup::Running,
                         movable: true,
                         suspects: &Default::default(),

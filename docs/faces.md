@@ -469,9 +469,10 @@ person goes into one by dragging (someone chosen with others takes them all alon
 header takes someone back to the top level. A person is in one folder at most. A click on a folder filters by anyone in it or
 in the folders inside it, and its count is the photos with any of them, each once. The filter holds the people who were in
 the folder at the click, so it does not follow people moved in or out later, nor does a preset saved from it. Deleting a
-folder moves what is in it one level up. Folders are kept in the catalog under the person's name
-(`Catalog::person_folders`, format 28), each change is one undo step, and Rename Person and merging carry the folder along (in
-a merge the person who stays keeps theirs). Commands: `people.folders`, `people.createFolder`, `people.renameFolder`,
+folder moves what is in it one level up. The catalog keeps folders with the ids of the people in them
+(`Catalog::person_folders`), so a renamed person stays where they are, and someone whose last face is gone is in their folder
+again when the name is used again. Each change is one undo step. In a merge the person who stays keeps their folder, and takes
+the other's when they are in none. Commands: `people.folders`, `people.createFolder`, `people.renameFolder`,
 `people.deleteFolder`, `people.moveFolder`, `people.moveToFolder`.
 
 **People have an id.** Naming a face makes a person, or uses the one who has the name (compared trimmed and ignoring
@@ -487,15 +488,22 @@ id beside the name (`crates/catalog/src/people.rs`).
   one of "Ann"; when it is their only face there, the person is spelled "ANN" from then on.
 - Files know names only. A name read from a sidecar or a photo is mapped to the person who has it, and what LightCraft
   writes to files says nothing of people, as before.
+- What a face rejected and who is in a folder of people are ids too. A name nobody has at the moment makes a person without
+  faces, whom nobody sees, so the rejection or the place in the folder holds when a face gets that name. Combining two people
+  moves both to the one who stays, in the same undo step, and the catalog drops a rejection of the person the face is named as.
 - Opening a library from before (catalog format 28 or older) makes one person for each distinct name, spelled as the
-  People view showed them. Nothing looks different, but an older version can't open the library any more. A damaged
-  library whose ids and names do not match is put right when it is opened.
+  People view showed them, also for rejected names and names in folders. Nothing looks different, but an older version can't open the library any more. A damaged
+  library whose ids and names do not match is put right when it is opened. A rejection of, or a place in a folder for, a
+  person the damage took away can't be told any more: it is taken out, and the app's log says so.
+- While the upgrade of an older library can't be written (a full disk), most changes are saved in the old format's log. A
+  change to a photo with a rejection, or to a folder with someone in it, waits for the upgrade: it is tried again, and the
+  save fails with the reason when it can't be written.
 - Every command that takes a person's `name` takes their `personId` in its place (in `library.filter` and a smart album's
   `rules`: `personId` for `person`, `personIds` for `people`, and a number as the value of a `person` rule; in the commands
   of folders of people: `personIds` for `names`). An id nobody has is an error, and so are a name and an id together. The
   answers that name a person have their `personId` too.
 
-Rejected names, folders of people, person filters, smart albums and filter presets still hold names.
+Person filters, smart albums and filter presets still hold names.
 
 **The People view's photos.** The People view works from the photos the grid shows: the source chosen in the sidebar (a
 folder includes its subfolders), every filter (the filter bar, the search and the person filter, which selects photos with
@@ -1033,7 +1041,7 @@ existed simply has none). The tile stays where it is with its strip turned to a 
 and nothing new is suggested straight away. The face never comes back to that person's More; its next visit to the
 Unnamed faces shows its next-best suggestion when one is good enough, and a rejected name is never suggested for it
 again. In the name box the names a face rejected are offered last, and typing one anyway names the face and drops the
-rejection. Renaming a person, or merging two, moves the rejections to the new name in the same undo step. No face is left rejecting the name it carries: a face that is renamed or merged into a name drops a rejection of that name in the same step, and `faces.reject` leaves a face already called the rejected name alone (it reports it as `skipped`) unless `clearName` is true, as the × on a confirmed face sets it. Edit, Undo takes
+rejection. What is kept is the person, by id, so a rejection holds under a new name; merging two people moves the rejections to the one who stays in the same undo step. No face is left rejecting the person it is named as: a face that gets a name it rejected, by naming, a merge or a file read again, drops the rejection in the same step, and `faces.reject` leaves a face already called the rejected name alone (it reports it as `skipped`) unless `clearName` is true, as the × on a confirmed face sets it. Edit, Undo takes
 a rejection back in one step, however many faces it covered. Re-reading a photo's metadata from its sidecar replaces its
 regions with the file's but keeps the rejections of every box that is still there (the same box, to within its overlap), and
 synchronizing a folder does the same.

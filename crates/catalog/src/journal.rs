@@ -99,7 +99,7 @@
 //! | 26 | Custom Order of an album's photos | `Op::SetAlbumPhotoOrder`, `Album.photo_order` |
 //! | 27 | raw duplicate detection after conversion | `Photo.dng_origin`, `Op::SetDngOrigin` |
 //! | 28 | folders of people (stamped 16, then 21, by earlier builds of the fork: a library in either format can hold them) | `Op::SetPersonFolder`, `Catalog.person_folders` |
-//! | 30 | people with an id (29 is not used here: upstream has a format of that number); opening an older library makes a person for each distinct name | `Catalog.people`, `Region.person`, `Op::RenamePerson` |
+//! | 30 | people with an id (29 is not used here: upstream has a format of that number); opening an older library makes a person for each distinct name | `Catalog.people`, `Region.person`, `Op::RenamePerson`; `Region.rejected` and `PersonFolder.people` hold ids where they held names |
 //!
 //! Rules:
 //! - **Bump [`VERSION`]** (and add a row above) in the change that adds an [`Op`] variant or a
@@ -175,6 +175,9 @@ const DNG_ORIGIN_FORMAT_VERSION: u32 = 27;
 /// The first format whose readers know smart albums that ask for suspect faces (`Filter.suspect_faces`, its search token and rule);
 /// an older reader silently drops the constraint.
 const SUSPECTS_FORMAT_VERSION: u32 = 30;
+/// The format that holds the people a face rejected and those in a folder by id. Until a library is in it, whose id is whose
+/// is worked out again at each open, and an older reader takes names only.
+const PERSON_IDS_FORMAT_VERSION: u32 = 30;
 /// The catalog format this build writes (and the newest it reads). See the module docs →
 /// *Format versions*; bump it whenever an [`Op`] variant or a serialized field is added.
 pub const VERSION: u32 = 30;
@@ -795,6 +798,11 @@ fn has_film_notes(meta: &crate::Meta) -> bool {
     !(meta.film_stock.is_empty() && meta.film_camera.is_empty() && meta.film_lens.is_empty())
 }
 
+/// Whether a face of the photo rejected a person by id, which only this build's format can hold.
+fn rejects_by_id(meta: &crate::Meta) -> bool {
+    meta.regions.iter().any(|r| r.rejected.iter().any(|who| who.id().is_some()))
+}
+
 /// Whether a smart album's filter tests a film field which a format-21 build ignores (it would match more photos).
 fn names_film_field(filter: &crate::Filter) -> bool {
     fn in_set(set: &crate::RuleSet) -> bool {
@@ -952,6 +960,14 @@ impl Journal {
             needs_newline = !has_nl;
         }
 
+        // a record can refer to a person that a damaged snapshot lost
+        let repaired = report.repaired.len();
+        catalog.drop_missing_people(&mut report.repaired);
+        for r in report.repaired.iter().skip(repaired) {
+            log::warn!("{LOG}: {r}");
+            j.snapshot_due = true;
+        }
+
         // An older (or snapshot-less) library is brought to this build's format before anything
         // is appended: a snapshot in this format makes older builds refuse the library instead
         // of misreading ops or dropping fields they don't know.
@@ -999,7 +1015,7 @@ impl Journal {
         } else if let (Some(from), None) = (older, &report.damaged) {
             // The library may go on as it is when it can't be upgraded now (the next open tries
             // again). Only ops older readers cannot replay (source facts before v18, lens shading
-            // before v20, missing-metadata filters before v21, film fields before v25 and DNG origins before v27) must wait for an upgrade
+            // before v20, missing-metadata filters before v21, film fields before v25, DNG origins before v27 and people by id before v30) must wait for an upgrade
             // ([`Journal::needs_snapshot_for`]): refusing every append would
             // leave a library whose files can't be copied (little room left) unable to save anything.
             // What is appended is this build's ops; the files kept when a later snapshot upgrades it are
@@ -1213,7 +1229,8 @@ impl Journal {
 
     /// Whether `ops` hold what a reader of the library's older format cannot replay, so a snapshot
     /// must upgrade it first: source facts before v18, measured lens shading before v20, smart album
-    /// filters on missing metadata before v21, film notes and film rules before v25 and DNG origins before v27. Always false when
+    /// filters on missing metadata before v21, film notes and film rules before v25, DNG origins before v27, and people a face
+    /// rejected or a folder holds, by id, before v30 (by name they can go in the log of any format). Always false when
     /// the library is in this build's format. Other format changes need not block writes when an
     /// upgrade is deferred.
     pub fn needs_snapshot_for(&self, ops: &[Op]) -> bool {
@@ -1223,9 +1240,13 @@ impl Journal {
         let origin = self.needs_snapshot_for_dng_origin();
 
         let film = behind < FILM_FORMAT_VERSION;
+        let people = behind < PERSON_IDS_FORMAT_VERSION;
         let mut pending: Vec<_> = ops.iter().collect();
         while let Some(op) = pending.pop() {
             match op {
+                Op::AddPhoto { photo } if people && rejects_by_id(&photo.meta) => return true,
+                Op::SetMeta { meta, .. } if people && rejects_by_id(meta) => return true,
+                Op::SetPersonFolder { folder: Some(f), .. } if people && f.people.iter().any(|who| who.id().is_some()) => return true,
                 Op::SetDngOrigin { .. } if origin => return true,
                 Op::AddPhoto { photo } if origin && photo.dng_origin.is_some() => return true,
                 Op::Relink { kind: Some(_), .. } | Op::SetSourceWb { .. } if facts => return true,
@@ -1253,7 +1274,7 @@ impl Journal {
         }
         if self.needs_snapshot_for(ops) {
             return Err(CatalogError::Io(format!(
-                "save a format v{VERSION} snapshot before journaling source facts, lens shading, missing-metadata filters, film fields, filters for suspect faces or DNG origins"
+                "save a format v{VERSION} snapshot before journaling source facts, lens shading, missing-metadata filters, film fields, filters for suspect faces, DNG origins or people by id"
             )));
         }
         let t0 = web_time::Instant::now();

@@ -32,14 +32,16 @@ pub(crate) struct PhotoFaces {
     /// The unnamed ones, each with its region.
     pub unnamed: Vec<(usize, Face)>,
     named: Vec<NamedFace>,
+    /// Whom the faces rejected, by name: a rename changes that and leaves the photo as it was.
+    rejected: Vec<String>,
     /// Some face has no embedding yet, so the same photo may have more faces next time.
     waiting: bool,
     print: u64,
 }
 
 impl PhotoFaces {
-    fn new(photo: &Arc<Photo>, index: &Index) -> PhotoFaces {
-        let mut out = PhotoFaces { photo: photo.clone(), unnamed: Vec::new(), named: Vec::new(), waiting: false, print: 0 };
+    fn new(photo: &Arc<Photo>, rejected: Vec<String>, catalog: &Catalog, index: &Index) -> PhotoFaces {
+        let mut out = PhotoFaces { photo: photo.clone(), unnamed: Vec::new(), named: Vec::new(), rejected, waiting: false, print: 0 };
         // which of the photo's faces with one very box each is (nearly always the only one)
         let mut same_box: Vec<([u64; 4], bool, u32)> = Vec::new();
         for (i, r) in photo.meta.regions.iter().enumerate().filter(|(_, r)| r.kind == RegionKind::Face) {
@@ -65,7 +67,7 @@ impl PhotoFaces {
                     Person::face_print(name, &key, e)
                 }
                 None => {
-                    let face = Face::new(photo.id.0, bits, ord, e.clone(), &r.rejected);
+                    let face = Face::new(photo.id.0, bits, ord, e.clone(), &catalog.rejected_names(r));
                     let print = fingerprint(&(face.key(), face.stamp));
                     out.unnamed.push((i, face));
                     print
@@ -106,8 +108,10 @@ impl LibraryFaces {
         let mut photos = Vec::with_capacity(old.len());
         for photo in catalog.photos().filter(|p| p.in_library() && p.meta.regions.iter().any(|r| r.kind == RegionKind::Face)) {
             while old.next_if(|o| o.id() < photo.id.0).is_some() {}
-            let same = old.next_if(|o| o.id() == photo.id.0).filter(|o| Arc::ptr_eq(&o.photo, photo) && !(more && o.waiting));
-            photos.push(same.cloned().unwrap_or_else(|| Arc::new(PhotoFaces::new(photo, index))));
+            let rejected: Vec<String> = photo.meta.regions.iter().flat_map(|r| catalog.rejected_names(r)).collect();
+            let same =
+                old.next_if(|o| o.id() == photo.id.0).filter(|o| Arc::ptr_eq(&o.photo, photo) && o.rejected == rejected && !(more && o.waiting));
+            photos.push(same.cloned().unwrap_or_else(|| Arc::new(PhotoFaces::new(photo, rejected, catalog, index))));
         }
         let print = photos.iter().fold(0u64, |sum, p| sum.wrapping_add(p.print));
         Arc::new(LibraryFaces { photos, at, print })

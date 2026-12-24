@@ -408,7 +408,7 @@ fn from_scratch(s: &Session, threshold: f32) -> Vec<((u64, usize), Option<(Strin
             let Some(e) = s.faces.index.get(ph.id.0, &r.rect) else { continue };
             match &r.name {
                 Some(n) => gallery.push((n.clone(), e.clone())),
-                None => loose.push((ph.id.0, i, e.clone(), r.rejected.clone())),
+                None => loose.push((ph.id.0, i, e.clone(), s.catalog.rejected_names(r))),
             }
         }
     }

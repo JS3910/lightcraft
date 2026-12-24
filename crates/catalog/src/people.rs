@@ -11,7 +11,13 @@
 //! holds. So whoever makes a region only has to say the name. What always holds:
 //!
 //! - a face with a name has the id of a person here, and its name is spelled exactly as that person's;
-//! - every other region (no name, a blank one, a pet) has no id.
+//! - every other region (no name, a blank one, a pet) has no id;
+//! - the people a face rejected ([`Region::rejected`]) and those in a folder ([`crate::PersonFolder::people`]) are ids of people
+//!   here, each once, and no face rejects the person it is named as. Whoever stores one may say a name instead: the person is
+//!   found by it, or made, and is without faces then.
+//!
+//! An id nobody has, in a rejection or a folder, only comes from damage. Opening the library takes it out and says so
+//! ([`Catalog::drop_missing_people`]).
 //!
 //! **The name decides.** A region that comes with an id and another person's name belongs to whoever has the name: the id
 //! only chooses among people who share one.
@@ -19,7 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
-use lightcraft_meta::{PersonId, Region, RegionKind};
+use lightcraft_meta::{PersonId, PersonRef, Region, RegionKind};
 use serde::{Deserialize, Serialize};
 
 use crate::person_folders::person_key;
@@ -130,6 +136,40 @@ impl People {
 
     /// Whether the region is as the module docs say.
     fn in_step(&self, r: &Region) -> bool {
+        self.name_in_step(r) && self.are_settled(&r.rejected) && !r.person.is_some_and(|id| r.rejects(id))
+    }
+
+    /// Whether they are ids of people here, each once.
+    fn are_settled(&self, who: &[PersonRef]) -> bool {
+        let mut seen = HashSet::new();
+        who.iter().all(|r| r.id().is_some_and(|id| self.list.contains_key(&id) && seen.insert(id)))
+    }
+
+    /// Puts the id in the place of each name (of someone new when nobody has it), each person once.
+    pub(crate) fn settle(&mut self, who: &mut Vec<PersonRef>) {
+        let mut seen = HashSet::new();
+        who.retain_mut(|r| {
+            let id = match r {
+                PersonRef::Id(id) => *id,
+                PersonRef::Name(name) if name.trim().is_empty() => return false,
+                PersonRef::Name(name) => self.find(name).unwrap_or_else(|| self.make(name)),
+            };
+            *r = PersonRef::Id(id);
+            seen.insert(id)
+        });
+    }
+
+    /// [`Self::settle`] for the people each region rejected, without the person it is named as.
+    fn settle_rejections(&mut self, regions: &mut [Region]) {
+        for r in regions.iter_mut().filter(|r| !r.rejected.is_empty()) {
+            self.settle(&mut r.rejected);
+            let own = r.person.map(PersonRef::Id);
+            r.rejected.retain(|who| Some(who) != own.as_ref());
+        }
+    }
+
+    /// Whether the region's name and person are as the module docs say.
+    fn name_in_step(&self, r: &Region) -> bool {
         match face_name(r) {
             None => r.person.is_none(),
             Some(_) => r.person.is_some_and(|id| self.name(id) == r.name.as_deref()),
@@ -187,6 +227,11 @@ impl Catalog {
         self.people.list.iter().map(|(id, p)| (*id, p.name.as_str()))
     }
 
+    /// The names of the people a face rejected.
+    pub fn rejected_names(&self, r: &Region) -> Vec<String> {
+        r.rejected.iter().filter_map(PersonRef::id).filter_map(|id| self.person_name(id)).map(str::to_string).collect()
+    }
+
     /// Links the regions photo `photo` is about to get to their people. When a name is spelled another way than its person's
     /// and no other library photo has a face of theirs, the person takes the new spelling (typing "Ann" over their one
     /// "ann" is meant to change it), else the face takes the person's. Returns the ops that undo such a new spelling.
@@ -208,6 +253,7 @@ impl Catalog {
             }
         }
         self.people.spell(regions);
+        self.people.settle_rejections(regions);
         undo
     }
 
@@ -259,9 +305,13 @@ impl Catalog {
     /// Links every face to its person: what a snapshot from before the people table needs (nothing is reported then), and
     /// what puts a damaged one right. A face whose id is nobody's gives that person back their name, unless someone else has
     /// the name; a face with a name and no id, or with someone else's id, goes by its name; an id without a name goes.
-    /// A person made here is spelled as the People view shows them: as on the first library photo.
+    /// A person made here is spelled as the People view shows them: as on the first library photo, and only when no face has
+    /// their name as in a rejection or a folder. Those hold names in a snapshot from before the people table.
     pub(crate) fn repair_people(&mut self, changed: &mut Vec<String>) {
-        let older = self.people.is_unused() && !self.photos.values().any(|p| p.meta.regions.iter().any(|r| r.person.is_some()));
+        let has_id = |who: &[PersonRef]| who.iter().any(|r| r.id().is_some());
+        let older = self.people.is_unused()
+            && !self.photos.values().any(|p| p.meta.regions.iter().any(|r| r.person.is_some() || has_id(&r.rejected)))
+            && !self.person_folders.values().any(|f| has_id(&f.people));
         let mut found = Vec::new();
         let names: Vec<(PersonId, String)> = self.people.list.iter().map(|(id, p)| (*id, p.name.clone())).collect();
         for (id, name) in names {
@@ -298,7 +348,7 @@ impl Catalog {
         for id in &wrong {
             let Some(p) = self.photos.get_mut(id) else { continue };
             // (one that only waited for its person to be made again is right now)
-            if p.meta.regions.iter().all(|r| self.people.in_step(r)) {
+            if p.meta.regions.iter().all(|r| self.people.name_in_step(r)) {
                 continue;
             }
             let people = &mut self.people;
@@ -311,8 +361,56 @@ impl Catalog {
         if linked > 0 {
             found.push(format!("{linked} photo(s) with faces that did not match the people: linked again by name"));
         }
+        self.drop_missing_people(&mut found);
+        let mut settled = 0usize;
+        for id in &wrong {
+            let Some(p) = self.photos.get_mut(id) else { continue };
+            if p.meta.regions.iter().all(|r| self.people.in_step(r)) {
+                continue;
+            }
+            let people = &mut self.people;
+            keeping_baseline(Arc::make_mut(p), |p| people.settle_rejections(&mut p.meta.regions));
+            settled += 1;
+        }
+        if settled > 0 {
+            found.push(format!("{settled} photo(s) with rejected names that did not match the people: linked again"));
+        }
+        for (id, f) in &mut self.person_folders {
+            if !self.people.are_settled(&f.people) {
+                self.people.settle(&mut f.people);
+                found.push(format!("folder of people {id}: the people in it linked again"));
+            }
+            f.people.sort_unstable();
+        }
         if !older {
             changed.append(&mut found);
+        }
+    }
+
+    /// Takes the ids nobody has out of what faces rejected and out of the folders of people: nothing tells any more who they
+    /// were. Reported, since the user loses a rejection or an arrangement by it.
+    pub(crate) fn drop_missing_people(&mut self, changed: &mut Vec<String>) {
+        let people = &self.people;
+        let is_known = |r: &PersonRef| r.id().is_none_or(|id| people.list.contains_key(&id));
+        let mut lost = 0usize;
+        for p in self.photos.values_mut() {
+            if p.meta.regions.iter().all(|r| r.rejected.iter().all(is_known)) {
+                continue;
+            }
+            keeping_baseline(Arc::make_mut(p), |p| p.meta.regions.iter_mut().for_each(|r| r.rejected.retain(is_known)));
+            lost += 1;
+        }
+        if lost > 0 {
+            changed.push(format!("{lost} photo(s) with a face that rejected a person who is missing: that rejection removed"));
+            // (photos may have moved in memory, see `Catalog::repair`)
+            self.index = Default::default();
+        }
+        for (id, f) in &mut self.person_folders {
+            let before = f.people.len();
+            f.people.retain(is_known);
+            if f.people.len() != before {
+                changed.push(format!("folder of people {id}: {} person(s) who are missing left out", before - f.people.len()));
+            }
         }
     }
 }
