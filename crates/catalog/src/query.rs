@@ -4,6 +4,7 @@ use std::cmp::Ordering::Equal;
 
 use serde::{Deserialize, Serialize};
 
+use crate::person_ref::{is_in, is_same, name_in};
 use crate::{AlbumId, Catalog, ColorLabel, Flag, MediaKind, PersonRef, Photo, PhotoId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,7 +371,7 @@ impl Hay<'_> {
 
 /// Whether `p` has a named face region called `name` (case-insensitive).
 fn has_person(p: &Photo, name: &str) -> bool {
-    PersonRef::from(name).is_in(p)
+    is_in(&PersonRef::from(name), p)
 }
 
 impl Filter {
@@ -396,13 +397,13 @@ impl Filter {
     /// sidebar highlights them.
     pub fn people_shown(&self, cat: &Catalog) -> Vec<String> {
         let people = if self.people.is_empty() { self.person.as_slice() } else { &self.people };
-        people.iter().map(|who| who.name(Some(cat))).collect()
+        people.iter().map(|who| cat.name_of(who)).collect()
     }
 
     /// Whether the filter asks for the person called `name`.
     pub fn names_person(&self, cat: &Catalog, name: &str) -> bool {
         let name = PersonRef::from(name);
-        self.people_shown(cat).into_iter().any(|n| name.same(&n.into()))
+        self.people_shown(cat).into_iter().any(|n| is_same(&name, &PersonRef::Name(n)))
     }
 
     /// `people` trimmed, each person once; a single one becomes `person` (when that is free), so one person is filtered
@@ -415,11 +416,11 @@ impl Filter {
                 PersonRef::Name(name) => PersonRef::Name(name.trim().to_string()),
                 id => id,
             };
-            if !kept.iter().any(|k| k.same(&who)) {
+            if !kept.iter().any(|k| is_same(k, &who)) {
                 kept.push(who);
             }
         }
-        if kept.len() == 1 && self.person.as_ref().is_none_or(|p| p.same(&kept[0])) {
+        if kept.len() == 1 && self.person.as_ref().is_none_or(|p| is_same(p, &kept[0])) {
             self.person = kept.pop();
         }
         self.people = kept;
@@ -430,7 +431,7 @@ impl Filter {
     /// is required stays. Of several people any of whom will do, all are left out (a photo with `name` passes anyway).
     pub fn without_person(&self, cat: &Catalog, name: &str) -> Filter {
         let name = PersonRef::from(name);
-        let theirs = |who: &PersonRef| name.same(&who.name(Some(cat)).into());
+        let theirs = |who: &PersonRef| is_same(&name, &PersonRef::Name(cat.name_of(who)));
         let mut f = self.clone();
         f.person = f.person.filter(|who| !theirs(who));
         if f.people.iter().any(theirs) {
@@ -503,7 +504,7 @@ impl Filter {
         if let Some(c) = self.virtual_copy {
             v.push(if c { "virtual copies".into() } else { "originals".into() });
         }
-        let person = self.person.as_ref().map(|who| who.name(cat));
+        let person = self.person.as_ref().map(|who| name_in(who, cat));
         for (name, val) in [
             ("keyword", &self.keyword),
             ("missing", &self.missing),
@@ -525,7 +526,7 @@ impl Filter {
             v.push(format!("LoRA {}", l.describe()));
         }
         if !self.people.is_empty() {
-            let names: Vec<String> = self.people.iter().map(|who| who.name(cat)).collect();
+            let names: Vec<String> = self.people.iter().map(|who| name_in(who, cat)).collect();
             v.push(format!("people {}", names.join(if self.people_all { " and " } else { " or " })));
         }
         if self.unnamed_faces {
@@ -768,10 +769,11 @@ impl Filter {
         {
             return false;
         }
-        if self.person.as_ref().is_some_and(|who| !who.is_in(p)) {
+        if self.person.as_ref().is_some_and(|who| !is_in(who, p)) {
             return false;
         }
-        if !self.people.is_empty() && !(if self.people_all { self.people.iter().all(|w| w.is_in(p)) } else { self.people.iter().any(|w| w.is_in(p)) })
+        if !self.people.is_empty()
+            && !(if self.people_all { self.people.iter().all(|who| is_in(who, p)) } else { self.people.iter().any(|who| is_in(who, p)) })
         {
             return false;
         }

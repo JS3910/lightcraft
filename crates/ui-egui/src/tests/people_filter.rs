@@ -154,10 +154,16 @@ fn a_folder_is_made_renamed_and_deleted_from_the_sidebar() {
     ask(&mut h, "ui.clickWidget", json!({"id": "source:person:Ann", "button": "right"}));
     click(&mut h, "personRow:move");
     click(&mut h, &format!("personRow:move:{id}"));
-    assert_eq!(h.app.session.catalog.person_folders()[&id].people, ["Ann"]);
+    assert_eq!(inside(&h, id), ["Ann"]);
     ask(&mut h, "ui.clickWidget", json!({"id": row, "button": "right"}));
     click(&mut h, "personFolder:delete");
     assert!(h.app.session.catalog.person_folders().is_empty() && has(&h, "source:person:Ann"));
+}
+
+/// The people directly in a folder, by name.
+fn inside(h: &Headless, folder: u64) -> Vec<String> {
+    let cat = &h.app.session.catalog;
+    cat.people_in_folder(&cat.person_folders()[&folder]).into_iter().map(|(_, name)| name.to_string()).collect()
 }
 
 fn drag(h: &mut Headless, from: &str, to: &str) {
@@ -201,7 +207,7 @@ fn a_person_held_over_a_folder_may_be_dropped_there() {
     let refused = craft::behavior::Cursor::System(craft::behavior::CursorIcon::NotAllowed);
     assert_ne!(craft::ui::runtime::cursor::current(&h.view.ctx), Some(refused));
     release(&mut h, at);
-    assert_eq!(h.app.session.catalog.person_folders()[&family].people, ["Ann"]);
+    assert_eq!(inside(&h, family), ["Ann"]);
 }
 
 /// Shift-click takes everyone from the row clicked before to this one; with Ctrl/Cmd too, they join those chosen.
@@ -226,9 +232,7 @@ fn a_person_dragged_with_others_chosen_takes_them_along() {
     click(&mut h, "source:person:Ann");
     ask(&mut h, "ui.clickWidget", json!({"id": "source:person:Cid", "ctrl": true, "cmd": true}));
     drag(&mut h, "source:person:Cid", &format!("source:personFolder:{family}"));
-    let mut inside = h.app.session.catalog.person_folders()[&family].people.clone();
-    inside.sort();
-    assert_eq!(inside, ["Ann", "Cid"]);
+    assert_eq!(inside(&h, family), ["Ann", "Cid"]);
 }
 
 /// A folder chosen lights up the folder, not the people in it, so one of them dragged out goes alone.
@@ -240,8 +244,7 @@ fn someone_dragged_out_of_a_chosen_folder_goes_alone() {
     click(&mut h, &format!("source:personFolder:{family}"));
     assert!(highlighted(&h).is_empty(), "{:?}", highlighted(&h));
     drag(&mut h, "source:person:Ann", &format!("source:personFolder:{work}"));
-    let folders = h.app.session.catalog.person_folders();
-    assert_eq!((folders[&family].people.clone(), folders[&work].people.clone()), (vec!["Bob".to_string()], vec!["Ann".to_string()]));
+    assert_eq!((inside(&h, family), inside(&h, work)), (vec!["Bob".to_string()], vec!["Ann".to_string()]));
 }
 #[test]
 fn a_person_or_folder_dragged_onto_a_folder_goes_in_and_onto_the_header_comes_out() {
@@ -250,7 +253,7 @@ fn a_person_or_folder_dragged_onto_a_folder_goes_in_and_onto_the_header_comes_ou
     let work = make_folder(&mut h, "Work", None, &[]);
     let row = |id: u64| format!("source:personFolder:{id}");
     drag(&mut h, "source:person:Ann", &row(family));
-    assert_eq!(h.app.session.catalog.person_folders()[&family].people, ["Ann"]);
+    assert_eq!(inside(&h, family), ["Ann"]);
     assert!(h.app.ui.dragging_person.is_none() && shown(&mut h).len() == 5, "a drag is no click");
     drag(&mut h, &row(work), &row(family));
     assert_eq!(h.app.session.catalog.person_folders()[&work].parent, Some(family));

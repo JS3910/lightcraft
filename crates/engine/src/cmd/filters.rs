@@ -93,7 +93,7 @@ pub(crate) fn load(cat: &lightcraft_catalog::Catalog, mut presets: Vec<FilterPre
 /// The names [`to_save`] has now: others than at the last save mean that a rename, a combine or their undo changed what the
 /// preferences should hold.
 pub(crate) fn names_to_save(s: &Session) -> Vec<String> {
-    s.filter_presets.iter().flat_map(|p| p.filter.people_meant()).map(|who| who.name(Some(&s.catalog))).collect()
+    s.filter_presets.iter().flat_map(|p| p.filter.people_meant()).map(|who| s.catalog.name_of(&who)).collect()
 }
 
 /// What a combine of two people changed in the filters outside the catalog, each before and after it. The undo step carries

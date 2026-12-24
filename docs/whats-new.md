@@ -13,6 +13,8 @@
 - A person is no longer only a name on faces: the library keeps a list of people, each with an id, and every named face
   belongs to one of them. Nothing looks different. A person whose last face is removed is remembered, and is the same
   person when the name is used again.
+- Rejected names and folders of people belong to the person too: a rename leaves them as they are, combining two people moves
+  them to the one who stays, and a rejected name nobody has any more still holds when the name is used again.
 - A person's name now has one spelling on all their faces, and a rename also reaches faces in Recently Deleted.
 - Person filters, smart albums and filter presets follow a person: after a rename they find the same photos and show the new
   name, and after two people are combined they are for the one who stays. One undo puts it all back. Rules on a part of a name

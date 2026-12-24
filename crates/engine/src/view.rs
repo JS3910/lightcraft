@@ -221,7 +221,7 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
     {
         add(format!("Missing {label}"), json!({"missing": Null}));
     }
-    let person = f.person.as_ref().map(|who| who.name(Some(cat)));
+    let person = f.person.as_ref().map(|who| cat.name_of(who));
     for (name, key, val) in [
         ("Camera", "camera", &f.camera),
         ("Lens", "lens", &f.lens),

@@ -91,6 +91,38 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PersonId(pub u64);
 
+/// Someone the catalog refers to: a person a face is not ([`Region::rejected`]), a member of a folder of people, someone a
+/// smart album or a filter asks for (a filter outside the catalog keeps a name nobody has). The catalog
+/// holds the id. A name is how code that has no id says who is meant, and what catalogs from before the people table hold:
+/// the catalog puts the id in its place whenever it stores one, and makes the person when nobody has the name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PersonRef {
+    Id(PersonId),
+    Name(String),
+}
+
+impl PersonRef {
+    pub fn id(&self) -> Option<PersonId> {
+        match self {
+            PersonRef::Id(id) => Some(*id),
+            PersonRef::Name(_) => None,
+        }
+    }
+}
+
+impl From<PersonId> for PersonRef {
+    fn from(id: PersonId) -> Self {
+        PersonRef::Id(id)
+    }
+}
+
+impl From<&str> for PersonRef {
+    fn from(name: &str) -> Self {
+        PersonRef::Name(name.to_string())
+    }
+}
+
 /// A named region of interest on a photo (MWG Region Guidelines, `mwg-rs:Regions`): most often a face,
 /// drawn by Lightroom, digiKam, Picasa or similar tools. Read-only for now — LightCraft does not write
 /// regions yet (see `docs/xmp-interop.md`).
@@ -107,11 +139,11 @@ pub struct Region {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<PersonId>,
     pub description: Option<String>,
-    /// Names the user said are not this face's (compared like people: trimmed, ignoring capitalization), so they are
-    /// never suggested for it again. Catalog only: never written to a sidecar or a file, carried over a metadata
-    /// re-read ([`carry_rejections`]), and read as none from a catalog written before the field existed.
+    /// The people the user said this face is not, so they are never suggested for it again; never the person it is named
+    /// as. Catalog only: never written to a sidecar or a file, carried over a metadata re-read ([`carry_rejections`]), and
+    /// read as none from a catalog written before the field existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rejected: Vec<String>,
+    pub rejected: Vec<PersonRef>,
 }
 
 /// A face box with no extent, no name, no description and nothing catalogue-only: what a literal starts from
@@ -123,10 +155,9 @@ impl Default for Region {
 }
 
 impl Region {
-    /// Whether `name` is one of the names rejected for this face (trimmed, ignoring capitalization).
-    pub fn rejects(&self, name: &str) -> bool {
-        let key = name.trim().to_lowercase();
-        self.rejected.iter().any(|r| r.trim().to_lowercase() == key)
+    /// Whether the user said this face is not `person`.
+    pub fn rejects(&self, person: PersonId) -> bool {
+        self.rejected.iter().any(|r| r.id() == Some(person))
     }
 }
 
@@ -607,7 +638,7 @@ mod tests {
             name: None,
             person: None,
             description: None,
-            rejected: rejected.iter().map(|s| s.to_string()).collect(),
+            rejected: rejected.iter().map(|s| PersonRef::from(*s)).collect(),
         }
     }
 
@@ -617,8 +648,8 @@ mod tests {
         // the file's boxes come in another order and a hair off
         let mut new = [face_at(0.61, &[]), face_at(0.11, &[])];
         carry_rejections(&old, &mut new);
-        assert_eq!(new[0].rejected, ["Bob"]);
-        assert_eq!(new[1].rejected, ["Ann"]);
+        assert_eq!(new[0].rejected, ["Bob".into()]);
+        assert_eq!(new[1].rejected, ["Ann".into()]);
     }
 
     #[test]
@@ -627,7 +658,7 @@ mod tests {
         let mut new = [face_at(0.7, &[]), face_at(0.1, &[]), face_at(0.1, &[])];
         carry_rejections(&old, &mut new);
         assert!(new[0].rejected.is_empty(), "a box elsewhere is another face");
-        assert_eq!(new[1].rejected, ["Ann"]);
+        assert_eq!(new[1].rejected, ["Ann".into()]);
         assert!(new[2].rejected.is_empty(), "one old face hands its rejections to one new one");
     }
 
@@ -642,24 +673,25 @@ mod tests {
         let mut moved = [face_at(0.11, &[]), face_at(0.151, &[])];
         carry_rejections(&old, &mut moved);
         assert!(moved[0].rejected.is_empty());
-        assert_eq!(moved[1].rejected, ["Ann"]);
+        assert_eq!(moved[1].rejected, ["Ann".into()]);
         // a new face beside unchanged ones is nobody's old self, though it overlaps the one that rejected a name
         let mut joined = [face_at(0.17, &[]), face_at(0.1, &[]), face_at(0.15, &[])];
         carry_rejections(&old, &mut joined);
         assert!(joined[0].rejected.is_empty() && joined[1].rejected.is_empty());
-        assert_eq!(joined[2].rejected, ["Ann"]);
+        assert_eq!(joined[2].rejected, ["Ann".into()]);
     }
 
     #[test]
-    fn rejections_compare_like_people_and_old_catalogs_read_as_none() {
-        assert!(face_at(0.1, &[" ann "]).rejects("ANN"));
-        assert!(!face_at(0.1, &["Ann"]).rejects("Anna"));
+    fn rejections_read_as_ids_or_as_the_names_of_an_older_catalog() {
         let json = serde_json::to_string(&face_at(0.1, &[])).unwrap();
         assert!(!json.contains("rejected"), "an empty list is not written: {json}");
         let back: Region = serde_json::from_str(&json).unwrap();
         assert!(back.rejected.is_empty());
-        let with: Region = serde_json::from_str(&serde_json::to_string(&face_at(0.1, &["Ann"])).unwrap()).unwrap();
-        assert_eq!(with.rejected, ["Ann"]);
+        let mut old = serde_json::to_value(&back).unwrap();
+        old["rejected"] = serde_json::json!(["Ann", "7", 7]);
+        let with: Region = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(with.rejected, ["Ann".into(), "7".into(), PersonId(7).into()], "a name may look like a number");
+        assert_eq!(serde_json::to_value(&with).unwrap(), old);
     }
 
     #[test]
@@ -668,7 +700,7 @@ mod tests {
         let mut json = serde_json::to_value(face_at(0.1, &["Ann"])).unwrap();
         json["apart"] = serde_json::json!([{"photo": 7, "rect": [1000, 2000, 3000, 5000]}]);
         let region: Region = serde_json::from_value(json).expect("an unknown field is ignored");
-        assert_eq!(region.rejected, ["Ann"]);
+        assert_eq!(region.rejected, ["Ann".into()]);
         assert!(!serde_json::to_string(&region).unwrap().contains("apart"), "and is not written again");
     }
 

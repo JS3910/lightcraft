@@ -99,7 +99,7 @@
 //! | 26 | Custom Order of an album's photos | `Op::SetAlbumPhotoOrder`, `Album.photo_order` |
 //! | 27 | raw duplicate detection after conversion | `Photo.dng_origin`, `Op::SetDngOrigin` |
 //! | 28 | folders of people (stamped 16, then 21, by earlier builds of the fork: a library in either format can hold them) | `Op::SetPersonFolder`, `Catalog.person_folders` |
-//! | 30 | people with an id (29 is not used here: upstream has a format of that number); opening an older library makes a person for each distinct name, on faces and in smart albums | `Catalog.people`, `Region.person`, `Op::RenamePerson`; a person's id in `Filter.person`, `Filter.people` and People rules of smart albums |
+//! | 30 | people with an id (29 is not used here: upstream has a format of that number); opening an older library makes a person for each distinct name | `Catalog.people`, `Region.person`, `Op::RenamePerson`; `Region.rejected`, `PersonFolder.people` and, in smart albums, `Filter.person`, `Filter.people` and People rules hold ids where they held names |
 //!
 //! Rules:
 //! - **Bump [`VERSION`]** (and add a row above) in the change that adds an [`Op`] variant or a
@@ -172,9 +172,9 @@ const FILM_FORMAT_VERSION: u32 = 25;
 const ALBUM_ORDER_FORMAT_VERSION: u32 = 26;
 /// The format that journals the original raw hash with its converted DNG.
 const DNG_ORIGIN_FORMAT_VERSION: u32 = 27;
-/// The format in which smart albums mean people by id. An older snapshot has names there, and the ids they give at the next
-/// opening are only certain once the upgraded snapshot is written.
-const PEOPLE_FORMAT_VERSION: u32 = 30;
+/// The format that holds the people a face rejected, those in a folder and those a smart album asks for by id. Until a library
+/// is in it, whose id is whose is worked out again at each open, and an older reader takes names only.
+const PERSON_IDS_FORMAT_VERSION: u32 = 30;
 /// The catalog format this build writes (and the newest it reads). See the module docs →
 /// *Format versions*; bump it whenever an [`Op`] variant or a serialized field is added.
 pub const VERSION: u32 = 30;
@@ -795,6 +795,11 @@ fn has_film_notes(meta: &crate::Meta) -> bool {
     !(meta.film_stock.is_empty() && meta.film_camera.is_empty() && meta.film_lens.is_empty())
 }
 
+/// Whether a face of the photo rejected a person by id, which only this build's format can hold.
+fn rejects_by_id(meta: &crate::Meta) -> bool {
+    meta.regions.iter().any(|r| r.rejected.iter().any(|who| who.id().is_some()))
+}
+
 /// Whether a smart album's filter tests a film field which a format-21 build ignores (it would match more photos).
 fn names_film_field(filter: &crate::Filter) -> bool {
     fn in_set(set: &crate::RuleSet) -> bool {
@@ -950,6 +955,14 @@ impl Journal {
             pos = next;
             good_end = next;
             needs_newline = !has_nl;
+        }
+
+        // a record can refer to a person that a damaged snapshot lost
+        let repaired = report.repaired.len();
+        catalog.drop_missing_people(&mut report.repaired);
+        for r in report.repaired.iter().skip(repaired) {
+            log::warn!("{LOG}: {r}");
+            j.snapshot_due = true;
         }
 
         // An older (or snapshot-less) library is brought to this build's format before anything
@@ -1202,7 +1215,7 @@ impl Journal {
         self.behind.is_some_and(|version| {
             (version < MISSING_FORMAT_VERSION && filter.tests_missing_metadata())
                 || (version < FILM_FORMAT_VERSION && names_film_field(filter))
-                || (version < PEOPLE_FORMAT_VERSION && filter.holds_person_ids())
+                || (version < PERSON_IDS_FORMAT_VERSION && filter.holds_person_ids())
         })
     }
 
@@ -1213,7 +1226,8 @@ impl Journal {
 
     /// Whether `ops` hold what a reader of the library's older format cannot replay, so a snapshot
     /// must upgrade it first: source facts before v18, measured lens shading before v20, smart album
-    /// filters on missing metadata before v21, film notes and film rules before v25, DNG origins before v27 and people by id in smart albums before v30. Always false when
+    /// filters on missing metadata before v21, film notes and film rules before v25, DNG origins before v27, and people a face
+    /// rejected, a folder holds or a smart album asks for, by id, before v30 (by name they can go in the log of any format). Always false when
     /// the library is in this build's format. Other format changes need not block writes when an
     /// upgrade is deferred.
     pub fn needs_snapshot_for(&self, ops: &[Op]) -> bool {
@@ -1223,9 +1237,13 @@ impl Journal {
         let origin = self.needs_snapshot_for_dng_origin();
 
         let film = behind < FILM_FORMAT_VERSION;
+        let people = behind < PERSON_IDS_FORMAT_VERSION;
         let mut pending: Vec<_> = ops.iter().collect();
         while let Some(op) = pending.pop() {
             match op {
+                Op::AddPhoto { photo } if people && rejects_by_id(&photo.meta) => return true,
+                Op::SetMeta { meta, .. } if people && rejects_by_id(meta) => return true,
+                Op::SetPersonFolder { folder: Some(f), .. } if people && f.people.iter().any(|who| who.id().is_some()) => return true,
                 Op::SetDngOrigin { .. } if origin => return true,
                 Op::AddPhoto { photo } if origin && photo.dng_origin.is_some() => return true,
                 Op::Relink { kind: Some(_), .. } | Op::SetSourceWb { .. } if facts => return true,

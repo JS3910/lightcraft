@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::person_ref::rule_person;
+use crate::person_ref::{is_in, name_in, rule_person};
 use crate::{Catalog, PersonRef, Photo, Source};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -662,7 +662,7 @@ pub fn album_name(value: &Value, cat: Option<&Catalog>) -> String {
 
 /// How a summary names the one person a People rule means by id: their name, or `#9` when nobody has the id.
 pub fn person_name(value: &Value, cat: Option<&Catalog>) -> String {
-    rule_person(value).map_or_else(|| value.to_string(), |id| PersonRef::Id(id).name(cat))
+    rule_person(value).map_or_else(|| value.to_string(), |id| name_in(&PersonRef::Id(id), cat))
 }
 
 /// What a yes/no rule's value means: `true`, `"yes"`, `1` (or `1.0`) or no value is yes; `false`,
@@ -1365,8 +1365,8 @@ impl Rule {
             "keywords" => names_op(op, &m.keywords, &want),
             "keywordCount" => num_op(op, Some(p.keyword_count() as f64), value),
             "person" => match rule_person(value).map(PersonRef::Id) {
-                Some(who) if op == "is" => who.is_in(p),
-                Some(who) => names_op(op, &p.people(), &who.name(Some(cat)).to_lowercase()),
+                Some(who) if op == "is" => is_in(&who, p),
+                Some(who) => names_op(op, &p.people(), &cat.name_of(&who).to_lowercase()),
                 None => names_op(op, &p.people(), &want),
             },
             "lora" => {

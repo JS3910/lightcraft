@@ -30,7 +30,7 @@ impl PeopleTree {
         let mut home = HashMap::new();
         for (id, f) in cat.person_folders() {
             tree.folders.entry(f.parent).or_default().push((*id, f.name.clone()));
-            home.extend(f.people.iter().map(|n| (person_key(n), *id)));
+            home.extend(cat.people_in_folder(f).into_iter().map(|(_, name)| (person_key(name), *id)));
         }
         tree.folders.values_mut().for_each(|f| f.sort_by_key(|(_, name)| name.to_lowercase()));
         for (name, count) in people {
@@ -316,8 +316,8 @@ fn person_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
 
 /// The folder `name` is in.
 fn home_of(app: &LightcraftApp, name: &str) -> Option<u64> {
-    let key = person_key(name);
-    app.session.catalog.person_folders().iter().find(|(_, f)| f.people.iter().any(|n| person_key(n) == key)).map(|(id, _)| *id)
+    let cat = &app.session.catalog;
+    cat.person_named(name).and_then(|id| cat.folder_of_person(id))
 }
 
 /// Every folder of people by its path (`Family / Cousins`), but those `leave_out` says.

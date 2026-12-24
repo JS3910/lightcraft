@@ -1180,8 +1180,10 @@ fn person_more_confirms_all_above_with_one_undo_step() {
     let set_page = |h: &mut Headless| {
         // (as the engine lists it: a face that rejected Jane Doe is not in her More)
         let mut page = page.clone();
+        let cat = &h.app.session.catalog;
+        let jane = cat.person_named("Jane Doe");
         page.more
-            .retain(|f| !h.app.session.catalog.photo(lightcraft_catalog::PhotoId(f.photo)).is_some_and(|p| p.meta.regions[0].rejects("Jane Doe")));
+            .retain(|f| !cat.photo(lightcraft_catalog::PhotoId(f.photo)).is_some_and(|p| jane.is_some_and(|jane| p.meta.regions[0].rejects(jane))));
         h.app.caches.person_page =
             Some(("Jane Doe".into(), h.app.session.catalog.revision, h.app.session.face_index_generation(), 0.0, Arc::new(page)));
         h.step();

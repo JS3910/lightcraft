@@ -132,7 +132,7 @@ fn source_of(app: &LightcraftApp) -> String {
 pub(crate) fn come_back(app: &mut LightcraftApp) {
     let Some(trip) = app.ui.people_trip.take() else { return };
     if trip.set.is_some() && app.session.filter.person == trip.set {
-        let before = trip.before.map(|who| who.name(Some(&app.session.catalog)));
+        let before = trip.before.map(|who| app.session.catalog.name_of(&who));
         let _ = app.run("library.filter", json!({"person": before}));
     }
 }
@@ -286,7 +286,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     }
     super::chips::show(app, ui, &chips);
     let ppp = ui.ctx().pixels_per_point();
-    let active = app.session.filter.person.as_ref().map(|who| who.name(Some(&app.session.catalog)));
+    let active = app.session.filter.person.as_ref().map(|who| app.session.catalog.name_of(who));
     let (edge, tile) = (card_edge(thumb), tile_edge(thumb));
     let row_h = edge + NAME_H + GAP;
     // While the Unnamed faces keep their places (not sorted afresh), the faces stay still on the screen: the face that moves into

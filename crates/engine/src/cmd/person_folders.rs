@@ -1,13 +1,13 @@
 //! Folders of people (`people.*Folder*`): the people named in the library sorted into folders, each person in one at most.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lightcraft_catalog::person_folders::person_key;
-use lightcraft_catalog::{Catalog, Op, PersonFolder};
+use lightcraft_catalog::{Catalog, Op, PersonFolder, PersonId, PersonRef};
 use serde_json::{Value, json};
 
 use super::face_recognize::name_value;
-use super::person_ref::{by_name, id_of};
+use super::person_ref::by_name;
 use super::{CommandSpec, bad, cmd};
 use crate::{Result, Session};
 
@@ -22,28 +22,26 @@ fn ops_to(cat: &Catalog, next: &Folders) -> Vec<Op> {
     changed.chain(gone).collect()
 }
 
-/// The ops that keep the folders right when the person `from` becomes `to`. `merged`: `to` was someone already, who stays
-/// where they are, and takes `from`'s folder only when they are in none.
-pub(super) fn rename_ops(cat: &Catalog, from: &str, to: &str, merged: bool) -> Vec<Op> {
-    let (from, to_key) = (person_key(from), person_key(to));
+/// The ops that keep the folders right when the faces of `from` go over to `to`. `merged`: `to` had faces already, and stays
+/// where they are, taking `from`'s folder only when they are in none.
+pub(super) fn combine_ops(cat: &Catalog, from: PersonId, to: PersonId, merged: bool) -> Vec<Op> {
+    let Some(old) = cat.folder_of_person(from) else { return Vec::new() };
+    let target = if merged { cat.folder_of_person(to).unwrap_or(old) } else { old };
     let mut next = cat.person_folders().clone();
-    let home = |key: &str| next.iter().find(|(_, f)| f.people.iter().any(|n| person_key(n) == key)).map(|(id, _)| *id);
-    let Some(old) = home(&from) else { return Vec::new() };
-    let target = if merged { home(&to_key).unwrap_or(old) } else { old };
-    move_people(&mut next, &[from], None);
-    move_people(&mut next, &[to.to_string()], Some(target));
+    move_people(&mut next, &[from.into()], None);
+    move_people(&mut next, &[to.into()], Some(target));
     ops_to(cat, &next)
 }
 
-/// Takes `names` out of the folders they are in and puts them in `folder` (`None`: in none).
-fn move_people(folders: &mut Folders, names: &[String], folder: Option<u64>) {
-    let keys: Vec<String> = names.iter().map(|n| person_key(n)).collect();
+/// Takes `people` out of the folders they are in and puts them in `folder` (`None`: in none).
+fn move_people(folders: &mut Folders, people: &[PersonRef], folder: Option<u64>) {
     for f in folders.values_mut() {
-        f.people.retain(|n| !keys.contains(&person_key(n)));
+        f.people.retain(|p| !people.contains(p));
     }
     if let Some(f) = folder.and_then(|id| folders.get_mut(&id)) {
-        f.people.extend(names.iter().cloned());
-        f.people.sort_by_key(|n| person_key(n));
+        f.people.extend_from_slice(people);
+        // (as the catalog keeps them, so that a move to where someone is changes nothing)
+        f.people.sort_unstable();
     }
 }
 
@@ -51,6 +49,7 @@ fn save(s: &mut Session, label: &str, next: &Folders) -> Result<usize> {
     let ops = ops_to(&s.catalog, next);
     let changed = ops.len();
     if changed > 0 {
+        s.prepare_people_save(&ops)?;
         s.commit(label, Op::Batch { ops })?;
     }
     Ok(changed)
@@ -72,32 +71,35 @@ fn folder_id(s: &Session, p: &Value, c: &str) -> Result<u64> {
     folder_at(s, p, "id", c)?.ok_or_else(|| bad(c, "missing `id`"))
 }
 
-/// The people in `names` (or `personIds`), each once and as the library spells them; an error for a name nobody has.
-fn people_named(s: &Session, p: &Value, c: &str) -> Result<Vec<String>> {
+/// The people in `names` (or `personIds`), each once; an error for a name nobody has on a face.
+fn people_named(s: &Session, p: &Value, c: &str) -> Result<Vec<PersonRef>> {
     let p = by_name(&s.catalog, c, p, &[("personIds", "names")])?;
     let list = match p.get("names") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(v) => v.as_array().ok_or_else(|| bad(c, "`names` must be a list of names"))?,
     };
-    let known: BTreeMap<String, String> = s.catalog.people().into_iter().map(|k| (person_key(&k.name), k.name)).collect();
-    let mut out: Vec<String> = Vec::new();
+    let known: BTreeSet<String> = s.catalog.people().into_iter().map(|k| person_key(&k.name)).collect();
+    let mut out: Vec<PersonRef> = Vec::new();
     for v in list {
         let name = v.as_str().ok_or_else(|| bad(c, "`names` must be a list of names"))?;
-        let found = known.get(&person_key(name)).ok_or_else(|| bad(c, format!("no person named {name}")))?;
-        if !out.contains(found) {
-            out.push(found.clone());
+        let found = s.catalog.person_named(name).filter(|_| known.contains(&person_key(name)));
+        let found = found.ok_or_else(|| bad(c, format!("no person named {name}")))?.into();
+        if !out.contains(&found) {
+            out.push(found);
         }
     }
     Ok(out)
 }
 
 fn list(s: &mut Session, _: &Value) -> Result<Value> {
-    let ids = |f: &PersonFolder| f.people.iter().map(|n| id_of(&s.catalog, n)).collect::<Vec<_>>();
     let folders: Vec<Value> = s
         .catalog
         .person_folders()
         .iter()
-        .map(|(id, f)| json!({"id": id, "name": f.name, "parent": f.parent, "people": f.people, "personIds": ids(f)}))
+        .map(|(id, f)| {
+            let (ids, names): (Vec<u64>, Vec<&str>) = s.catalog.people_in_folder(f).into_iter().map(|(id, name)| (id.0, name)).unzip();
+            json!({"id": id, "name": f.name, "parent": f.parent, "people": names, "personIds": ids})
+        })
         .collect();
     Ok(json!({"folders": folders}))
 }
@@ -175,7 +177,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Folders of People",
             [],
             None,
-            "{} → {folders: [{id, name, parent: folderId|null, people: [name], personIds: [id]}]} — the folders the sidebar's People section sorts people into; `people` are those directly in the folder (`personIds` their ids, in the same order; null for a name no face ever had), and someone listed in none is at the top level. To see a folder's photos, hand its people to `library.filter {people}`",
+            "{} → {folders: [{id, name, parent: folderId|null, people: [name], personIds: [id]}]} — the folders the sidebar's People section sorts people into; `people` are those directly in the folder, by name, also someone who has no face at the moment (`personIds` their ids, in the same order), and someone listed in none is at the top level. To see a folder's photos, hand its people to `library.filter {people}`",
             super::always,
             list
         ),

@@ -11,74 +11,54 @@
 //! - Any other filter (the view's, a preset) is linked with [`Catalog::link_filter`], which makes nobody.
 //! - Outside the library only names mean anything: [`Filter::by_name`].
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::people::People;
-use crate::{Catalog, Filter, PersonId, Photo, Rule, RuleSet};
+use crate::person_folders::person_key;
+use crate::{Catalog, Filter, PersonId, PersonRef, Photo, Rule, RuleSet};
 
-/// A person in a filter.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum PersonRef {
-    Id(PersonId),
-    /// Whoever has this name (compared trimmed, ignoring capitalization).
-    Name(String),
-}
+impl Catalog {
+    /// The name of whom `who` means, or `#5` for an id nobody has.
+    pub fn name_of(&self, who: &PersonRef) -> String {
+        name_in(who, Some(self))
+    }
 
-impl From<&str> for PersonRef {
-    fn from(name: &str) -> Self {
-        PersonRef::Name(name.to_string())
+    /// Puts the person who has it in the place of each name in `filter`; a name nobody has stays.
+    pub fn link_filter(&self, filter: &mut Filter) {
+        filter.change_people(&mut |who| match who {
+            PersonRef::Name(name) => self.person_named(name).map(PersonRef::Id),
+            PersonRef::Id(_) => None,
+        });
     }
 }
 
-impl From<String> for PersonRef {
-    fn from(name: String) -> Self {
-        PersonRef::Name(name)
+/// [`Catalog::name_of`], also where there is no catalog.
+pub(crate) fn name_in(who: &PersonRef, cat: Option<&Catalog>) -> String {
+    match who {
+        PersonRef::Name(name) => name.clone(),
+        PersonRef::Id(id) => cat.and_then(|c| c.person_name(*id)).map_or_else(|| format!("#{}", id.0), str::to_string),
     }
 }
 
-impl PersonRef {
-    /// The person's name as `cat` has it; without a catalog, or for an id that is nobody's there, `#5`.
-    pub fn name(&self, cat: Option<&Catalog>) -> String {
-        match self {
-            PersonRef::Name(name) => name.clone(),
-            PersonRef::Id(id) => cat.and_then(|c| c.person_name(*id)).map_or_else(|| format!("#{}", id.0), str::to_string),
-        }
+/// Whether both are the same person, as far as they say: an id and a name are not compared.
+pub(crate) fn is_same(a: &PersonRef, b: &PersonRef) -> bool {
+    match (a, b) {
+        (PersonRef::Id(a), PersonRef::Id(b)) => a == b,
+        (PersonRef::Name(a), PersonRef::Name(b)) => person_key(a) == person_key(b),
+        _ => false,
     }
+}
 
-    pub(crate) fn id(&self) -> Option<PersonId> {
-        match self {
-            PersonRef::Id(id) => Some(*id),
-            PersonRef::Name(_) => None,
-        }
-    }
-
-    /// Whether both are the same person, as far as they say: an id and a name are not compared.
-    pub(crate) fn same(&self, other: &PersonRef) -> bool {
-        match (self, other) {
-            (PersonRef::Id(a), PersonRef::Id(b)) => a == b,
-            (PersonRef::Name(a), PersonRef::Name(b)) => key(a) == key(b),
-            _ => false,
-        }
-    }
-
-    /// Whether `p` has a face of this person.
-    pub(crate) fn is_in(&self, p: &Photo) -> bool {
-        match self {
-            PersonRef::Id(id) => p.meta.regions.iter().any(|r| r.person == Some(*id)),
-            PersonRef::Name(name) => {
-                let name = key(name);
-                p.people().iter().any(|n| n.to_lowercase() == name)
-            }
+/// Whether `p` has a face of `who`.
+pub(crate) fn is_in(who: &PersonRef, p: &Photo) -> bool {
+    match who {
+        PersonRef::Id(id) => p.meta.regions.iter().any(|r| r.person == Some(*id)),
+        PersonRef::Name(name) => {
+            let name = person_key(name);
+            p.people().iter().any(|n| n.to_lowercase() == name)
         }
     }
 }
-
-fn key(name: &str) -> String {
-    crate::person_folders::person_key(name)
-}
-
 /// The person a People rule (`is`) means by id.
 pub fn rule_person(value: &Value) -> Option<PersonId> {
     value.get("person").and_then(Value::as_u64).map(PersonId)
@@ -178,16 +158,6 @@ impl Filter {
     /// Whether the filter holds a person's id, which a reader of a format before 30 does not know.
     pub(crate) fn holds_person_ids(&self) -> bool {
         self.people_meant().iter().any(|who| who.id().is_some())
-    }
-}
-
-impl Catalog {
-    /// Puts the person who has it in the place of each name in `filter`; a name nobody has stays.
-    pub fn link_filter(&self, filter: &mut Filter) {
-        filter.change_people(&mut |who| match who {
-            PersonRef::Name(name) => self.person_named(name).map(PersonRef::Id),
-            PersonRef::Id(_) => None,
-        });
     }
 }
 

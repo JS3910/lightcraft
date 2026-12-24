@@ -28,7 +28,8 @@ fn make(s: &mut Session, name: &str, parent: Option<u64>, names: &[&str]) -> u64
 /// Every folder as `parent/name: people`.
 fn tree(s: &Session) -> Vec<String> {
     let all = s.catalog.person_folders();
-    all.values().map(|f| format!("{}/{}: {}", f.parent.map_or("", |p| all[&p].name.as_str()), f.name, f.people.join(" "))).collect()
+    let names = |f| s.catalog.people_in_folder(f).into_iter().map(|(_, name)| name).collect::<Vec<_>>().join(" ");
+    all.values().map(|f| format!("{}/{}: {}", f.parent.map_or("", |p| all[&p].name.as_str()), f.name, names(f))).collect()
 }
 
 #[test]
@@ -39,6 +40,9 @@ fn a_person_is_in_one_folder_and_a_deleted_folder_leaves_its_people_where_it_was
     let distant = make(&mut s, "Distant", Some(cousins), &[]);
     assert_eq!(tree(&s), ["/Family: Ann Bob", "Family/Cousins: Cid", "Cousins/Distant: "]);
     run(&mut s, "people.moveToFolder", json!({"names": ["Bob", "Dan"], "folder": cousins}));
+    let undo = s.undo.len();
+    run(&mut s, "people.moveToFolder", json!({"names": ["Cid"], "folder": cousins}));
+    assert_eq!(s.undo.len(), undo, "Cid is there already");
     let before = tree(&s);
     assert_eq!(before, ["/Family: Ann", "Family/Cousins: Bob Cid Dan", "Cousins/Distant: "]);
     assert!(s.execute("people.moveFolder", &json!({"id": family, "parent": distant})).is_err(), "not into something inside it");
@@ -47,6 +51,10 @@ fn a_person_is_in_one_folder_and_a_deleted_folder_leaves_its_people_where_it_was
 
     run(&mut s, "people.deleteFolder", json!({"id": cousins}));
     assert_eq!(tree(&s), ["/Family: Ann Bob Cid Dan", "Family/Distant: "]);
+    // someone whose last face loses the name keeps the place in the folder
+    run(&mut s, "faces.setName", json!({"id": 3, "index": 0, "name": null}));
+    assert_eq!(tree(&s)[0], "/Family: Ann Bob Cid Dan");
+    run(&mut s, "edit.undo", json!({}));
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(tree(&s), before);
     run(&mut s, "people.deleteFolder", json!({"id": family}));

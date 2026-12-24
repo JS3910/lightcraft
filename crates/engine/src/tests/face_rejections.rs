@@ -8,7 +8,7 @@ use super::face_recognize::{region, set_regions, setup, temp, two_photos, unit64
 use crate::Session;
 
 fn rejected(s: &Session, id: PhotoId, i: usize) -> Vec<String> {
-    s.catalog.photo(id).unwrap().meta.regions[i].rejected.clone()
+    s.catalog.rejected_names(&s.catalog.photo(id).unwrap().meta.regions[i])
 }
 
 fn name_of(s: &Session, id: PhotoId, i: usize) -> Option<String> {
@@ -170,13 +170,49 @@ fn rename_and_merge_carry_rejections_to_the_new_name_in_the_same_undo_step() {
     assert_eq!(s.undo.len(), undo + 1);
     assert_eq!((rejected(&s, b, 0), rejected(&s, a, 1)), (vec!["Anna".to_string(), "Bob".to_string()], vec!["Anna".to_string()]));
     s.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!((rejected(&s, b, 0), rejected(&s, a, 1)), (vec!["Ann".to_string(), "Bob".to_string()], vec!["ann".to_string()]));
+    assert_eq!((rejected(&s, b, 0), rejected(&s, a, 1)), (vec!["Ann".to_string(), "Bob".to_string()], vec!["Ann".to_string()]));
     // a merge: both people become Bob; the face rejecting both says it once, and Bob's own face no longer rejects Bob
     s.execute("faces.renamePerson", &json!({"from": "Ann", "to": "Bob", "merge": true})).unwrap();
     assert_eq!(s.undo.len(), undo + 1, "the undone rename is gone, the merge is one step");
     assert_eq!((rejected(&s, b, 0), rejected(&s, a, 1)), (vec!["Bob".to_string()], Vec::<String>::new()));
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!(rejected(&s, b, 0), ["Ann", "Bob"]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A rename leaves the photo of a face that rejected the person as it was, so nothing kept for that photo may go on with the
+/// old name.
+#[test]
+fn a_rejected_person_is_not_suggested_under_a_new_name() {
+    let (mut s, d, _, b) = library("rej-renamed");
+    s.execute("faces.reject", &json!({"faces": [{"photo": b.0, "index": 0}], "name": "Ann"})).unwrap();
+    assert_eq!(suggestion(&mut s, b, 0).as_deref(), Some("Bob"));
+    s.execute("faces.renamePerson", &json!({"from": "Ann", "to": "Ada"})).unwrap();
+    assert_eq!(suggestion(&mut s, b, 0).as_deref(), Some("Bob"));
+    let r = s.execute("faces.suggest", &json!({"ids": [b.0], "budgetMs": 0})).unwrap();
+    assert_eq!(r["photos"][0]["faces"][0]["suggestion"]["name"], "Bob", "{r}");
+    let more = |s: &mut Session| s.execute("faces.person", &json!({"name": "Ada"})).unwrap()["more"].to_string();
+    assert!(!more(&mut s).contains(&format!("\"photo\":{}", b.0)), "nor is the face in their More");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Nobody is called the rejected name, neither when it is rejected nor after the only face of theirs lost it: the rejection
+/// waits for whoever gets the name.
+#[test]
+fn a_rejection_of_a_name_nobody_has_holds_when_the_name_is_used() {
+    let (mut s, d, a, b) = library("rej-nobody");
+    s.execute("faces.reject", &json!({"faces": [{"photo": b.0, "index": 0}], "name": "Zed"})).unwrap();
+    let people = s.execute("faces.people", &json!({})).unwrap();
+    assert!(!people.to_string().contains("Zed"), "someone without faces is not listed: {people}");
+    // (the face most like it, as like it as can be)
+    s.faces.index.insert(a.0, &region(0.65, None).rect, unit64(&[(0, 0.96), (4, 0.2)]));
+    for _ in 0..2 {
+        s.execute("faces.setName", &json!({"id": a.0, "index": 2, "name": "zed"})).unwrap();
+        assert_eq!(suggestion(&mut s, b, 0).as_deref(), Some("Ann"), "not Zed");
+        assert_eq!(rejected(&s, b, 0), ["zed"]);
+        s.execute("faces.setName", &json!({"id": a.0, "index": 2, "name": null})).unwrap();
+        assert_eq!(rejected(&s, b, 0), ["zed"]);
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
