@@ -51,6 +51,7 @@ mod preset_groups;
 pub mod previews;
 mod print;
 mod query;
+pub use query::gpu_status;
 pub mod recheck;
 mod recipe;
 pub mod reload;
