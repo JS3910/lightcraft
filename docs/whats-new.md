@@ -43,7 +43,9 @@
 ### Left and Right go on working after a photo's right-click menu
 - After a photo's right-click menu had been used or closed, Left and Right no longer moved between the photos until you
   clicked in the photo: the menu left the keyboard focus on the photo it was opened on. Now they go on as before, in
-  the Detail view, the filmstrip and the grid. A menu opened from the keyboard still gives the focus back to its photo.
+  the Detail view, the filmstrip, the grid, Compare and Survey. The right-click menus of people and of the histogram,
+  the Tone Curve and the Color Grading wheels did the same and no longer do. A menu opened from the keyboard still gives
+  the focus back to where it was opened.
 ### A person is counted in photos everywhere
 - A person's page now says how many **photos** they are in, the same number as their card in People; it used to count
   their faces, so a photo with two boxes of the same name made the two numbers differ by one. Both faces are still shown.
