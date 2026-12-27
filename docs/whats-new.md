@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Delete from Disk no longer erases very large files on Windows
+- A file larger than the Recycle Bin of its drive may hold was erased for good and reported as moved to the bin. It
+  now stays where it is, with its photo, and the message says why. The limit is set per drive in the Recycle Bin's
+  properties, by default some percent of the drive, so long videos and small drives were affected, not photos on a
+  normal drive.
+
 ### Deleting from disk no longer freezes the window
 - Delete from Disk, Delete Permanently and Empty Recently Deleted now work in the background. The question closes and the
   photos leave the grid at once, and you can go on working. **Deleting photos from disk** in the activity stack shows how

@@ -1,12 +1,11 @@
 //! Deleting photos from disk: the photo's file goes to the system's Recycle Bin (Windows) or Trash (macOS, Linux),
 //! then its record leaves the library. This is what Delete from Disk, Delete Permanently and Empty Recently Deleted do.
 //!
-//! A file is only ever moved to the bin, never erased. Windows erases a file it cannot recycle (one on a network
-//! share, on a drive whose bin is turned off, or too large for the bin) when asked without a prompt, and one such
-//! file in an operation makes it erase the others of that operation too. So each file is its own operation, and
-//! Windows is asked before it acts whether it will recycle ([`system`]): when it will not, the operation is aborted,
-//! the file stays where it is, and so does the photo's record. On macOS and Linux the `trash` crate moves the file
-//! and returns an error when it cannot.
+//! A file is only ever moved to the bin, never erased. Windows' usual file operation erases a file it cannot recycle
+//! (one on a network share, on a drive whose bin is turned off, or too large for the bin), and reports one that is too
+//! large as recycled. So `lightcraft_recycle` uses a call of the shell's that recycles or fails: a file it refuses stays
+//! where it is, and so does the photo's record. On macOS and Linux the `trash` crate moves the file and returns an
+//! error when it cannot.
 //!
 //! The bin is the way back: the delete is not an undo step. The steps before it stay, without what they did to the photos
 //! that are gone ([`lightcraft_catalog::without`]), and while the files move a step that has nothing to do with them can
@@ -57,48 +56,22 @@ pub fn system() -> Option<RecycleBin> {
 #[cfg(windows)]
 mod platform {
     use std::path::{Path, PathBuf};
-    use winsafe::{self as w, co, prelude::*};
 
-    /// On a thread of its own: the shell's file operation wants a single-threaded COM apartment, and the caller's
-    /// thread may have another kind or none.
+    use lightcraft_recycle::Refused;
+
     pub(super) fn recycle_all(paths: &[PathBuf]) -> Vec<Result<(), String>> {
-        let failed = |why: &str| paths.iter().map(|_| Err(why.to_string())).collect();
-        std::thread::scope(|scope| {
-            let worker = scope.spawn(|| {
-                let _com = match w::CoInitializeEx(co::COINIT::APARTMENTTHREADED | co::COINIT::DISABLE_OLE1DDE) {
-                    Ok(guard) => guard,
-                    Err(e) => return paths.iter().map(|_| Err(format!("the Recycle Bin can't be reached: {e}"))).collect(),
-                };
-                paths.iter().map(|p| recycle(p)).collect()
-            });
-            worker.join().unwrap_or_else(|_| failed("the Recycle Bin call stopped unexpectedly"))
-        })
+        paths.iter().map(|p| recycle(p)).collect()
     }
 
-    /// One file, one operation: see the module docs for why.
     fn recycle(path: &Path) -> Result<(), String> {
         if !path.is_absolute() {
             return Err("not a full path".into());
         }
-        // (the shell reads `\` only)
-        let name = path.to_string_lossy().replace('/', "\\");
-        let op =
-            w::CoCreateInstance::<w::IFileOperation>(&co::CLSID::FileOperation, None::<&w::IUnknown>, co::CLSCTX::ALL).map_err(|e| e.to_string())?;
-        op.SetOperationFlags(co::FOF::NO_UI | co::FOF::ALLOWUNDO).map_err(|e| e.to_string())?;
-        let sink = w::IFileOperationProgressSink::new_impl();
-        // Asked before each delete: Windows sets this flag only for a file it will move to the Recycle Bin. Without it
-        // the file would be erased, so the operation is aborted and the file stays.
-        sink.PreDeleteItem(|flags, _| if flags.has(co::TSF::DELETE_RECYCLE_IF_POSSIBLE) { Ok(()) } else { Err(Box::new(co::HRESULT::E_ABORT)) });
-        op.Advise(&sink).map_err(|e| e.to_string())?;
-        let item = w::SHCreateItemFromParsingName::<w::IShellItem>(&name, None::<&w::IBindCtx>).map_err(|e| e.to_string())?;
-        op.DeleteItem(&item, None).map_err(|e| e.to_string())?;
-        match op.PerformOperations() {
-            Ok(()) => Ok(()),
-            Err(co::HRESULT::E_ABORT) => {
-                Err("there is no Recycle Bin for this file (a network share, a drive with the bin turned off, or a file too large for it)".into())
-            }
-            Err(e) => Err(e.to_string()),
-        }
+        lightcraft_recycle::recycle(path).map(drop).map_err(|refused| match refused {
+            Refused::NoBin => "there is no Recycle Bin for this file (a network share, or a drive with the bin turned off)".into(),
+            Refused::TooLarge => "the file is larger than the Recycle Bin of its drive may hold".into(),
+            Refused::Failed(why) => why,
+        })
     }
 }
 
@@ -509,6 +482,46 @@ pub(crate) fn delete_from_disk(s: &mut Session, command: &str, ids: &[PhotoId]) 
 #[cfg(test)]
 mod tests {
     use super::Folder;
+
+    /// The shell drops the space a folder's name ends in, and would take the file of the folder beside it.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_a_folder_the_shell_reads_as_another_stays_and_so_does_the_others() {
+        let dir = std::env::temp_dir().join(format!("lc-recycle-space-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let (asked, other) = (dir.join("2024 ").join("a.jpg"), dir.join("2024").join("a.jpg"));
+        for file in [&asked, &other] {
+            std::fs::create_dir(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+        }
+        let results = (super::system().unwrap())(std::slice::from_ref(&asked));
+        assert!(results[0].is_err() && asked.exists() && other.exists(), "{results:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Windows' usual call erases such a file and reports success.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_larger_than_the_recycle_bin_may_hold_stays() {
+        let dir = std::env::temp_dir().join(format!("lc-recycle-large-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (large, small) = (dir.join("large.mov"), dir.join("small.jpg"));
+        std::fs::write(&small, "x").unwrap();
+        std::fs::write(&large, "x").unwrap();
+        // as large as its drive, and no space taken: a sparse file
+        let sparse = std::process::Command::new("fsutil").args(["sparse", "setflag"]).arg(&large).output().unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(&large).unwrap();
+        if !sparse.status.success() || file.set_len(fs4::total_space(&dir).unwrap()).is_err() {
+            lightcraft_testkit::skip!(System, "the temporary folder's drive has no sparse files");
+            return;
+        }
+        drop(file);
+        let results = (super::system().unwrap())(&[large.clone(), small.clone()]);
+        assert!(results[0].is_err() && large.exists(), "{results:?}");
+        assert!(results[1].is_ok() && !small.exists(), "{results:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn taken(folder: &mut Folder, photo: &str) -> Vec<String> {
         folder.gone(photo);

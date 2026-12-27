@@ -68,11 +68,10 @@ fs4 = { workspace = true }
 # the Pictures folder the default library goes in (`library::pictures_folder`)
 dirs = { workspace = true }
 
-# Delete from Disk moves files to the Recycle Bin: the shell's file operation, asked per file whether it will
-# recycle (crates/engine/src/recycle_bin.rs)
+# Delete from Disk moves files to the Recycle Bin (crates/engine/src/recycle_bin.rs)
 [target.'cfg(windows)'.dependencies]
 winapi-util = { workspace = true }
-winsafe = { version = "0.0.29", features = ["shell"] }
+lightcraft-recycle = { workspace = true }
 
 # ... and to the Trash on macOS and Linux; renames that never replace an existing file, and the user's id for the
 # Trash a disk keeps (safe calls: this crate forbids `unsafe`)
