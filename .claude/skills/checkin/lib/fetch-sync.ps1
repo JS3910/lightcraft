@@ -104,43 +104,23 @@ function Get-SyncFacts {
     $candidates = @(Get-SyncCandidates $Repo $runs $UpstreamRef)
     $search = Find-SyncTarget -Repo $Repo -Fork main -Candidates $candidates -CiConclusions (Get-UpstreamCiConclusions $runs)
     $subject = { param($Hash) ([string](Invoke-Native { git -C $Repo log -1 --format=%s $Hash })).Trim() }
-    $result = [ordered]@{
-        candidates    = $search.candidates
-        cleanUpTo     = $search.cleanUpTo
-        checked       = $search.checked
-        target        = $null
-        behindAfter   = $null
-        firstConflict = $null
-        conflictTarget = $null
-        cut           = $search.cut
+    $describe = {
+        param($Hash)
+        [ordered]@{ hash = $Hash; subject = & $subject $Hash; brings = & $count "main..$Hash"; behindAfter = Get-RevCount $Repo @($UpstreamRef, '--not', 'main', $Hash) }
     }
+    $result = [ordered]@{ candidates = $search.candidates; checked = $search.checked; target = $null; fallback = $null; cut = $search.cut }
     if ($search.target) {
-        $h = $search.target.hash
-        $result.target = [pscustomobject]@{ hash = $h; subject = & $subject $h; ci = $search.target.ci; brings = & $count "main..$h" }
-        $result.behindAfter = Get-RevCount $Repo @($UpstreamRef, '--not', 'main', $h)
+        $target = & $describe $search.target.hash
+        $target.files = @(Get-SyncConflictFiles $Repo @($search.target.files) $UpstreamRef)
+        $result.target = [pscustomobject]$target
     }
-    if ($search.firstConflict) {
-        $h = $search.firstConflict.hash
-        $result.firstConflict = [pscustomobject]@{
-            hash        = $h
-            subject     = & $subject $h
-            files       = @(Get-SyncConflictFiles $Repo @($search.firstConflict.files) $UpstreamRef)
-        }
-    }
-    if ($search.conflictTarget) {
-        $h = $search.conflictTarget.hash
-        $result.conflictTarget = [pscustomobject]@{
-            hash = $h; subject = & $subject $h; ci = $search.conflictTarget.ci; brings = & $count "main..$h"
-            behindAfter = Get-RevCount $Repo @($UpstreamRef, '--not', 'main', $h); files = @($search.conflictTarget.files)
-        }
-    }
-    # The last failed sync (state.failedSync): whether today's targets bring anything past its target.
+    if ($search.fallback) { $result.fallback = [pscustomobject](& $describe $search.fallback.hash) }
+    # The last failed sync (state.failedSync): whether today's target brings anything past its target.
     if ($State -and $State.PSObject.Properties.Name -contains 'failedSync' -and $State.failedSync) {
         $f = $State.failedSync
         $facts.failed = [pscustomobject]@{
             target = $f.target; branch = $f.branch; runId = $f.runId; url = $f.url; at = $f.at
-            coversTarget         = Test-SyncAtOrBefore $Repo $result.target.hash $f.target
-            coversConflictTarget = Test-SyncAtOrBefore $Repo $result.conflictTarget.hash $f.target
+            coversTarget = Test-SyncAtOrBefore $Repo $result.target.hash $f.target
         }
     }
     $facts.search = [pscustomobject]$result

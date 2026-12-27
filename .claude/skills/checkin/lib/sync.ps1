@@ -1,4 +1,4 @@
-# The sync section: how far behind upstream the fork is, the sync target, the first conflict and a
+# The sync section: how far behind upstream the fork is, the sync target with its conflicts, and a
 # sync left running. Pure: raw facts (Get-SyncFacts) in, digest section out. Uses common.ps1 and tickets.ps1.
 
 function Get-ConflictFiles {
@@ -7,7 +7,7 @@ function Get-ConflictFiles {
     # shared file says little about which divergence the conflict belongs to. cut: the commit list is
     # shorter than the count.
     param($Conflict, [int] $MaxForkCommits = 6)
-    foreach ($f in @($Conflict.files)) {
+    foreach ($f in @($Conflict.files | Where-Object { $_ })) {
         $commits = @($f.forkCommits | Where-Object { $_ })
         $count = [int]$f.forkCommitCount
         [pscustomobject]@{
@@ -59,7 +59,7 @@ function Get-SyncSection {
     $items = [Collections.Generic.List[object]]::new()
 
     $gap = @{ behind = $sync.behind; ahead = $sync.ahead }
-    if ($sync.search -and $sync.search.target) { $gap.behindAfter = $sync.search.behindAfter }
+    if ($sync.search -and $sync.search.target) { $gap.behindAfter = $sync.search.target.behindAfter }
     $items.Add((New-DigestItem 'syncGap' 'count' $gap))
 
     if ($sync.running) {
@@ -79,37 +79,29 @@ function Get-SyncSection {
     $failedTickets = @(if ($failed) { Find-TicketsForFailedSync $failed $Facts.tickets })
     $failureOpen = [bool]$failed -and (-not $failedTickets.Count -or [bool]@($failedTickets | Where-Object state -eq 'OPEN').Count)
     $holdTarget = $failureOpen -and [bool]$failed.coversTarget
-    $holdConflictTarget = $failureOpen -and [bool]$failed.coversConflictTarget
-    if ($holdTarget -or $holdConflictTarget) {
+    if ($holdTarget) {
         $items.Add((New-DigestItem 'syncStillFailing' 'needsYou' @{
                     target = $failed.target; branch = $failed.branch; runId = $failed.runId; at = $failed.at; tickets = $failedTickets
                 }))
     }
 
     $search = $sync.search
-    if ($search) {
-        if ($search.target -and -not $holdTarget) {
-            $items.Add((New-DigestItem 'syncTarget' 'act' @{
-                        hash = $search.target.hash; subject = $search.target.subject; brings = $search.target.brings
-                        behindAfter = $search.behindAfter; candidates = $search.candidates
-                    }))
-        } elseif (-not $search.target -and $search.candidates) {
-            $reason = if (-not $search.cleanUpTo) { 'conflictAtFirst' } else { 'noPassingCi' }
-            $items.Add((New-DigestItem 'syncNoTarget' 'report' @{ reason = $reason; cleanUpTo = $search.cleanUpTo; checked = @($search.checked) }))
-        }
-        if ($search.firstConflict) {
-            $c = $search.firstConflict
-            $files = @(Get-ConflictFiles $c)
-            $target = if ($search.conflictTarget -and -not $holdConflictTarget) { $search.conflictTarget }
-            $items.Add((New-DigestItem 'syncConflict' 'needsYou' @{
-                        hash = $c.hash; subject = $c.subject; files = $files
-                        sharedFiles = @($files | Where-Object shared | ForEach-Object path)
-                        forkCommitsCut = [bool]@($files | Where-Object cut).Count
-                        tickets = @(Find-TicketsForConflict $files $Facts.tickets)
-                        target = $target
-                        searchCut = [bool]$search.cut
-                    }))
-        }
+    if ($search -and $search.target -and -not $holdTarget) {
+        $target = $search.target
+        $files = @(Get-ConflictFiles $target)
+        $items.Add((New-DigestItem 'syncTarget' 'act' @{
+                    hash = $target.hash; subject = $target.subject; brings = $target.brings; behindAfter = $target.behindAfter
+                    # The files the merge conflicts in: resolved by the recorded decisions. None: a clean merge.
+                    files = $files
+                    sharedFiles = @($files | Where-Object shared | ForEach-Object path)
+                    forkCommitsCut = [bool]@($files | Where-Object cut).Count
+                    tickets = @(Find-TicketsForConflict $files $Facts.tickets)
+                    # Only for a conflict that has to wait for a new decision.
+                    fallback = $search.fallback
+                    fallbackCut = [bool]$search.cut
+                }))
+    } elseif ($search -and -not $search.target -and $search.candidates) {
+        $items.Add((New-DigestItem 'syncNoTarget' 'report' @{ checked = @($search.checked) }))
     }
     New-DigestSection @($items)
 }

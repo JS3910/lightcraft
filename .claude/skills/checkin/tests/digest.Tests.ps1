@@ -35,16 +35,16 @@ Describe 'one urgency scale across sections' {
         foreach ($i in $items) { $levels | Should -Contain $i.urgency -Because $i.kind }
     }
 
-    It 'puts an at-risk claim and a failing pull request above a sync conflict and a possibly superseded ticket' {
+    It 'puts an at-risk claim and a failing pull request above a possibly superseded ticket' {
         $top = @($items | Where-Object { $_.kind -eq 'atRiskClaim' -or ($_.kind -eq 'openPullRequest' -and $_.facts.ci -eq 'failing') })
-        $below = @($items | Where-Object kind -in 'syncConflict', 'possiblySuperseded')
+        $below = @($items | Where-Object kind -eq 'possiblySuperseded')
         $top.Count | Should -BeGreaterThan 1
-        $below.Count | Should -BeGreaterThan 1
+        $below.Count | Should -BeGreaterThan 0
         foreach ($t in $top) { foreach ($b in $below) { $t.urgency | Should -BeGreaterThan $b.urgency } }
     }
 
     It 'puts what waits for the user above what the agent does on its own' {
-        $user = @($items | Where-Object kind -in 'syncConflict', 'possiblySuperseded', 'lapsedClaim')
+        $user = @($items | Where-Object kind -in 'possiblySuperseded', 'lapsedClaim')
         $own = @($items | Where-Object kind -in 'endConditionMet', 'syncTarget')
         foreach ($u in $user) { foreach ($o in $own) { $u.urgency | Should -BeGreaterThan $o.urgency } }
     }

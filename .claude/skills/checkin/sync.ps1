@@ -7,8 +7,8 @@
     the sync worktree, pushes the branch to the fork, records the sync in the state, runs the fork's CI on
     it with fork-ci.ps1 (one look a minute, a timeout or infrastructure failure rerun once), then finishes it.
 
-    -Target <hash> -AllowConflict: for the target of a syncConflict that recorded decisions settle. A merge
-    that conflicts stays in the sync worktree, unpushed; the sync is recorded as resolving and the files are
+    -Target <hash> -AllowConflict: for a target whose merge conflicts. The merge
+    stays in the sync worktree, unpushed; the sync is recorded as resolving and the files are
     printed (syncResolving). Resolve them there and stage them, then run -Continue; or -Abort.
 
     -Continue: commits the resolved merge, pushes the sync branch and goes on as -Target does.

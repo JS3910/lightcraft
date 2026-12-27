@@ -179,7 +179,7 @@ function Start-UpstreamSync {
         [string[]] $Running,
         [string] $UpstreamRef = 'upstream/main',
         [string] $TempDir = 'C:\Code\lightcraft-work\logs\checkin',
-        [string] $Trailer = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
+        [string] $Trailer = 'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>'
     )
     $state = Read-CheckinState -Path $StatePath
     if ($state.sync) { throw "A sync is recorded already ($($state.sync.branch)); finish it first (sync.ps1 -Resume, -Continue or -Abort)." }
@@ -246,7 +246,7 @@ function Continue-UpstreamSync {
         [string] $UpstreamRef = 'upstream/main',
         [string] $TempDir = 'C:\Code\lightcraft-work\logs\checkin',
         [DateTimeOffset] $Now = [DateTimeOffset]::Now,
-        [string] $Trailer = 'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
+        [string] $Trailer = 'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>'
     )
     $state = Read-CheckinState -Path $StatePath
     $sync = $state.sync

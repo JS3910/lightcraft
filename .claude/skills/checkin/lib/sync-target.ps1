@@ -1,6 +1,5 @@
-# The sync's target search: how far along upstream's main the fork's main can merge without a conflict
-# and onto a commit whose upstream CI passed, and how far past the first conflict one stretch of it
-# reaches. Reads git only (`git merge-tree --write-tree`, no checkout, no ref moves; the trees it writes
+# The sync's target search: the newest commit of upstream's main whose CI passed, with the files its merge
+# into the fork's main conflicts in, and how far main could go without a conflict. Reads git only (`git merge-tree --write-tree`, no checkout, no ref moves; the trees it writes
 # are loose objects git's gc drops). Tested on a repository built in the test.
 
 function Test-SyncMerge {
@@ -21,19 +20,28 @@ function Get-SyncCiConclusion {
     if ($c) { [string]$c } else { 'none' }
 }
 
+function Find-SyncPassing {
+    # The last of $List whose CI passed, from the end backwards; each one looked at goes into $Checked.
+    param([string[]] $List, $CiConclusions, [int] $MaxCiLookups, $Checked)
+    for ($i = $List.Count - 1; $i -ge 0 -and $List.Count - $i -le $MaxCiLookups; $i--) {
+        $ci = Get-SyncCiConclusion $CiConclusions $List[$i]
+        if ($null -ne $Checked) { $Checked.Add([pscustomobject]@{ hash = $List[$i]; ci = $ci }) }
+        if ($ci -eq 'success') { return $List[$i] }
+    }
+}
+
 function Find-SyncTarget {
     <#
     Candidates: the tips upstream's main was pushed to (with a CI run), after the merge base, oldest first.
-    Each is merged with `git merge-tree`, one after another from the first, until the first that conflicts:
-    a later commit can undo a conflict, so a bisection could name a later conflict than the first. That
-    costs one merge-tree (about half a second) per clean candidate.
 
-    target: the furthest commit before the first conflict whose CI passed, looked up from the furthest
-    clean commit backwards. conflictTarget: past the first conflict, the scan goes on while each commit's
-    merge conflicts in no file but the first conflict's (one conflict stretch), and takes the furthest of
-    those whose CI passed, with the files its merge conflicts in: what the agent may resolve by a recorded
-    decision (sync.ps1 -Target <hash> -AllowConflict). At most $MaxMerges merge-trees in all; cut says
-    the scan stopped there.
+    target: the newest one whose CI passed, with the files its merge into $Fork conflicts in (none: a clean
+    merge). A conflict never makes the target an earlier one: the sync brings the fork level with upstream,
+    and the agent resolves the files by the recorded decisions (sync.ps1 -Target <hash> -AllowConflict).
+
+    fallback: only when the target conflicts, the furthest commit with passing CI before the first conflict,
+    for a conflict that has to wait for a new decision. Each candidate is merged with `git merge-tree` from
+    the first on, not by bisection, since a later commit can undo a conflict: about half a second each, at
+    most $MaxMerges; cut says the scan stopped there.
     #>
     param(
         [Parameter(Mandatory)] [string] $Repo,
@@ -44,52 +52,23 @@ function Find-SyncTarget {
         [int] $MaxMerges = 400
     )
     $list = @($Candidates | Where-Object { $_ })
-    $firstConflict = $null
-    $cleanCount = 0
-    $merges = 0
-    $cut = $false
-    for ($i = 0; $i -lt $list.Count; $i++) {
-        if ($merges -ge $MaxMerges) { $cut = $true; break }
-        $m = Test-SyncMerge $Repo $Fork $list[$i]; $merges++
-        if (-not $m.clean) { $firstConflict = [pscustomobject]@{ hash = $list[$i]; files = @($m.files); index = $i }; break }
-        $cleanCount = $i + 1
-    }
-
     $checked = [Collections.Generic.List[object]]::new()
+    $hash = Find-SyncPassing $list $CiConclusions $MaxCiLookups $checked
     $target = $null
-    for ($i = $cleanCount - 1; $i -ge 0 -and $checked.Count -lt $MaxCiLookups; $i--) {
-        $ci = Get-SyncCiConclusion $CiConclusions $list[$i]
-        $checked.Add([pscustomobject]@{ hash = $list[$i]; ci = $ci })
-        if ($ci -eq 'success') { $target = [pscustomobject]@{ hash = $list[$i]; ci = $ci }; break }
-    }
-
-    $conflictTarget = $null
-    if ($firstConflict) {
-        $stretch = [Collections.Generic.List[object]]::new()
-        $stretch.Add([pscustomobject]@{ hash = $firstConflict.hash; files = $firstConflict.files })
-        for ($i = $firstConflict.index + 1; $i -lt $list.Count; $i++) {
-            if ($merges -ge $MaxMerges) { $cut = $true; break }
-            $m = Test-SyncMerge $Repo $Fork $list[$i]; $merges++
-            if (@($m.files | Where-Object { $firstConflict.files -notcontains $_ }).Count) { break }
-            $stretch.Add([pscustomobject]@{ hash = $list[$i]; files = @($m.files) })
-        }
-        for ($i = $stretch.Count - 1; $i -ge 0; $i--) {
-            $ci = Get-SyncCiConclusion $CiConclusions $stretch[$i].hash
-            if ($ci -eq 'success') {
-                $conflictTarget = [pscustomobject]@{ hash = $stretch[$i].hash; ci = $ci; files = @($stretch[$i].files) }
-                break
+    $fallback = $null
+    $cut = $false
+    if ($hash) {
+        $target = [pscustomobject]@{ hash = $hash; files = @((Test-SyncMerge $Repo $Fork $hash).files) }
+        if ($target.files.Count) {
+            $clean = 0
+            while ($clean -lt $list.Count -and -not $cut) {
+                if ($clean -ge $MaxMerges) { $cut = $true }
+                elseif (-not (Test-SyncMerge $Repo $Fork $list[$clean]).clean) { break }
+                else { $clean++ }
             }
+            $before = Find-SyncPassing @($list | Select-Object -First $clean) $CiConclusions $MaxCiLookups
+            if ($before) { $fallback = [pscustomobject]@{ hash = $before } }
         }
     }
-
-    [pscustomobject]@{
-        candidates     = $list.Count
-        cleanUpTo      = if ($cleanCount) { $list[$cleanCount - 1] } else { $null }
-        target         = $target
-        firstConflict  = if ($firstConflict) { [pscustomobject]@{ hash = $firstConflict.hash; files = $firstConflict.files } } else { $null }
-        conflictTarget = $conflictTarget
-        checked        = @($checked)
-        merges         = $merges
-        cut            = $cut
-    }
+    [pscustomobject]@{ candidates = $list.Count; target = $target; fallback = $fallback; checked = @($checked); cut = $cut }
 }

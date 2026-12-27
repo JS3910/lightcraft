@@ -14,11 +14,9 @@
     "running": null,
     "failed": null,
     "search": {
-      "candidates": 155, "cleanUpTo": "c0ffee0000000000000000000000000000000002", "behindAfter": 1700, "cut": false,
-      "target": { "hash": "c0ffee0000000000000000000000000000000001", "subject": "Merge pull request 6012", "brings": 129, "ci": "success" },
-      "checked": [ { "hash": "c0ffee0000000000000000000000000000000002", "ci": "failure" }, { "hash": "c0ffee0000000000000000000000000000000001", "ci": "success" } ],
-      "firstConflict": {
-        "hash": "c0ffee0000000000000000000000000000000003", "subject": "Merge pull request 6398",
+      "candidates": 155, "cut": false,
+      "target": {
+        "hash": "c0ffee0000000000000000000000000000000004", "subject": "Merge pull request 6410", "brings": 1800, "behindAfter": 29,
         "files": [
           { "path": "crates/catalog/src/journal.rs", "forkCommitCount": 1,
             "forkCommits": [ { "hash": "1a2b3c4d5e6f00000000000000000000000000aa", "subject": "LRC-LIB-PEOPLE: catalog format 21" } ] },
@@ -29,8 +27,8 @@
             "forkCommits": [ { "hash": "8e8e8e8e00000000000000000000000000000001", "subject": "LRC-LIB-PEOPLE: one line in the app" } ] }
         ]
       },
-      "conflictTarget": { "hash": "c0ffee0000000000000000000000000000000004", "subject": "Merge pull request 6410", "brings": 140, "ci": "success",
-        "files": ["crates/catalog/src/journal.rs", "docs/parity-checklist.md"] }
+      "fallback": { "hash": "c0ffee0000000000000000000000000000000001", "subject": "Merge pull request 6012", "brings": 129, "behindAfter": 1700 },
+      "checked": [ { "hash": "c0ffee0000000000000000000000000000000004", "ci": "success" } ]
     }
   }
 }

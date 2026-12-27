@@ -48,97 +48,49 @@ Describe 'sync: the target search' {
         $candidates = @($repo.up.Values)
     }
 
-    It 'takes the furthest clean commit with passing CI, before the first conflict' {
+    It 'takes the newest commit with passing CI, past the first conflict, with the files its merge conflicts in' {
         $ci = @{ $repo.up.u1 = 'success'; $repo.up.u2 = 'success'; $repo.up.u3 = 'success'; $repo.up.u4 = 'success' }
 
         $result = Find-SyncTarget -Repo $repo.path -Fork main -Candidates $candidates -CiConclusions $ci
 
-        $result.target.hash | Should -Be $repo.up.u2
-        $result.firstConflict.hash | Should -Be $repo.up.u3
-        $result.firstConflict.files | Should -Be @('shared.txt')
+        $result.target.hash | Should -Be $repo.up.u4
+        $result.target.files | Should -Be @('shared.txt')
     }
 
-    It 'passes over a clean commit whose CI did not pass' {
-        $ci = @{ $repo.up.u1 = 'success'; $repo.up.u2 = 'failure' }
+    It 'offers the furthest clean commit with passing CI as the fallback' {
+        $ci = @{ $repo.up.u1 = 'success'; $repo.up.u2 = 'failure'; $repo.up.u4 = 'success' }
 
         $result = Find-SyncTarget -Repo $repo.path -Fork main -Candidates $candidates -CiConclusions $ci
 
-        $result.target.hash | Should -Be $repo.up.u1
-        ($result.checked | Where-Object hash -eq $repo.up.u2).ci | Should -Be 'failure'
+        $result.fallback.hash | Should -Be $repo.up.u1
     }
 
-    It 'finds no target when no clean commit passed CI, and still reports the conflict' {
-        $ci = @{ $repo.up.u1 = 'failure'; $repo.up.u4 = 'success' }
+    It 'passes over a newer commit whose CI did not pass' {
+        $ci = @{ $repo.up.u1 = 'success'; $repo.up.u3 = 'success'; $repo.up.u4 = 'failure' }
 
         $result = Find-SyncTarget -Repo $repo.path -Fork main -Candidates $candidates -CiConclusions $ci
+
+        $result.target.hash | Should -Be $repo.up.u3
+        ($result.checked | Where-Object hash -eq $repo.up.u4).ci | Should -Be 'failure'
+    }
+
+    It 'finds no target when no commit passed CI' {
+        $result = Find-SyncTarget -Repo $repo.path -Fork main -Candidates $candidates -CiConclusions @{ $repo.up.u1 = 'failure' }
 
         $result.target | Should -BeNullOrEmpty
-        $result.firstConflict.hash | Should -Be $repo.up.u3
+        $result.checked.Count | Should -Be 4
     }
 
-    It 'asks for CI conclusions only back to the first that passed, before the conflict and past it' {
-        $asked = [Collections.Generic.List[string]]::new()
-        $lookup = { param($Hash) $asked.Add($Hash); 'success' }.GetNewClosure()
-
-        Find-SyncTarget -Repo $repo.path -Fork main -Candidates $candidates -CiConclusions $lookup | Out-Null
-
-        @($asked) | Should -Be @($repo.up.u2, $repo.up.u4)
-    }
-
-    It 'finds the first conflict even when a later commit undoes it' {
-        $undo = New-SyncTestRepo (Join-Path $TestDrive 'undo')
-        Invoke-TestGit $undo.path checkout -q up | Out-Null
-        $u5 = Add-TestCommit $undo.path 'u5: upstream puts the shared line back' @{ 'shared.txt' = 'base line' }
-        Invoke-TestGit $undo.path checkout -q main | Out-Null
-        $all = @($undo.up.Values) + $u5
-        $ci = @{}; foreach ($h in $all) { $ci[$h] = 'success' }
-
-        $result = Find-SyncTarget -Repo $undo.path -Fork main -Candidates $all -CiConclusions $ci
-
-        $result.firstConflict.hash | Should -Be $undo.up.u3
-        $result.target.hash | Should -Be $undo.up.u2
-    }
-
-    It 'offers a target past the first conflict: the furthest commit with passing CI whose merge conflicts in no other file' {
-        $ci = @{ $repo.up.u1 = 'success'; $repo.up.u2 = 'success'; $repo.up.u3 = 'success'; $repo.up.u4 = 'success' }
-
-        $result = Find-SyncTarget -Repo $repo.path -Fork main -Candidates $candidates -CiConclusions $ci
-
-        $result.conflictTarget.hash | Should -Be $repo.up.u4
-        $result.conflictTarget.files | Should -Be @('shared.txt')
-    }
-
-    It 'ends the stretch past the first conflict where a commit brings a conflict in another file' {
-        $more = New-SyncTestRepo (Join-Path $TestDrive 'more')
-        Invoke-TestGit $more.path checkout -q up | Out-Null
-        $u5 = Add-TestCommit $more.path 'u5: upstream adds the fork''s file its own way' @{ 'fork.txt' = 'theirs' }
-        Invoke-TestGit $more.path checkout -q main | Out-Null
-        $all = @($more.up.Values) + $u5
-        $ci = @{}; foreach ($h in $all) { $ci[$h] = 'success' }
-
-        $result = Find-SyncTarget -Repo $more.path -Fork main -Candidates $all -CiConclusions $ci
-
-        $result.conflictTarget.hash | Should -Be $more.up.u4
-    }
-
-    It 'offers no target past the conflict when no commit in its stretch passed CI' {
-        $ci = @{ $repo.up.u1 = 'success'; $repo.up.u2 = 'success'; $repo.up.u3 = 'failure' }
-
-        $result = Find-SyncTarget -Repo $repo.path -Fork main -Candidates $candidates -CiConclusions $ci
-
-        $result.conflictTarget | Should -BeNullOrEmpty
-    }
-
-    It 'takes upstream''s tip when nothing conflicts' {
+    It 'has no conflicting files and no fallback when the newest commit merges cleanly' {
         $ci = @{ $repo.up.u1 = 'success'; $repo.up.u2 = 'success' }
 
         $result = Find-SyncTarget -Repo $repo.path -Fork main -Candidates @($repo.up.u1, $repo.up.u2) -CiConclusions $ci
 
         $result.target.hash | Should -Be $repo.up.u2
-        $result.firstConflict | Should -BeNullOrEmpty
+        $result.target.files | Should -BeNullOrEmpty
+        $result.fallback | Should -BeNullOrEmpty
     }
 }
-
 Describe 'sync: finishing a sync' {
     BeforeEach {
         $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n').Substring(0, 8))
@@ -340,46 +292,42 @@ Describe 'sync: the section' {
     }
 
     It 'names the divergence a conflict touches, by its commits and by its files' {
-        $conflict = Get-SyncItem (Get-SyncSection -Facts (Get-Facts)) 'syncConflict'
+        $target = Get-SyncItem (Get-SyncSection -Facts (Get-Facts)) 'syncTarget'
 
-        $conflict.facts.tickets.number | Should -Contain 40
-        $conflict.facts.tickets.number | Should -Contain 85
-        ($conflict.facts.tickets | Where-Object number -eq 85).divergence | Should -BeTrue
+        $target.facts.tickets.number | Should -Contain 40
+        $target.facts.tickets.number | Should -Contain 85
+        ($target.facts.tickets | Where-Object number -eq 85).divergence | Should -BeTrue
     }
 
     It 'lists files most changes touch apart, as shared files, and names no ticket by them alone' {
-        $conflict = Get-SyncItem (Get-SyncSection -Facts (Get-Facts)) 'syncConflict'
+        $target = Get-SyncItem (Get-SyncSection -Facts (Get-Facts)) 'syncTarget'
 
-        $conflict.facts.sharedFiles | Should -Contain 'docs/parity-checklist.md'
-        $conflict.facts.sharedFiles | Should -Contain 'crates/ui-egui/src/app.rs'
-        $conflict.facts.sharedFiles | Should -Not -Contain 'crates/catalog/src/journal.rs'
-        $conflict.facts.tickets.number | Should -Not -Contain 12
+        $target.facts.sharedFiles | Should -Contain 'docs/parity-checklist.md'
+        $target.facts.sharedFiles | Should -Contain 'crates/ui-egui/src/app.rs'
+        $target.facts.sharedFiles | Should -Not -Contain 'crates/catalog/src/journal.rs'
+        $target.facts.tickets.number | Should -Not -Contain 12
     }
 
     It 'says when a file''s list of fork commits was cut' {
-        $conflict = Get-SyncItem (Get-SyncSection -Facts (Get-Facts)) 'syncConflict'
+        $target = Get-SyncItem (Get-SyncSection -Facts (Get-Facts)) 'syncTarget'
 
-        $app = $conflict.facts.files | Where-Object path -eq 'crates/ui-egui/src/app.rs'
+        $app = $target.facts.files | Where-Object path -eq 'crates/ui-egui/src/app.rs'
         $app.cut | Should -BeTrue
         $app.forkCommitCount | Should -BeGreaterThan @($app.forkCommits).Count
-        ($conflict.facts.files | Where-Object path -eq 'crates/catalog/src/journal.rs').cut | Should -BeFalse
+        ($target.facts.files | Where-Object path -eq 'crates/catalog/src/journal.rs').cut | Should -BeFalse
     }
 
-    It 'offers the furthest passing commit of the conflict''s stretch, for a resolution by a recorded decision' {
-        $conflict = Get-SyncItem (Get-SyncSection -Facts (Get-Facts)) 'syncConflict'
-
-        $conflict.facts.target.hash | Should -Be 'c0ffee0000000000000000000000000000000004'
-        $conflict.facts.target.files | Should -Contain 'crates/catalog/src/journal.rs'
+    It 'offers the clean fallback beside a target that conflicts' {
+        (Get-SyncItem (Get-SyncSection -Facts (Get-Facts)) 'syncTarget').facts.fallback.hash | Should -Be 'c0ffee0000000000000000000000000000000001'
     }
-
     Context 'a target whose sync failed before' {
         BeforeAll {
             function Get-FailedFacts([string] $TicketState = 'OPEN', [bool] $Covers = $true) {
                 $facts = Get-Facts
                 ($facts.tickets | Where-Object number -eq 61).state = $TicketState
                 $facts.sync.failed = [pscustomobject]@{
-                    target = 'c0ffee0000000000000000000000000000000001'; branch = 'sync/2026-12-20'; runId = 99
-                    at = '2026-12-20T09:00:00+01:00'; coversTarget = $Covers; coversConflictTarget = $false
+                    target = 'c0ffee0000000000000000000000000000000004'; branch = 'sync/2026-12-20'; runId = 99
+                    at = '2026-12-20T09:00:00+01:00'; coversTarget = $Covers
                 }
                 $facts
             }
@@ -397,7 +345,7 @@ Describe 'sync: the section' {
         It 'is offered again once the ticket for its failure is closed' {
             $section = Get-SyncSection -Facts (Get-FailedFacts -TicketState 'CLOSED')
 
-            (Get-SyncItem $section 'syncTarget').facts.hash | Should -Be 'c0ffee0000000000000000000000000000000001'
+            (Get-SyncItem $section 'syncTarget').facts.hash | Should -Be 'c0ffee0000000000000000000000000000000004'
             Get-SyncItem $section 'syncStillFailing' | Should -BeNullOrEmpty
         }
 
@@ -408,13 +356,11 @@ Describe 'sync: the section' {
         }
     }
 
-    It 'puts the conflict above the target, and the target above the gap' {
+    It 'puts the target above the gap' {
         $kinds = @((Get-SyncSection -Facts (Get-Facts)).items.kind)
 
-        $kinds.IndexOf('syncConflict') | Should -BeLessThan $kinds.IndexOf('syncTarget')
         $kinds.IndexOf('syncTarget') | Should -BeLessThan $kinds.IndexOf('syncGap')
     }
-
     It 'reports a sync left running instead of a new target' {
         $facts = Get-Facts
         $facts.sync.running = [pscustomobject]@{ branch = 'sync/2026-12-20'; runId = 4242; target = 'c0ffee'; startedAt = '2026-12-20T08:05:00+01:00' }
