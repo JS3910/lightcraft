@@ -682,7 +682,7 @@ fn cache_section(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, list: &
         t,
         &tr_format!(
             "{} · {}. Stored in the library's “denoise” folder. When the limit is reached, the oldest unused ones are deleted first.",
-            count(files, "denoised photo", "denoised photos"),
+            count(files, "cached file", "cached files"),
             mb(Some(bytes))
         ),
     );
@@ -1083,18 +1083,12 @@ pub fn model_dialog(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, info
     let download = info["download"].is_string();
     if download {
         let host = info["host"].as_str().unwrap_or("its own repository");
-        let after = if info["domain"] == "denoise" { "keeping your current default if set" } else { "makes AI Denoise available" };
-        ui.add(
-            egui::Label::new(
-                RichText::new(tr_format!(
-                    "Downloads from {host}. LightCraft then verifies and installs the model, and {after}.",
-                    host = host,
-                    after = tr(after)
-                ))
-                .color(t.text_label),
-            )
-            .wrap(),
-        );
+        let text = if info["domain"] == "denoise" {
+            tr_format!("Downloads from {host}. LightCraft then verifies and installs the model, keeping your current default if set.", host = host)
+        } else {
+            tr_format!("Downloads from {host}. LightCraft then verifies and installs the model, and makes AI Denoise available.", host = host)
+        };
+        ui.add(egui::Label::new(RichText::new(text).color(t.text_label)).wrap());
     } else if info["domain"] == "denoise" && info["alreadyInstalled"] != true {
         hint(ui, t, "Installs this model and sets it as the default for AI Denoise.");
     }

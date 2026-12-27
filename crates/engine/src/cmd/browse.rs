@@ -252,6 +252,11 @@ fn add_to_library(s: &mut Session, p: &Value) -> Result<Value> {
     if ids.is_empty() {
         return Ok(json!({"added": 0}));
     }
+    // joining the library where it is, is adding in place
+    let staged = |id: &PhotoId| matches!(s.catalog.photo(*id).map(|p| &p.source), Some(Source::File { path }) if crate::camera_import::holds_staged(Path::new(path)));
+    if ids.iter().any(staged) {
+        return Err(bad("photo.addToLibrary", crate::camera_import::ADD_REFUSED));
+    }
     let n = ids.len();
     let now = (s.clock)();
     let ops = ids.into_iter().map(|id| Op::SetLocal { id, local: false, imported: Some(now.clone()) }).collect();
@@ -269,6 +274,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "{path, name} — rename a folder on disk (its files and sidecars go along) and relink the photos in it; one undo step (undo renames it back, refused if the old name is taken); refused for the home folder and its Pictures, Desktop and Downloads → {path, relinked (every catalog photo with a file in the folder), inLibrary (of those, the library's photos: not Local-only, not in Recently Deleted, a virtual copy on its original's file not counted again)}",
             always,
             |s, p| {
+                s.refuse_while_trashing("folder.rename")?;
                 let from = str_param(p, "path").ok_or_else(|| bad("folder.rename", "missing path"))?.trim_end_matches(['/', '\\']).to_string();
                 refuse_protected_place("folder.rename", &from)?;
                 let from = rewrite_case_only_library_path(s, &from);
@@ -289,6 +295,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "{path, into: destination folder} — move a folder on disk into another and relink the photos in it; one undo step (undo moves it back, refused if the old place is taken); refused for the home folder and its Pictures, Desktop and Downloads → {path, relinked (every catalog photo with a file in the folder), inLibrary (of those, the library's photos: not Local-only, not in Recently Deleted, a virtual copy on its original's file not counted again)}",
             always,
             |s, p| {
+                s.refuse_while_trashing("folder.move")?;
                 let from = str_param(p, "path").ok_or_else(|| bad("folder.move", "missing path"))?.trim_end_matches(['/', '\\']).to_string();
                 refuse_protected_place("folder.move", &from)?;
                 let from = rewrite_case_only_library_path(s, &from);
@@ -499,6 +506,7 @@ impl Clashes {
 /// already taken in `folder` refuses the whole move.
 fn move_to_folder(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "photo.moveToFolder";
+    s.refuse_while_trashing(C)?;
     let folder = folder_param(p, "folder").ok_or_else(|| bad(C, "missing folder"))?;
     let dir = Path::new(folder);
     if !dir.is_dir() {

@@ -85,25 +85,39 @@ pub(super) fn view_rules(s: &Session) -> lightcraft_catalog::Filter {
                 rules.upgrade();
             }
             saved.only_none |= no_match;
-            // `missing` holds one value and the people one choice: when the bar chose others, the album's own
+            // `missing` and `kind` hold one value and the people one choice: when the bar chose others, the album's own
             // condition stays as a rule that must match too, as it does in the view
             use lightcraft_catalog::rules::{Match, Rule, RuleSet};
-            let is = |field: &str, value: &str| Rule::Field { field: field.into(), op: "is".into(), value: value.into() };
+            let is = |field: &str, value: Value| Rule::Field { field: field.into(), op: "is".into(), value };
             let mut own = Vec::new();
             if let Some(field) = album.missing.as_deref().filter(|own| saved.missing.as_deref() != Some(*own)) {
-                own.push(is("missing", field));
+                own.push(is("missing", field.into()));
+            }
+            if let Some(kind) = album.kind
+                && saved.kind.is_some_and(|other| other != kind)
+            {
+                own.push(is("kind", serde_json::json!(kind)));
             }
             if let Some(name) = album.person.as_deref().filter(|own| saved.person.as_deref() != Some(*own)) {
-                own.push(is("person", name));
+                own.push(is("person", name.into()));
             }
             if !album.people.is_empty() && (&album.people, album.people_all) != (&saved.people, saved.people_all) {
                 let mode = if album.people_all { Match::All } else { Match::Any };
-                own.push(Rule::Group { group: RuleSet { mode, rules: album.people.iter().map(|name| is("person", name)).collect() } });
+                own.push(Rule::Group {
+                    group: RuleSet { mode, rules: album.people.iter().map(|name| is("person", name.as_str().into())).collect() },
+                });
             }
             if !own.is_empty() {
-                let mut rules: Vec<Rule> = saved.rule_set.take().map(|group| Rule::Group { group }).into_iter().collect();
-                rules.append(&mut own);
-                saved.rule_set = Some(RuleSet { mode: Match::All, rules });
+                if let Some(existing) = saved.rule_set.take() {
+                    if existing.rules.is_empty() {
+                        // Empty sets are valid only at the top level. All and None
+                        // match everything there, while Any matches nothing.
+                        saved.only_none |= existing.mode == Match::Any;
+                    } else {
+                        own.insert(0, Rule::Group { group: existing });
+                    }
+                }
+                saved.rule_set = Some(RuleSet { mode: Match::All, rules: own });
             }
             saved
         }

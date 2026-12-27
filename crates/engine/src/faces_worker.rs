@@ -1,7 +1,7 @@
 //! The heavy part of scanning faces, run off the session thread, on a few threads at once.
 //!
-//! For one photo: render it (upright, uncropped, default settings), find its faces with the YuNet detector (when installed)
-//! so each region can be aligned by landmarks, cut each region out and run the recognition model. A photo that has
+//! For one photo: render it (upright, uncropped, default settings), turn it as the user did (Rotate Left/Right), find its
+//! faces with the YuNet detector (when installed) so each region can be aligned by landmarks, cut each region out and run the recognition model. A photo that has
 //! no face regions at all and has not been searched yet also gets its detections back, with their embeddings, so the
 //! scan decodes each photo once. The session thread only prepares the job (which needs the catalog) and later ingests
 //! the result, so the window never waits for a model.
@@ -19,7 +19,7 @@ use lightcraft_catalog::PhotoId;
 use lightcraft_faces::align::{FaceCrop, Rgb, align_to_template, crop_box};
 use lightcraft_faces::runtime::Embedder;
 use lightcraft_faces::yunet::{Detector, Face, Options};
-use lightcraft_geom::Rect;
+use lightcraft_geom::{Orientation, Rect};
 use lightcraft_raster::Rgba8;
 
 use crate::activity::Activity;
@@ -181,6 +181,9 @@ pub(crate) struct Prepared {
     /// The YuNet detector, when the user has installed it: faces are aligned by its landmarks, and it finds the faces of
     /// photos that have none. Without it a scan only embeds the faces the photos already have, cut by their boxes.
     pub detector: Option<Arc<Detector>>,
+    /// The user's Rotate Left/Right (`develop.orientation`) when this was prepared. The picture is turned by it; the
+    /// boxes stay on the EXIF-oriented photo and are carried to the turned picture and back.
+    pub turn: Orientation,
 }
 
 /// The embeddings made for a [`Prepared`]; `None` for a face that could not be embedded.
@@ -195,6 +198,8 @@ pub(crate) struct Done {
     pub detect_wanted: bool,
     /// What the detector found (their embeddings are in `results`); `None` when the photo could not be searched.
     pub found: Option<Vec<Rect>>,
+    /// The turn the picture was read at ([`Prepared::turn`]).
+    pub turn: Orientation,
 }
 
 fn overlap(a: &Rect, f: &Face) -> f32 {
@@ -231,7 +236,7 @@ pub(crate) struct Help<'a> {
 
 /// Do the work for one photo. Never panics: whatever goes wrong, its faces come back as `None`.
 pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> Done {
-    let Prepared { tag, epoch, id, content, job, preview, todo, detect, detector } = p;
+    let Prepared { tag, epoch, id, content, job, preview, todo, detect, detector, turn } = p;
     let fallback = |todo: Vec<Rect>| todo.into_iter().map(|r| (r, None, r)).collect::<Vec<_>>();
     let rects = todo.clone();
     let run = catch_unwind(AssertUnwindSafe(|| {
@@ -248,6 +253,9 @@ pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> 
             None => load(),
         };
         let Some(image) = image else { return (fallback(todo), None) };
+        // faces are looked for and cut out the way the user turned the photo (a raw's embedded preview too)
+        let image = image.into_oriented(turn);
+        let back = turn.inverse();
         let (w, h) = (image.width, image.height);
         let rgb: Vec<u8> = image.data.iter().flat_map(|px| [px[0], px[1], px[2]]).collect();
         drop(image);
@@ -264,20 +272,22 @@ pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> 
         let mut faces: Vec<(Rect, Option<Vec<u8>>, Rect)> = todo
             .into_iter()
             .map(|rect| {
-                let best = found.iter().map(|f| (overlap(&rect, f), f)).filter(|(o, _)| *o >= MATCH_IOU).max_by(|a, b| a.0.total_cmp(&b.0));
+                // the region on the turned picture (`rect` stays as it is: the index is keyed by it)
+                let shown = turn.map_norm_rect(rect);
+                let best = found.iter().map(|f| (overlap(&shown, f), f)).filter(|(o, _)| *o >= MATCH_IOU).max_by(|a, b| a.0.total_cmp(&b.0));
                 let crop = match best {
                     Some((_, f)) => align_to_template(&img, &scaled(f), iw, ih),
                     None => crop_box(
                         &img,
                         FaceCrop {
-                            bounds: (rect.x0 as f32 * w as f32, rect.y0 as f32 * h as f32, rect.x1 as f32 * w as f32, rect.y1 as f32 * h as f32),
+                            bounds: (shown.x0 as f32 * w as f32, shown.y0 as f32 * h as f32, shown.x1 as f32 * w as f32, shown.y1 as f32 * h as f32),
                             padding: BOX_PAD,
                             output_size: (iw, ih),
                         },
                     ),
                 };
                 // shown by the detector's box where it found this face: every face then has the same tightness
-                let view = best.and_then(|(_, f)| face_rect(f)).unwrap_or(rect);
+                let view = best.and_then(|(_, f)| face_rect(f)).map_or(rect, |r| back.map_norm_rect(r));
                 (rect, crop, view)
             })
             .collect();
@@ -286,7 +296,7 @@ pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> 
             detected.map(|found| {
                 let mut rects = Vec::new();
                 for f in found.iter().filter(|f| f.score >= REGION_SCORE) {
-                    let Some(rect) = face_rect(f) else { continue };
+                    let Some(rect) = face_rect(f).map(|r| back.map_norm_rect(r)) else { continue };
                     faces.push((rect, align_to_template(&img, &scaled(f), iw, ih), rect));
                     rects.push(rect);
                 }
@@ -308,7 +318,7 @@ pub(crate) fn process(p: Prepared, embedder: &Arc<Embedder>, help: Help<'_>) -> 
         (results, new_faces)
     }));
     let (results, found) = run.unwrap_or_else(|_| (fallback(rects), None));
-    Done { tag, epoch, id, content, results, detect_wanted: detect, found }
+    Done { tag, epoch, id, content, results, detect_wanted: detect, found, turn }
 }
 
 /// One question to a [`Gather`] and where its answer goes.

@@ -193,13 +193,20 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
         };
         add(format!("Label: {names}"), json!({"label": Null, "labels": [], "unlabeled": false}));
     }
-    if let Some(k) = f.kind {
+    // JPEG is already a subset of Photos. Clearing a separate Photos chip
+    // would reset the file type as well.
+    if let Some(k) = f.kind
+        && (!f.jpeg_only || k != MediaKind::Image)
+    {
         let n = match k {
             MediaKind::Image => "Photos",
             MediaKind::Raw => "Raw",
             MediaKind::Video => "Videos",
         };
         add(format!("Type: {n}"), json!({"kind": Null}));
+    }
+    if f.jpeg_only {
+        add("Type: JPEG".into(), json!({"jpegOnly": false}));
     }
     if let Some(m) = &f.merged {
         let n = match m.as_str() {
@@ -234,11 +241,7 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
             add(format!("{name}: {x}"), json!({key: Null}));
         }
     }
-    let lora = f.lora.as_ref().map(|l| (format!("LoRA: {}", l.describe()), json!({"lora": Null})));
-    let unnamed = f.unnamed_faces.then(|| ("Unnamed faces".to_string(), json!({"unnamedFaces": false})));
-    for (label, clear) in lora.into_iter().chain(several_people(f)).chain(unnamed) {
-        add(label, clear);
-    }
+    several_people_and_lora(f).for_each(|(label, clear)| add(label, clear));
     if let Some(d) = &f.date {
         add(format!("Date: {}", date_label(d)), json!({"date": Null}));
     }
@@ -264,6 +267,13 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
         add(format!("Only {n} photos"), json!({"only": [], "onlyNone": false}));
     }
     v
+}
+
+/// The chips of the LoRA, several people and unnamed faces filters, and what clears each.
+fn several_people_and_lora(f: &Filter) -> impl Iterator<Item = (String, serde_json::Value)> {
+    let lora = f.lora.as_ref().map(|l| (format!("LoRA: {}", l.describe()), serde_json::json!({"lora": null})));
+    let unnamed = f.unnamed_faces.then(|| ("Unnamed faces".to_string(), serde_json::json!({"unnamedFaces": false})));
+    lora.into_iter().chain(several_people(f)).chain(unnamed)
 }
 
 /// The chip of a filter by several people, and what clears it.

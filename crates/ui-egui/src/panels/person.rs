@@ -20,6 +20,9 @@ use crate::widgets::register_response;
 use craft::theme::TypeRole;
 
 const PAD: f32 = 20.0;
+/// How many look-alikes More asks for: the most `faces.person` gives. The engine scores every unnamed face whatever the
+/// number, so a long list costs little more than a short one, and "all above" reaches further down.
+const MORE: usize = 1000;
 const SECTION_H: f32 = 56.0;
 /// The line that says a person has no named faces in these photos.
 const NOTE_H: f32 = 30.0;
@@ -150,10 +153,6 @@ const WIDEST: f32 = 4096.0;
 const SMALLEST_EDGE: f32 = 56.0;
 /// The row under the confirmed tiles: Select all, Show all.
 const FOOT_H: f32 = 34.0;
-
-/// How many look-alikes the More section asks for: the most `faces.person` gives. The engine scores every unnamed face
-/// whatever the number, so a long list costs little more than a short one, and "↑ all above" reaches further down.
-const MORE: usize = 1000;
 
 /// What the page asks `faces.person` for: the People view's photos, as many look-alikes as the engine gives, and as many
 /// varied faces first as three rows of the widest window hold (so a window change never needs the engine again).
