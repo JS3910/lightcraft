@@ -20,7 +20,7 @@
 //! `{prefix}-face-confirm|above|hide:{photo}:{index}` the buttons; the open box is `field:tileName` with its list
 //! `tileName:pick:{name}`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use egui::{Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use serde_json::{Value, json};
@@ -252,7 +252,9 @@ pub fn name_each(app: &mut LightcraftApp, ctx: &egui::Context, names: &[(FaceKey
 /// The faces of `order` that have a name on their strip, each with that name, for naming them as it says.
 fn own_names(order: &[Entry], faces: &[FaceKey]) -> Vec<(FaceKey, String)> {
     // (a face of a stack has the stack's name)
-    faces.iter().filter_map(|k| order.iter().find(|e| e.key == *k || e.members.contains(k)).and_then(|e| Some((*k, e.suggestion.clone()?)))).collect()
+    let named = order.iter().filter_map(|e| Some((e, e.suggestion.as_deref()?)));
+    let by: HashMap<FaceKey, &str> = named.flat_map(|(e, name)| e.keys().into_iter().map(move |k| (k, name))).collect();
+    faces.iter().filter_map(|k| Some((*k, by.get(k)?.to_string()))).collect()
 }
 
 /// What reject does over `targets` of a list: while any has a name on its strip (a suggestion, or among confirmed faces
@@ -612,12 +614,15 @@ fn paint_buttons(ui: &egui::Ui, b: &Buttons) {
     }
 }
 
-/// Open the name box on `entry`: its name or suggestion selected, or empty.
-pub fn open(app: &mut LightcraftApp, ctx: &egui::Context, entry: &Entry) {
+/// Open the name box on the tile of `list`: its name or suggestion selected, or empty.
+pub fn open(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing) {
+    let Some(entry) = list.order.get(list.at) else { return };
     let input = NameBoxState::open(entry.suggestion.clone().unwrap_or_default(), ctx.cumulative_pass_nr());
+    // the names the user sees now: recognition may suggest others while the box is open
+    let shown = own_names(list.order, &apply_to(&selection(app, list.gallery), list.order, entry.key));
     // one name box at a time: a box open on a Named People card closes
     app.ui.card_name = None;
-    app.ui.name_edit = Some(NameEdit { photo: entry.key.0, index: entry.key.1, current: None, input, ..Default::default() });
+    app.ui.name_edit = Some(NameEdit { photo: entry.key.0, index: entry.key.1, input, shown, ..Default::default() });
 }
 
 /// Where the box goes: just under the tile's picture, at the strip.
@@ -670,6 +675,16 @@ fn finish(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing, outcome:
     let targets = apply_to(&selection(app, list.gallery), list.order, entry.key);
     match outcome {
         Outcome::Open => None,
+        // Enter on the text as it opened: each face gets the name it showed then. (A named face has that name already.)
+        Outcome::Save(_) if !touched => {
+            let shown = app.ui.name_edit.take().map(|e| e.shown).unwrap_or_default();
+            if !matches!(list.gallery, Gallery::Confirmed(_)) {
+                let targets: HashSet<FaceKey> = targets.into_iter().collect();
+                let names: Vec<(FaceKey, String)> = shown.into_iter().filter(|(k, _)| targets.contains(k)).collect();
+                name_each(app, ctx, &names, false);
+            }
+            None
+        }
         Outcome::Cancel | Outcome::Untouched => {
             app.ui.name_edit = None;
             None
@@ -682,35 +697,29 @@ fn finish(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing, outcome:
         }
         Outcome::Save(name) => {
             app.ui.name_edit = None;
-            name_targets(app, ctx, list, &targets, touched.then_some(name.as_str()));
+            name_targets(app, ctx, list, &targets, &name);
             None
         }
         Outcome::Move { step, save } => {
             let skip: Vec<FaceKey> = if save.is_some() { targets.clone() } else { Vec::new() };
             if let Some(name) = save.as_deref() {
-                name_targets(app, ctx, list, &targets, Some(name));
+                name_targets(app, ctx, list, &targets, name);
             }
             let to = neighbour(list.order, list.at, step, &skip);
             app.ui.name_edit = None;
-            let e = to.and_then(|i| list.order.get(i))?;
-            open(app, ctx, e);
-            Some(e.key)
+            let at = to?;
+            open(app, ctx, &Listing { gallery: list.gallery, order: list.order, at });
+            list.order.get(at).map(|e| e.key)
         }
     }
 }
 
-/// Name `targets`: all with `name` when given, else each with its own name or suggestion (faces without one are left
-/// alone). On a gallery of named faces a face that already has the name is left alone and an empty name removes it.
-fn name_targets(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing, targets: &[FaceKey], name: Option<&str>) {
+/// Name every one of `targets` `name`. On a gallery of named faces a face that already has the name is left alone and an empty
+/// name removes it.
+fn name_targets(app: &mut LightcraftApp, ctx: &egui::Context, list: &Listing, targets: &[FaceKey], name: &str) {
     let confirmed = matches!(list.gallery, Gallery::Confirmed(_));
-    let names: Vec<(FaceKey, String)> = targets
-        .iter()
-        .filter_map(|k| {
-            let own = list.order.iter().find(|e| e.key == *k).and_then(|e| e.suggestion.clone()).unwrap_or_default();
-            let new = name.map_or_else(|| own.clone(), str::to_string);
-            (!(confirmed && new == own)).then_some((*k, new))
-        })
-        .collect();
+    let own = |k: &FaceKey| list.order.iter().find(|e| e.key == *k).and_then(|e| e.suggestion.as_deref()).unwrap_or_default();
+    let names: Vec<(FaceKey, String)> = targets.iter().filter(|k| !(confirmed && own(k) == name)).map(|k| (*k, name.to_string())).collect();
     name_each(app, ctx, &names, confirmed);
 }
 

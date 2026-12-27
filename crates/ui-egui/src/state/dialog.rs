@@ -102,6 +102,9 @@ pub struct NameEdit {
     pub(crate) return_to_box: bool,
     /// The original slot and its contents while the text field owns focus.
     pub(crate) original: Option<RegionTarget>,
+    /// On a face tile: the faces the box names (photo, region), each with the name its tile showed when the box opened. Enter on
+    /// the text as it opened gives them these names.
+    pub(crate) shown: Vec<((u64, usize), String)>,
 }
 
 /// The name under a person card being typed: whose card, and the name box's state.

@@ -226,6 +226,30 @@ fn enter_on_an_untouched_box_gives_each_selected_face_its_own_suggestion_in_one_
     assert_eq!(h.app.session.undo.len(), undo + 1);
 }
 
+/// Recognition goes on while a box is open, so the suggestions can change under it.
+#[test]
+fn enter_on_an_untouched_box_saves_the_names_shown_when_it_opened_though_the_suggestions_changed() {
+    let (mut h, [_, p1, p2]) = people();
+    suggest(&mut h, &[(p1, 0, "Bob Ray"), (p2, 0, "Cy Dee")]);
+    for (id, i) in [(p1, 0), (p2, 0)] {
+        ok(&mut h, "ui.clickWidget", json!({"id": picture(id, i)}));
+    }
+    let undo = h.app.session.undo.len();
+    ok(&mut h, "ui.clickWidget", json!({"id": strip(p1, 0)}));
+    suggest(&mut h, &[(p1, 0, "Di Fay"), (p2, 0, "Ed Gil")]);
+    assert_eq!(shown(&h), "Bob Ray", "the open box keeps its text");
+    key(&mut h, "enter");
+    assert_eq!(names(&h, p1), [n("Bob Ray"), None], "the name shown, not the one suggested since");
+    assert_eq!(names(&h, p2), [n("Cy Dee")], "the other selected face too");
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    // a box that opened empty names nothing, also when a suggestion has arrived since
+    ok(&mut h, "ui.clickWidget", json!({"id": strip(p1, 1)}));
+    suggest(&mut h, &[(p1, 1, "Di Fay")]);
+    assert_eq!(shown(&h), "");
+    key(&mut h, "enter");
+    assert_eq!(names(&h, p1), [n("Bob Ray"), None]);
+}
+
 #[test]
 fn a_box_on_an_unselected_tile_names_only_that_face_and_keeps_the_selection() {
     let (mut h, [p0, p1, p2]) = people();

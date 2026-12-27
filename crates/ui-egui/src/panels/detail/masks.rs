@@ -874,8 +874,8 @@ fn open_name_edit(
         index,
         current,
         input: crate::name_box::NameBoxState::open(start, ctx.cumulative_pass_nr()),
-        return_to_box: false,
         original: RegionTarget::capture(photo, index),
+        ..Default::default()
     }
 }
 

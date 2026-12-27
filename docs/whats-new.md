@@ -24,6 +24,8 @@
 - The background face scan looks at a picture as the app shows it. It turned a HEIC photo a second time, turned
   a picture whose XMP alone states an orientation, and saw the hidden colours under transparent parts.
 - A photo the face detector fails on no longer makes the scan skip the other photos that were looked at together with it.
+- Enter in an unchanged name box on a face tile saves the name the box shows. When the scan suggested someone else while
+  the box was open, the face got that name instead. On a stack, Enter now names every face of it, not only the first.
 - Tab in the name box on a photo's only face saves the name and closes the box. It opened again with the old name, and
   Enter then put that back.
 - A screenshot drawn off screen (`ui.screenshot` with `headless`) no longer closes an open name box.

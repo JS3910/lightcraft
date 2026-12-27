@@ -450,7 +450,8 @@ and the up arrow confirms every suggestion from the first tile through this one,
 selection is acted on alone and the selection stays. Click a picture to select it (Shift-click selects a range, **Select all** takes every one listed;
 Esc with no box open clears the selection), double-click to open the photo. With faces selected, the box on a selected
 tile acts on all of them: type a name and Enter names every selected face, and Enter on an untouched box gives each
-selected face its own suggestion and leaves selected faces without one alone. A box on a tile outside the selection
+selected face its own suggestion and leaves selected faces without one alone. It gives the names the tiles showed when the
+box opened, though the scan may suggest others by then; a box that opened empty names nothing. A box on a tile outside the selection
 names that face only and leaves the selection as it is. Each is one undo step. Selecting names nothing; there is no
 naming bar above the faces.
 
@@ -495,7 +496,7 @@ the 3,000-entry list first, so no stack is cut while single faces are listed. Th
 sessions (in your preferences); turning it on or off sorts the list afresh, which may move tiles and closes open stacks, and afterwards the tiles on
 screen keep their places as usual. The subtitle says when stacks come first. For agents: `faces.unnamed` takes `stacksFirst: true`
 and says `stacksFirst` in its answer; the window's switch is the UI command `people.stacksFirst` (`{on?}`, without `on` it flips).
-A closed stack is a face tile: its name strip reads **?**; typing a name on it (or picking one) names every face in it, as one undo
+A closed stack is a face tile: its name strip reads **?**; typing a name on it (or picking one, or Enter on its suggestion) names every face in it, as one undo
 step (`faces.nameFaces` with its faces), and the stack leaves the grid. The cross on a closed stack rejects its suggestion for
 every face; on a stack **without a suggestion** (or once it was rejected) it **removes the face boxes of all its faces**, in one undo
 step, and a message says how many: things that are no faces at all are often alike enough to stack. Such a stack has no tick. The

@@ -991,11 +991,7 @@ fn face_cell(app: &mut LightcraftApp, ui: &mut egui::Ui, list: &Unnamed, shape: 
     });
     let spec = FaceTile { key, view, suggestion, named: false, prefix, hover, count, open };
     match face_tile::show(app, ui, r, &spec, selected, ppp) {
-        TileEvent::Name => {
-            if let Some(e) = order.get(at) {
-                face_tile::open(app, ui.ctx(), e);
-            }
-        }
+        TileEvent::Name => face_tile::open(app, ui.ctx(), &Listing { gallery: &Gallery::Unnamed, order: &order, at }),
         TileEvent::Click { shift } => {
             let order = selection_order(list, &app.ui.rejected_unnamed, &app.ui.unnamed_open);
             face_tile::click(app, &Gallery::Unnamed, &order, at, shift);

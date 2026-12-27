@@ -844,11 +844,7 @@ fn draw_tile<'a>(app: &mut LightcraftApp, ui: &mut egui::Ui, grid: &Grid<'a>, i:
     let selected = face_tile::is_selected(app, grid.gallery, key);
     let mut out = None;
     match face_tile::show(app, ui, r, &spec, selected, grid.layout.ppp) {
-        TileEvent::Name => {
-            if let Some(e) = grid.entries.get(i) {
-                face_tile::open(app, ui.ctx(), e);
-            }
-        }
+        TileEvent::Name => face_tile::open(app, ui.ctx(), &Listing { gallery: grid.gallery, order: grid.entries, at: i }),
         TileEvent::Click { shift } => face_tile::click(app, grid.gallery, grid.entries, i, shift),
         TileEvent::None => {}
         event => out = Some(event),

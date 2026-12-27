@@ -108,6 +108,19 @@ fn typing_a_name_on_a_stack_names_every_face_in_it_in_one_undo_step() {
 }
 
 #[test]
+fn enter_on_the_untouched_box_of_a_stack_names_every_face_in_it_as_the_suggestion() {
+    let (mut h, [p0, p1, p2]) = people();
+    stack_up_suggested(&mut h, &[(p1, 0), (p1, 1), (p2, 0)], "Bob Ray");
+    let undo = h.app.session.undo.len();
+    ok(&mut h, "ui.clickWidget", json!({"id": strip(p1, 0)}));
+    ok(&mut h, "ui.key", json!({"key": "enter"}));
+    let bob = || Some("Bob Ray".to_string());
+    assert_eq!((names(&h, p1), names(&h, p2)), (vec![bob(), bob()], vec![bob()]), "as its tick does");
+    assert_eq!(names(&h, p0), [Some("Ann Lee".to_string()), None]);
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one step");
+}
+
+#[test]
 fn a_name_that_cannot_be_given_says_so_and_changes_nothing() {
     let (mut h, [_, p1, p2]) = people();
     stack_up(&mut h, &[(p1, 0), (p1, 1), (p2, 0)]);
