@@ -178,8 +178,20 @@ harmless: rendering is then on the CPU until the box is checked again. The senti
 device and every kernel build; a crash while the window's renderer starts is avoided by the backend defaults above
 or worked around with `LIGHTCRAFT_GPU_BACKEND`.
 
-**The window's renderer and its fallback (Windows).** Before the window opens, each renderer is probed in
-order: DX12, Vulkan, GL, then eframe's OpenGL renderer (glow). A probe creates a device and builds egui's
+**The window's renderer and its fallback (Windows).** The default probe order is DX12, GL (if
+compiled in), then eframe's OpenGL renderer (glow). Vulkan requires an explicit request.
+
+LightCraft runs DX12 probes one at a time. Each probe gets 30 seconds for instance creation and
+adapter selection (#6489). On timeout, renders can continue on the CPU and the window tries the
+next renderer. The process skips subsequent DX12 lookups. The deadline cannot cancel a call
+inside the driver and does not cover device creation or shader compilation. For the compute devices
+(render, denoise, faces, SAM 3) the lookup runs under the init marker on the worker itself, so after a
+timeout the marker stays until the driver returns and the worker has dropped any late result: if the
+process ends first, the next launch finds it and starts with GPU rendering off instead of stalling
+again. The window probe has its own marker. `lightcraft-cli` closes the GPU gate when its command
+ends and waits up to 2 s for such a worker (like the desktop app's quit), then exits anyway.
+
+After selecting an adapter, the window probe creates a device and builds egui's
 pipeline inside wgpu error scopes, so a driver that cannot compile egui's shaders ("The parameter is
 incorrect. (0x80070057)" in `egui_pipeline`) is logged and skipped instead of killing the app; no pop-up
 unless that renderer was forced (#1624). The renderer
@@ -277,6 +289,10 @@ walks the drive.
   render slot: they render on the CPU side by side, still within the memory gate and the encoders.
 - Visualize HDR (it draws the float render over the 8-bit one) and soft proofs to an output device's
   profile (a printer or paper profile) render on the CPU.
+- Renders whose masks (those the render applies, so not those past the photo's mask limit) carry more than 128 Point
+  Color samples of their own between them run on the CPU (`try_render` finds out from the render's plan, before any device
+  work, and returns `NotTried`; `lightcraft_gpu::draws` answers the same for a photo, so a slider drag drafts at the CPU's
+  smaller size).
 - Anything the GPU path cannot do returns `None` and the CPU renders instead: no adapter (CI
   machines, software-only adapters), `LIGHTCRAFT_GPU=0` or `LIGHTCRAFT_GPU_BACKEND=off` (whole
   process; see [Backends](#backends-environment-variables-and-troubleshooting-issue-136)), the `app.gpu {enabled}`
@@ -337,8 +353,10 @@ walks the drive.
   Changing a mask’s exposure reuses its alpha. Changing Amount recomputes it. A new zoom
   window changes geometry and needs its own planes. Both caches count retained alpha planes
   in their memory budgets.
-- One command encoder per render; the only mid-render readback is the airlight samples (dehaze, when
-  the dark channel is recomputed). Dropped buffers are recycled (exact size, ≤ 2 GB pool) once the
+- From V30, Dehaze reads the same whole-frame haze map as the CPU. The finish shader samples its
+  guided-filter coefficients at the pixel's position in the full frame, including in zoom windows and export bands.
+- One command encoder per render. The only mid-render readback is the airlight samples for earlier
+  processes when Dehaze recomputes the dark channel. Dropped buffers are recycled (exact size, ≤ 2 GB pool) once the
   thread that dropped them has submitted — allocating and zero-filling fresh 100–300 MB buffers
   per pass cost as much as the passes.
 - `LIGHTCRAFT_PROFILE=1` prints GPU stage timings (each stage is then submitted and waited for).
@@ -462,7 +480,7 @@ machine without a hardware GPU (a VM, a container) every GPU test skips.
 ```sh
 log="$(mktemp -d)/gpu-skips.jsonl"   # a new private directory; an absolute path, as tests run in crates/gpu
 LIGHTCRAFT_GPU_ALLOW_SOFTWARE=1 LIGHTCRAFT_SKIP_LOG="$log" cargo test -p lightcraft-gpu --tests
-grep '"need":"gpu"' "$log" | grep -v -e 'lost on purpose' -e 'memory never ran out'   # no output: only the two below skipped
+grep '"need":"gpu"' "$log" | grep -v -e 'not a Metal device' -e 'memory never ran out'   # no output: only the two below skipped
 ```
 
 - **Linux:** Mesa's lavapipe (Vulkan; `mesa-vulkan-drivers` on Debian and Ubuntu). Its storage
@@ -474,9 +492,8 @@ grep '"need":"gpu"' "$log" | grep -v -e 'lost on purpose' -e 'memory never ran o
 
 A machine with a hardware GPU picks it over the software adapter, variable or not. Each test that
 skips prints `skipped (gpu): …` and appends a line to the `LIGHTCRAFT_SKIP_LOG` file; with a software
-adapter the only ones left should be the device-loss test (`no GPU device, or one that can't be lost on
-purpose here`) and the device-memory test (`no GPU device, or its memory never ran out`: on lavapipe its
-allocations never fail, seen 2026-10-31). Measured 2026-10-11 on lavapipe and WARP, and again 2026-10-30 on lavapipe (Mesa's
+adapter the only ones left should be the device-loss test (`not a Metal device`: the real loss needs Metal) and the device-memory test
+(`its memory never ran out`: on lavapipe its allocations never fail, seen 2026-10-31). Measured 2026-10-11 on lavapipe and WARP, and again 2026-10-30 on lavapipe (Mesa's
 llvmpipe on LLVM 20, 143 compared renders), every compared render stayed within **max 1 LSB, mean ≤
 0.0003 LSB**, as on the M4 Pro. The equivalence binary takes about 20 s on lavapipe and several
 minutes on WARP.
@@ -545,14 +562,23 @@ covers it), so rendering and drawing share one device. A slider
 drag's drafts of the views (Detail, Before, the zoomed window, hover, Compare, the second window)
 are then marked `RenderJob::on_screen`: the render ends in an `Rgba8Unorm` texture
 (`lightcraft_gpu::render_display` → `Output::Display`) that egui-wgpu draws as a native texture
-(`ScreenTextures` in `ui-egui`, implemented by the app) - no readback, no conversion to egui's
+(`ScreenTextures` in `ui-egui`, implemented by the app) - no image readback, no conversion to egui's
 pixels, no re-upload. The per-render checks run on the device instead: every pixel written (an
 atomic count), not entirely black (the device histogram). Rows are re-laid at a 256-byte stride
 for the texture copy when the width needs it.
 
+For a matrix/TRC monitor profile, the draft already uses the monitor's primaries with the sRGB
+transfer curve, and the engine calls `lightcraft_gpu::render_profiled_display` instead of
+`render_display`. The GPU converts histogram samples back to sRGB and applies the profile's per-channel
+tables to the pixels for the texture. Rows are always re-laid (`correct_rows`) when the profile has
+curve tables, even at a width that is already a multiple of 64. The not-black check uses a flag that
+`profile_hist.wgsl` sets from the 8-bit proxy pixels, not the device histogram. Only the histogram, the
+unwritten-pixel count and that proxy flag come back to the CPU, in one read-back. The frame carries the
+profile ID so the UI can discard it if the monitor profile changes.
+
 Renders that need pixels keep the readback: the settled full-quality render after a drag (the cached
 view preview, overlays, screenshots), thumbnails, exports, overlays (Visualize Spots, mask
-overlays), windows that spots grew (cut on the CPU), a monitor profile (corrected on the CPU), and
+overlays), windows that spots grew (cut on the CPU), LUT-based monitor profiles, and
 anything the GPU path declines. A device that doesn't suit (software adapter, too few storage
 buffers, kernels that don't build there) makes the renderer create a device of its own, as before.
 A headless `ui.screenshot` (the control channel keeps CPU copies of what is drawn) taken while a

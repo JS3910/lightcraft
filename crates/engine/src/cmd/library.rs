@@ -15,7 +15,7 @@ pub(crate) use selection::{ViewBefore, move_on_if_left, watch_active};
 mod specs;
 
 pub(crate) use filters::covers_other_disks;
-pub use import::{ImportRequest, import_batch_done, import_params, list_auto_import_folder};
+pub use import::{ImportRequest, import_batch_done, import_finished, import_params, list_auto_import_folder};
 pub(crate) use selection::select_after_deletion;
 pub use specs::{recently_deleted_files, specs};
 

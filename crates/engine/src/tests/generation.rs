@@ -81,6 +81,19 @@ fn an_import_stacks_each_generation_in_its_own_undo_step() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The stacking is a commit of its own inside the import, and must not count towards the steps the command folds.
+#[test]
+fn undoing_an_import_that_stacked_leaves_the_step_before_it() {
+    let (mut s, dir) = session("before", RUN, &["a.jpg", "a-1.jpg"]);
+    s.execute("album.create", &json!({"name": "Mine"})).unwrap();
+    let r = s.execute("library.import", &json!({"paths": [dir.to_string_lossy()], "mode": "add"})).unwrap();
+    assert_eq!(r["stacks"], 1, "{r}");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(s.catalog.photos().count(), 0);
+    assert!(s.catalog.albums().any(|a| a.name == "Mine"), "the album made before the import stays");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_file_imported_later_joins_the_stack_of_its_generation() {
     let (mut s, dir) = session("later", RUN, &["a.jpg", "a-2.jpg"]);

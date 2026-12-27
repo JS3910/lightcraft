@@ -105,6 +105,16 @@ vector per face. A bad entry is reported in Settings ▸ Faces and skipped; the 
 (Add a model file…) is recognised by its hash and gets the terms you wrote. Models you cannot or do not want to list can
 still be added by file; non-commercial models are never offered by the built-in list.
 
+A download waits in the `.downloads` folder inside the models folder, under a file name LightCraft makes from the end of
+its address (for a catalog entry; the built-in models have fixed names). Anything after `?` or `#` is dropped, only
+letters, digits, `.`, `_` and `-` are kept, and the name is cut at 80 characters. If the result does not end in `.onnx`,
+is just `.onnx` or starts with a dot, the name is `model.onnx`. So `a+b.onnx` and `ab.onnx` get the same name, and so do all
+addresses that do not end in a usable `.onnx` name. Names are compared ignoring upper and lower case.
+
+Models whose downloads get the same name are downloaded one at a time: while one is downloading or waiting to be installed,
+starting another in the same LightCraft session is refused. Separate sessions (the desktop app, the CLI and the MCP server
+running at once) do not know of each other's downloads, and nothing stops them from using the same file.
+
 The models folder is `<config>/models` (`%APPDATA%\LightCraft\models` on Windows, `~/Library/Application Support/LightCraft/models`
 on macOS, `~/.config/lightcraft/models` on Linux), or `$LIGHTCRAFT_FACE_MODELS`. The desktop app, the CLI and the MCP
 server share it.
@@ -310,6 +320,13 @@ Turning recognition on starts a scan of the whole library, once, in the backgrou
   filter makes the queue afresh at once, so the faces of the folder you chose appear first in a large library, and a photo a
   worker is busy with is not queued twice. `faces.index`, which embeds as many photos as fit in a time budget, takes them in the same order. Raw files are read through the camera's embedded preview (much
   faster than decoding the raw); everything else is rendered at 2048 pixels.
+- The scan follows **Rotate Left** and **Rotate Right**, as Detect Faces does: it reads the photo the way you turned it,
+  and a photo you turn later has its faces read again. It is not searched again: boxes the scan made on the sideways
+  picture stay, and faces it missed there stay missed, until you run Detect Faces on the photo. A turn only reaches the
+  results that are loaded: a photo turned from a session that has not run recognition (a single `lightcraft-cli`
+  command) or while another recognition model is chosen keeps the old result for that model until it is turned again.
+  Results stay loaded when recognition is switched off, so a photo turned then loses its old result and is read again
+  when recognition is switched back on.
 - **How hard it works follows what you are doing.** While there is work, an idle window updates progress about four
   times a second. If it is already drawing frames, the app calls `faces.pump` up to 20 times a second. A change of pace
   or the last worker finishing can bring the next update forward. Dragging, typing or scrolling starts no new work.
@@ -376,7 +393,7 @@ header takes someone back to the top level. A person is in one folder at most. A
 in the folders inside it, and its count is the photos with any of them, each once. The filter holds the people who were in
 the folder at the click, so it does not follow people moved in or out later, nor does a preset saved from it. Deleting a
 folder moves what is in it one level up. Folders are kept in the catalog under the person's name
-(`Catalog::person_folders`, format 16), each change is one undo step, and Rename Person and merging carry the folder along (in
+(`Catalog::person_folders`, format 36), each change is one undo step, and Rename Person and merging carry the folder along (in
 a merge the person who stays keeps theirs). Commands: `people.folders`, `people.createFolder`, `people.renameFolder`,
 `people.deleteFolder`, `people.moveFolder`, `people.moveToFolder`.
 
@@ -399,6 +416,9 @@ library, as `faces.evaluate` does):
 - The background scan does those photos first (see *The background scan*).
 - Suggestions, the name box's ranking and More's scores always compare against every named face in the library, so a
   person named only in another folder is still suggested here.
+
+With an "in the last N days" rule (in the filter bar or a smart album shown), the cards and the unnamed faces move on with
+the clock as the grid does. Missing Photos and Recently Deleted list everyone in the library.
 
 An empty view says why. With no faces in the library at all: **No people yet** and where people come from. Else the source
 and filters leave none: **No people in these photos**, how many faces they hide (`hidden`), and then the filter chips,
@@ -587,14 +607,6 @@ says "Putting the faces in order…" until the first one is ready. A run reuses 
 named people and redoes only those that changed: after a naming, the unnamed faces are compared with that person again
 and with nobody else. The look-alike order is worked out again in full whenever the set of unnamed faces changes. While the scan runs, the list
 takes in what the scan found at most every ten seconds, and at once when the scan is done.
-
-The cards and the unnamed faces are those of the photos the view shows: the source chosen in the sidebar (a folder, an
-album, Picks, Recently Added…), whose name follows the **Named People** title, narrowed by the filter bar (a date, a
-rating, a keyword…; a person filter aside). Show a shoot's folder to name the faces in it. All Photos, Missing Photos and
-Recently Deleted list everyone in the library, and a file only browsed in a folder holds no one until it is added to the
-library. A person's page, Rename Person and the suggested names still look at the whole library. With an "in the
-last N days" rule (in the filter bar or a smart album shown), the cards and the unnamed faces move on with the clock as
-the grid does.
 
 Right-click a person's card, or use **Rename Person…** on their page, to rename every face of that person in the library
 at once (`faces.renamePerson`). The name is matched the way the cards are grouped (trimmed, ignoring capitalization) and

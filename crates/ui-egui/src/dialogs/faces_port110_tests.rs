@@ -182,6 +182,25 @@ fn inline_name_typing_submits_trimmed_text_and_escape_cancels() {
 }
 
 #[test]
+fn a_person_stored_surname_first_is_offered_by_first_name() {
+    let mut frames = Frames::new();
+    let mut state = NameBoxState::open("", 0);
+    let people = ["Doe, Jane".to_string(), "Roe, Ann".to_string()];
+    let mut outcome = Outcome::Open;
+    let mut draw = |ui: &mut Ui| {
+        let spec = NameBox { id: "faceName", candidates: &[], people: &people, current: None, rejected: &[], setup: Setup::Running };
+        let ended = crate::name_box::show(ui.ctx(), egui::pos2(20.0, 20.0), &mut state, &spec);
+        if ended != Outcome::Open {
+            outcome = ended;
+        }
+    };
+    frames.settle(&mut draw);
+    frames.frame(vec![Event::Text("jane".into())], &mut draw);
+    frames.settle(&mut draw);
+    frames.click("faceName:pick:Doe, Jane", PointerButton::Primary, 0.0, &mut draw);
+    assert_eq!(outcome, Outcome::Save("Doe, Jane".into()));
+}
+#[test]
 fn inline_suggestion_and_setup_link_keep_their_distinct_actions() {
     let mut frames = Frames::new();
     let mut state = NameBoxState::open("", 0);

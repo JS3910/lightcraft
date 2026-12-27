@@ -18,16 +18,15 @@ pub struct LastImport {
 }
 
 impl LastImport {
-    /// Open the review `d` with these choices. A camera or card is always copied from, whatever the last import
-    /// did. Copying into the library needs one on disk (`library_on_disk`): without it the review adds in place.
+    /// Open the review `d` with these choices. A camera or card keeps the transfer the scan gave it, whatever the last
+    /// import did: a card is copied from, a camera's staged files are moved out of the staging folder.
+    /// Copying into the library needs one on disk (`library_on_disk`): without it the review adds in place.
     pub(super) fn offer(&self, d: &mut ImportDialog, library_on_disk: bool) {
         d.destination.clone_from(&self.destination);
         d.organize.clone_from(&self.organize);
         d.folder_template.clone_from(&self.folder_template);
         d.rename.clone_from(&self.rename);
-        if d.from_device {
-            d.set_transfer(true, false);
-        } else {
+        if !d.from_device {
             let copy = self.copy && (library_on_disk || !self.destination.trim().is_empty());
             d.set_transfer(copy, self.move_files);
         }
