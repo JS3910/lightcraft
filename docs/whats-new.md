@@ -22,6 +22,10 @@
   in this session or the next, compares only the faces named, unnamed or found since. This holds across views too: what
   was compared while the grid showed some photos is kept when it shows others, so only faces never compared are compared.
 
+### Left and Right go on working after a photo's right-click menu
+- After a photo's right-click menu had been used or closed, Left and Right no longer moved between the photos until you
+  clicked in the photo: the menu left the keyboard focus on the photo it was opened on. Now they go on as before, in
+  the Detail view, the filmstrip and the grid. A menu opened from the keyboard still gives the focus back to its photo.
 ### A person is counted in photos everywhere
 - A person's page now says how many **photos** they are in, the same number as their card in People; it used to count
   their faces, so a photo with two boxes of the same name made the two numbers differ by one. Both faces are still shown.
