@@ -923,7 +923,8 @@ name it only rejects those names and removes nothing, and once none does it remo
 many faces and photos that covers (several boxes of one photo included), it is one undo step, and Edit, Undo brings every
 box back with its name and rejections. Face boxes are numbered by their place in the photo's list, so removing one moves
 the later boxes of that photo up; the command removes all of a photo's boxes in one edit, and the People view moves its
-selection and the tiles it keeps as question marks along with them. Undo and Redo of a removal bring the boxes back at their old places, so after either the view lets go of the selection, the tiles kept as question marks and an open name box rather than point them at another face.
+selection and the tiles it keeps as question marks along with them. When a box is removed in the loupe or by automation instead, or a photo's metadata is read again, a face stays
+selected only while its box is the same: the face that takes its number was not selected, and the others stay selected. Undo and Redo of a removal bring the boxes back at their old places, so after either the view lets go of the selection, the tiles kept as question marks and an open name box rather than point them at another face.
 
 
 How well it works: on 755 named faces of marble busts from one museum folder (each face hidden in turn and matched against

@@ -412,7 +412,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
 ///   Unnamed faces then keep the tiles on screen in their places ([`super::unnamed::keep_places`]).
 /// - The People view was not drawn since the last time (it is opened again): the Unnamed faces are sorted afresh; that is done
 ///   by [`left`], which the central panel calls in every frame that draws another view.
+/// - Another box took the index of a held face: that face is let go of ([`super::face_tile::follow_boxes`]).
 pub(crate) fn follow_view(app: &mut LightcraftApp) {
+    super::face_tile::follow_boxes(app);
     let ask = app.session.view_question();
     let generation = app.session.visible_shared().0;
     let revision = app.session.catalog.revision;
@@ -536,6 +538,8 @@ pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context) ->
     {
         return false;
     }
+    // (the key comes before the view is drawn, which looks at the boxes otherwise)
+    super::face_tile::follow_boxes(app);
     let _ = match app.ui.person_page.clone() {
         Some(name) => super::person::reject_selected(app, ctx, &name),
         None => super::unnamed::reject_selected(app, ctx),

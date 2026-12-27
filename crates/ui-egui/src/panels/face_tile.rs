@@ -173,6 +173,53 @@ pub fn selection_on_page(app: &LightcraftApp) -> bool {
     here && !app.ui.unnamed_selected.is_empty()
 }
 
+/// The boxes of the faces the People view holds by (photo, index), by which it knows them again.
+#[derive(Clone, Debug, Default)]
+pub struct HeldBoxes {
+    boxes: HashMap<FaceKey, lightcraft_geom::Rect>,
+    /// The catalog revision they were last compared at.
+    revision: Option<u64>,
+}
+
+/// The box of the face `key` in the catalog.
+fn box_of(app: &LightcraftApp, key: FaceKey) -> Option<lightcraft_geom::Rect> {
+    let region = app.session.catalog.photo(lightcraft_catalog::PhotoId(key.0))?.meta.regions.get(key.1)?;
+    (region.kind == lightcraft_meta::RegionKind::Face).then_some(region.rect)
+}
+
+/// The view holds the faces `keys` from now on: remember their boxes.
+fn hold(app: &mut LightcraftApp, keys: impl IntoIterator<Item = FaceKey>) {
+    let boxes: Vec<_> = keys.into_iter().filter_map(|k| Some((k, box_of(app, k)?))).collect();
+    app.ui.held_boxes.boxes.extend(boxes);
+}
+
+/// Let go of the faces whose place in their photo now holds another box. Face boxes are numbered by their place in the photo's
+/// list, so when one is removed in the loupe or by automation, or a photo's metadata is read again, a later face takes its
+/// index: nobody selected that one. (A removal in the view itself moves what it holds along: [`after_removal`].)
+pub fn follow_boxes(app: &mut LightcraftApp) {
+    let revision = Some(app.session.catalog.revision);
+    if app.ui.held_boxes.revision == revision {
+        return;
+    }
+    let was = std::mem::take(&mut app.ui.held_boxes.boxes);
+    let (mut boxes, mut gone) = (HashMap::new(), HashSet::new());
+    for key in &app.ui.unnamed_selected {
+        let now = box_of(app, *key);
+        if was.get(key).is_some_and(|b| Some(*b) != now) {
+            gone.insert(*key);
+        } else if let Some(now) = now {
+            boxes.insert(*key, now);
+        }
+    }
+    app.ui.held_boxes = HeldBoxes { boxes, revision };
+    if gone.is_empty() {
+        return;
+    }
+    app.ui.unnamed_selected.retain(|k| !gone.contains(k));
+    // (the tile a Shift-click would select from may have been one of them)
+    app.ui.unnamed_anchor = None;
+}
+
 /// Drop the selection (in whichever gallery it is).
 pub fn clear_selection(app: &mut LightcraftApp) {
     app.ui.unnamed_selected.clear();
@@ -188,6 +235,7 @@ pub fn forget_positions(app: &mut LightcraftApp) {
     app.ui.name_edit = None;
     app.ui.unnamed_open.clear();
     app.ui.quiet_faces.clear();
+    app.ui.held_boxes = HeldBoxes::default();
     for set in [&mut app.ui.rejected_faces, &mut app.ui.rejected_unnamed, &mut app.ui.rejected_confirmed] {
         set.clear();
     }
@@ -198,7 +246,9 @@ pub fn forget_positions(app: &mut LightcraftApp) {
 /// Select exactly `keys` in `gallery`.
 pub fn select_all(app: &mut LightcraftApp, gallery: &Gallery, keys: impl IntoIterator<Item = FaceKey>) {
     claim(app, gallery);
-    app.ui.unnamed_selected = keys.into_iter().collect();
+    let keys: HashSet<FaceKey> = keys.into_iter().collect();
+    hold(app, keys.iter().copied());
+    app.ui.unnamed_selected = keys;
 }
 
 /// Drop what is selected in `gallery` and is no longer in `present` (named, removed, hidden).
@@ -217,6 +267,7 @@ pub fn click(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], i: usi
         Some(a) => {
             for e in order.get(a.min(i)..=a.max(i)).unwrap_or_default() {
                 app.ui.unnamed_selected.extend(e.keys());
+                hold(app, e.keys());
             }
         }
         None => {
@@ -227,7 +278,8 @@ pub fn click(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], i: usi
                     app.ui.unnamed_selected.remove(k);
                 }
             } else {
-                app.ui.unnamed_selected.extend(keys);
+                app.ui.unnamed_selected.extend(keys.iter().copied());
+                hold(app, keys);
             }
             app.ui.unnamed_anchor = Some(i);
         }
@@ -365,6 +417,8 @@ pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, o
 /// holds by (photo, index): the selection, the faces rejected in place, an open name box.
 fn after_removal(app: &mut LightcraftApp, removed: &[FaceKey]) {
     app.ui.unnamed_selected = std::mem::take(&mut app.ui.unnamed_selected).into_iter().filter_map(|k| shift_key(k, removed)).collect();
+    let boxes = std::mem::take(&mut app.ui.held_boxes.boxes);
+    app.ui.held_boxes.boxes = boxes.into_iter().filter_map(|(k, b)| Some((shift_key(k, removed)?, b))).collect();
     app.ui.unnamed_anchor = None;
     app.ui.unnamed_scroll = None;
     if app.ui.name_edit.as_ref().is_some_and(|e| removed.iter().any(|(p, _)| *p == e.photo)) {

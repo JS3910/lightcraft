@@ -686,6 +686,9 @@ pub struct UiState {
     pub unnamed_selected: std::collections::HashSet<(u64, usize)>,
     #[serde(skip)]
     pub unnamed_anchor: Option<usize>,
+    /// The boxes of the selected faces, which tell a face from another one that takes its index.
+    #[serde(skip)]
+    pub held_boxes: crate::panels::face_tile::HeldBoxes,
     /// The stacks of the Unnamed faces opened in place, as the faces of them when they were opened: a stack is open while it
     /// holds one of them. Cleared with the rest of the view's positions.
     #[serde(skip)]
@@ -1290,6 +1293,7 @@ impl Default for UiState {
             person_rows: Default::default(),
             unnamed_selected: Default::default(),
             unnamed_anchor: None,
+            held_boxes: Default::default(),
             unnamed_open: Default::default(),
             unnamed_stacks_first: false,
             people_sort: PeopleSort::Photos,

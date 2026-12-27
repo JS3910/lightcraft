@@ -24,6 +24,8 @@
 - The background face scan looks at a picture as the app shows it. It turned a HEIC photo a second time, turned
   a picture whose XMP alone states an orientation, and saw the hidden colours under transparent parts.
 - A photo the face detector fails on no longer makes the scan skip the other photos that were looked at together with it.
+- A face selected in the People view no longer passes its selection to another face of the photo when an earlier face box is
+  removed from the open photo or by automation. Naming or rejecting the selection then reached a face nobody had selected.
 - Enter in an unchanged name box on a face tile saves the name the box shows. When the scan suggested someone else while
   the box was open, the face got that name instead. On a stack, Enter now names every face of it, not only the first.
 - A photo with many faces opens faster in a large library: a face is compared with everyone named when its name box opens,

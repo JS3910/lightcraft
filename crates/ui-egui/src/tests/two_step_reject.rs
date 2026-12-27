@@ -7,7 +7,7 @@ use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
 use super::person_tiles::{self as pt, done, ok};
-use super::unnamed_tiles::{people, picture, suggest};
+use super::unnamed_tiles::{people, picture, region, set_regions, suggest};
 use crate::headless::Headless;
 
 fn regions(h: &Headless, id: PhotoId) -> usize {
@@ -216,6 +216,39 @@ fn removing_a_box_keeps_what_the_view_holds_about_the_later_faces_of_the_photo_r
     assert!(!pt::widgets(&mut h, "unnamed-face-confirm:").contains(&button("unnamed", "confirm", p1, 0)));
     // and no name box is left open on a face that is not the one it was opened for
     assert!(h.app.ui.name_edit.is_none());
+}
+
+/// [`people`] with three unnamed faces in photo p1: when the first box goes, the third face takes the index of the second.
+fn three_in_a_photo() -> (Headless, PhotoId, PhotoId) {
+    let (mut h, [_, p1, p2]) = people();
+    set_regions(&mut h, p1, vec![region(0.05, None), region(0.35, None), region(0.65, None)]);
+    h.step();
+    h.step();
+    (h, p1, p2)
+}
+
+fn remove_first_box(h: &mut Headless, id: PhotoId) {
+    ok(h, "engine.execute", json!({"command": "photo.removeRegion", "params": {"id": id.0, "index": 0}}));
+}
+
+/// A box removed in the loupe or by automation: the face that takes the index of a selected one was not selected, so nothing may
+/// name or reject it with the rest, which stay selected.
+#[test]
+fn a_selection_does_not_pass_to_the_face_that_takes_its_index() {
+    let (mut h, p1, p2) = three_in_a_photo();
+    click(&mut h, picture(p2, 0));
+    click(&mut h, picture(p1, 1));
+    assert_eq!(h.app.ui.unnamed_selected.len(), 2);
+    remove_first_box(&mut h, p1);
+    assert!(unnamed_ids(&mut h).contains(&picture(p1, 1)), "another face is at the index");
+    assert_eq!(h.app.ui.unnamed_selected.iter().copied().collect::<Vec<_>>(), [(p2.0, 0)]);
+    assert!(h.app.ui.unnamed_anchor.is_none(), "and no Shift-click selects from it");
+    // the Delete key right after a removal, before the view is drawn again
+    let (mut h, p1, _) = three_in_a_photo();
+    click(&mut h, picture(p1, 1));
+    h.app.run("photo.removeRegion", json!({"id": p1.0, "index": 0})).unwrap();
+    press(&mut h, "delete");
+    assert_eq!(regions(&h, p1), 2, "the face at the index keeps its box");
 }
 
 #[test]
