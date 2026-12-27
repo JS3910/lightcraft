@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Move Files to Trash on Windows: the Recycle Bin
+- **Photo ▸ Move Files to Recycle Bin…** and the same rows in the grid menu and Recently Deleted now work on Windows,
+  with the question, the background work and Undo they have on macOS and Linux (issue #1849). Delete in a Local folder
+  moves the file to the Recycle Bin too. It used to mark the photo as deleted and leave the file.
+- A file larger than the Recycle Bin of its drive may hold stays where it is, with its photo, and a message says why.
+  A drive or network share without a Recycle Bin gets the separate question before anything is erased.
+- A file put back gets the access rights of its folder again, so other people who use the computer can still open it.
+- `photo.trashFiles` and `library.emptyRecentlyDeleted {"files": "trash"}` work on Windows as well.
+
 ### Lens database profiles fill the frame
 - A lens database profile whose distortion correction stretches the frame past its edges (for example a zoom at its
   long end) now zooms the corrected photo in to fill the frame, as the cameras' own corrections do. It used to leave
@@ -154,7 +163,7 @@
   files can't come back. That erase runs in the foreground.
 - Undo and Redo of the step move the files in the background.
 - MCP clients now need the server option `--allow-trash-files` to move files to the Trash or to redo such a move.
-- Not available on Windows or in the browser.
+- Not available in the browser.
 
 ### Reload from Disk picks up a corrected camera or lens name
 - Reload from Disk (`photo.reload`) now takes the camera, make, lens and lens make names the file states, for the

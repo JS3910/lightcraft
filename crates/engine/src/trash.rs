@@ -6,19 +6,24 @@
 //! - macOS: the Finder's Trash (`NSFileManager`), which says where the file went, so undo can
 //!   put it back.
 //! - Linux and the other Unixes: the freedesktop.org Trash ([`xdg`]), likewise.
-//! - Windows and the web: not yet. Asking is refused, and no file is touched.
+//! - Windows: the Recycle Bin, through the shell (`lightcraft_recycle`), likewise.
+//! - The web: none. Asking is refused, and no file is touched.
 //!
-//! A disk without a Trash (many network shares) answers [`BinError::NoTrash`]: the file stays,
-//! and only an explicit second question may erase it ([`Bin::erase`]).
+//! A disk without a Trash (many network shares, a drive whose Recycle Bin is turned off) answers
+//! [`BinError::NoTrash`]: the file stays, and only an explicit second question may erase it
+//! ([`Bin::erase`]).
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// Whether this build has a Trash to move files to (not on Windows or in the browser yet).
+/// Whether this build has a Trash to move files to (not in the browser).
 pub fn available() -> bool {
-    cfg!(all(unix, not(target_arch = "wasm32")))
+    cfg!(all(any(unix, windows), not(target_arch = "wasm32")))
 }
+
+/// What the system calls the place files go, in messages and in an undo step's name.
+pub const BIN_NAME: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
 
 /// How many photos one `photo.trashFiles` call may name.
 pub const MAX_PHOTOS: usize = 1_000_000;
@@ -67,8 +72,8 @@ pub trait Bin: Send + Sync {
         std::fs::remove_file(path)
     }
 
-    /// Whether this Trash can take files at all here (the system's can't on Windows or in the
-    /// browser yet: asking is then refused before any photo leaves the library).
+    /// Whether this Trash can take files at all here (the system's can't in the browser: asking is
+    /// then refused before any photo leaves the library).
     fn works_here(&self) -> bool {
         true
     }
@@ -109,12 +114,21 @@ impl Bin for SystemBin {
         }
         Ok(())
     }
+    #[cfg(windows)]
+    fn put_back(&self, at: &Path, to: &Path) -> std::io::Result<()> {
+        move_back_by(at, to, lightcraft_recycle::put_back)
+    }
 }
 
 /// Moves a trashed file from `at` back to `to`, never replacing what is at `to` now. The folders
 /// missing on the way (removed since, when they were left empty) are made, and taken away again,
 /// while still empty, when the file can't be moved.
 fn move_back(at: &Path, to: &Path) -> std::io::Result<()> {
+    move_back_by(at, to, rename_no_replace)
+}
+
+/// [`move_back`] with the move itself given: `rename(at, to)` never replaces what is at `to`.
+fn move_back_by(at: &Path, to: &Path, rename: fn(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<()> {
     // (deepest first)
     let missing: Vec<&Path> = to.ancestors().skip(1).take_while(|d| !d.as_os_str().is_empty() && std::fs::symlink_metadata(d).is_err()).collect();
     // made one at a time from the top, so what was made is known when one can't be
@@ -127,7 +141,7 @@ fn move_back(at: &Path, to: &Path) -> std::io::Result<()> {
         }
         made.push(dir);
     }
-    let moved = moved.and_then(|()| rename_no_replace(at, to));
+    let moved = moved.and_then(|()| rename(at, to));
     if moved.is_err() {
         // deepest first; a folder something was put in since stays, and so do the ones above it
         for dir in made.into_iter().rev() {
@@ -164,11 +178,13 @@ fn link_no_replace(a: &Path, b: &Path) -> std::io::Result<()> {
 /// A folder is not moved to the Trash, only a file (a link goes as the link): a folder found
 /// where a photo's file was, such as at a redo after the file was replaced, is refused before the
 /// move and stays where it is. One put there during the move itself goes to the Trash whole, and
-/// can be put back: neither system can be asked to move only a file.
-#[cfg(unix)]
+/// can be put back: no system can be asked to move only a file.
+#[cfg(any(unix, windows))]
 fn refuse_folder(path: &Path) -> Result<(), BinError> {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => Err(BinError::Failed(format!("{}: is a folder, and only files go to the Trash: nothing was changed", path.display()))),
+        Ok(m) if m.is_dir() => {
+            Err(BinError::Failed(format!("{}: is a folder, and only files go to the {BIN_NAME}: nothing was changed", path.display())))
+        }
         _ => Ok(()),
     }
 }
@@ -256,7 +272,8 @@ impl RestoreParent {
         // FILE_FLAG_BACKUP_SEMANTICS lets Windows open a directory.
         let handle = std::fs::OpenOptions::new().access_mode(0).custom_flags(0x0200_0000).open(folder)?;
         let info = winapi_util::file::information(&handle)?;
-        if info.file_index() == 0 {
+        // (FAT and exFAT give a drive's top folder the ID 0; the volume tells which drive's it is)
+        if info.file_index() == 0 && folder.parent().is_some() {
             return Err(std::io::Error::other("the folder has no file ID"));
         }
         Ok((info.volume_serial_number(), info.file_index()))
@@ -443,7 +460,7 @@ impl Undone {
             Whereabouts::At { path, mark, parent } => {
                 // (another file under that name: not put back, the Trash is not asked)
                 let put = if FileMark::swapped(mark, path) {
-                    Err("another file has its name in the Trash now".to_string())
+                    Err(format!("another file has its name in the {BIN_NAME} now"))
                 } else if !RestoreParent::of(&t.from).is_ok_and(|now| parent.is_same(&now)) {
                     Err(format!("{}: the original folder changed or cannot be reached", t.from.display()))
                 } else {
@@ -486,11 +503,11 @@ impl Undone {
     pub(crate) fn note(&self) -> Option<String> {
         let mut notes = Vec::new();
         if self.failed > 0 {
-            notes.push(format!("{} could not be put back from the Trash ({})", files(self.failed), self.why.clone().unwrap_or_default()));
+            notes.push(format!("{} could not be put back from the {BIN_NAME} ({})", files(self.failed), self.why.clone().unwrap_or_default()));
         }
         if self.elsewhere > 0 {
             let (are, them) = if self.elsewhere == 1 { ("1 file is".to_string(), "it") } else { (format!("{} files are", self.elsewhere), "them") };
-            notes.push(format!("{are} still in the Trash: put {them} back from there"));
+            notes.push(format!("{are} still in the {BIN_NAME}: put {them} back from there"));
         }
         if self.erased > 0 {
             let (were, are) = if self.erased == 1 { ("1 file was".to_string(), "is") } else { (format!("{} files were", self.erased), "are") };
@@ -631,7 +648,7 @@ impl TrashStep {
                 let mut notes = Vec::new();
                 if failed > 0 {
                     let (stay, it) = if failed == 1 { ("stays", "it was") } else { ("stay", "they were") };
-                    notes.push(format!("{} could not be moved to the Trash and {stay} where {it}", files(failed)));
+                    notes.push(format!("{} could not be moved to the {BIN_NAME} and {stay} where {it}", files(failed)));
                 }
                 if stays > 0 {
                     let (n, stay, them) =
@@ -742,14 +759,27 @@ fn system_trash_here(folder: &Path) -> TrashHere {
     }
 }
 
+/// (Windows says it only when a file is tried.)
 #[cfg(any(not(unix), target_arch = "wasm32"))]
 fn system_trash_here(_folder: &Path) -> TrashHere {
     TrashHere::Unknown
 }
 
-#[cfg(not(any(unix, target_arch = "wasm32")))]
+#[cfg(windows)]
+fn system_trash(path: &Path) -> Result<Option<PathBuf>, BinError> {
+    use lightcraft_recycle::Refused;
+    refuse_folder(path)?;
+    lightcraft_recycle::recycle(path).map_err(|refused| match refused {
+        Refused::NoBin => BinError::NoTrash,
+        // (about this file only, so not "no Trash": the others in its folder do go)
+        Refused::TooLarge => BinError::Failed(format!("{}: larger than the Recycle Bin of its drive may hold", path.display())),
+        Refused::Failed(why) => BinError::Failed(why),
+    })
+}
+
+#[cfg(not(any(unix, windows, target_arch = "wasm32")))]
 fn system_trash(_path: &Path) -> Result<Option<PathBuf>, BinError> {
-    Err(BinError::Failed("moving files to the Recycle Bin is not available on Windows yet: nothing was changed".into()))
+    Err(BinError::Failed("there is no Trash on this system: nothing was changed".into()))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1323,6 +1353,111 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The real Recycle Bin, with throwaway files.
+#[cfg(test)]
+#[cfg(windows)]
+mod recycle_bin_tests {
+    use std::process::Command;
+
+    use super::*;
+
+    /// A photo in a folder of its own, named as the engine names it after following links (`\\?\C:\…`).
+    fn photo(tag: &str) -> (Scratch, PathBuf) {
+        let dir = Scratch::claim(tag);
+        let folder = dir.0.canonicalize().unwrap().join("photos");
+        std::fs::create_dir(&folder).unwrap();
+        let photo = folder.join("IMG_1.dng");
+        std::fs::write(&photo, "raw").unwrap();
+        (dir, photo)
+    }
+
+    fn icacls(path: &Path, args: &[&str]) -> String {
+        // (it reads no `\\?\` path)
+        let plain = path.to_str().unwrap().trim_start_matches(r"\\?\");
+        let out = Command::new("icacls").arg(plain).args(args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn a_recycled_file_comes_back_to_its_place_but_never_over_another() {
+        let (_dir, photo) = photo("recycle");
+        let at = SystemBin.trash(&photo).unwrap().expect("the shell says where");
+        assert!(!photo.exists() && std::fs::read(&at).unwrap() == b"raw");
+        let note = at.with_file_name(at.file_name().unwrap().to_str().unwrap().replacen("$R", "$I", 1));
+        assert!(note.exists(), "Explorer can put it back too");
+        std::fs::write(&photo, "another").unwrap();
+        assert_eq!(SystemBin.put_back(&at, &photo).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(std::fs::read(&photo).unwrap() == b"another" && at.exists());
+        // the folder is made again when it went meanwhile
+        std::fs::remove_dir_all(photo.parent().unwrap()).unwrap();
+        SystemBin.put_back(&at, &photo).unwrap();
+        assert_eq!(std::fs::read(&photo).unwrap(), b"raw");
+        assert!(!at.exists() && !note.exists(), "nothing of it is left in the bin");
+    }
+
+    /// The bin gives a file its own rights, for this user only.
+    #[test]
+    fn a_file_put_back_can_be_read_by_the_people_who_could_read_it_before() {
+        let (_dir, photo) = photo("recycle-rights");
+        icacls(photo.parent().unwrap(), &["/grant", "*S-1-1-0:(OI)(CI)(RX)"]);
+        let before = icacls(&photo, &[]);
+        let at = SystemBin.trash(&photo).unwrap().unwrap();
+        SystemBin.put_back(&at, &photo).unwrap();
+        assert_eq!(icacls(&photo, &[]), before);
+    }
+
+    /// Windows' usual call erases such a file and reports success.
+    #[test]
+    fn a_file_larger_than_the_recycle_bin_may_hold_stays_and_is_not_taken_for_no_trash() {
+        let (dir, photo) = photo("recycle-large");
+        // as large as its drive, and no space taken: a sparse file
+        let sparse = Command::new("fsutil").args(["sparse", "setflag"]).arg(&photo).output().unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(&photo).unwrap();
+        if !sparse.status.success() || file.set_len(fs4::total_space(&dir.0).unwrap()).is_err() {
+            lightcraft_testkit::skip!(System, "the temporary folder's drive has no sparse files");
+            return;
+        }
+        drop(file);
+        assert!(matches!(SystemBin.trash(&photo), Err(BinError::Failed(_))));
+        assert!(photo.exists());
+    }
+
+    /// The shell drops the space a folder's name ends in, and would take the file of the folder beside it.
+    #[test]
+    fn a_file_in_a_folder_the_shell_reads_as_another_stays_and_so_does_the_others() {
+        let (_dir, photo) = photo("recycle-space");
+        let folder = PathBuf::from(format!("{} ", photo.parent().unwrap().display()));
+        std::fs::create_dir(&folder).unwrap();
+        let asked = folder.join(photo.file_name().unwrap());
+        std::fs::write(&asked, "asked for").unwrap();
+        assert!(matches!(SystemBin.trash(&asked), Err(BinError::Failed(_))));
+        assert!(std::fs::read(&asked).unwrap() == b"asked for" && std::fs::read(&photo).unwrap() == b"raw");
+    }
+
+    #[test]
+    fn a_file_another_program_has_open_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_dir, photo) = photo("recycle-open");
+        let _open = std::fs::OpenOptions::new().read(true).share_mode(1).open(&photo).unwrap();
+        assert!(matches!(SystemBin.trash(&photo), Err(BinError::Failed(_))));
+        assert!(photo.exists());
+    }
+
+    #[test]
+    fn a_network_share_has_no_recycle_bin() {
+        let (_dir, photo) = photo("recycle-share");
+        // this computer's own drive, through its administrative share
+        let share = photo.to_str().unwrap().replacen(r"\\?\", r"\\localhost\", 1).replacen(':', "$", 1);
+        if !Path::new(&share).exists() {
+            lightcraft_testkit::skip!(System, "{share} can't be reached");
+            return;
+        }
+        assert_eq!(SystemBin.trash(Path::new(&share)), Err(BinError::NoTrash));
+        assert!(photo.exists());
     }
 }
 

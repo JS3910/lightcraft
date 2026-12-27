@@ -11,7 +11,7 @@ use lightcraft_engine::LibrarySource;
 use serde_json::{Value, json};
 
 use crate::LightcraftApp;
-use crate::i18n::tr;
+use crate::i18n::{tr, with_windows_wording};
 use crate::state::Dialog;
 use crate::trash_run::{EraseAsk, OriginalCheck};
 
@@ -81,7 +81,7 @@ fn settling(app: &LightcraftApp, ask: &TrashAsk) -> f64 {
     }
 }
 
-/// Whether this build can move files to a Trash at all (not on Windows or in the browser yet).
+/// Whether this build can move files to a Trash at all (not in the browser).
 pub fn available() -> bool {
     lightcraft_engine::trash::available()
 }
@@ -207,7 +207,7 @@ pub(crate) fn body(app: &LightcraftApp, ui: &mut egui::Ui, ask: &TrashAsk) {
         TrashAsk::Trash { ids, sources, check, local_folder, .. } => {
             ui.label(match ids.len() {
                 1 => crate::i18n::tr("Move this photo's file to the Trash?").to_string(),
-                n => crate::i18n::tr_format!("Move the files of {n} photos to the Trash?", n = n),
+                n => with_windows_wording(crate::i18n::tr_format!("Move the files of {n} photos to the Trash?", n = n)),
             });
             names(app, ui, ids, Some(sources));
             dim(
@@ -235,7 +235,7 @@ pub(crate) fn body(app: &LightcraftApp, ui: &mut egui::Ui, ask: &TrashAsk) {
         TrashAsk::Erase { ids, local_folder, .. } => {
             ui.label(match ids.len() {
                 1 => crate::i18n::tr("This photo is on a disk that has no Trash. Erase its file for good?").to_string(),
-                n => crate::i18n::tr_format!("{n} photos are on a disk that has no Trash. Erase their files for good?", n = n),
+                n => with_windows_wording(crate::i18n::tr_format!("{n} photos are on a disk that has no Trash. Erase their files for good?", n = n)),
             });
             names(app, ui, ids, None);
             ui.label(
@@ -328,7 +328,7 @@ fn removal_summary(trashed: u64, erased: u64, photos: u64, local_folder: bool) -
     let mut said = Vec::new();
     if local_folder {
         if trashed > 0 {
-            said.push(crate::i18n::tr_format!("Files moved to the Trash: {files}", files = trashed));
+            said.push(with_windows_wording(crate::i18n::tr_format!("Files moved to the Trash: {files}", files = trashed)));
         }
         if erased > 0 {
             said.push(crate::i18n::tr_format!("Files erased: {files}", files = erased));
@@ -337,7 +337,7 @@ fn removal_summary(trashed: u64, erased: u64, photos: u64, local_folder: bool) -
             said.push(crate::i18n::tr_format!("Photos removed from My Photos: {photos}", photos = photos));
         }
     } else if photos > 0 || erased > 0 || trashed > 0 {
-        said.push(if trashed > 0 && erased > 0 {
+        said.push(with_windows_wording(if trashed > 0 && erased > 0 {
             crate::i18n::tr_format!(
                 "Files moved to the Trash: {trashed}, files erased: {erased} (photos out of the library: {photos})",
                 trashed = trashed,
@@ -350,7 +350,7 @@ fn removal_summary(trashed: u64, erased: u64, photos: u64, local_folder: bool) -
             crate::i18n::tr_format!("Files moved to the Trash: {files} (photos out of the library: {photos})", files = trashed, photos = photos)
         } else {
             crate::i18n::tr_format!("Photos out of the library: {photos}", photos = photos)
-        });
+        }));
     }
     said
 }

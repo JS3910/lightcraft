@@ -78,7 +78,7 @@ use serde_json::{Value, json};
 
 use crate::Session;
 use crate::rename::{MoveFs, RealFs};
-use crate::trash::{Bin, BinError, Scratch, TrashHere};
+use crate::trash::{BIN_NAME, Bin, BinError, Scratch, TrashHere};
 use crate::trash_job::{FileMarks, TrashPlan};
 
 impl Scratch {
@@ -226,10 +226,10 @@ fn a_photo_s_file_and_sidecar_go_to_the_trash_and_undo_puts_them_back() {
     assert!(!exists(&a) && !exists(&sidecar) && exists(&b));
     assert_eq!(in_bin(&dir), vec!["1-a.jpg", "2-a.xmp"]);
     assert_eq!(s.undo.len(), steps + 1, "one step");
-    assert_eq!(s.undo.last().unwrap().label, "Move Photo's Files to Trash");
+    assert_eq!(s.undo.last().unwrap().label, format!("Move Photo's Files to {BIN_NAME}"));
     // undo: the files where they were, the photo as it was
     let undone = s.execute("edit.undo", &json!({})).unwrap();
-    assert_eq!(undone["undone"], "Move Photo's Files to Trash");
+    assert_eq!(undone["undone"], format!("Move Photo's Files to {BIN_NAME}"));
     assert!(exists(&a) && exists(&sidecar) && in_bin(&dir).is_empty());
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "A");
     assert_eq!(s.catalog.photo(PhotoId(ia)).unwrap().rating, 4);
@@ -254,7 +254,7 @@ fn several_photos_go_as_one_step() {
     assert_eq!(r["removed"], 2);
     assert!(!exists(&paths[0]) && exists(&paths[1]) && !exists(&paths[2]));
     assert_eq!(s.undo.len(), steps + 1);
-    assert_eq!(s.undo.last().unwrap().label, "Move 2 Photos' Files to Trash");
+    assert_eq!(s.undo.last().unwrap().label, format!("Move 2 Photos' Files to {BIN_NAME}"));
     assert_eq!(s.selection.active, Some(PhotoId(ids[1])), "the photo left is the one selected");
     s.execute("edit.undo", &json!({})).unwrap();
     assert!(paths.iter().all(|p| exists(p)));
@@ -803,7 +803,7 @@ fn a_job_finished_in_another_library_keeps_a_sidecar_away_from_a_file_that_took_
 
     let next = TrashPlan::new(&s, &[PhotoId(ia)], "photo.trashFiles").unwrap();
     let error = finish.recovery.retry(&s).unwrap();
-    assert!(error.contains("library.retryTrashRestores") && error.contains("files are being moved to the Trash"), "{error}");
+    assert!(error.contains("library.retryTrashRestores") && error.contains(&format!("files are being moved to the {BIN_NAME}")), "{error}");
     assert_eq!(finish.recovery.pending(), 2);
     assert!(!exists(&a) && !exists(&sidecar));
     drop(next);
@@ -985,8 +985,8 @@ fn commands_that_move_files_or_undo_wait_for_a_trash_job() {
     s.execute("photo.rate", &json!({"rating": 2})).unwrap();
     s.execute("edit.undo", &json!({})).unwrap();
     let plan = TrashPlan::new(&s, &[PhotoId(ia)], "photo.trashFiles").unwrap();
-    assert!(s.undo_step().unwrap_err().to_string().contains("being moved to the Trash"));
-    assert!(s.redo_step().unwrap_err().to_string().contains("being moved to the Trash"));
+    assert!(s.undo_step().unwrap_err().to_string().contains(&format!("being moved to the {BIN_NAME}")));
+    assert!(s.redo_step().unwrap_err().to_string().contains(&format!("being moved to the {BIN_NAME}")));
     let rename = json!({"template": "x-{name}"});
     let photos = dir.0.join("photos").to_string_lossy().to_string();
     let bin_dir = dir.0.join("bin").to_string_lossy().to_string();
@@ -1013,7 +1013,7 @@ fn commands_that_move_files_or_undo_wait_for_a_trash_job() {
     ];
     for (command, params) in &commands {
         let e = s.execute(command, params).unwrap_err().to_string();
-        assert!(e.contains("being moved to the Trash"), "{command}: {e}");
+        assert!(e.contains(&format!("being moved to the {BIN_NAME}")), "{command}: {e}");
         // (a refusal, not a retry that failed)
         assert!(!e.contains("still pending"), "{command}: {e}");
     }
@@ -1185,7 +1185,7 @@ fn a_file_that_did_not_come_back_is_tried_again_at_the_next_undo() {
     // the way is clear now: the next undo brings a back too
     std::fs::remove_file(&a).unwrap();
     let undone = s.execute("edit.undo", &json!({})).unwrap()["undone"].as_str().unwrap().to_string();
-    assert_eq!(undone, "Move 2 Photos' Files to Trash", "nothing left to say");
+    assert_eq!(undone, format!("Move 2 Photos' Files to {BIN_NAME}"), "nothing left to say");
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "A");
     assert!(exists(&b) && in_bin(&dir).is_empty());
 }
@@ -1455,14 +1455,14 @@ fn a_file_a_redo_could_not_take_is_taken_at_the_next_redo() {
     // the Trash can't take it at this redo: it says so, and the file stays
     closed.store(true, std::sync::atomic::Ordering::Relaxed);
     let redone = s.execute("edit.redo", &json!({})).unwrap()["redone"].as_str().unwrap().to_string();
-    assert!(redone.contains("1 file could not be moved to the Trash"), "{redone}");
+    assert!(redone.contains(&format!("1 file could not be moved to the {BIN_NAME}")), "{redone}");
     assert!(exists(&a) && !has(&s, id));
     s.execute("edit.undo", &json!({})).unwrap();
     assert!(exists(&a) && has(&s, id));
     // the next redo takes it, as the first one meant to
     closed.store(false, std::sync::atomic::Ordering::Relaxed);
     let redone = s.execute("edit.redo", &json!({})).unwrap()["redone"].as_str().unwrap().to_string();
-    assert_eq!(redone, "Move Photo's Files to Trash");
+    assert_eq!(redone, format!("Move Photo's Files to {BIN_NAME}"));
     assert!(!exists(&a) && !has(&s, id));
     s.execute("edit.undo", &json!({})).unwrap();
     assert!(exists(&a) && in_bin(&dir).is_empty());
@@ -1681,7 +1681,7 @@ fn redo_leaves_a_different_file_put_at_the_photo_s_place() {
     std::fs::write(&a, "ANOTHER FILE ENTIRELY").unwrap();
     for _ in 0..2 {
         let redone = s.execute("edit.redo", &json!({})).unwrap()["redone"].as_str().unwrap().to_string();
-        assert!(redone.contains("could not be moved to the Trash"), "{redone}");
+        assert!(redone.contains(&format!("could not be moved to the {BIN_NAME}")), "{redone}");
         assert!(!has(&s, id));
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "ANOTHER FILE ENTIRELY");
         assert!(in_bin(&dir).is_empty(), "{:?}", in_bin(&dir));
@@ -1700,7 +1700,7 @@ fn redo_takes_a_file_whose_sidecar_was_rewritten_since_undo() {
     s.execute("edit.undo", &json!({})).unwrap();
     std::fs::write(&sidecar, "<xmp>rewritten by another app</xmp>").unwrap();
     let redone = s.execute("edit.redo", &json!({})).unwrap()["redone"].as_str().unwrap().to_string();
-    assert_eq!(redone, "Move Photo's Files to Trash");
+    assert_eq!(redone, format!("Move Photo's Files to {BIN_NAME}"));
     assert!(!has(&s, id) && !exists(&a) && !exists(&sidecar));
     assert_eq!(in_bin(&dir).len(), 2);
 }
@@ -2006,7 +2006,7 @@ fn undo_and_redo_can_leave_the_files_to_a_worker_that_reports_back() {
     assert!(has(&s, ia) && !exists(&a) && !exists(&sidecar), "the files wait for the worker");
     assert!(s.trash_busy());
     let e = s.execute("edit.redo", &json!({})).unwrap_err().to_string();
-    assert!(e.contains("being moved to the Trash"), "{e}");
+    assert!(e.contains(&format!("being moved to the {BIN_NAME}")), "{e}");
     let done = std::thread::spawn(move || files.run()).join().unwrap();
     assert!(exists(&a) && exists(&sidecar) && in_bin(&dir).is_empty());
     assert!(s.trash_busy(), "the lease is held until the session has recorded the result");
@@ -2610,7 +2610,7 @@ fn partial_trash_commit_replays_only_the_files_of_photos_that_left() {
         assert!(exists(&b) && exists(&shared));
         assert_eq!(exists(&sidecar), !blocked);
         if blocked {
-            assert!(error.to_string().contains("1 file left in the Trash"), "{error}");
+            assert!(error.to_string().contains(&format!("1 file left in the {BIN_NAME}")), "{error}");
             assert!(in_bin(&dir).iter().any(|name| name.ends_with("-a.xmp")));
             assert_eq!(std::fs::read_to_string(&a).unwrap(), "IN THE WAY");
             std::fs::remove_file(&a).unwrap();
@@ -2747,14 +2747,14 @@ fn redo_leaves_the_sidecar_of_a_replaced_original_until_the_original_can_go() {
     std::fs::rename(&a, &aside).unwrap();
     std::fs::write(&a, "ANOTHER FILE ENTIRELY").unwrap();
     let redone = s.execute("edit.redo", &json!({})).unwrap()["redone"].as_str().unwrap().to_string();
-    assert!(redone.contains("2 files could not be moved to the Trash and stay where they were"), "{redone}");
+    assert!(redone.contains(&format!("2 files could not be moved to the {BIN_NAME} and stay where they were")), "{redone}");
     assert!(exists(&sidecar) && in_bin(&dir).is_empty(), "its sidecar stays with it");
     // the original is back as it was: now both go
     s.execute("edit.undo", &json!({})).unwrap();
     std::fs::remove_file(&a).unwrap();
     std::fs::rename(&aside, &a).unwrap();
     let redone = s.execute("edit.redo", &json!({})).unwrap()["redone"].as_str().unwrap().to_string();
-    assert_eq!(redone, "Move Photo's Files to Trash");
+    assert_eq!(redone, format!("Move Photo's Files to {BIN_NAME}"));
     assert!(!exists(&a) && !exists(&sidecar));
     assert_eq!(in_bin(&dir).len(), 2);
 }
@@ -2787,7 +2787,7 @@ fn a_sidecar_a_raw_and_a_jpeg_shared_goes_again_when_both_go_again() {
     s.execute("edit.undo", &json!({})).unwrap();
     assert!(exists(&raw) && exists(&jpg) && exists(&shared));
     let redone = s.execute("edit.redo", &json!({})).unwrap()["redone"].as_str().unwrap().to_string();
-    assert_eq!(redone, "Move 2 Photos' Files to Trash", "nothing left behind");
+    assert_eq!(redone, format!("Move 2 Photos' Files to {BIN_NAME}"), "nothing left behind");
     assert!(!exists(&raw) && !exists(&jpg) && !exists(&shared));
     assert_eq!(in_bin(&dir).len(), 3);
 }
@@ -2996,7 +2996,7 @@ fn the_selection_is_what_goes_without_ids_and_ids_win_when_given() {
     assert_eq!(r["removed"], 2);
     assert!(!exists(&paths[0]) && exists(&paths[1]) && !exists(&paths[2]));
     assert_eq!(s.undo.len(), steps + 1);
-    assert_eq!(s.undo.last().unwrap().label, "Move 2 Photos' Files to Trash");
+    assert_eq!(s.undo.last().unwrap().label, format!("Move 2 Photos' Files to {BIN_NAME}"));
     assert_eq!(s.selection.active, Some(PhotoId(ids[1])), "the photo left is the one selected");
     s.execute("edit.undo", &json!({})).unwrap();
     assert!(paths.iter().all(|p| exists(p)));

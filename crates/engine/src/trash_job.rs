@@ -37,7 +37,8 @@ use crate::cmd::bad;
 use crate::rename::{MoveFs, RealFs};
 use crate::sidecar::{SidecarNaming, sidecar_candidates};
 use crate::trash::{
-    Bin, BinError, FileMark, Place, Ran, Returned, Taken, TrashHere, TrashStep, Trashed, Undone, Whereabouts, files, list, sidecar_owner_names,
+    BIN_NAME, Bin, BinError, FileMark, Place, Ran, Returned, Taken, TrashHere, TrashStep, Trashed, Undone, Whereabouts, files, list,
+    sidecar_owner_names,
 };
 use crate::{EngineError, Result, Session};
 
@@ -46,7 +47,7 @@ use crate::{EngineError, Result, Session};
 const LIST_FOLDER_AT: usize = 8;
 
 /// What a panic in the work is reported as.
-const WHAT: &str = "move files to the Trash";
+const WHAT: &str = if cfg!(windows) { "move files to the Recycle Bin" } else { "move files to the Trash" };
 
 /// Refuses competing file commands until the moves are committed or put back.
 struct TrashLease {
@@ -64,7 +65,7 @@ impl TrashLease {
     fn take(s: &Session, c: &str) -> Result<Self> {
         s.trash_busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| bad(c, "files are already being moved to the Trash: wait for that to finish"))?;
+            .map_err(|_| bad(c, format!("files are already being moved to the {BIN_NAME}: wait for that to finish")))?;
         Ok(Self {
             library_lock: s.library.as_ref().and_then(|library| library.lock.clone()),
             active_library: Arc::downgrade(&s.trash_library),
@@ -393,7 +394,7 @@ impl TrashPlan {
             return Err(bad(c, "moving files to the Trash is not available here yet: nothing was changed"));
         }
         if ids.is_empty() {
-            return Err(bad(c, "no photos to move to the Trash"));
+            return Err(bad(c, format!("no photos to move to the {BIN_NAME}")));
         }
         if let Some(why) = crate::trash::too_many(ids.len()) {
             return Err(bad(c, why));
@@ -1931,7 +1932,7 @@ impl TrashRecovery {
         folder.check().map_err(|e| EngineError::Other(e.to_string()))?;
         let lock = crate::library::lock_in(folder.path(), folder)?;
         if !lock.held() {
-            return Err(EngineError::Other("could not lock the original library to restore files from the Trash".into()));
+            return Err(EngineError::Other(format!("could not lock the original library to restore files from the {BIN_NAME}")));
         }
         Ok(Some(lock))
     }
@@ -1985,7 +1986,7 @@ impl TrashRecovery {
         if deferred_sidecars == 0 {
             return Some(note);
         }
-        Some(format!("{note}; {} left in the Trash with their originals until Undo", files(deferred_sidecars)))
+        Some(format!("{note}; {} left in the {BIN_NAME} with their originals until Undo", files(deferred_sidecars)))
     }
 
     fn restore(&mut self, s: Option<&Session>, groups: impl IntoIterator<Item = RecoveryGroup>, mode: RestoreMode) -> RestoredTrash {
@@ -2049,7 +2050,7 @@ impl TrashRecovery {
         undone.left_in_trash(left_in_trash);
         let blocked_note = first_blocked.map(|path| {
             format!(
-                "{} could not be put back from the Trash because the original at {} is missing, changed or unverifiable",
+                "{} could not be put back from the {BIN_NAME} because the original at {} is missing, changed or unverifiable",
                 files(blocked),
                 path.display()
             )
@@ -2115,9 +2116,9 @@ impl TrashWork {
             ..
         } = self;
         if !Arc::ptr_eq(&moved.library, &s.library_identity) {
-            let why = "the library changed before the Trash operation could finish";
+            let why = format!("the library changed before the {BIN_NAME} operation could finish");
             let note = moved.restore_all(None, recovery);
-            return Err(bad(c, note.map_or_else(|| why.to_string(), |note| format!("{why}; {note}"))));
+            return Err(bad(c, note.map_or_else(|| why.clone(), |note| format!("{why}; {note}"))));
         }
         let groups = std::mem::take(&mut moved.groups);
         // Invalidate only paths that went. A successful put-back repopulates the cache.
@@ -2199,7 +2200,7 @@ impl TrashWork {
             let why = failed
                 .get(first_unresolved.unwrap_or_default())
                 .and_then(|f| f["why"].as_str())
-                .unwrap_or("the files could not be moved to the Trash");
+                .map_or_else(|| format!("the files could not be moved to the {BIN_NAME}"), str::to_owned);
             let more = if failed.len() > 1 { format!(" (and {} more)", failed.len() - 1) } else { String::new() };
             let effect = if first_unresolved.is_some() { "" } else { ": nothing was changed" };
             return Err(bad(c, format!("{why}{more}{effect}")));
@@ -2209,7 +2210,7 @@ impl TrashWork {
         // counted while the records are there
         let in_my_photos = removed.iter().filter(|id| s.catalog.photo(**id).is_some_and(|p| !p.local)).count();
         let whose = if n == 1 { "Photo's".to_string() } else { format!("{n} Photos'") };
-        let label = if trashed == 0 && erased_now > 0 { format!("Erase {whose} Files") } else { format!("Move {whose} Files to Trash") };
+        let label = if trashed == 0 && erased_now > 0 { format!("Erase {whose} Files") } else { format!("Move {whose} Files to {BIN_NAME}") };
         // a slider drag open on one of the photos that leave is its own undo step first, as for
         // Delete Permanently: undo then brings the photo back with its edit (a drag on a photo
         // that stays goes on: this runs after the files moved, which may have taken a while)

@@ -1449,6 +1449,16 @@ fn contextual_entries_name_real_messages() {
     assert!(!looks_contextual("use | to separate levels"), "a plain message in lowercase words isn't one");
 }
 
+/// macOS and Linux have a Trash, Windows a Recycle Bin.
+#[test]
+fn every_english_message_that_names_the_trash_has_a_windows_wording() {
+    // ("Moving files to the Trash is not available here yet" is for a system without one)
+    let named = plain_messages().into_iter().filter(|m| m.contains("Trash") && !m.contains("not available here"));
+    let mut missing: Vec<_> = named.filter(|m| windows_wording(m).contains("Trash")).collect();
+    missing.extend(format_messages().into_iter().filter(|m| recycle_bin_in(m).contains("Trash")));
+    assert!(missing.is_empty(), "say Recycle Bin in these: {missing:?}");
+}
+
 /// Every plain message: the keys of every catalog (but contextual entries, which a language adds
 /// only where it needs one) and the [`app_messages`].
 fn plain_messages() -> std::collections::BTreeSet<String> {
@@ -1463,6 +1473,8 @@ fn app_messages() -> std::collections::BTreeSet<String> {
     use lightcraft_catalog::rules;
     let mut labels: Vec<&str> = lightcraft_engine::command_specs().iter().map(|spec| spec.label).collect();
     labels.extend(crate::menus::ui_commands().map(|command| command.1).filter(|label| !Locale::ALL.iter().any(|locale| locale.name() == *label)));
+    // the question before files move to the Trash passes this one on
+    labels.push("The files move out of this folder and into the system Trash, with their XMP sidecars.");
     // a menu row's label that follows the state, returned as a key by `live_label`
     labels.push(crate::menus::menubar::EXIT_FULL_SCREEN);
     // the font credit's group name reaches `tr` through its constant

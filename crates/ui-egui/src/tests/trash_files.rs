@@ -22,15 +22,12 @@
 //!   quitting waits for the file in hand and keeps what moved.
 //! - Undo and Redo of such a step move their files in the background too.
 
-// (a Unix feature: Move Files to Trash… is not available on Windows or in the browser yet)
-#![cfg(unix)]
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use lightcraft_catalog::{Op, Photo, PhotoId, Source};
-use lightcraft_engine::trash::{Bin, BinError, TrashHere};
+use lightcraft_engine::trash::{BIN_NAME, Bin, BinError, TrashHere};
 use serde_json::{Value, json};
 
 use crate::headless::Headless;
@@ -257,9 +254,9 @@ fn local_delete_confirms_the_folder_selection_and_trashed_files_stay_gone_on_reb
     ask(&mut h, "ui.key", json!({"key": "Delete"}));
     assert!(matches!(&h.app.ui.dialog, Some(Dialog::TrashFiles(TrashAsk::Trash { ids: asked, .. })) if *asked == [ids[0].0, ids[1].0]));
     assert!(h.step_until(T, |h| h.view.accesskit.as_ref().is_some_and(|tree| {
-        tree.nodes
-            .iter()
-            .any(|(_, node)| node.role() == egui::accesskit::Role::Button && node.label() == Some("Move to Trash") && !node.is_disabled())
+        tree.nodes.iter().any(|(_, node)| {
+            node.role() == egui::accesskit::Role::Button && node.label() == Some(crate::i18n::tr("Move to Trash")) && !node.is_disabled()
+        })
     })));
     assert!(
         h.view.accesskit.as_ref().is_some_and(|tree| tree.nodes.iter().any(|(_, node)| node.value().is_some_and(|v| v.contains("My Photos")))),
@@ -356,7 +353,7 @@ fn local_erase_requires_a_new_trash_question_for_an_unconfirmed_replacement() {
     for relink in [false, true] {
         let dir = Scratch::new("local-review-changed-file");
         let (mut h, _, _) = app(&dir, &["outside.jpg"]);
-        let folder = dir.0.join(if relink { "photos/nas" } else { "photos/far" });
+        let folder = dir.0.join("photos").join(if relink { "nas" } else { "far" });
         let id = browse_pngs(&mut h, &folder, 1)[0];
         let original = folder.join("p0.png");
         run(&mut h, "library.select", json!({"ids": [id.0]}));
@@ -418,7 +415,10 @@ fn move_files_to_trash_asks_first_and_undo_brings_photo_and_file_back() {
     assert!(!in_library(&h, ids[0]) && !exists(&paths[0]), "out of the library, the file in the Trash");
     assert!(in_library(&h, ids[1]) && exists(&paths[1]));
     assert_eq!(h.app.ui.dialog, None);
-    assert!(toast(&h).contains("Trash"), "it says what it did: {:?}", toast(&h));
+    assert!(toast(&h).contains(BIN_NAME), "it says what it did: {:?}", toast(&h));
+    let bar = crate::menubar::menu_bar(&h.app);
+    let mut rows = bar.iter().flat_map(|(_, rows)| rows);
+    assert!(rows.any(|row| matches!(row, crate::menubar::MenuNode::Item { id, label, .. } if id == "edit.undo" && label.contains(BIN_NAME))));
     run(&mut h, "edit.undo", json!({}));
     assert!(in_library(&h, ids[0]) && exists(&paths[0]), "Undo brings both back");
 }
@@ -478,7 +478,7 @@ fn approval_waits_for_the_original_file_check() {
     *check = Default::default();
     assert!(h.step_until(T, |h| {
         h.view.accesskit.as_ref().is_some_and(|tree| {
-            tree.nodes.iter().any(|(_, node)| node.label() == Some("Move to Trash") && node.is_disabled())
+            tree.nodes.iter().any(|(_, node)| node.label() == Some(crate::i18n::tr("Move to Trash")) && node.is_disabled())
                 && tree.nodes.iter().any(|(_, node)| {
                     node.value().or_else(|| node.label()) == Some("Checking original files…") && node.live() == Some(egui::accesskit::Live::Polite)
                 })
@@ -660,7 +660,7 @@ fn the_question_closes_at_once_and_the_files_move_in_the_background() {
     gate.open();
     assert!(h.step_until(SETTLE, |h| h.app.trash_run.is_none()), "the work ends");
     assert!(paths.iter().all(|p| !exists(p)) && ids.iter().all(|id| !in_library(&h, *id)));
-    assert!(toast(&h).contains("Files moved to the Trash"), "{:?}", toast(&h));
+    assert!(toast(&h).contains(&format!("Files moved to the {BIN_NAME}")), "{:?}", toast(&h));
     assert!(rows(&mut h).is_empty(), "the row goes with the run");
 }
 
@@ -797,7 +797,7 @@ fn restore_during_a_run_says_why_it_waits() {
     confirm_and_go(&mut h);
     assert!(wait_arrived(&mut h, &gate, 1), "the file is on its way");
     crate::menubar::run_native_command(&mut h.app, "photo.restore", json!({"ids": [ids[1]]}));
-    assert!(toast(&h).contains("being moved to the Trash"), "{:?}", toast(&h));
+    assert!(toast(&h).contains(&format!("being moved to the {BIN_NAME}")), "{:?}", toast(&h));
     gate.open();
     assert!(h.step_until(SETTLE, |h| h.app.trash_run.is_none()));
 }
@@ -820,7 +820,9 @@ fn a_second_move_to_trash_waits_for_the_first() {
     assert!(
         h.step_until(T, |h| {
             h.view.accesskit.as_ref().is_some_and(|tree| {
-                tree.nodes.iter().any(|(_, node)| node.label() == Some("Move All Files in Recently Deleted to Trash…") && node.is_disabled())
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.label() == Some(crate::i18n::tr("Move All Files in Recently Deleted to Trash…")) && node.is_disabled())
             })
         }),
         "the context menu exposes Move All as disabled"
@@ -959,7 +961,7 @@ fn forced_exit_puts_the_file_in_hand_back() {
     let generation = h.app.session.library_generation();
     for command in ["app.openLibrary", "app.newLibrary"] {
         let err = h.app.run(command, json!({"path": other})).unwrap_err();
-        assert!(err.contains("Move Files to Trash"), "{err}");
+        assert!(err.contains(crate::i18n::tr("Move Files to Trash")), "{err}");
     }
     assert_eq!(h.app.session.library_generation(), generation);
     assert!(!other.exists());
@@ -999,7 +1001,7 @@ fn an_applied_trash_run_reports_its_moves_and_offers_erase_when_saving_fails() {
     assert!(h.app.session.unsaved().is_some());
     assert!(!in_library(&h, ids[0]) && !exists(&paths[0]));
     assert!(in_library(&h, ids[1]) && exists(&paths[1]));
-    assert!(toast(&h).contains("Files moved to the Trash: 1") && toast(&h).contains("drive unplugged"), "{}", toast(&h));
+    assert!(toast(&h).contains(&format!("Files moved to the {BIN_NAME}: 1")) && toast(&h).contains("drive unplugged"), "{}", toast(&h));
     assert!(matches!(&h.app.ui.dialog, Some(Dialog::TrashFiles(TrashAsk::Erase { ids: asked, .. })) if *asked == [ids[1]]));
 }
 
@@ -1009,9 +1011,9 @@ fn the_summary_counts_what_happened_and_names_no_zero() {
     let (mut h, _, _) = app(&dir, &["a.jpg"]);
     let library = h.app.session.library_generation();
     crate::panels::trash_files::report(&mut h.app, &json!({"trashed": 1, "erased": 0, "removed": 1}), library, false);
-    assert!(toast(&h).contains("Files moved to the Trash: 1"), "{}", toast(&h));
+    assert!(toast(&h).contains(&format!("Files moved to the {BIN_NAME}: 1")), "{}", toast(&h));
     crate::panels::trash_files::report(&mut h.app, &json!({"trashed": 0, "erased": 0, "removed": 1, "missing": 1}), library, false);
-    assert!(!toast(&h).contains("Trash: 0") && toast(&h).contains("already gone"), "{}", toast(&h));
+    assert!(!toast(&h).contains(&format!("{BIN_NAME}: 0")) && toast(&h).contains("already gone"), "{}", toast(&h));
 }
 
 #[test]

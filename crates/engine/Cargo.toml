@@ -70,6 +70,8 @@ dirs = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = { workspace = true }
+# the Recycle Bin (`trash::SystemBin`)
+lightcraft-recycle = { workspace = true }
 
 [build-dependencies]
 craft-fonts-build = { workspace = true }

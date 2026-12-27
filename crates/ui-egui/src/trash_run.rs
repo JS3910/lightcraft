@@ -21,13 +21,13 @@ use lightcraft_engine::trash_job::{FileMarks, HistoryDone, HistoryFiles, Resolve
 use serde_json::Value;
 
 use crate::LightcraftApp;
-use crate::i18n::{tr, tr_format};
+use crate::i18n::{tr, tr_format, with_windows_wording};
 use crate::panels::trash_files::TrashAsk;
 use crate::state::Dialog;
 
 const COMMAND: &str = "photo.trashFiles";
 /// What a panic on a worker thread is reported as.
-const WHAT: &str = "move files to the Trash";
+const WHAT: &str = if cfg!(windows) { "move files to the Recycle Bin" } else { "move files to the Trash" };
 const OTHER_LIBRARY: &str = "Another library was opened since the question came up: nothing was moved to the Trash or erased";
 
 /// A Move Files to Trash at work.
@@ -264,7 +264,9 @@ fn received(app: &mut LightcraftApp, msg: Msg) {
             let Some(run) = app.trash_run.take() else { return };
             if run.stopping {
                 let text = match work.put_back(&mut app.session) {
-                    Some(note) => tr_format!("Another library was opened while files were moving to the Trash: {note}", note = note),
+                    Some(note) => {
+                        with_windows_wording(tr_format!("Another library was opened while files were moving to the Trash: {note}", note = note))
+                    }
                     None => tr("Another library was opened while files were moving to the Trash: they were put back").to_string(),
                 };
                 say(app, text, 12.0);

@@ -336,7 +336,73 @@ fn craft_catalog(language: Locale) -> String {
 /// Translate a built-in display label, preserving unknown labels verbatim.
 /// Never call this on editable user text, filenames or command identifiers.
 pub fn tr(source: &str) -> &str {
-    tr_in(language(), source)
+    let text = tr_in(language(), source);
+    if cfg!(windows) && text == source { windows_wording(source) } else { text }
+}
+
+/// A message with values in it ([`tr_format!`]) that names the Trash: on Windows, where it stayed English, the
+/// Recycle Bin.
+pub fn with_windows_wording(text: String) -> String {
+    if cfg!(windows) { recycle_bin_in(&text) } else { text }
+}
+
+fn recycle_bin_in(text: &str) -> String {
+    // (once: what follows is a value)
+    text.replacen("the Trash", "the Recycle Bin", 1).replacen("has no Trash", "has no Recycle Bin", 1)
+}
+
+/// The messages that name the Trash, and how they read in English on Windows. The other languages keep their
+/// translation: most have one word for the two (Papierkorb, corbeille).
+const RECYCLE_BIN: &[(&str, &str)] = &[
+    ("Move Files to Trash…", "Move Files to Recycle Bin…"),
+    ("Move Files to Trash", "Move Files to Recycle Bin"),
+    ("Move to Trash", "Move to Recycle Bin"),
+    ("Move All Files in Recently Deleted to Trash…", "Move All Files in Recently Deleted to Recycle Bin…"),
+    ("Move this photo's file to the Trash?", "Move this photo's file to the Recycle Bin?"),
+    (
+        "The files move out of this folder and into the system Trash, with their XMP sidecars.",
+        "The files move out of this folder and into the Recycle Bin, with their XMP sidecars.",
+    ),
+    (
+        "The photos leave the library, also Recently Deleted. Their files go to the system Trash, with their XMP sidecars.",
+        "The photos leave the library, also Recently Deleted. Their files go to the Recycle Bin, with their XMP sidecars.",
+    ),
+    (
+        "Undo brings the photos back and moves the files back, as long as they are still in the Trash.",
+        "Undo brings the photos back and moves the files back, as long as they are still in the Recycle Bin.",
+    ),
+    (
+        "This photo is on a disk that has no Trash. Erase its file for good?",
+        "This photo is on a disk that has no Recycle Bin. Erase its file for good?",
+    ),
+    ("Files are already being moved to the Trash", "Files are already being moved to the Recycle Bin"),
+    ("Moving files to the Trash", "Moving files to the Recycle Bin"),
+    ("Putting files back from the Trash", "Putting files back from the Recycle Bin"),
+    ("Could not start moving files to the Trash", "Could not start moving files to the Recycle Bin"),
+    (
+        "The photos or their file locations changed. Review Move Files to Trash again. No files were moved.",
+        "The photos or their file locations changed. Review Move Files to Recycle Bin again. No files were moved.",
+    ),
+    (
+        "Another library was opened since the question came up: nothing was moved to the Trash or erased",
+        "Another library was opened since the question came up: nothing was moved to the Recycle Bin or erased",
+    ),
+    (
+        "Another library was opened while files were moving to the Trash: they were put back",
+        "Another library was opened while files were moving to the Recycle Bin: they were put back",
+    ),
+    ("Wait for Move Files to Trash to finish before switching libraries", "Wait for Move Files to Recycle Bin to finish before switching libraries"),
+    ("Waiting for Trash to finish", "Waiting for the Recycle Bin to finish"),
+    ("Retry Restoring Files from Trash", "Retry Restoring Files from Recycle Bin"),
+    ("Erased Files After a Failed Trash Commit", "Erased Files After a Failed Recycle Bin Commit"),
+    (
+        "LightCraft is still waiting for the current file operation. Moving files was stopped: photos not reached stay in the library, also if you cancel quitting. If you force quit, some files may be moved to the Trash without those changes being recorded in the library.",
+        "LightCraft is still waiting for the current file operation. Moving files was stopped: photos not reached stay in the library, also if you cancel quitting. If you force quit, some files may be moved to the Recycle Bin without those changes being recorded in the library.",
+    ),
+];
+
+fn windows_wording(source: &str) -> &str {
+    RECYCLE_BIN.iter().find(|(trash, _)| *trash == source).map_or(source, |(_, recycle_bin)| recycle_bin)
 }
 
 /// Develop presets' own wording, for a language that words them differently from the other kinds

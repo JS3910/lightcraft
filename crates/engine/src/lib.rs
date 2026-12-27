@@ -1098,7 +1098,7 @@ impl Session {
     /// it planned must not come to name another photo's file before it is moved or erased.
     pub(crate) fn refuse_while_trashing(&self, c: &str) -> Result<()> {
         if self.trash_busy() {
-            return Err(cmd::bad(c, "files are being moved to the Trash: try again when that has finished"));
+            return Err(cmd::bad(c, format!("files are being moved to the {}: try again when that has finished", trash::BIN_NAME)));
         }
         Ok(())
     }
@@ -2245,7 +2245,7 @@ impl Session {
         }
         if self.undo.last().is_some_and(|e| e.trash.is_some()) {
             self.step_kept(before);
-            return Err(EngineError::Other("Use Undo to take back a step that moved files to the Trash.".into()));
+            return Err(EngineError::Other(format!("Use Undo to take back a step that moved files to the {}.", trash::BIN_NAME)));
         }
         let Some(mut e) = self.undo.pop() else {
             self.step_kept(before);
