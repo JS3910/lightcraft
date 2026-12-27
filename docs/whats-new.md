@@ -7,6 +7,9 @@
   photos leave the grid at once, and you can go on working. **Deleting photos from disk** in the activity stack shows how
   far it is, and its ✕ stops it: photos it did not reach come back, with their files. Another delete asked for meanwhile
   waits its turn.
+- Deleting from disk no longer clears the undo history. What you did to other photos can be undone and redone as before,
+  also while the files are still being deleted. A step that changed deleted and other photos together is undone for the
+  others. The delete itself still can't be undone: the files are in the Recycle Bin.
 - Looking for the sidecars of the deleted photos took longer than deleting them in a folder with many files. It is now
   one look at the folder.
 - Quitting during a delete waits for the files in hand, so the library never lists photos whose files it just deleted.

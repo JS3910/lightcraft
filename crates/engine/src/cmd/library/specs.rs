@@ -1031,7 +1031,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "Delete Permanently",
                 ["Photo"],
                 None,
-                "{ids?} → {deleted, ids, files, sidecars, missing, shared, kept: [{id, path, reason}], bin} — deletes from disk: each photo's file goes to the system's Recycle Bin or Trash (`bin`) with its XMP sidecar and `.swarm.json`, and the photo leaves the library. A file that can't be moved there is never erased: it stays, and so does its photo (`kept`, with why). `missing`: photos removed that had no file on disk; `shared`: photos removed whose file stays for another photo made from it. Not an undo step, and the undo history is dropped: the bin is the way back. Refused in a session that can't reach the bin (an agent's, the web); `photo.removeFromLibrary` keeps the file",
+                "{ids?} → {deleted, ids, files, sidecars, missing, shared, kept: [{id, path, reason}], bin} — deletes from disk: each photo's file goes to the system's Recycle Bin or Trash (`bin`) with its XMP sidecar and `.swarm.json`, and the photo leaves the library. A file that can't be moved there is never erased: it stays, and so does its photo (`kept`, with why). `missing`: photos removed that had no file on disk; `shared`: photos removed whose file stays for another photo made from it. Not an undo step: the bin is the way back. Earlier undo and redo steps stay, without what they did to these photos. Refused in a session that can't reach the bin (an agent's, the web); `photo.removeFromLibrary` keeps the file",
                 has_selection,
                 |s, p| {
                     let before = s.visible_cloned();

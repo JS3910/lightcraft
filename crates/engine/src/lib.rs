@@ -1657,26 +1657,74 @@ impl Session {
         failure.map_or(Ok(()), Err)
     }
 
-    /// Apply an op that cannot be taken back, because what it removed is gone from disk too ([`recycle_bin`]): journaled
-    /// like any op, but not an undo step, and the undo and redo history is dropped, since its steps name photos
-    /// that are no longer in the library. (A batch that failed part-way is journaled all the same, as in
-    /// [`Session::commit`]; the error still reaches the caller.)
-    pub(crate) fn commit_final(&mut self, op: Op) -> Result<()> {
+    /// Take `photos` out of the library for good, because their files are gone from disk too ([`recycle_bin`]): journaled
+    /// like any op, but not an undo step. The undo and redo steps stay, without what they do to these photos
+    /// ([`Session::forget_in_history`]). (A batch that failed part-way is journaled all the same, as in
+    /// [`Session::commit`], and the error reaches the caller; the steps lead nowhere known then, and are dropped.)
+    pub(crate) fn commit_final(&mut self, photos: &[PhotoId]) -> Result<()> {
+        let op = self.catalog.delete_photos_permanently_ops(photos);
+        let gone: HashSet<PhotoId> = photos.iter().copied().collect();
+        let steps = self.catalog.without(&gone);
         let fwd = op.clone();
         let applied = self.apply_through(op, Catalog::apply_new, true, None);
-        if applied.is_ok() || matches!(applied, Err(EngineError::Catalog(CatalogError::PartlyApplied { .. }))) {
+        let partly = matches!(applied, Err(EngineError::Catalog(CatalogError::PartlyApplied { .. })));
+        if applied.is_ok() || partly {
             self.pending_log.push(fwd);
             self.commits = self.commits.wrapping_add(1);
-            let mut groups = Vec::new();
-            for mut dropped in self.undo.drain(..).chain(self.redo.drain(..)) {
-                self.pending_sidecar_repairs.append(&mut dropped.retry_sidecars);
-                if let Some(step) = dropped.trash {
-                    groups.extend(step.into_recovery_groups());
-                }
+            let (undo, redo) = (std::mem::take(&mut self.undo), std::mem::take(&mut self.redo));
+            if partly {
+                self.discard_steps(undo.into_iter().chain(redo));
+            } else {
+                self.undo = self.forget_in_history(undo, &gone, steps.clone());
+                self.redo = self.forget_in_history(redo, &gone, steps);
             }
-            self.retain_trash_restores(groups);
         }
         applied.map(|_| ())
+    }
+
+    /// `history` (the undo or the redo steps, the next one last) when the photos `gone` have left the library for good: what
+    /// a step does to other photos, albums and stacks stays, and a step that did nothing else is dropped. `steps` starts
+    /// from the library as it was with the photos in it.
+    fn forget_in_history(
+        &mut self,
+        history: Vec<UndoEntry>,
+        gone: &HashSet<PhotoId>,
+        mut steps: lightcraft_catalog::without::Without<'_>,
+    ) -> Vec<UndoEntry> {
+        let mut kept = Vec::with_capacity(history.len());
+        let mut dropped = Vec::new();
+        let mut newest_first = history.into_iter().rev();
+        while let Some(mut e) = newest_first.next() {
+            let own = !changed_photos(&e.op).is_disjoint(gone);
+            if own && e.trash.is_some() {
+                // (the redo of a move to the Trash: its files are listed apart from its photos, so it can't lose some of
+                // them, and the steps past it start from where it leads)
+                dropped.push(e);
+                dropped.extend(newest_first.by_ref());
+                break;
+            }
+            if own {
+                // a file that shared its stem sidecar with a deleted one may have it to itself now: its move is decided anew
+                let stems: HashSet<String> =
+                    rename::file_sources(&e.op).iter().filter(|(id, ..)| gone.contains(id)).map(|(_, path, _)| sidecar::stem_key(path)).collect();
+                if !stems.is_empty() {
+                    e.stem_shares.retain(|(a, b), _| !stems.contains(&sidecar::stem_key(a)) && !stems.contains(&sidecar::stem_key(b)));
+                }
+                self.pending_sidecar_repairs.append(&mut e.retry_sidecars);
+            }
+            let op = steps.rewrite(std::mem::replace(&mut e.op, Op::Batch { ops: Vec::new() }));
+            e.retry_inverse = std::mem::take(&mut e.retry_inverse).into_iter().filter_map(|op| steps.rewrite(op)).collect();
+            if op.is_none() && e.folder.is_none() && e.trash.is_none() && e.retry_inverse.is_empty() {
+                dropped.push(e);
+                continue;
+            }
+            // (a renamed folder goes back also when none of its photos is left)
+            e.op = op.unwrap_or(e.op);
+            kept.push(e);
+        }
+        self.discard_steps(dropped);
+        kept.reverse();
+        kept
     }
 
     /// Keep the latest committed settings as the base for any later previews during the drag.
@@ -2174,8 +2222,13 @@ impl Session {
     }
 
     fn discard_redo(&mut self, redo: Vec<UndoEntry>) {
+        self.discard_steps(redo);
+    }
+
+    /// Hand on what the files of undo or redo steps that are dropped still need.
+    fn discard_steps(&mut self, steps: impl IntoIterator<Item = UndoEntry>) {
         let mut groups = Vec::new();
-        for mut dropped in redo {
+        for mut dropped in steps {
             self.pending_sidecar_repairs.append(&mut dropped.retry_sidecars);
             if let Some(step) = dropped.trash {
                 groups.extend(step.into_recovery_groups());
@@ -2333,7 +2386,7 @@ impl Session {
     }
 
     pub(crate) fn undo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
-        self.refuse_while_trashing("edit.undo")?;
+        self.refuse_step_while_trashing("edit.undo", self.undo.last())?;
         let mut e = self.undo.pop().ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
         let album_order = self.album_removal_order(&e.op);
         let redo = match self.apply_with_files(&mut e, fs) {
@@ -2454,7 +2507,7 @@ impl Session {
     }
 
     pub(crate) fn redo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
-        self.refuse_while_trashing("edit.redo")?;
+        self.refuse_step_while_trashing("edit.redo", self.redo.last())?;
         if let Some(job) = self.dng_redo_job() {
             return job()?.apply(self, fs);
         }

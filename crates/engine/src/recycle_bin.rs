@@ -8,8 +8,9 @@
 //! the file stays where it is, and so does the photo's record. On macOS and Linux the `trash` crate moves the file
 //! and returns an error when it cannot.
 //!
-//! The bin is the way back: the step is not an undo step, and the undo history is dropped with it (its steps name
-//! photos that are no longer in the library).
+//! The bin is the way back: the delete is not an undo step. The steps before it stay, without what they did to the photos
+//! that are gone ([`lightcraft_catalog::without`]), and while the files move a step that has nothing to do with them can
+//! be undone or redone.
 //!
 //! The work is in three steps, so the app can run the slow one off its own thread (a file takes about 80 ms on
 //! Windows): [`Plan::new`] (session) takes the busy lease, [`Plan::work`] (any thread) moves the files, and
@@ -26,11 +27,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lightcraft_catalog::{PhotoId, Source};
+use lightcraft_catalog::{Op, PhotoId, Source};
 use serde_json::{Value, json};
 
 use crate::trash_job::TrashLease;
-use crate::{Result, Session, cmd::bad};
+use crate::{Result, Session, UndoEntry, cmd::bad};
 
 /// Moves each file to the system's bin and says, per file and in order, whether it went. A file it reports as moved
 /// is no longer at its path; a file it could not move is untouched.
@@ -441,9 +442,48 @@ impl Session {
         self.leaving.contains(&id)
     }
 
+    /// Refuses `step`, the next undo or redo step, while files are on their way to the bin or the Trash. During a delete from
+    /// disk that is only a step the delete has to do with: the others go ahead.
+    pub(crate) fn refuse_step_while_trashing(&self, command: &str, step: Option<&UndoEntry>) -> Result<()> {
+        if self.leaving.is_empty() {
+            return self.refuse_while_trashing(command);
+        }
+        if self.trash_busy() && step.is_some_and(|step| self.waits_for_delete(step)) {
+            return Err(bad(command, "this step changes photos that are being deleted, or moves files: try again when the delete has finished"));
+        }
+        Ok(())
+    }
+
+    /// Whether `step` changes a photo that is being deleted, moves files, or points a photo at a file on its way to the bin.
+    fn waits_for_delete(&self, step: &UndoEntry) -> bool {
+        let files_too = step.folder.is_some() || step.trash.is_some() || step.preserve_faces.is_some() || !step.retry_sidecars.is_empty();
+        if files_too || !crate::changed_photos(&step.op).is_disjoint(&self.leaving) {
+            return true;
+        }
+        let leaving: HashSet<String> = self.leaving.iter().filter_map(|id| file_of(self, *id).flatten()).map(|path| key(&path)).collect();
+        let mut pending = vec![&step.op];
+        while let Some(op) = pending.pop() {
+            let source = match op {
+                Op::Batch { ops } => {
+                    pending.extend(ops);
+                    continue;
+                }
+                Op::SetFile { .. } => return true,
+                Op::AddPhoto { photo } => &photo.source,
+                Op::Relink { source, .. } => source,
+                _ => continue,
+            };
+            if matches!(source, Source::File { path } if leaving.contains(&key(path))) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Take the photos whose files went out of the library: albums and stacks lose them as with
     /// [`lightcraft_catalog::Catalog::delete_photos_permanently_ops`]. A photo whose file could not be moved to the bin
-    /// stays, with its file ([`Outcome::kept`]). Not an undo step; the undo history is dropped when a photo left.
+    /// stays, with its file ([`Outcome::kept`]). Not an undo step; the undo and redo steps lose what they did to the photos
+    /// that left.
     pub fn finish_delete(&mut self, command: &str, work: Work) -> Result<Outcome> {
         let Work { mut out, files, library, _lease } = work;
         if library != self.library_generation() {
@@ -453,8 +493,7 @@ impl Session {
         // a photo made from another file by now is not the one whose file went
         out.removed.retain(|id| file_of(self, *id).is_some_and(|now| files.get(id) == Some(&now)));
         if !out.removed.is_empty() {
-            let op = self.catalog.delete_photos_permanently_ops(&out.removed);
-            self.commit_final(op)?;
+            self.commit_final(&out.removed)?;
         }
         Ok(out)
     }

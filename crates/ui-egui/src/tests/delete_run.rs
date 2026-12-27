@@ -126,8 +126,12 @@ fn the_window_is_free_and_shows_progress_while_files_go_to_the_bin() {
     let shown = row(&f).unwrap();
     assert!(shown.cancellable && shown.done < shown.total && shown.total == 20, "{shown:?}");
 
-    // other photos are worked on meanwhile, and deleted: that waits its turn
+    // other photos are worked on meanwhile, undo included, and deleted: that waits its turn
+    let rating = |f: &Fixture| f.h.app.session.catalog.photo(rest[0]).unwrap().rating;
     f.run("photo.rate", json!({"ids": [rest[0].0], "rating": 4}));
+    f.run("edit.undo", json!({}));
+    assert_eq!(rating(&f), 0);
+    f.run("edit.redo", json!({}));
     f.delete(second);
     assert_eq!(f.h.app.session.visible_cloned(), rest);
 
@@ -135,7 +139,9 @@ fn the_window_is_free_and_shows_progress_while_files_go_to_the_bin() {
     assert!(f.h.step_until(T, |h| !h.app.deletes.at_work()));
     assert!(ids[..22].iter().all(|id| !f.in_library(*id)) && rest.iter().all(|id| f.in_library(*id)));
     assert_eq!(f.files(), 2);
-    assert_eq!(f.h.app.session.catalog.photo(rest[0]).unwrap().rating, 4);
+    assert_eq!(rating(&f), 4);
+    f.run("edit.undo", json!({}));
+    assert_eq!(rating(&f), 0, "the delete left the step before it alone");
     assert!(row(&f).is_none(), "the row goes with the work");
 }
 

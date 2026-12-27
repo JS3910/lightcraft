@@ -4367,9 +4367,11 @@ fn emptying_trashed_photos_of_one_album_and_stack_leaves_nothing_dangling() {
     assert_eq!(s.catalog.len(), 0);
     assert!(s.catalog.album(lightcraft_catalog::AlbumId(al)).unwrap().photos.is_empty(), "album still lists a removed photo");
     assert!(ids.iter().all(|i| s.catalog.stack_of(lightcraft_catalog::PhotoId(*i)).is_none()));
-    // (the files are in the bin: that, not undo, brings them back)
-    assert!(s.execute("edit.undo", &json!({})).is_err());
-    assert_eq!(s.catalog.len(), 0);
+    // (the files are in the bin: that, not undo, brings them back; the empty album is all that is left to undo)
+    let steps: Vec<_> = s.undo.iter().map(|e| (e.label.clone(), e.op.clone())).collect();
+    assert_eq!(steps.len(), 1, "{steps:?}");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(s.catalog.is_empty() && s.catalog.album(lightcraft_catalog::AlbumId(al)).is_none());
     let _ = std::fs::remove_dir_all(&src);
     let _ = std::fs::remove_dir_all(&bin);
 }

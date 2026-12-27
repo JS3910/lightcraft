@@ -46,7 +46,7 @@ fn library(tag: &str, photos: &[&str], others: &[&str]) -> (Session, PathBuf, Pa
     s.catalog = Catalog::new();
     s.media.file_probe = Some(Arc::new(|path: &str| {
         let name = Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if !name.ends_with(".jpg") {
+        if !name.ends_with(".jpg") && !name.ends_with(".jpeg") {
             return Err(format!("{name}: not a photo"));
         }
         Ok(ProbeInfo {
@@ -97,7 +97,7 @@ fn a_deleted_photo_goes_to_the_bin_with_the_files_that_are_only_its_own() {
         &["a.xmp", "a.jpg.xmp", "a.swarm.json", "pair.dng", "pair.xmp", "keep.xmp", "notes.txt"],
     );
     let (a, pair) = (id_of(&s, "a.jpg"), id_of(&s, "pair.jpg"));
-    // an earlier step, whose undo would name the photos about to go
+    // an earlier step that is about the photos about to go alone
     s.execute("photo.rate", &json!({"ids": [a.0, pair.0], "rating": 3})).unwrap();
     let r = s.execute("photo.deletePermanently", &json!({"ids": [a.0, pair.0]})).unwrap();
     assert_eq!((r["deleted"].as_u64(), r["files"].as_u64(), r["sidecars"].as_u64()), (Some(2), Some(2), Some(3)), "{r}");
@@ -105,10 +105,60 @@ fn a_deleted_photo_goes_to_the_bin_with_the_files_that_are_only_its_own() {
     assert_eq!(names(&bin), ["a.jpg", "a.jpg.xmp", "a.swarm.json", "a.xmp", "pair.jpg"]);
     assert_eq!(names(&dir), ["keep.jpg", "keep.xmp", "notes.txt", "pair.dng", "pair.xmp"], "another photo's files and a shared sidecar stay");
     assert!(!has(&s, "a.jpg") && !has(&s, "pair.jpg") && has(&s, "keep.jpg"));
-    // the bin is the way back, not undo
-    assert!(s.undo.is_empty() && s.redo.is_empty());
-    assert!(s.execute("edit.undo", &json!({})).is_err());
-    assert!(!has(&s, "a.jpg"));
+    // the bin is the way back, not undo: of the steps before it, only the import still has something to take back
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(s.catalog.is_empty() && s.undo.is_empty());
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert!(!has(&s, "a.jpg") && !has(&s, "pair.jpg") && has(&s, "keep.jpg"));
+}
+
+/// A delete leaves alone what undo and redo do to other photos, while its files move and after.
+#[test]
+fn steps_about_other_photos_are_undone_and_redone_during_and_after_a_delete() {
+    let (mut s, ..) = library("undo", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"], &[]);
+    let [a, b, c, d] = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"].map(|name| id_of(&s, name));
+    let rating = |s: &Session, id: PhotoId| s.catalog.photo(id).unwrap().rating;
+    let run = |s: &mut Session, command: &str| s.execute(command, &json!({}));
+    s.execute("photo.rate", &json!({"ids": [a.0, b.0], "rating": 3})).unwrap();
+    s.execute("photo.rate", &json!({"ids": [c.0], "rating": 5})).unwrap();
+    s.execute("photo.rate", &json!({"ids": [d.0], "rating": 1})).unwrap();
+    run(&mut s, "edit.undo").unwrap();
+
+    // while the files of `b` move
+    s.hide_for_delete(&[b]).unwrap();
+    let plan = Plan::new(&s, "photo.delete", &[b]).unwrap();
+    run(&mut s, "edit.undo").unwrap();
+    assert_eq!(rating(&s, c), 0);
+    assert!(run(&mut s, "edit.undo").is_err(), "the next step changes `b` too: it waits");
+    assert_eq!((rating(&s, a), rating(&s, b)), (3, 3));
+    run(&mut s, "edit.redo").unwrap();
+    assert_eq!(rating(&s, c), 5);
+
+    let out = s.finish_delete("photo.delete", plan.work(&AtomicBool::new(false), &|_, _| ())).unwrap();
+    s.show_after_delete(&[b]);
+    assert_eq!(out.removed, [b]);
+    run(&mut s, "edit.redo").unwrap();
+    assert_eq!(rating(&s, d), 1, "what was undone before the delete can still be done again");
+    for _ in 0..3 {
+        run(&mut s, "edit.undo").unwrap();
+    }
+    assert_eq!([a, c, d].map(|id| rating(&s, id)), [0, 0, 0], "and `a` has its own part of the shared step undone");
+    assert!(!has(&s, "b.jpg"));
+}
+
+/// Two files share a sidecar, are renamed together, and the one the sidecar belonged to is deleted: undoing the rename
+/// takes the sidecar along with the file that has it to itself now.
+#[test]
+fn undoing_a_rename_brings_the_sidecar_a_deleted_photo_left_to_the_other() {
+    let (mut s, dir, _) = library("undo-rename", &["p.jpeg", "p.jpg"], &["p.xmp"]);
+    let ids = ["p.jpeg", "p.jpg"].map(|name| id_of(&s, name).0);
+    s.execute("photo.rename", &json!({"ids": ids, "template": "{name}-new"})).unwrap();
+    assert_eq!(names(&dir), ["p-new.jpeg", "p-new.jpg", "p-new.xmp"]);
+    s.execute("photo.deletePermanently", &json!({"ids": [ids[0]]})).unwrap();
+    assert_eq!(names(&dir), ["p-new.jpg", "p-new.xmp"]);
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(names(&dir), ["p.jpg", "p.xmp"]);
+    assert!(has(&s, "p.jpg"));
 }
 
 #[test]

@@ -6,7 +6,8 @@ use crate::REDO_WITHOUT_TRASH;
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!("edit.undo", "Undo", ["Edit"], Some("Cmd+Z"), "{}", can_undo, |s, _| {
-            s.refuse_while_trashing("edit.undo")?;
+            // (an open drag ends as a step of its own, which is the one to undo then)
+            s.refuse_step_while_trashing("edit.undo", s.undo.last().filter(|_| s.interaction.is_none()))?;
             s.end_interaction()?;
             Ok(json!({"undone": s.undo_step()?}))
         }),
