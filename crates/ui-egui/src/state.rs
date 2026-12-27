@@ -686,7 +686,7 @@ pub struct UiState {
     pub unnamed_selected: std::collections::HashSet<(u64, usize)>,
     #[serde(skip)]
     pub unnamed_anchor: Option<usize>,
-    /// The boxes of the selected faces, which tell a face from another one that takes its index.
+    /// The boxes of the faces selected or rejected in place, which tell a face from another one that takes its index.
     #[serde(skip)]
     pub held_boxes: crate::panels::face_tile::HeldBoxes,
     /// The stacks of the Unnamed faces opened in place, as the faces of them when they were opened: a stack is open while it

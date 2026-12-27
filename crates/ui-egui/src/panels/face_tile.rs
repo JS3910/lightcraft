@@ -188,14 +188,14 @@ fn box_of(app: &LightcraftApp, key: FaceKey) -> Option<lightcraft_geom::Rect> {
 }
 
 /// The view holds the faces `keys` from now on: remember their boxes.
-fn hold(app: &mut LightcraftApp, keys: impl IntoIterator<Item = FaceKey>) {
+pub fn hold(app: &mut LightcraftApp, keys: impl IntoIterator<Item = FaceKey>) {
     let boxes: Vec<_> = keys.into_iter().filter_map(|k| Some((k, box_of(app, k)?))).collect();
     app.ui.held_boxes.boxes.extend(boxes);
 }
 
 /// Let go of the faces whose place in their photo now holds another box. Face boxes are numbered by their place in the photo's
 /// list, so when one is removed in the loupe or by automation, or a photo's metadata is read again, a later face takes its
-/// index: nobody selected that one. (A removal in the view itself moves what it holds along: [`after_removal`].)
+/// index: nobody selected or rejected that one. (A removal in the view itself moves what it holds along: [`after_removal`].)
 pub fn follow_boxes(app: &mut LightcraftApp) {
     let revision = Some(app.session.catalog.revision);
     if app.ui.held_boxes.revision == revision {
@@ -203,12 +203,13 @@ pub fn follow_boxes(app: &mut LightcraftApp) {
     }
     let was = std::mem::take(&mut app.ui.held_boxes.boxes);
     let (mut boxes, mut gone) = (HashMap::new(), HashSet::new());
-    for key in &app.ui.unnamed_selected {
-        let now = box_of(app, *key);
-        if was.get(key).is_some_and(|b| Some(*b) != now) {
-            gone.insert(*key);
+    let rejected = [&app.ui.rejected_faces, &app.ui.rejected_unnamed, &app.ui.rejected_confirmed];
+    for key in app.ui.unnamed_selected.iter().copied().chain(rejected.into_iter().flat_map(|set| set.keys())) {
+        let now = box_of(app, key);
+        if was.get(&key).is_some_and(|b| Some(*b) != now) {
+            gone.insert(key);
         } else if let Some(now) = now {
-            boxes.insert(*key, now);
+            boxes.insert(key, now);
         }
     }
     app.ui.held_boxes = HeldBoxes { boxes, revision };
@@ -216,6 +217,9 @@ pub fn follow_boxes(app: &mut LightcraftApp) {
         return;
     }
     app.ui.unnamed_selected.retain(|k| !gone.contains(k));
+    for set in [&mut app.ui.rejected_faces, &mut app.ui.rejected_unnamed, &mut app.ui.rejected_confirmed] {
+        set.retain(|k| !gone.contains(&k));
+    }
     // (the tile a Shift-click would select from may have been one of them)
     app.ui.unnamed_anchor = None;
 }

@@ -99,26 +99,29 @@ impl Rejected {
     /// Forget the faces that are not in `present` (named, removed, or gone from the People view with their photo): the
     /// later ones move up in the places they had.
     pub fn retain_present(&mut self, present: &std::collections::HashSet<(u64, usize)>) {
-        let gone: Vec<usize> = self.faces.iter().filter(|(f, _)| !present.contains(&(f.photo, f.index))).map(|(_, at)| *at).collect();
+        self.retain(|key| present.contains(&key));
+    }
+
+    /// Forget the faces whose photo is not in `photos` (an edit took it out of the People view).
+    pub fn retain_photos(&mut self, photos: &std::collections::HashSet<u64>) {
+        self.retain(|(photo, _)| photos.contains(&photo));
+    }
+
+    /// Forget the faces `keep` says no to: the later ones move up in the places they had.
+    pub fn retain(&mut self, keep: impl Fn(face_tile::FaceKey) -> bool) {
+        let gone: Vec<usize> = self.faces.iter().filter(|(f, _)| !keep((f.photo, f.index))).map(|(_, at)| *at).collect();
         if gone.is_empty() {
             return;
         }
-        self.faces.retain(|(f, _)| present.contains(&(f.photo, f.index)));
+        self.faces.retain(|(f, _)| keep((f.photo, f.index)));
         for (_, at) in &mut self.faces {
             *at = at.saturating_sub(gone.iter().filter(|g| **g < *at).count());
         }
     }
 
-    /// Forget the faces whose photo is not in `photos` (an edit took it out of the People view).
-    pub fn retain_photos(&mut self, photos: &std::collections::HashSet<u64>) {
-        let gone: Vec<usize> = self.faces.iter().filter(|(f, _)| !photos.contains(&f.photo)).map(|(_, at)| *at).collect();
-        if gone.is_empty() {
-            return;
-        }
-        self.faces.retain(|(f, _)| photos.contains(&f.photo));
-        for (_, at) in &mut self.faces {
-            *at = at.saturating_sub(gone.iter().filter(|g| **g < *at).count());
-        }
+    /// The faces remembered.
+    pub fn keys(&self) -> impl Iterator<Item = face_tile::FaceKey> + '_ {
+        self.faces.iter().map(|(f, _)| (f.photo, f.index))
     }
 
     pub fn contains(&self, key: (u64, usize)) -> bool {
@@ -453,6 +456,7 @@ pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, gallery: &Gallery, l
         _ => (&lists.confirmed, lists.confirmed_entries.get(..lists.visible).unwrap_or(&lists.confirmed_entries)),
     };
     if let face_tile::Rejection::Rejected(keys) = face_tile::reject(app, ctx, gallery, order, face, by) {
+        face_tile::hold(app, keys.iter().copied());
         for key in keys {
             let Some(at) = faces.iter().position(|f| (f.photo, f.index) == key) else { continue };
             let Some(f) = faces.get(at) else { continue };

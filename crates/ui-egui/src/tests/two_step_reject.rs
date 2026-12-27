@@ -251,6 +251,21 @@ fn a_selection_does_not_pass_to_the_face_that_takes_its_index() {
     assert_eq!(regions(&h, p1), 2, "the face at the index keeps its box");
 }
 
+/// A face rejected in place shows a question mark, and one more reject removes its box: neither may happen to the face that takes
+/// its index.
+#[test]
+fn a_rejection_in_place_does_not_pass_to_the_face_that_takes_its_index() {
+    let (mut h, p1, _) = three_in_a_photo();
+    suggest(&mut h, &[(p1, 1, "Ann Lee")]);
+    click(&mut h, button("unnamed", "hide", p1, 1));
+    assert!(h.app.ui.rejected_unnamed.contains((p1.0, 1)));
+    remove_first_box(&mut h, p1);
+    resuggest(&mut h, &[(p1, 1, "Bob Ray")]);
+    assert!(pt::widgets(&mut h, "unnamed-face-confirm:").contains(&button("unnamed", "confirm", p1, 1)), "it shows its suggestion");
+    click(&mut h, button("unnamed", "hide", p1, 1));
+    assert_eq!((regions(&h, p1), rejects(&h, p1, 1)), (2, vec!["Bob Ray".to_string()]), "its first reject removes no box");
+}
+
 #[test]
 fn the_delete_key_rejects_the_selected_unnamed_faces() {
     let (mut h, [_, p1, p2]) = people();

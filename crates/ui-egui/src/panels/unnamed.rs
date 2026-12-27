@@ -920,6 +920,7 @@ fn shown<'a>(f: &'a UnnamedFace, rejected: &super::person::Rejected) -> Option<&
 pub fn reject(app: &mut LightcraftApp, ctx: &egui::Context, list: &Unnamed, face: FaceKey, by: face_tile::By) {
     let order = entries_open(list, &app.ui.rejected_unnamed, &app.ui.unnamed_open);
     if let face_tile::Rejection::Rejected(keys) = face_tile::reject(app, ctx, &Gallery::Unnamed, &order, face, by) {
+        face_tile::hold(app, keys.iter().copied());
         for (at, f) in list.faces.iter().enumerate() {
             // (only the faces rejected are remembered: the other faces of an open stack still show the stack's suggestion)
             for m in f.members().iter().filter(|m| keys.contains(&(m.photo, m.index))) {
