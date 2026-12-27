@@ -276,7 +276,8 @@ suggest names for the ones you have not:
   opens the box on it the same way. Clearing the box of a named face and pressing Enter removes the name.
   Pointing at the label of a suggested face (box or label) also shows a check to the left of the name and a circle with a slash to its right, inside the label: the check names the face with the suggestion, the circle says it is not that person (see Rejecting a name); a named face and a face with no suggestion show neither, and the corner × still removes the box in one click.
 - **The name box** completes what you type from the people you have already named, in the box itself with the completed
-  part selected: Backspace removes it, so a new name that begins like an existing one can still be typed. A short list of
+  part selected: Backspace removes it, so a new name that begins like an existing one can still be typed. The letters you
+  typed stay as you typed them while the rest is added; saving gives the name the person's spelling. A short list of
   matching names (at most seven; names that begin with what you typed before names where a later word does) sits below,
   best match first: within each group the people the face looks most like come first, each with its similarity as a
   percentage, and the box completes to the first one (`faces.rank` gives the ranking of every named person for a face;

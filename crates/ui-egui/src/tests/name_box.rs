@@ -128,7 +128,7 @@ fn the_box_opens_with_the_name_selected_and_typing_replaces_it() {
 fn typing_the_start_of_a_name_completes_it_and_backspace_removes_the_completed_part() {
     let (mut h, id) = loupe([None, None, None]);
     open(&mut h, 0);
-    type_text(&mut h, "bo");
+    type_text(&mut h, "Bo");
     assert_eq!(shown(&h), "Bob Ray", "completed in the box");
     key(&mut h, "backspace");
     assert_eq!(shown(&h), "Bo", "only the completed part went");
@@ -146,12 +146,12 @@ fn typing_over_a_selected_name_completes_too() {
     let (mut h, id) = loupe([Some("Zed"), None, None]);
     suggest(&mut h, id, &[(1, Some("Bob Ray"), &[])]);
     open(&mut h, 0);
-    type_text(&mut h, "an");
+    type_text(&mut h, "An");
     assert_eq!(shown(&h), "Ann Lee", "the typed letters replaced the selected name, and completed");
     key(&mut h, "escape");
     open(&mut h, 1);
-    type_text(&mut h, "j");
-    assert_eq!(shown(&h), "Joanna Ann", "a later word is not completed, a name that begins with j is");
+    type_text(&mut h, "J");
+    assert_eq!(shown(&h), "Joanna Ann", "a later word is not completed, a name that begins with J is");
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn the_name_that_looks_most_like_the_face_is_completed_and_listed_first() {
     // Anna Fox, though two other people look more like the face and Anders comes first alphabetically
     suggest(&mut h, id, &[(0, None, &[("Bob Ray", 0.9), ("Anna Fox", 0.8), ("Joanna Ann", 0.7), ("Ann Lee", 0.5), ("Anders Bo", 0.31)])]);
     open(&mut h, 0);
-    type_text(&mut h, "an");
+    type_text(&mut h, "An");
     assert_eq!(shown(&h), "Anna Fox");
     assert_eq!(listed(&mut h), ["Anna Fox", "Ann Lee", "Anders Bo", "Joanna Ann"]);
     key(&mut h, "enter");
@@ -322,7 +322,7 @@ fn a_face_with_no_ranking_gets_matching_names_alphabetically() {
     more_people(&mut h, id);
     suggest(&mut h, id, &[]);
     open(&mut h, 0);
-    type_text(&mut h, "an");
+    type_text(&mut h, "An");
     assert_eq!(shown(&h), "Anders Bo");
     assert_eq!(listed(&mut h), ["Anders Bo", "Ann Lee", "Anna Fox", "Joanna Ann"]);
 }
@@ -337,6 +337,23 @@ fn opening_the_box_starts_no_embedding() {
     assert!(h.app.ui.name_edit.is_some());
     assert!(h.app.session.activity.list().is_empty(), "no task for the box: {:?}", h.app.session.activity.list());
     let _ = id;
+}
+
+#[test]
+fn typed_letters_keep_their_capitalization_and_saving_gives_the_persons_spelling() {
+    let (mut h, id) = loupe([None, Some("Ann Lee"), None]);
+    open(&mut h, 0);
+    type_text(&mut h, "bo");
+    assert_eq!(shown(&h), "bob Ray", "the typed part stays as typed, the rest of the name is added");
+    key(&mut h, "enter");
+    assert_eq!(names(&h, id)[0], n("Bob Ray"));
+    // a face that has the name already: its capitalization can be changed by typing it, letter by letter
+    open(&mut h, 1);
+    for letter in "ann lee".chars() {
+        type_text(&mut h, &letter.to_string());
+    }
+    key(&mut h, "enter");
+    assert_eq!(names(&h, id)[1], n("ann lee"));
 }
 
 #[test]
