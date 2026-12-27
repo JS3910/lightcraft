@@ -21,6 +21,8 @@
 - Quitting during a delete waits for the files in hand, so the library never lists photos whose files it just deleted.
 
 ### People, filter and name box fixes
+- The background face scan looks at a picture as the app shows it. It turned a HEIC photo a second time, turned
+  a picture whose XMP alone states an orientation, and saw the hidden colours under transparent parts.
 - Tab in the name box on a photo's only face saves the name and closes the box. It opened again with the old name, and
   Enter then put that back.
 - A screenshot drawn off screen (`ui.screenshot` with `headless`) no longer closes an open name box.

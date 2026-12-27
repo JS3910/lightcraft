@@ -342,7 +342,8 @@ Turning recognition on starts a scan of the whole library, once, in the backgrou
   pick up another photo's work on top of its own, and when whole photos ran there, more photos at once was no faster and the
   cores stood idle.
 - **The picture.** A raw is read through its embedded preview. A picture file (JPEG, PNG, TIFF and the like) is read as it
-  is, upright, 8-bit, fitted to 2048 pixels and never enlarged; it is not developed, since default settings change nothing
+  is, upright as the app shows it (an orientation that only its XMP states is not applied, there as here), transparent parts
+  on white, 8-bit, fitted to 2048 pixels and never enlarged; it is not developed, since default settings change nothing
   in it and developing cost a trip to the GPU per photo. Anything that cannot be read that way is rendered as before.
 - **The models on the GPU.** The photos that are ready for the detector at the same moment go to it in one run (up to 8),
   and so do the faces for the recogniser (those of up to 16 photos); two runs of each model may be on their way at once,
