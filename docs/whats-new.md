@@ -26,6 +26,8 @@
 - A photo the face detector fails on no longer makes the scan skip the other photos that were looked at together with it.
 - Enter in an unchanged name box on a face tile saves the name the box shows. When the scan suggested someone else while
   the box was open, the face got that name instead. On a stack, Enter now names every face of it, not only the first.
+- A photo with many faces opens faster in a large library: a face is compared with everyone named when its name box opens,
+  not all faces of the photo as soon as it is shown.
 - The name box leaves the letters you type as you type them when it completes a name, so the capitalization of a name can be
   changed by typing it. A name of someone already named still gets that person's spelling.
 - Tab in the name box on a photo's only face saves the name and closes the box. It opened again with the old name, and

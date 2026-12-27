@@ -281,7 +281,8 @@ suggest names for the ones you have not:
   matching names (at most seven; names that begin with what you typed before names where a later word does) sits below,
   best match first: within each group the people the face looks most like come first, each with its similarity as a
   percentage, and the box completes to the first one (`faces.rank` gives the ranking of every named person for a face;
-  it uses only what the background scan has already embedded and never embeds anything). A face the scan has not looked
+  it uses only what the background scan has already embedded and never embeds anything, and since it goes through every named
+  face of the library, it is asked when a face's box opens, not for the other faces of the photo). A face the scan has not looked
   at, or recognition being off, gets the matching names alphabetically, without percentages. Up and Down walk the list, a
   click picks one. Enter saves (the listed
   name, else the text), Esc cancels and restores what was there, a click outside saves text you changed and otherwise just
