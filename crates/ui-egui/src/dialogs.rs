@@ -1203,14 +1203,6 @@ pub(crate) fn toast_created_folder(app: &mut LightcraftApp, ctx: &egui::Context,
     }
 }
 
-/// What a dialog that moves files or deletes them from disk says when it is done.
-fn files_done_text(dlg: &Dialog, r: &serde_json::Value) -> String {
-    match dlg {
-        Dialog::MovePhotos { name, .. } => crate::panels::left::moved_text(r["moved"].as_u64().unwrap_or(0), name),
-        _ => crate::menus::deleted_text(r),
-    }
-}
-
 /// The dialog's confirm was pressed: do it. Whether the dialog closes.
 fn confirmed(app: &mut LightcraftApp, ctx: &egui::Context, dlg: &mut Dialog) -> bool {
     let mut closed = false;
@@ -1273,11 +1265,6 @@ fn confirmed(app: &mut LightcraftApp, ctx: &egui::Context, dlg: &mut Dialog) -> 
         Ok(r) if matches!(dlg, Dialog::NewAlbum { .. }) && r.get("skipped").and_then(serde_json::Value::as_u64).is_some_and(|n| n > 0) => {
             // albums hold library photos (issue #684): say which part of the selection stayed out
             crate::panels::grid::toast_skipped(app, ctx, &r);
-            closed = true;
-        }
-        // a move says how it went, or why nothing moved; a delete from disk what went to the bin and what stayed
-        Ok(r) if matches!(dlg, Dialog::MovePhotos { .. } | Dialog::ConfirmDelete { disk: true, .. } | Dialog::DeleteFromDisk { .. }) => {
-            app.toast(ctx, files_done_text(dlg, &r));
             closed = true;
         }
         // (nor is a refusal to delete a preset group dropped in silence: another library opened, the group changed;

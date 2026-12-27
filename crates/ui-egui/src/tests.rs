@@ -29,6 +29,7 @@ mod crop_rotate;
 mod crop_tool;
 mod curve;
 mod date_picker;
+mod delete_run;
 mod dialog_copy;
 mod dialog_fit;
 mod dialog_primary;

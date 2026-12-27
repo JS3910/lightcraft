@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Deleting from disk no longer freezes the window
+- Delete from Disk, Delete Permanently and Empty Recently Deleted now work in the background. The question closes and the
+  photos leave the grid at once, and you can go on working. **Deleting photos from disk** in the activity stack shows how
+  far it is, and its ✕ stops it: photos it did not reach come back, with their files. Another delete asked for meanwhile
+  waits its turn.
+- Looking for the sidecars of the deleted photos took longer than deleting them in a folder with many files. It is now
+  one look at the folder.
+- Quitting during a delete waits for the files in hand, so the library never lists photos whose files it just deleted.
+
 ### People, filter and name box fixes
 - Tab in the name box on a photo's only face saves the name and closes the box. It opened again with the old name, and
   Enter then put that back.

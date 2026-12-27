@@ -3725,6 +3725,7 @@ fn the_delete_question_offers_delete_from_disk_and_delete_permanently_asks_first
     assert!(h.app.session.catalog.photo(first).is_some(), "choosing is not doing");
     let r = h.request("ui.dialog.confirm", json!({}), T);
     assert_eq!(r["ok"], true, "{r}");
+    h.settle(SETTLE);
     assert!(h.app.session.catalog.photo(first).is_none(), "gone from the library, not waiting in Recently Deleted");
 
     // Delete Permanently, from the menu and from the right-click menu's way in
@@ -3739,6 +3740,7 @@ fn the_delete_question_offers_delete_from_disk_and_delete_permanently_asks_first
     assert_eq!(h.app.ui.dialog, Some(Dialog::DeleteFromDisk { count: 1, empty: true }));
     let r = h.request("ui.dialog.confirm", json!({}), T);
     assert_eq!(r["ok"], true, "{r}");
+    h.settle(SETTLE);
     assert!(h.app.session.catalog.photo(second).is_none());
 }
 

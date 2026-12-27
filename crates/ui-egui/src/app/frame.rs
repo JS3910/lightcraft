@@ -172,6 +172,7 @@ impl LightcraftApp {
         sync::poll(self, ctx);
         sync::poll_run(self, ctx);
         trash_run::poll(self, ctx);
+        crate::delete_run::poll(self, ctx);
         panels::notices::poll_trash_quit(self);
         // Import commits batches and must not run twice in one host frame. The first layout pass
         // and a hidden logic tick both report pass index 0; a second pass reports 1. A wall-clock

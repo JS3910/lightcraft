@@ -375,15 +375,26 @@ fn confirm_here(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Val
         #[cfg(not(target_arch = "wasm32"))]
         Dialog::Immich { opts } => crate::immich::start_import(app, opts),
         Dialog::ConfirmDelete { disk, .. } => {
-            let r = app.run("photo.delete", if *disk { json!({"disk": true}) } else { json!({}) });
+            let r = if *disk {
+                let photos = app.session.selected();
+                crate::delete_run::start(app, "photo.delete", photos)
+            } else {
+                app.run("photo.delete", json!({}))
+            };
             // the next question opens on this way (only a choice that was offered, and that worked)
             if r.is_ok() && app.session.recycle_bin.is_some() {
                 app.ui.settings.delete_from_disk = *disk;
             }
             r
         }
-        Dialog::DeleteFromDisk { empty: true, .. } => app.run("library.emptyRecentlyDeleted", json!({})),
-        Dialog::DeleteFromDisk { .. } => app.run("photo.deletePermanently", json!({})),
+        Dialog::DeleteFromDisk { empty: true, .. } => {
+            let photos = app.session.catalog.photos().filter(|p| p.deleted).map(|p| p.id).collect();
+            crate::delete_run::start(app, "library.emptyRecentlyDeleted", photos)
+        }
+        Dialog::DeleteFromDisk { .. } => {
+            let photos = app.session.selected();
+            crate::delete_run::start(app, "photo.deletePermanently", photos)
+        }
         Dialog::MovePhotos { ids, folder, dont_ask, library, .. } => {
             // another library opened meanwhile (from the menu bar, an agent): these numbers are
             // other photos there

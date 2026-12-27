@@ -651,9 +651,9 @@ fn run_answer(r: &SyncReport, crashed: bool, stopped: bool, not_saved: &[String]
 /// Commit what the worker readied (called every frame); when it is done, one undo step and a
 /// word on what happened.
 pub fn poll_run(app: &mut LightcraftApp, ctx: &egui::Context) {
-    // While Move Files to Trash is at work, what the worker readied waits and goes in afterwards: a
-    // step may restore a photo whose file is leaving.
-    let trashing = app.trash_run.is_some();
+    // While Move Files to Trash or a delete from disk is at work, what the worker readied waits and goes in afterwards:
+    // a step may restore a photo whose file is leaving.
+    let trashing = app.trash_run.is_some() || app.deletes.at_work();
     let Some(run) = app.sync_run.as_mut() else { return };
     ctx.request_repaint_after(std::time::Duration::from_millis(100));
     if run.guard.is_cancelled() {

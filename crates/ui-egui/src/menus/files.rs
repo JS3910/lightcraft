@@ -62,27 +62,30 @@ pub fn confirm_delete_from_disk(app: &mut LightcraftApp, empty: bool) -> bool {
     true
 }
 
-/// What a delete from disk did, for its toast: how many photos went, and how many stayed with why (the reply of
-/// `photo.deletePermanently`).
-pub fn deleted_text(r: &Value) -> String {
+/// What a delete from disk did, for its toast: how many photos went, how many stayed with why, and how many were not
+/// reached because it was stopped.
+pub fn deleted_text(out: &lightcraft_engine::recycle_bin::Outcome) -> String {
     let bin = crate::i18n::tr(lightcraft_engine::recycle_bin::bin_name());
-    let n = r["deleted"].as_u64().unwrap_or(0);
-    let gone = if n == 1 {
-        crate::i18n::tr_format!("1 photo deleted; its file is in the {bin}", bin = bin)
-    } else {
-        crate::i18n::tr_format!("{n} photos deleted; their files are in the {bin}", n = n, bin = bin)
-    };
-    let kept = r["kept"].as_array().map_or(0, Vec::len);
-    if kept == 0 {
-        return gone;
+    let mut said = Vec::new();
+    match (out.removed.len(), out.kept.len() + out.stopped) {
+        (0, 1..) => {}
+        (1, _) => said.push(crate::i18n::tr_format!("1 photo deleted; its file is in the {bin}", bin = bin)),
+        (n, _) => said.push(crate::i18n::tr_format!("{n} photos deleted; their files are in the {bin}", n = n, bin = bin)),
     }
-    let why = r["kept"][0]["reason"].as_str().unwrap_or_default();
-    let stayed = if kept == 1 {
-        crate::i18n::tr_format!("1 photo was kept, with its file: {why}", why = why)
-    } else {
-        crate::i18n::tr_format!("{kept} photos were kept, with their files: {why}", kept = kept, why = why)
-    };
-    if n == 0 { stayed } else { format!("{gone}. {stayed}") }
+    if let Some(first) = out.kept.first() {
+        let (kept, why) = (out.kept.len(), &first.reason);
+        said.push(if kept == 1 {
+            crate::i18n::tr_format!("1 photo was kept, with its file: {why}", why = why)
+        } else {
+            crate::i18n::tr_format!("{kept} photos were kept, with their files: {why}", kept = kept, why = why)
+        });
+    }
+    match out.stopped {
+        0 => {}
+        1 => said.push(crate::i18n::tr("Stopped: 1 photo was kept, with its file").to_string()),
+        n => said.push(crate::i18n::tr_format!("Stopped: {n} photos were kept, with their files", n = n)),
+    }
+    said.join(". ")
 }
 
 /// Platform-appropriate label for revealing a file in the system file manager.

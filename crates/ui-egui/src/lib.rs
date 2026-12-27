@@ -29,6 +29,7 @@ pub mod channel;
 mod command_error;
 pub mod control;
 mod crop_suggestions;
+pub mod delete_run;
 pub mod destination;
 pub mod dialogs;
 pub mod docking;
@@ -503,6 +504,8 @@ pub struct LightcraftApp {
     /// ([`immich::answer_waiting`]).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) immich_replies: Vec<(u64, std::sync::mpsc::Sender<control::ControlResponse>)>,
+    /// Delete from Disk at work in the background, and the ones that wait for it.
+    pub deletes: delete_run::Deletes,
     /// Move Files to Trash at work in the background.
     pub trash_run: Option<trash_run::TrashRun>,
     /// The Erase questions Move Files to Trash has yet to ask, waiting for the dialog slot to be

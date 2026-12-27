@@ -49,7 +49,7 @@ const LIST_FOLDER_AT: usize = 8;
 const WHAT: &str = "move files to the Trash";
 
 /// Refuses competing file commands until the moves are committed or put back.
-struct TrashLease {
+pub(crate) struct TrashLease {
     /// Keep a successor from opening the library until the last move or put-back finishes.
     library_lock: Option<Arc<LibraryLock>>,
     active_library: Weak<()>,
@@ -61,7 +61,7 @@ struct TrashLease {
 }
 
 impl TrashLease {
-    fn take(s: &Session, c: &str) -> Result<Self> {
+    pub(crate) fn take(s: &Session, c: &str) -> Result<Self> {
         s.trash_busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| bad(c, "files are already being moved to the Trash: wait for that to finish"))?;

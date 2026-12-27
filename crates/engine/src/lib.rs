@@ -736,6 +736,9 @@ pub struct Session {
     /// other photos the view's source and filter pass ([`Session::with_stacks`]).
     folded: Arc<std::collections::HashMap<PhotoId, Vec<PhotoId>>>,
     visible_key: Option<ViewKey>,
+    /// Photos whose files are on the way to the system's bin: in the library until they are there, in no view
+    /// ([`Session::hide_for_delete`]).
+    pub(crate) leaving: std::collections::HashSet<PhotoId>,
     /// The minute used for a cached view whose rules depend on the session clock.
     visible_clock_minute: Option<String>,
     /// [`Self::people_view_photos_for_more`] for the generation of [`Self::visible`] it was worked out from and the person.
@@ -1126,6 +1129,7 @@ impl Session {
             visible_unstacked: Vec::new().into(),
             folded: Default::default(),
             visible_key: None,
+            leaving: Default::default(),
             visible_clock_minute: None,
             more_photos: None,
             hold_view: false,
@@ -3631,6 +3635,9 @@ impl Session {
                 // only the photos the query kept (library photos, not Local browse records) are checked
                 let (cat, avail) = (&self.catalog, &self.media.availability);
                 visible.retain(|id| cmd::missing::is_missing(cat, avail, *id));
+            }
+            if !self.leaving.is_empty() {
+                visible.retain(|id| !self.leaving.contains(id));
             }
             self.visible_unstacked = visible.as_slice().into();
             self.folded = if self.source == LibrarySource::RecentlyDeleted {

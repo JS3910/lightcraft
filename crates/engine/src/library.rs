@@ -1247,6 +1247,7 @@ impl Session {
             log::info!("library: {dropped} task(s) waiting in line were dropped with the old library");
         }
         // (nothing of the list the last library showed is this one's)
+        self.leaving.clear();
         self.refresh_view();
         self.library_generation = crate::LIBRARY_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.follow_library();

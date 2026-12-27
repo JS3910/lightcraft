@@ -531,9 +531,9 @@ pub fn tick(app: &mut LightcraftApp, ctx: &egui::Context) {
     }
     ctx.request_repaint_after(std::time::Duration::from_millis(100));
     let Some(run) = task.run.as_mut() else { return };
-    // While Move Files to Trash is at work, the readied batches wait here and go in afterwards: a
+    // While Move Files to Trash or a delete from disk is at work, the readied batches wait here and go in afterwards: a
     // batch may restore a photo whose file is leaving.
-    let batches = if app.trash_run.is_some() { Some(Vec::new()) } else { run.next_batches() };
+    let batches = if app.trash_run.is_some() || app.deletes.at_work() { Some(Vec::new()) } else { run.next_batches() };
     let finished = batches.is_none();
     // (here the frames do the work, so the next one follows at once)
     #[cfg(target_arch = "wasm32")]

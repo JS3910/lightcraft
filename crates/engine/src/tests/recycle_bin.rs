@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lightcraft_catalog::{Catalog, PhotoId};
 use serde_json::{Value, json};
@@ -11,6 +12,7 @@ use serde_json::{Value, json};
 use crate::Session;
 use crate::import::{ImportMode, import};
 use crate::media::ProbeInfo;
+use crate::recycle_bin::Plan;
 
 /// A stand-in for the system's bin: a file "moved to the bin" is moved into the folder `bin`. A file with `locked` in
 /// its name is one the bin does not take (as Windows does not recycle a file on a network share).
@@ -70,6 +72,13 @@ fn id_of(s: &Session, name: &str) -> PhotoId {
 
 fn has(s: &Session, name: &str) -> bool {
     s.catalog.photos().any(|p| p.file_name == name)
+}
+
+/// The names of the photos the view shows, sorted.
+fn listed(s: &mut Session) -> Vec<String> {
+    let mut names: Vec<String> = s.visible_cloned().iter().map(|id| s.catalog.photo(*id).unwrap().file_name.clone()).collect();
+    names.sort();
+    names
 }
 
 /// The names in `dir`, sorted.
@@ -184,4 +193,35 @@ fn delete_from_disk_takes_a_collapsed_stack_and_emptying_takes_recently_deleted_
     assert_eq!((r["deleted"].as_u64(), r["files"].as_u64()), (Some(1), Some(1)), "{r}");
     assert_eq!(names(&dir), ["d.jpg"]);
     assert!(has(&s, "d.jpg") && s.catalog.len() == 1);
+}
+
+/// A delete that is stopped has deleted the photos it reached, file and record, and left the others as they were: hidden
+/// while it was at work, shown again after it.
+#[test]
+fn a_stopped_delete_leaves_the_photos_it_did_not_reach() {
+    let photos: Vec<String> = (0..30).map(|i| format!("p{i:02}.jpg")).collect();
+    let (mut s, dir, bin) = library("stopped", &photos.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+    let ids: Vec<PhotoId> = photos[..28].iter().map(|name| id_of(&s, name)).collect();
+    // (the ✕ comes while the first files move)
+    let stop = Arc::new(AtomicBool::new(false));
+    let (moving, pressed) = (moving_to(bin.clone()), stop.clone());
+    s.recycle_bin = Some(Arc::new(move |paths: &[PathBuf]| {
+        pressed.store(true, Ordering::Relaxed);
+        moving(paths)
+    }));
+
+    s.hide_for_delete(&ids).unwrap();
+    assert_eq!(listed(&mut s), ["p28.jpg", "p29.jpg"], "they leave the view at once");
+    assert!(s.selected().iter().all(|id| !ids.contains(id)), "and the selection");
+    let plan = Plan::new(&s, "photo.delete", &ids).unwrap();
+    assert!(Plan::new(&s, "photo.delete", &ids).is_err(), "one at a time");
+    assert!(s.execute("photo.rename", &json!({"template": "x"})).is_err(), "no file is renamed under it");
+    let work = plan.work(&stop, &|_, _| ());
+    let out = s.finish_delete("photo.delete", work).unwrap();
+    s.show_after_delete(&ids);
+
+    assert!(!out.removed.is_empty() && out.stopped > 0 && out.removed.len() + out.stopped == ids.len(), "{out:?}");
+    assert_eq!(listed(&mut s), names(&dir), "the library lists the files that are there, and shows them again");
+    assert_eq!(names(&bin).len(), out.files);
+    assert!(!s.trash_busy(), "another delete may start");
 }

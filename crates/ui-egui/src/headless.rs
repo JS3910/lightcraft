@@ -533,6 +533,7 @@ impl Headless {
             || self.app.sync.is_some()
             || self.app.sync_run.is_some()
             || self.app.trash_run.is_some()
+            || self.app.deletes.at_work()
             || crate::panels::trash_files::checking(&self.app)
             || self.app.import.is_some()
             || self.exporting()

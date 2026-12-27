@@ -354,6 +354,7 @@ pub(crate) fn defer_quit(app: &mut LightcraftApp) -> bool {
     if app.quit_force_trash {
         return false;
     }
+    crate::delete_run::stop_for_quit(app);
     match &app.trash_run {
         Some(run) => run.cancel.store(true, Ordering::Relaxed),
         None if !app.session.trash_busy() => return false,

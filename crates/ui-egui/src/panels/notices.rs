@@ -360,7 +360,7 @@ pub(crate) fn poll_trash_quit(app: &mut LightcraftApp) {
         app.ui.quit = true;
     } else if app.quit_prompt.is_none() && app.tick_now() - since >= STALL_SECONDS {
         // (a run was stopped by the quit request, and stays stopped if the quit is cancelled)
-        let text = if app.trash_run.is_some() {
+        let text = if app.trash_run.is_some() || app.deletes.at_work() {
             crate::i18n::tr(
                 "LightCraft is still waiting for the current file operation. Moving files was stopped: photos not reached stay in the library, also if you cancel quitting. If you force quit, some files may be moved to the Trash without those changes being recorded in the library.",
             )

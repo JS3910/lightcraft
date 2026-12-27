@@ -317,6 +317,7 @@ impl LightcraftApp {
             immich_task: None,
             #[cfg(not(target_arch = "wasm32"))]
             immich_replies: Vec::new(),
+            deletes: Default::default(),
             trash_run: None,
             trash_erase_later: Default::default(),
             lightroom: None,
@@ -1146,6 +1147,8 @@ impl LightcraftApp {
     /// A host is already exiting and can no longer settle Trash work on later frames.
     pub fn finish_background_file_work_at_exit(&mut self) {
         trash_run::settle_at_exit(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::delete_run::settle_at_exit(self);
         // a Photo Server import quit in the middle leaves its downloads in the temp folder otherwise
         #[cfg(not(target_arch = "wasm32"))]
         self.session.stop_immich_import_at_exit(std::time::Duration::from_secs(2));
@@ -1648,7 +1651,7 @@ impl LightcraftApp {
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for LightcraftApp {
     fn drop(&mut self) {
-        if self.trash_run.is_some() {
+        if self.trash_run.is_some() || self.deletes.at_work() {
             self.finish_background_file_work_at_exit();
             if let Err(e) = self.session.close_library() {
                 log::error!("saving the library failed: {e}");

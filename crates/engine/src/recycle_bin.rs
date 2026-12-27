@@ -11,6 +11,12 @@
 //! The bin is the way back: the step is not an undo step, and the undo history is dropped with it (its steps name
 //! photos that are no longer in the library).
 //!
+//! The work is in three steps, so the app can run the slow one off its own thread (a file takes about 80 ms on
+//! Windows): [`Plan::new`] (session) takes the busy lease, [`Plan::work`] (any thread) moves the files, and
+//! [`Session::finish_delete`] (session) takes the photos whose files went out of the library, in one change. The app
+//! hides the photos meanwhile ([`Session::hide_for_delete`]). The commands run the steps one after the other
+//! ([`delete_from_disk`]).
+//!
 //! What moves the files is a hook ([`crate::Session::recycle_bin`]). The desktop app and the command line install the
 //! system's ([`crate::Session::with_system_bin`]); a session without one (an agent's, the web build, a test) refuses
 //! these commands and points at `photo.removeFromLibrary`, which keeps the file.
@@ -18,10 +24,12 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lightcraft_catalog::{PhotoId, Source};
 use serde_json::{Value, json};
 
+use crate::trash_job::TrashLease;
 use crate::{Result, Session, cmd::bad};
 
 /// Moves each file to the system's bin and says, per file and in order, whether it went. A file it reports as moved
@@ -154,6 +162,8 @@ pub struct Outcome {
     pub shared: usize,
     /// Photos that stay, each with its file, because the file could not be moved to the bin.
     pub kept: Vec<Kept>,
+    /// Photos that stay, each with its file, because the work was stopped before it reached them.
+    pub stopped: usize,
 }
 
 impl Outcome {
@@ -178,132 +188,302 @@ pub const UNAVAILABLE: &str =
 /// The names that share a photo's stem and go with it: `IMG_1.xmp` and `IMG_1.swarm.json` beside `IMG_1.jpg`.
 const STEM_COMPANIONS: [&str; 2] = ["xmp", "swarm.json"];
 
-/// The files that go with the photo files in `gone` (each already moved to the bin) and nothing else: `<file>.xmp`
-/// always; `<stem>.xmp` and `<stem>.swarm.json` when no other file left in the folder has that stem (a raw and its
-/// JPEG share `IMG_1.xmp`: it stays while either does).
-fn companions(gone: &[PathBuf]) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut folders: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-    for file in gone {
-        let Some(dir) = file.parent() else { continue };
-        let listing = folders
-            .entry(dir.to_path_buf())
-            .or_insert_with(|| std::fs::read_dir(dir).map(|entries| entries.filter_map(|e| e.ok().map(|e| e.path())).collect()).unwrap_or_default());
-        let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
-        let same = |a: &str, b: &str| if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b };
-        let named = |listing: &[PathBuf], wanted: &str| {
-            listing.iter().find(|p| p.is_file() && p.file_name().is_some_and(|n| same(&n.to_string_lossy(), wanted))).cloned()
-        };
-        if let Some(own) = named(listing, &format!("{name}.xmp")) {
-            found.push(own);
-        }
-        let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        if stem.is_empty() {
-            continue;
-        }
-        let is_companion = |n: &str| STEM_COMPANIONS.iter().any(|ext| same(n, &format!("{stem}.{ext}")));
-        // another file of this stem still in the folder (the photo itself is gone from disk by now)
-        let stem_in_use = listing.iter().any(|p| {
-            p.exists()
-                && p.file_name().is_some_and(|n| {
-                    let n = n.to_string_lossy();
-                    !is_companion(&n) && Path::new(n.as_ref()).file_stem().is_some_and(|s| same(&s.to_string_lossy(), &stem))
-                })
-        });
-        if stem_in_use {
-            continue;
-        }
-        for ext in STEM_COMPANIONS {
-            if let Some(p) = named(listing, &format!("{stem}.{ext}"))
-                && !found.contains(&p)
-            {
-                found.push(p);
-            }
-        }
-    }
-    found
+/// A name as it is compared with another in its folder: on Windows without regard to case.
+fn name_key(name: &str) -> String {
+    if cfg!(windows) { name.to_lowercase() } else { name.to_string() }
 }
 
-/// Move the files of photos `ids` to the system's bin and take the photos out of the library: albums and stacks lose
-/// them as with [`lightcraft_catalog::Catalog::delete_photos_permanently_ops`]. A photo whose file cannot be moved to
-/// the bin stays, with its file ([`Outcome::kept`]). Not an undo step; the undo history is dropped when a photo left.
-pub(crate) fn delete_from_disk(s: &mut Session, command: &str, ids: &[PhotoId]) -> Result<Outcome> {
-    let trash = s.recycle_bin.clone().ok_or_else(|| bad(command, UNAVAILABLE))?;
-    let mut seen = HashSet::new();
-    let ids: Vec<PhotoId> = ids.iter().copied().filter(|id| seen.insert(*id) && s.catalog.photo(*id).is_some()).collect();
-    // files other photos of the library are made from stay
-    let used_elsewhere: HashSet<String> = s
-        .catalog
-        .photos()
-        .filter(|p| !seen.contains(&p.id))
-        .filter_map(|p| match &p.source {
-            Source::File { path } => Some(key(path)),
-            _ => None,
-        })
-        .collect();
-    let mut out = Outcome::default();
-    // each file once, with the photos made from it
-    let mut files: Vec<(PathBuf, String, Vec<PhotoId>)> = Vec::new();
-    let mut place: HashMap<String, usize> = HashMap::new();
-    for id in &ids {
-        let path = match s.catalog.photo(*id).map(|p| &p.source) {
-            Some(Source::File { path }) => path.clone(),
-            _ => {
+/// The name of `path` without its last extension.
+fn stem_of(name: &str) -> String {
+    Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// Whether `name` is a sidecar named after the stem `stem` (both as [`name_key`] gives them).
+fn is_companion(name: &str, stem: &str) -> bool {
+    STEM_COMPANIONS.iter().any(|ext| name.strip_prefix(stem).and_then(|rest| rest.strip_prefix('.')) == Some(*ext))
+}
+
+/// What is in one folder: read once, then kept up to date as files go. Looking up a sidecar asks the disk nothing about
+/// the folder's other files, so a delete costs the same per photo in a folder of ten files and of ten thousand.
+#[derive(Default)]
+struct Folder {
+    /// Each name as compared, and as written.
+    names: HashMap<String, String>,
+    /// How many names have each stem, its own sidecars left out.
+    stems: HashMap<String, usize>,
+}
+
+impl Folder {
+    fn of(names: impl IntoIterator<Item = String>) -> Folder {
+        let mut folder = Folder::default();
+        for name in names {
+            let key = name_key(&name);
+            let stem = stem_of(&key);
+            if !is_companion(&key, &stem) {
+                *folder.stems.entry(stem).or_default() += 1;
+            }
+            folder.names.insert(key, name);
+        }
+        folder
+    }
+
+    fn read(dir: &Path) -> Folder {
+        let entries = std::fs::read_dir(dir).map(|entries| entries.filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().to_string())));
+        entries.map(Folder::of).unwrap_or_default()
+    }
+
+    /// The file called `name` is not in the folder any more.
+    fn gone(&mut self, name: &str) {
+        let key = name_key(name);
+        if self.names.remove(&key).is_none() {
+            return;
+        }
+        let stem = stem_of(&key);
+        if !is_companion(&key, &stem)
+            && let Some(n) = self.stems.get_mut(&stem)
+        {
+            *n = n.saturating_sub(1);
+        }
+    }
+
+    /// Takes out the names of the files that go with the photo file `name`, which is gone, and nothing else:
+    /// `<file>.xmp` always; `<stem>.xmp` and `<stem>.swarm.json` when no other file left in the folder has that stem (a
+    /// raw and its JPEG share `IMG_1.xmp`: it stays while either does).
+    fn take_companions(&mut self, name: &str) -> Vec<String> {
+        let key = name_key(name);
+        let stem = stem_of(&key);
+        let mut wanted = vec![format!("{key}.xmp")];
+        if !stem.is_empty() && self.stems.get(&stem).is_none_or(|n| *n == 0) {
+            wanted.extend(STEM_COMPANIONS.iter().map(|ext| format!("{stem}.{ext}")));
+        }
+        wanted.iter().filter_map(|w| self.names.remove(w)).collect()
+    }
+}
+
+/// The folders files are being deleted from.
+#[derive(Default)]
+struct Folders(HashMap<PathBuf, Folder>);
+
+impl Folders {
+    /// The files that go with the photo files in `gone`, each already moved to the bin ([`Folder::take_companions`]).
+    fn companions(&mut self, gone: &[PathBuf]) -> Vec<PathBuf> {
+        let parts = || gone.iter().filter_map(|file| Some((file.parent()?, file.file_name()?.to_string_lossy())));
+        // (all of them first: a raw and its JPEG that went together leave their sidecar to nobody)
+        for (dir, name) in parts() {
+            self.0.entry(dir.to_path_buf()).or_insert_with(|| Folder::read(dir)).gone(&name);
+        }
+        let mut found = Vec::new();
+        for (dir, name) in parts() {
+            let Some(folder) = self.0.get_mut(dir) else { continue };
+            found.extend(folder.take_companions(&name).into_iter().map(|n| dir.join(n)).filter(|p| p.is_file()));
+        }
+        found
+    }
+}
+
+/// How many files are handed to the bin at a time: the work can be stopped, and says how far it is, between two hands.
+const AT_ONCE: usize = 8;
+
+/// A delete from disk that is about to start: what is to go, worked out from the library. While it (or its [`Work`])
+/// lives, the commands that would move or bring back a file wait ([`Session::trash_busy`]).
+pub struct Plan {
+    /// The photos, each with the file it is made from (none for a demo photo).
+    photos: Vec<(PhotoId, Option<String>)>,
+    /// Those of their files that a photo which stays is made from too ([`key`]).
+    used_elsewhere: HashSet<String>,
+    bin: RecycleBin,
+    library: u64,
+    lease: TrashLease,
+}
+
+/// What a [`Plan`] did, for [`Session::finish_delete`] to take into the library.
+pub struct Work {
+    out: Outcome,
+    /// The file each photo of the plan was made from.
+    files: HashMap<PhotoId, Option<String>>,
+    library: u64,
+    _lease: TrashLease,
+}
+
+fn file_of(s: &Session, id: PhotoId) -> Option<Option<String>> {
+    s.catalog.photo(id).map(|p| match &p.source {
+        Source::File { path } => Some(path.clone()),
+        _ => None,
+    })
+}
+
+impl Plan {
+    /// Refused without a bin, and while files are on their way to the bin already.
+    pub fn new(s: &Session, command: &str, ids: &[PhotoId]) -> Result<Plan> {
+        let bin = s.recycle_bin.clone().ok_or_else(|| bad(command, UNAVAILABLE))?;
+        let lease = TrashLease::take(s, command)?;
+        let mut going = HashSet::new();
+        let photos: Vec<_> = ids.iter().filter(|id| going.insert(**id)).filter_map(|id| Some((*id, file_of(s, *id)?))).collect();
+        let files: HashSet<String> = photos.iter().filter_map(|(_, path)| path.as_deref().map(key)).collect();
+        let used_elsewhere = s
+            .catalog
+            .photos()
+            .filter(|p| !going.contains(&p.id))
+            .filter_map(|p| match &p.source {
+                Source::File { path } => Some(key(path)).filter(|k| files.contains(k)),
+                _ => None,
+            })
+            .collect();
+        Ok(Plan { photos, used_elsewhere, bin, library: s.library_generation(), lease })
+    }
+
+    /// Move the files to the bin, on any thread. `progress` is told how many photos are done, of how many; `stop` ends the
+    /// work after the files in hand, and what it has not reached stays.
+    pub fn work(self, stop: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Work {
+        let Plan { photos, used_elsewhere, bin, library, lease } = self;
+        let mut out = Outcome::default();
+        // each file once, with the photos made from it
+        let mut files: Vec<(PathBuf, Vec<PhotoId>)> = Vec::new();
+        let mut place: HashMap<String, usize> = HashMap::new();
+        for (id, path) in &photos {
+            let Some(path) = path else {
                 out.missing += 1;
                 out.removed.push(*id);
                 continue;
-            }
-        };
-        let k = key(&path);
-        if used_elsewhere.contains(&k) {
-            out.shared += 1;
-            out.removed.push(*id);
-            continue;
-        }
-        match std::fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_dir() => out.kept.push(Kept { id: *id, path, reason: "this is a folder, not a file".into() }),
-            Ok(_) => match place.get(&k) {
-                Some(i) => {
-                    if let Some(entry) = files.get_mut(*i) {
-                        entry.2.push(*id);
-                    }
-                }
-                None => {
-                    place.insert(k, files.len());
-                    files.push((PathBuf::from(&path), path, vec![*id]));
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                out.missing += 1;
+            };
+            let k = key(path);
+            if used_elsewhere.contains(&k) {
+                out.shared += 1;
                 out.removed.push(*id);
+            } else if let Some((_, made_from_it)) = place.get(&k).and_then(|i| files.get_mut(*i)) {
+                made_from_it.push(*id);
+            } else {
+                place.insert(k, files.len());
+                files.push((PathBuf::from(path), vec![*id]));
             }
-            Err(e) => out.kept.push(Kept { id: *id, path, reason: e.to_string() }),
+        }
+        let total = photos.len();
+        let mut folders = Folders::default();
+        let mut hands = files.chunks(AT_ONCE);
+        progress(out.removed.len(), total);
+        while !stop.load(Ordering::Relaxed)
+            && let Some(hand) = hands.next()
+        {
+            move_hand(hand, &bin, &mut folders, &mut out);
+            progress(out.removed.len() + out.kept.len(), total);
+        }
+        out.stopped = hands.flatten().map(|(_, photos)| photos.len()).sum();
+        Work { out, files: photos.into_iter().collect(), library, _lease: lease }
+    }
+}
+
+/// Move a few files to the bin, then the files that go with those that went.
+fn move_hand(hand: &[(PathBuf, Vec<PhotoId>)], bin: &RecycleBin, folders: &mut Folders, out: &mut Outcome) {
+    let keep = |out: &mut Outcome, path: &Path, photos: &[PhotoId], reason: String| {
+        out.kept.extend(photos.iter().map(|id| Kept { id: *id, path: path.to_string_lossy().to_string(), reason: reason.clone() }));
+    };
+    let mut there = Vec::new();
+    for (path, photos) in hand {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() => keep(out, path, photos, "this is a folder, not a file".into()),
+            Ok(_) => there.push((path, photos)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                out.missing += photos.len();
+                out.removed.extend(photos);
+            }
+            Err(e) => keep(out, path, photos, e.to_string()),
         }
     }
-    let paths: Vec<PathBuf> = files.iter().map(|(p, ..)| p.clone()).collect();
-    let mut results = if paths.is_empty() { Vec::new() } else { trash(&paths) }.into_iter();
+    if there.is_empty() {
+        return;
+    }
+    let mut results = bin(&there.iter().map(|(path, _)| (*path).clone()).collect::<Vec<_>>()).into_iter();
     let mut gone = Vec::new();
-    for (path, text, photos) in files {
+    for (path, photos) in there {
         // (a hook that answered for fewer files than it was given moved none of the rest)
         let result = results.next().unwrap_or_else(|| Err(format!("not moved to the {}", bin_name())));
         // believed only when the file is really gone from its place
-        let result = result.and_then(|()| if std::fs::symlink_metadata(&path).is_ok() { Err("the file is still there".to_string()) } else { Ok(()) });
+        let result = result.and_then(|()| if std::fs::symlink_metadata(path).is_ok() { Err("the file is still there".to_string()) } else { Ok(()) });
         match result {
             Ok(()) => {
                 out.files += 1;
                 out.removed.extend(photos);
-                gone.push(path);
+                gone.push(path.clone());
             }
-            Err(reason) => out.kept.extend(photos.into_iter().map(|id| Kept { id, path: text.clone(), reason: reason.clone() })),
+            Err(reason) => keep(out, path, photos, reason),
         }
     }
-    let with = companions(&gone);
+    let with = folders.companions(&gone);
     if !with.is_empty() {
-        out.sidecars = trash(&with).into_iter().filter(|moved| moved.is_ok()).count();
+        out.sidecars += bin(&with).into_iter().filter(|moved| moved.is_ok()).count();
     }
-    if !out.removed.is_empty() {
-        let op = s.catalog.delete_photos_permanently_ops(&out.removed);
-        s.commit_final(op)?;
+}
+
+impl Session {
+    /// Leave photos `ids` out of the views while their files are on the way to the bin, and move the selection on as when
+    /// they are gone. They are in the library until [`Session::finish_delete`]; [`Session::show_after_delete`] brings
+    /// back those that stay.
+    pub fn hide_for_delete(&mut self, ids: &[PhotoId]) -> Result<()> {
+        let before = self.visible_cloned();
+        // an open drag ends first, as its own undo step (the selection moves on)
+        self.end_interaction()?;
+        self.leaving.extend(ids);
+        self.visible_key = None;
+        crate::cmd::library::select_after_deletion(self, &before);
+        Ok(())
     }
-    Ok(out)
+
+    /// Photos `ids` are shown again, those of them that are still in the library.
+    pub fn show_after_delete(&mut self, ids: &[PhotoId]) {
+        for id in ids {
+            self.leaving.remove(id);
+        }
+        self.visible_key = None;
+    }
+
+    /// Whether photo `id` is left out of the views because it is being deleted ([`Session::hide_for_delete`]).
+    pub fn is_leaving(&self, id: PhotoId) -> bool {
+        self.leaving.contains(&id)
+    }
+
+    /// Take the photos whose files went out of the library: albums and stacks lose them as with
+    /// [`lightcraft_catalog::Catalog::delete_photos_permanently_ops`]. A photo whose file could not be moved to the bin
+    /// stays, with its file ([`Outcome::kept`]). Not an undo step; the undo history is dropped when a photo left.
+    pub fn finish_delete(&mut self, command: &str, work: Work) -> Result<Outcome> {
+        let Work { mut out, files, library, _lease } = work;
+        if library != self.library_generation() {
+            // (these ids are other photos here)
+            return Err(bad(command, "another library was opened while the photos were being deleted: it still lists those whose files are gone"));
+        }
+        // a photo made from another file by now is not the one whose file went
+        out.removed.retain(|id| file_of(self, *id).is_some_and(|now| files.get(id) == Some(&now)));
+        if !out.removed.is_empty() {
+            let op = self.catalog.delete_photos_permanently_ops(&out.removed);
+            self.commit_final(op)?;
+        }
+        Ok(out)
+    }
+}
+
+/// Move the files of photos `ids` to the system's bin and take the photos out of the library, one step after the other
+/// on this thread.
+pub(crate) fn delete_from_disk(s: &mut Session, command: &str, ids: &[PhotoId]) -> Result<Outcome> {
+    let work = Plan::new(s, command, ids)?.work(&AtomicBool::new(false), &|_, _| ());
+    s.finish_delete(command, work)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Folder;
+
+    fn taken(folder: &mut Folder, photo: &str) -> Vec<String> {
+        folder.gone(photo);
+        let mut taken = folder.take_companions(photo);
+        taken.sort();
+        taken
+    }
+
+    /// The sidecar two files share goes with the last of them, whichever delete takes it.
+    #[test]
+    fn a_shared_sidecar_goes_with_the_last_file_that_uses_it() {
+        let mut folder = Folder::of(["p.jpg", "p.dng", "p.xmp", "p.dng.xmp", "p.swarm.json", "p2.xmp"].map(String::from));
+        assert!(taken(&mut folder, "p.jpg").is_empty(), "the raw is still there");
+        assert_eq!(taken(&mut folder, "p.dng"), ["p.dng.xmp", "p.swarm.json", "p.xmp"]);
+        assert!(folder.names.contains_key("p2.xmp"), "another photo's sidecar stays");
+    }
 }
