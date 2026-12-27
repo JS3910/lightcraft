@@ -347,7 +347,8 @@ Turning recognition on starts a scan of the whole library, once, in the backgrou
   in it and developing cost a trip to the GPU per photo. Anything that cannot be read that way is rendered as before.
 - **The models on the GPU.** The photos that are ready for the detector at the same moment go to it in one run (up to 8),
   and so do the faces for the recogniser (those of up to 16 photos); two runs of each model may be on their way at once,
-  within what the pace allows the GPU. A run costs a trip to the card and back, and photos that each made their own trips
+  within what the pace allows the GPU. When the photos of a detector run cannot go through together, each goes by itself, and
+  only the ones that fail on their own count as failed. A run costs a trip to the card and back, and photos that each made their own trips
   kept it nearly idle. On the CPU each photo runs the models itself, on its own thread.
 - **Memory** limits the number of photos at once as much as the processor does: a photo in progress holds up to about
   180 MB (measured with developed pictures; peak memory grew by that much per extra worker). They may hold half of the
