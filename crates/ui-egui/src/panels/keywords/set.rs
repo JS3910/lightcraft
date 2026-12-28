@@ -16,11 +16,12 @@ use super::suggestions::{own_name, shared_names};
 use super::{Chip, boxes, note};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
+use crate::state::Dialog;
 use crate::theme::Tokens;
 use crate::widgets::{HitArea, measuring, menu_divider, menu_field_with_id, menu_row, register_response, text_button};
 
 /// A set has this many places, one for each number key.
-const PLACES: usize = 9;
+pub(super) const PLACES: usize = 9;
 /// A place is this tall, and this far from the next one: its focus ring fits between them.
 const PLACE_H: f32 = 24.0;
 const GAP: f32 = 4.0;
@@ -116,25 +117,16 @@ fn choices(app: &mut LightcraftApp, ui: &mut Ui, chosen: Option<&KeywordSet>) {
     if action(ui, "keywordSetMenu:new", crate::i18n::tr("New Set…")) {
         new_set(app);
     }
-    if let Some(set) = chosen
-        && action(ui, "keywordSetMenu:edit", crate::i18n::tr("Edit Set…"))
-    {
+    let Some(set) = chosen else { return };
+    let name = set.name.replace('&', "&&");
+    if action(ui, "keywordSetMenu:edit", &crate::i18n::tr_format!("Edit “{name}”…", name = name)) {
         edit_set(app, set);
     }
-    if action(ui, "keywordSetMenu:save", crate::i18n::tr("Save Current Keywords as Set…")) {
-        app.ui.dialog = Some(crate::state::Dialog::TextPrompt {
-            title: "Save Keyword Set".into(),
-            hint: "Set name".into(),
-            value: String::new(),
-            command: "keyword.saveSet".into(),
-            params: json!({}),
-            key: "name".into(),
-        });
+    if action(ui, "keywordSetMenu:duplicate", &crate::i18n::tr_format!("Duplicate “{name}”…", name = name)) {
+        duplicate_set(app, set);
     }
-    if let Some(set) = chosen
-        && action(ui, "keywordSetMenu:delete", &crate::i18n::tr_format!("Delete “{current}”", current = set.name.replace('&', "&&")))
-    {
-        let _ = app.run("keyword.deleteSet", json!({"name": set.name}));
+    if action(ui, "keywordSetMenu:delete", &crate::i18n::tr_format!("Delete “{name}”…", name = name)) {
+        app.ui.dialog = Some(Dialog::DeleteKeywordSet { name: set.name.clone() });
     }
 }
 
@@ -152,14 +144,30 @@ fn action(ui: &mut Ui, id: &str, label: &str) -> bool {
 /// Opens the set editor with nine empty places.
 fn new_set(app: &mut LightcraftApp) {
     let slots = vec![String::new(); PLACES];
-    app.ui.dialog = Some(crate::state::Dialog::KeywordSet { replaces: None, name: String::new(), slots, as_new: false });
+    app.ui.dialog = Some(Dialog::KeywordSet { replaces: None, duplicate: false, name: String::new(), given: slots.clone(), slots });
 }
 
 /// Opens the set editor on `set`.
 fn edit_set(app: &mut LightcraftApp, set: &KeywordSet) {
     let mut slots = set.keywords.clone();
     slots.resize(PLACES, String::new());
-    app.ui.dialog = Some(crate::state::Dialog::KeywordSet { replaces: Some(set.name.clone()), name: set.name.clone(), slots, as_new: false });
+    app.ui.dialog =
+        Some(Dialog::KeywordSet { replaces: Some(set.name.clone()), duplicate: false, name: set.name.clone(), given: slots.clone(), slots });
+}
+
+/// Opens the set editor for a new set with the keywords of `set`, under a name no set has.
+fn duplicate_set(app: &mut LightcraftApp, set: &KeywordSet) {
+    let copy = crate::i18n::tr_format!("{name} copy", name = set.name);
+    let taken = |name: &str| app.session.keyword_sets.iter().any(|x| same(x.name.trim(), name));
+    let mut name = copy.clone();
+    let mut n = 2_usize;
+    while taken(&name) {
+        name = format!("{copy} {n}");
+        n = n.saturating_add(1);
+    }
+    let mut slots = set.keywords.clone();
+    slots.resize(PLACES, String::new());
+    app.ui.dialog = Some(Dialog::KeywordSet { replaces: None, duplicate: true, name, given: slots.clone(), slots });
 }
 
 /// The nine places of `set`, side by side in two columns when every name fits there beside its check, else in one. What
@@ -333,15 +341,4 @@ impl Place {
 pub(super) fn keys_hint(ui: &egui::Ui) -> String {
     let (first, last) = (key(ui, 1), key(ui, PLACES));
     crate::i18n::tr_format!("Keywords you add appear here; {first}–{last} apply them.", first = first, last = last)
-}
-
-/// The slots typed in the set editor, each the keyword its name means
-/// ([`lightcraft_catalog::Catalog::resolve_typed`]). A keyword the edited set holds (`held`) stays as it is: one
-/// deleted from the library is not swapped for another called the same.
-pub(crate) fn typed_slots(
-    catalog: &lightcraft_catalog::Catalog,
-    slots: &[String],
-    held: &[String],
-) -> Result<Vec<String>, lightcraft_catalog::keywords::SeveralKeywords> {
-    slots.iter().map(|k| if held.contains(k) { Ok(k.clone()) } else { catalog.resolve_typed(k).one() }).collect()
 }

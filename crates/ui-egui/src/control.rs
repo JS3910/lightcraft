@@ -496,6 +496,7 @@ fn dialog_stays_open<T>(app: &LightcraftApp, d: &crate::state::Dialog, r: &Resul
                     // a report that can't be written or opened keeps what was typed (#1128 review)
                     | crate::state::Dialog::ReportBug { .. }
                     | crate::state::Dialog::TextPrompt { .. }
+                    | crate::state::Dialog::KeywordSet { .. }
                     | crate::state::Dialog::PasteSettings { .. }
             )
             || keeps_photo_server_open(d)))
@@ -678,7 +679,7 @@ fn confirm_dialog(app: &mut LightcraftApp, ctx: &egui::Context) -> Outcome {
             // a refused one-line prompt says why on screen, as with its button, and so does an album dialog asked
             // in another library (it closes); a folder made says where
             match (&r, &d) {
-                (Err(e), crate::state::Dialog::TextPrompt { .. }) => app.toast_error(ctx, e.clone()),
+                (Err(e), crate::state::Dialog::TextPrompt { .. } | crate::state::Dialog::KeywordSet { .. }) => app.toast_error(ctx, e.clone()),
                 (Err(e), _) if crate::dialogs::asked_in_another_library(app, &d) => app.toast_error(ctx, e.clone()),
                 (Ok(made), crate::state::Dialog::TextPrompt { .. }) => crate::dialogs::toast_created_folder(app, ctx, &d, made),
                 _ => {}

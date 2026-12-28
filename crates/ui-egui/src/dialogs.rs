@@ -951,7 +951,10 @@ fn dialog_title(app: &LightcraftApp, dlg: &Dialog) -> String {
         Dialog::KeywordTag { .. } => "Edit Keyword",
         Dialog::DeleteKeyword { .. } => "Delete Keyword",
         Dialog::MoveKeyword { .. } => "Merge Keywords",
-        Dialog::KeywordSet { .. } => "Edit Keyword Set",
+        Dialog::KeywordSet { replaces: Some(_), .. } => "Edit Keyword Set",
+        Dialog::KeywordSet { duplicate: true, .. } => "Duplicate Keyword Set",
+        Dialog::KeywordSet { .. } => "New Keyword Set",
+        Dialog::DeleteKeywordSet { .. } => "Delete Keyword Set",
         Dialog::MergeKeywords { .. } => "Merge Keywords",
         Dialog::NewSmartAlbum { .. } => "Create Smart Album",
         Dialog::AllMetadata { .. } => "All Metadata",
@@ -1102,6 +1105,7 @@ fn fixed_ok_label(app: &LightcraftApp, dlg: &Dialog, informational: bool) -> &'s
         Dialog::ConfirmDelete { disk: true, .. } | Dialog::DeleteFromDisk { .. } => "Delete from Disk",
         Dialog::ConfirmDelete { .. }
         | Dialog::DeleteKeyword { .. }
+        | Dialog::DeleteKeywordSet { .. }
         | Dialog::DeleteEffects { .. }
         | Dialog::DeleteProfileGroup { .. }
         | Dialog::DeletePresetGroup { .. } => "Delete",
@@ -2783,10 +2787,11 @@ fn dialog_content(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, body_m
         Dialog::Settings { tab } => crate::panels::settings::window(app, ui, tab, body_max),
         Dialog::SamModel { error, .. } => sam_model_body(app, ui, error.as_deref()),
         Dialog::KeywordTag { .. } => keyword_tag_body(app, ui, t, confirm, dlg),
-        // Edit Keyword Set owns its framework dialog above, not this legacy body dispatcher.
+        // The keyword set editor owns its framework dialog above, not this legacy body dispatcher.
         Dialog::KeywordSet { .. } => {}
         Dialog::MoveKeyword { .. } => move_keyword_body(ui, t, dlg),
         Dialog::DeleteKeyword { .. } => delete_keyword_body(ui, t, dlg),
+        Dialog::DeleteKeywordSet { name } => keyword_set::delete_body(ui, t, name),
         Dialog::SaveEffect { name, group, fields, amount, brush } => {
             if crate::panels::mask_effects::save_body(app, ui, name, group, fields, amount, brush) {
                 *confirm = true;

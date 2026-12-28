@@ -455,7 +455,7 @@ fn renaming_a_set_alone_keeps_its_keywords() {
     assert_eq!(set_named(&mut s, "Ceremonies")["keywords"], json!(["ceremony"]));
 }
 
-/// A new set (`new: true`, what Edit Set… on Recent Keywords saves) never takes another set's
+/// A new set (`new: true`, what New Set… and Duplicate save) never takes another set's
 /// name: saving over it silently is refused.
 #[test]
 fn a_new_set_doesnt_take_a_sets_name() {
