@@ -1,7 +1,7 @@
 //! On This Photo: the field that adds keywords, the selection's keywords as capsules, and what a capsule does. The
 //! button under them opens the keywords as text in their place (`edit_text.rs`).
 
-use craft::ui::contract::{Props as _, Show as _, ShowContainer as _, Trigger};
+use craft::ui::contract::{Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Divider, Elide, Shade, Text};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::style::TypeRole;
@@ -15,6 +15,7 @@ use super::edit_text::{edit_box, is_open, open_button};
 use super::hold::kept_room;
 use super::keys::{keep_focus, saw};
 use super::model::{Chip, Group, Line, is_shown, lines, measured, path_lines};
+use super::mouse;
 use super::{boxes, note};
 use crate::LightcraftApp;
 use crate::widgets::{measuring, text_button};
@@ -25,9 +26,10 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[Phot
     boxes::framed(ui, |ui| {
         title(app, ui, selection);
         boxes::contents(ui, |ui| {
+            let room = kept_room(ui.ctx(), app.session.library_generation(), !selection.is_empty());
             if selection.is_empty() {
                 note(ui, crate::i18n::tr("Select photos to give them keywords.").to_owned(), TypeRole::Body, Shade::Muted);
-                ui.add_space(kept_room(ui.ctx(), app.session.library_generation()));
+                ui.add_space(room);
                 return;
             }
             let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
@@ -40,6 +42,7 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[Phot
                 ui.add_space(gap.item);
                 open_button(app, ui, selection);
             }
+            ui.add_space(room);
         });
     });
 }
@@ -254,7 +257,7 @@ fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, line: &Line, select
     }
     if !measuring(ui) {
         crate::widgets::register_response(widget, shown.response.rect, &shown.response);
-        if ui.is_enabled() && shown.clicked() {
+        if ui.is_enabled() && shown.clicked() && mouse::once(&shown.response) {
             app.ui.keyword_chips_all = then;
         }
     }
@@ -272,10 +275,12 @@ fn chip(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &Chip, name: &str, row_w:
         return;
     }
     register(ui, c, &drawn);
-    if drawn.removed {
+    // (the next keyword comes under the pointer: the second press of a double-click leaves it alone)
+    if drawn.removed && mouse::once(&drawn.cross) {
         remove(app, ui.ctx(), c);
     }
     if drawn.opened {
+        mouse::click(&drawn.body);
         // (a held key would go on to run the menu's first row)
         crate::shortcuts::use_up_held_keys(ui.ctx());
     }
@@ -284,7 +289,7 @@ fn chip(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &Chip, name: &str, row_w:
         return;
     }
     Menu::context(crate::i18n::tr("Keyword"), &drawn.body)
-        .opened_by(&drawn.body, Trigger::Click)
+        .opened_by(&drawn.body, mouse::opens_menu(&drawn.body))
         .id_salt(("keyword-chip-menu", c.path.to_lowercase()))
         .show(ui, |ui, _| menu(app, ui, c));
 }

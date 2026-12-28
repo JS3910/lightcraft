@@ -14,7 +14,7 @@ use lightcraft_engine::cmd::keywords::{current_keywords, current_set};
 use serde_json::json;
 
 use super::model::{chip_label, spoken_name};
-use super::{Chip, boxes, note};
+use super::{Chip, boxes, hold, mouse, note};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::theme::Tokens;
@@ -171,7 +171,7 @@ fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, more: usize) {
         return;
     }
     crate::widgets::register_response(if all { "kwSuggestFewer" } else { "kwSuggestMore" }, shown.response.rect, &shown.response);
-    if ui.is_enabled() && shown.clicked() {
+    if ui.is_enabled() && shown.clicked() && mouse::once(&shown.response) {
         app.ui.keyword_suggestions_all = !all;
     }
 }
@@ -209,7 +209,8 @@ impl Row {
         let count = some.map(|c| crate::i18n::tr_format!("{have} of {of}", have = c.have, of = c.of));
         let whole = self.face(ui, rect, shown.hovered(), on, count.into_iter().chain(key).collect::<Vec<_>>().join(" · "), alone);
         shown.face_under_ring();
-        let clicked = real && ui.is_enabled() && ui.is_visible() && ui.clip_rect().intersects(rect) && shown.clicked();
+        let clicked =
+            real && ui.is_enabled() && ui.is_visible() && ui.clip_rect().intersects(rect) && shown.clicked() && mouse::once(&shown.response);
         let path = one_line(&self.keyword).replace(SEP, " › ");
         // (it lies over the next rows, so only when it says more than the row)
         let tip = match some {
@@ -222,6 +223,7 @@ impl Row {
         if !clicked || app.session.library_generation() != generation || app.session.active() != active || app.session.selected() != selection {
             return;
         }
+        hold::clicked(ui.ctx(), hold::Part::Suggestions);
         self.clicked(app, on);
     }
 

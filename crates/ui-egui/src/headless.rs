@@ -412,6 +412,15 @@ impl Headless {
         self.after_raw_input_hook = Some(Box::new(hook));
     }
 
+    /// Before the control request `method`: when it is a click, waits until it can't become a double-click with the click
+    /// before it.
+    #[cfg(test)]
+    pub(crate) fn apart_from_the_last_click(&mut self, method: &str) {
+        while matches!(method, "ui.clickWidget" | "ui.click") && self.view.ctx.input(|i| i.pointer.time_since_last_click()) < 0.35 {
+            self.step();
+        }
+    }
+
     /// The next frame carries the window's close request, as the close button (or the host's Quit)
     /// sends it.
     #[cfg(test)]

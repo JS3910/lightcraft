@@ -2,6 +2,7 @@
 
 mod add;
 mod boxes;
+mod clicks;
 mod dialogs;
 mod edit_text;
 mod keys;
@@ -47,6 +48,7 @@ fn two_selected_in(session: lightcraft_engine::Session) -> (Headless, Vec<u64>) 
 }
 
 fn ask(h: &mut Headless, method: &str, params: serde_json::Value) {
+    h.apart_from_the_last_click(method);
     let r = h.request(method, params.clone(), T);
     assert_eq!(r["ok"], true, "{method} {params}: {r}");
     h.settle(SETTLE);

@@ -27,6 +27,7 @@ fn selected(n: usize) -> (Headless, Vec<u64>) {
 }
 
 fn ask(h: &mut Headless, method: &str, params: Value) {
+    h.apart_from_the_last_click(method);
     let r = h.request(method, params.clone(), T);
     assert_eq!(r["ok"], true, "{method} {params}: {r}");
     h.settle(SETTLE);

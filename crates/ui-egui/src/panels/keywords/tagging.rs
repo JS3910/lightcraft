@@ -182,7 +182,7 @@ fn while_off(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         Some(Picked::Typed) => {
             let _ = start_typed(app, ui.ctx());
         }
-        None if shown.clicked() => {
+        None if shown.clicked() && super::mouse::once(&shown.response) => {
             let _ = start_typed(app, ui.ctx());
         }
         None => return,
@@ -226,7 +226,8 @@ fn while_on(app: &mut LightcraftApp, ui: &mut egui::Ui, keyword: &str) {
 
 /// The Stop button of the box and of the bar.
 fn stop_button(app: &mut LightcraftApp, ui: &mut egui::Ui, id: &str) {
-    if text_button_named(ui, id, "Stop", crate::i18n::tr("Stop tagging photos"), false).clicked() {
+    let stop = text_button_named(ui, id, "Stop", crate::i18n::tr("Stop tagging photos"), false);
+    if stop.clicked() && super::mouse::once(&stop.response) {
         let _ = app.run("tool.keywordPainter", json!({"keyword": null}));
     }
 }
