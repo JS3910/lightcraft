@@ -89,7 +89,7 @@ impl Rig {
     fn pressed(&mut self, events: Vec<egui::Event>) -> (Vec<String>, Vec<(&'static str, Value)>) {
         let app = &mut self.app;
         let mut found = None;
-        let mut out = self.ctx.run_ui(Self::raw(events), |ui| found = Some(super::pressed_commands(app, ui.ctx(), Vec::new())));
+        let mut out = self.ctx.run_ui(Self::raw(events), |ui| found = Some(super::pressed_commands(app, ui.ctx(), Vec::new(), false)));
         out.textures_delta.clear();
         let (fire, aliased, _h_press) = found.unwrap();
         (fire, aliased)

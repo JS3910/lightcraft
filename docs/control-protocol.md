@@ -329,6 +329,14 @@ photos (`photo.rate`, `photo.setMeta`, `faces.setName`, ...). A held view (View 
 the photo, so nothing moves. A call with `"keepActive": true` opts out: Compare and Survey pass it so they keep showing
 the photo they rate or tag. A slider drag that takes the photo out of the view moves on when the drag ends.
 
+### What a keyword edit changed
+
+`photo.setMeta` with only keywords (`addKeywords`, `removeKeywords`, `keywords`, beside `ids`, `id` and `keepActive`)
+skips the photos whose keywords stay the same. Its answer names the others in `changedIds`, and `changed` counts them.
+When no photo changes there is no undo step, Redo stays and the recent keywords keep their order. A call that also gives
+other fields works as before and has no `changedIds`. `keyword.toggleFromSet` and `keyword.toggleShortcut` answer with
+`changedIds` too; for an empty slot `keyword.toggleFromSet` answers `{changed: 0, index, set}`.
+
 ### When the library can't be saved
 
 With a persistent library, every command that changes something is written to the catalog journal (fsynced) before

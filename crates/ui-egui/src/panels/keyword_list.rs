@@ -648,16 +648,14 @@ fn drop_photos_on_keyword(app: &mut LightcraftApp, ui: &mut egui::Ui, ids: &[u64
     outline(ui);
     if released {
         app.ui.dragging_photos = None;
-        give_keyword(app, ui.ctx(), ids, path, n);
+        give_keyword(app, ui.ctx(), ids, path);
     }
 }
 
-/// Gives the keyword `path` to the dragged photos and toasts how many (`n`) lacked it.
-fn give_keyword(app: &mut LightcraftApp, ctx: &egui::Context, ids: &[u64], path: &str, n: usize) {
-    let keyword = hover_path(path);
-    match app.run("photo.setMeta", json!({"ids": ids, "addKeywords": [path]})) {
-        Ok(_) => app.toast(ctx, crate::i18n::tr_format!("Added “{keyword}” to {n} photo{}", if n == 1 { "" } else { "s" }, keyword = keyword, n = n)),
-        Err(e) => app.toast(ctx, e),
+/// Gives the keyword `path` to the dragged photos. The command says so itself (`app::cull_toast`); a refusal is said here.
+fn give_keyword(app: &mut LightcraftApp, ctx: &egui::Context, ids: &[u64], path: &str) {
+    if let Err(e) = app.run("photo.setMeta", json!({"ids": ids, "addKeywords": [path]})) {
+        app.toast(ctx, e);
     }
 }
 

@@ -181,6 +181,15 @@ pub fn recently_deleted_files(catalog: &lightcraft_catalog::Catalog) -> (Vec<Pho
     (ids, paths)
 }
 
+/// Whether a `photo.setMeta` call gives keywords and nothing else: it then leaves the photos alone whose keywords stay the
+/// same. A paste (`paste`) is not such a call, whatever fields it carries.
+fn gives_only_keywords(p: &Value) -> bool {
+    let keywords = |k: &str| matches!(k, "keywords" | "addKeywords" | "removeKeywords");
+    p.as_object().is_some_and(|o| {
+        o.keys().any(|k| keywords(k)) && o.keys().all(|k| keywords(k) || matches!(k.as_str(), "ids" | "id" | "keepActive" | "holdRecent"))
+    })
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         // ---- view source / filter / sort
@@ -667,6 +676,8 @@ pub fn specs() -> Vec<CommandSpec> {
                         params.insert(k.clone(), v.clone());
                     }
                 }
+                // a paste stays one undo step, also of keywords alone that every photo already has (see `gives_only_keywords`)
+                params.insert("paste".into(), json!(true));
                 if let Some(ids) = p.get("ids") {
                     params.insert("ids".into(), ids.clone());
                 }
@@ -1072,15 +1083,21 @@ pub fn specs() -> Vec<CommandSpec> {
                 "Edit Info",
                 [],
                 None,
-                "{ids?, title?, caption?, altText?, extendedDescription?, copyright?, copyrightStatus?: unknown|copyrighted|publicDomain, usageTerms?, copyrightUrl?, creator?, filmStock?, filmCamera?, filmLens?, location?, city?, state?, country?, countryCode?: two letters (ISO 3166-1, e.g. FR; \"\" clears), gps?: \"lat, lon\" | [lat, lon] | null, keywords?: [..], addKeywords?: [..], removeKeywords?: [..], keepActive?: bool} → {changed, note?} (note: countryCode is kept in the library only) — when this takes the active photo out of the view, the selection moves on unless `keepActive` is true",
+                "{ids?, title?, caption?, altText?, extendedDescription?, copyright?, copyrightStatus?: unknown|copyrighted|publicDomain, usageTerms?, copyrightUrl?, creator?, filmStock?, filmCamera?, filmLens?, location?, city?, state?, country?, countryCode?: two letters (ISO 3166-1, e.g. FR; \"\" clears), gps?: \"lat, lon\" | [lat, lon] | null, keywords?: [..], addKeywords?: [..], removeKeywords?: [..], keepActive?: bool} → {changed, changedIds?, note?} (a call that gives only keywords skips the photos whose keywords stay the same, names those that changed in changedIds, and makes no undo step when there are none; note: countryCode is kept in the library only) — when this takes the active photo out of the view, the selection moves on unless `keepActive` is true",
                 has_selection,
                 |s, p| {
                     let strs = |k: &str| {
                         p.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>())
                     };
-                    let targets = s.targets(p)?;
+                    let mut targets = s.targets(p)?;
                     if targets.is_empty() {
                         has_selection(s).map_err(|why| crate::EngineError::Disabled("photo.setMeta".into(), why))?;
+                    }
+                    let keywords_only = gives_only_keywords(p);
+                    if keywords_only {
+                        // (a photo named twice is one photo that changed)
+                        let mut seen = std::collections::HashSet::with_capacity(targets.len());
+                        targets.retain(|id| seen.insert(*id));
                     }
                     // GPS: "lat, lon" (decimal or 51°30'26"N 0°7'39"W), [lat, lon], or null / "" to clear
                     let gps: Option<Option<(f64, f64)>> = match p.get("gps") {
@@ -1120,9 +1137,10 @@ pub fn specs() -> Vec<CommandSpec> {
                         .map(|k| lightcraft_catalog::keywords::clean(&k))
                         .filter_map(|k| s.catalog.check_keyword_name(&k).err().map(|e| (k, e.to_string())))
                         .collect();
-                    let code_only =
-                        country_code.is_some() && p.as_object().is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "ids" | "id" | "countryCode")));
+                    let code_only = country_code.is_some()
+                        && p.as_object().is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "ids" | "id" | "countryCode" | "paste")));
                     let mut ops = Vec::new();
+                    let mut changed_ids = Vec::new();
                     let mut owned = Vec::new();
                     let mut gives_code = false;
                     for id in targets {
@@ -1189,10 +1207,11 @@ pub fn specs() -> Vec<CommandSpec> {
                         if !removed.is_empty() {
                             m.keywords.retain(|x| !removed.contains(&clean(x).to_lowercase()));
                         }
-                        if code_only && m == ph.meta {
-                            // the code it already has: no empty undo step, which would clear the redo history
+                        if (code_only || keywords_only) && m == ph.meta {
+                            // the code or the keywords it already has: no empty undo step, which would clear the redo history
                             continue;
                         }
+                        changed_ids.push(id.0);
                         gives_code |= !m.country_code.is_empty() && m.country_code != ph.meta.country_code;
                         // (a position given is written to the sidecar even when the library already holds it)
                         if gps.is_none() && country_code.as_ref().is_some_and(|cc| *cc != ph.meta.country_code) {
@@ -1202,8 +1221,12 @@ pub fn specs() -> Vec<CommandSpec> {
                         }
                     }
                     let n = ops.len();
+                    let mut out = json!({"changed": n});
+                    if keywords_only {
+                        out["changedIds"] = json!(changed_ids);
+                    }
                     if n == 0 {
-                        return Ok(json!({"changed": 0}));
+                        return Ok(out);
                     }
                     // refused while the library can't be upgraded to hold the code: queued, it would hold back every later save
                     if gives_code {
@@ -1218,7 +1241,6 @@ pub fn specs() -> Vec<CommandSpec> {
                     if !added.is_empty() {
                         crate::cmd::keywords::note_recent(s, &added);
                     }
-                    let mut out = json!({"changed": n});
                     if country_code.is_some_and(|cc| !cc.is_empty())
                         && let Some(note) = lightcraft_catalog::Meta::COUNTRY_CODE_LIBRARY_ONLY
                     {
