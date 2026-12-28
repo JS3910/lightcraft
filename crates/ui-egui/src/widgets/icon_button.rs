@@ -205,7 +205,7 @@ pub(super) fn show(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, active: bool, 
     let tooltip = crate::i18n::tr(tooltip);
     let (label, hint) = super::split_key_hint(tooltip);
     let palette = Palette::from(&Tokens::get(ui.ctx()));
-    show_named(ui, &format!("icon:{id}"), icon, size, active, enabled, (label, hint, tooltip, false, palette))
+    show_named(ui, (&format!("icon:{id}"), None), icon, size, active, enabled, (label, hint, tooltip, false, palette))
 }
 
 /// [`show`] with fixed over-photo colours, for buttons sitting on a dark bar over a photo.
@@ -213,7 +213,7 @@ pub(super) fn show_over_photo(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, act
     let tooltip = crate::i18n::tr(tooltip);
     let (label, hint) = super::split_key_hint(tooltip);
     let palette = Palette::over_photo(&Tokens::get(ui.ctx()));
-    show_named(ui, &format!("icon:{id}"), icon, size, active, enabled, (label, hint, tooltip, false, palette))
+    show_named(ui, (&format!("icon:{id}"), None), icon, size, active, enabled, (label, hint, tooltip, false, palette))
 }
 
 /// [`show`] with the ordinary filled button face over the whole of `size`.
@@ -221,7 +221,7 @@ pub(super) fn show_filled(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, active:
     let tooltip = crate::i18n::tr(tooltip);
     let (label, hint) = super::split_key_hint(tooltip);
     let palette = Palette::from(&Tokens::get(ui.ctx()));
-    show_named(ui, &format!("icon:{id}"), icon, size, active, enabled, (label, hint, tooltip, true, palette))
+    show_named(ui, (&format!("icon:{id}"), None), icon, size, active, enabled, (label, hint, tooltip, true, palette))
 }
 
 /// [`show`] with `name` as the button's whole accessible name, brackets and all (text that is not
@@ -229,20 +229,30 @@ pub(super) fn show_filled(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, active:
 /// tooltip. It is already in the person's language: not looked up.
 pub(super) fn show_with_name(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, active: bool, enabled: bool, name: &str) -> IconButtonOutput {
     let palette = Palette::from(&Tokens::get(ui.ctx()));
-    show_named(ui, &format!("icon:{id}"), icon, size, active, enabled, (name, None, name, false, palette))
+    show_named(ui, (&format!("icon:{id}"), None), icon, size, active, enabled, (name, None, name, false, palette))
 }
 
 /// [`show_filled`], registered as `widget` itself and named `name` (already translated). With `why_not` it is greyed, and
-/// that is its tooltip and description in place of the name.
+/// that is its tooltip and description in place of the name. Its id is made from `widget`, so it keeps the keyboard focus when
+/// what is laid out above it comes or goes.
 pub(super) fn show_filled_unless(ui: &mut Ui, widget: &str, icon: Icon, size: Vec2, name: &str, why_not: Option<&str>) -> IconButtonOutput {
     let palette = Palette::from(&Tokens::get(ui.ctx()));
-    show_named(ui, widget, icon, size, false, why_not.is_none(), (name, why_not, why_not.unwrap_or(name), true, palette))
+    show_named(
+        ui,
+        (widget, Some(egui::Id::unique(widget))),
+        icon,
+        size,
+        false,
+        why_not.is_none(),
+        (name, why_not, why_not.unwrap_or(name), true, palette),
+    )
 }
 
-/// The button `widget` with its accessible `(name, description, tooltip)`, whether it has the filled face, and its palette.
+/// The button `widget`, with the id `fixed` or else egui's automatic one, its accessible `(name, description,
+/// tooltip)`, whether it has the filled face, and its palette.
 fn show_named(
     ui: &mut Ui,
-    widget: &str,
+    (widget, fixed): (&str, Option<egui::Id>),
     icon: Icon,
     size: Vec2,
     active: bool,
@@ -250,11 +260,11 @@ fn show_named(
     (label, hint, tooltip, filled, palette): (&str, Option<&str>, &str, bool, Palette),
 ) -> IconButtonOutput {
     // allocate_space is allocate_exact_size's allocation, without its egui interaction. Pass
-    // that same auto ID and full justified hit rectangle to the SDK: no second click owner.
-    let (widget_id, hit) = ui.allocate_space(size);
+    // that same auto ID (or the caller's fixed one) and full justified hit rectangle to the SDK: no second click owner.
+    let (auto_id, hit) = ui.allocate_space(size);
     let face = ui.layout().align_size_within_rect(size, hit);
     let mut button = CompactIconButton { common: Common::new(), palette, active, filled, glyph: AppGlyph(icon), face, size }
-        .id(widget_id)
+        .id(fixed.unwrap_or(auto_id))
         .label(label.to_owned())
         .selected(active)
         .enabled(enabled);
