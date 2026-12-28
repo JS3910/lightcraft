@@ -17,7 +17,7 @@ use serde_json::json;
 use crate::LightcraftApp;
 use crate::state::Dialog;
 use crate::theme::Tokens;
-use crate::widgets::register;
+use crate::widgets::{measuring, register};
 use craft::theme::TypeRole;
 
 mod controls;
@@ -228,10 +228,6 @@ impl Held {
 struct FilterLifetime {
     pass: Option<u64>,
     epoch: u64,
-}
-
-fn measuring(ui: &egui::Ui) -> bool {
-    ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx())
 }
 
 fn live_filter(ui: &mut egui::Ui, filter: &mut String, width: f32) {
@@ -963,7 +959,7 @@ pub(crate) struct Ticks {
 
 impl Ticks {
     pub(crate) fn of(catalog: &Catalog, photos: &[PhotoId]) -> Ticks {
-        let photos = super::keywording::distinct(catalog, photos);
+        let photos = super::keywords::distinct(catalog, photos);
         let mut counts: std::collections::HashMap<String, usize> = Default::default();
         // (each keyword as it was first written, to name it by)
         let mut shown: std::collections::HashMap<String, String> = Default::default();

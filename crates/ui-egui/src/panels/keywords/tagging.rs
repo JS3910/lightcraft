@@ -1,0 +1,52 @@
+//! The painter: click photos in the grid to give them a keyword or take it away.
+
+use craft::ui::contract::{Bind, Props as _, Show as _};
+use craft::ui::text::TextField;
+use serde_json::json;
+
+use crate::LightcraftApp;
+use crate::widgets::text_button;
+
+/// The painter's field and its Paint / Stop button.
+pub(super) fn painter(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    // the painter: click photos in the grid to give them (or take away) a keyword
+    ui.horizontal(|ui| {
+        let painting = app.ui.keyword_painter.clone();
+        let mut k = app.ui.keyword_painter_text.clone();
+        // (fixed while painting: Stop first)
+        let field = ui.add_enabled_ui(painting.is_none(), |ui| painter_field(ui, &mut k)).inner;
+        app.ui.keyword_painter_text = k.clone();
+        let label = if painting.is_some() { "Stop" } else { "Paint" };
+        let returned = field && painting.is_none() && !k.trim().is_empty();
+        if text_button(ui, "keywordPaint", label, painting.is_some())
+            .on_hover_text(crate::i18n::tr("Click photos in the grid to toggle the keyword; Esc stops"))
+            .clicked()
+            || returned
+        {
+            let _ = app.run("tool.keywordPainter", json!({"keyword": if painting.is_some() { serde_json::Value::Null } else { json!(k) }}));
+        }
+    });
+}
+
+/// The painter is a real sibling SDK stop, so Tab can leave the add field's typing run.
+/// Its text remains an app preference; only Enter asks the existing Paint command to run.
+fn painter_field(ui: &mut egui::Ui, text: &mut String) -> bool {
+    let id = crate::text_field::id("field:keywordPainter");
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(130.0, 24.0), egui::Sense::hover());
+    let (shown, record) = craft::ui::runtime::inspect::record(ui, id.with("inspect"), |ui| {
+        TextField::new(crate::i18n::tr("Keyword to paint"), Bind::bound(text))
+            .id(id)
+            .placeholder(crate::i18n::tr("Keyword to paint"))
+            .limit(None)
+            .select_on_focus()
+            .submits()
+            .show_at(ui, rect)
+    });
+    crate::text_field::register_field(ui, "field:keywordPainter", &shown.response, record.as_deref());
+    if (shown.submitted || shown.escaped)
+        && let Some(stop) = craft::ui::runtime::focus::focused_rec(ui.ctx()).filter(|rec| rec.stop.id == id)
+    {
+        ui.memory_mut(|m| m.surrender_focus(stop.stop.root));
+    }
+    shown.submitted
+}

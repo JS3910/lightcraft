@@ -1516,7 +1516,7 @@ impl LightcraftApp {
             self.expire_full_sources(ctx);
             panels::edit::wheel_pointer_frame_end(self, ctx);
         }
-        panels::right::forget_stale_enter_keywords(self, ctx);
+        panels::keywords::forget_stale_enter_keywords(self, ctx);
         ctx.output(|o| {
             for c in &o.commands {
                 if let egui::OutputCommand::CopyText(text) = c {
