@@ -384,7 +384,8 @@ field, read as typed, stops while tagging is on in the grid, and goes to the gri
 `{keyword}`, the path being given or `null`. A click on a photo (`thumb:<id>`) then adds the keyword or takes it off, and so do
 `Enter` and `Space` on the photo with the focus. A closed stack gets it on the photos that lack it, and loses it when all have
 it. The second press of a double-click does nothing, and a click with ⌘ / Ctrl or Shift selects as ever. While tagging is on,
-`edit.undo` and `edit.redo` of a step that changed only keywords leave the selection as it is.
+`edit.undo` and `edit.redo` of a step that only added or took off one keyword leave the selection as it is, when it is the
+keyword being given or one given earlier.
 
 | Widget | |
 |---|---|
