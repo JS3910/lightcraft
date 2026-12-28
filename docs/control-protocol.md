@@ -349,6 +349,9 @@ The titles that fold a box, for `ui.clickWidget` (the folds are `foldedSections`
 | `keywordScope` | On This Photo, On N Selected Photos | New meaning: the first box's title, always there, also without a photo. It does not fold. Before, it was a line shown only with several photos selected |
 | `section:keywordSet` | Your Keyword Set | Added |
 | `section:keywordSuggestions` | Suggestions | Added; not there without a photo |
+| `kwSuggest:<keyword>` | A row of Suggestions, by the keyword's whole path | Now also the rows of Recently added, which were not in this box before |
+| `kwRecent:<n>` | The row of Recently added that Alt+n acts on | Added; the same row as its `kwSuggest:<keyword>`, only there while no keyword set is chosen |
+| `kwSuggestMore`, `kwSuggestFewer` | Show N More, Show Fewer | Added; only there with more than six suggestions. The choice is `keywordSuggestionsAll` in the UI state |
 | `section:keywordTagging` | Tag Photos by Clicking | Added |
 | `section:keywordList` | All Keywords | |
 

@@ -1024,6 +1024,28 @@ impl Caches {
             }
         }
     }
+    /// What the Keywords panel suggests beside the keywords `shown`, which it offers already
+    /// ([`lightcraft_catalog::Catalog::keyword_suggestions_beside`]).
+    pub fn suggested(
+        &mut self,
+        cat: &lightcraft_catalog::Catalog,
+        current: &[String],
+        shown: &[String],
+        n: usize,
+    ) -> std::sync::Arc<lightcraft_catalog::keywords::Suggested> {
+        let k = key_of((current, shown, n));
+        match &mut self.suggested {
+            Some((r, h, v)) if *h == k && still_right(cat, *r, READS_KEYWORDS) => {
+                *r = cat.revision;
+                v.clone()
+            }
+            _ => {
+                let v = std::sync::Arc::new(cat.keyword_suggestions_beside(current, shown, n));
+                self.suggested = Some((cat.revision, k, v.clone()));
+                v
+            }
+        }
+    }
     /// [`RulesView`] for `rules` edited in smart album `editing` (`None`: a new album), within the constraints that album
     /// keeps when its rules are replaced (the source folder or album, and any saved conditions still selected).
     /// The problems and album choices follow changes to the rules, the library and the language. How many photos the rules match in
@@ -1396,7 +1418,7 @@ mod cache_tests {
             (c.keyword_tree(&session.catalog), c.filter_values(&session.catalog), c.people(&mut session, Default::default()));
         let (chips, ticks, problems) =
             (c.keyword_chips(&session.catalog, &selection), c.keyword_ticks(&session.catalog, &selection), c.smart_album_problems(&session.catalog));
-        let suggestions = c.suggestions(&session.catalog, &[], "", 5);
+        let (suggestions, suggested) = (c.suggestions(&session.catalog, &[], "", 5), c.suggested(&session.catalog, &[], &[], 5));
         for i in 0..20 {
             develop(&mut session.catalog, 2, &|s| s.light.exposure = i as f64 / 10.0);
             let (view, count) = c.rules_view(&session.catalog, 0, &rating, super::Editing::default(), now, &ctx);
@@ -1409,6 +1431,7 @@ mod cache_tests {
             assert!(std::sync::Arc::ptr_eq(&ticks, &c.keyword_ticks(&session.catalog, &selection)));
             assert!(std::sync::Arc::ptr_eq(&problems, &c.smart_album_problems(&session.catalog)));
             assert!(std::sync::Arc::ptr_eq(&suggestions, &c.suggestions(&session.catalog, &[], "", 5)));
+            assert!(std::sync::Arc::ptr_eq(&suggested, &c.suggested(&session.catalog, &[], &[], 5)));
         }
         assert_eq!((c.rules_view_scans, c.smart_problem_scans), (1, 1), "slider ticks don't work them out again");
         assert_eq!(c.rules_count.jobs + c.rules_count.ui_thread_scans, count_scans);

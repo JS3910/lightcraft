@@ -101,13 +101,15 @@ fn escape_gives_back_the_text_from_before_the_edit() {
 #[test]
 fn typing_offers_the_librarys_keywords_under_the_box() {
     let (mut h, _) = with_places();
+    let rows = |h: &crate::headless::Headless| h.app.widgets.iter().filter(|(w, _)| w.starts_with("kwSuggest:")).cloned().collect::<Vec<_>>();
+    let suggested = rows(&h);
     assert!(has(&h, "kwSuggest:Weddings"));
     typed(&mut h, "lis");
     let (field, offer) = (rect(&h, "field:keyword"), rect(&h, "kwComplete:Places|Portugal|Lisbon"));
     assert!(offer.top() >= field.bottom() && offer.top() - field.bottom() < 12.0, "right under the box: {offer:?} {field:?}");
     assert!(offer.left() >= field.left() - 1.0 && offer.right() <= field.right() + 1.0, "as wide as the box: {offer:?} {field:?}");
     assert!(!has(&h, "kwComplete:Places|Portugal|Porto"), "only what matches");
-    assert!(has(&h, "kwSuggest:Weddings") && !has(&h, "kwSuggest:Places|Portugal|Lisbon"), "the suggestions stay");
+    assert_eq!(rows(&h), suggested, "the suggestions stay");
     // nothing typed, nothing offered
     ask(&mut h, "ui.key", json!({"key": "Escape"}));
     assert_eq!(count(&h, "kwComplete"), 0);

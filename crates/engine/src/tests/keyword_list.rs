@@ -501,6 +501,21 @@ fn next_and_previous_keyword_set_wrap_around_the_sets() {
     assert_eq!(current(s.execute("keyword.nextSet", &json!({})).unwrap()), "Weddings");
 }
 
+/// With no set chosen, or a chosen one that is no longer there, a number key acts on the keywords added last and leaves
+/// their order as it is.
+#[test]
+fn a_number_key_does_not_reorder_the_keywords_added_last() {
+    for chosen in [None, Some("Gone".to_owned())] {
+        let mut s = Session::with_demo();
+        let id = s.visible_cloned()[0].0;
+        s.recent_keywords = vec!["waves".into(), "dusk".into()];
+        s.keyword_set = chosen.clone();
+        s.execute("keyword.toggleFromSet", &json!({"ids": [id], "index": 2})).unwrap();
+        assert!(keywords_of(&s, id).contains(&"dusk".to_owned()));
+        assert_eq!(s.recent_keywords, ["waves", "dusk"], "{chosen:?}");
+    }
+}
+
 /// Export Keywords writes the keyword list file, and names the keywords Capture One's importer
 /// refuses (it allows none of ; , < > in a list); without a path it gives the text.
 #[test]

@@ -1104,6 +1104,22 @@ fn suggestions_count_a_photo_once_in_whatever_spellings() {
     assert_eq!(s.first().map(String::as_str), Some("beach"), "{s:?}: one photo carrying two spellings counts its group once");
 }
 
+/// Keywords the caller offers already, in any spelling, are left out before the list is cut to its length, but what goes with
+/// the photo is still worked out from its own keywords. The answer says whether that ranked the list.
+#[test]
+fn suggestions_beside_others_fill_up_and_say_what_ranked_them() {
+    let (c, _) = lib(&[&["dog", "park"], &["dog", "park", "ball"], &["dog", "beach"], &["cat"], &["cat"]]);
+    let beside = |current: &[&str], shown: &[&str], n: usize| {
+        let owned = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let s = c.keyword_suggestions_beside(&owned(current), &owned(shown), n);
+        (s.keywords.join(" "), s.together)
+    };
+    assert_eq!(beside(&["dog"], &[], 2), ("park ball".into(), true));
+    assert_eq!(beside(&["dog"], &["PARK"], 2), ("ball beach".into(), true));
+    assert_eq!(beside(&["dog"], &["park", "ball", "beach"], 2), ("cat".into(), false), "nothing left goes with it");
+    assert_eq!(beside(&[], &["dog"], 2), ("cat park".into(), false));
+}
+
 /// A library of photos made with the models of `made`, each photo tagged as an import does, with its other keywords.
 fn generated(made: &[(&str, &[&str])]) -> (Catalog, Vec<PhotoId>) {
     let own: Vec<&[&str]> = made.iter().map(|(_, own)| *own).collect();

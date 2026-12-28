@@ -344,7 +344,7 @@ fn the_buttons_beside_the_filter_keep_the_focus_when_the_boxes_above_change() {
 }
 
 /// What screen readers hear of the window.
-fn tree(h: &mut Headless) -> Vec<egui::accesskit::Node> {
+pub(super) fn tree(h: &mut Headless) -> Vec<egui::accesskit::Node> {
     h.view.ctx.enable_accesskit();
     for _ in 0..3 {
         h.step();
@@ -427,6 +427,8 @@ fn wrong_values_for_the_new_settings_keep_the_rest() {
     assert!(ui.section_folded("keywordList") && !ui.section_folded("keywording"));
     assert_eq!(ui.settings.keyword_chips, crate::state::KeywordChips::Paths);
     assert!(ui.settings.film_names, "the other settings are read");
+    let ui: crate::UiState = serde_json::from_str(r#"{"keywordSuggestionsAll": "oops", "rightWidth": 300.0}"#).unwrap();
+    assert!(!ui.keyword_suggestions_all && ui.right_width == 300.0);
     let ui: crate::UiState = serde_json::from_str(r#"{"settings": {"keywordChips": "grouped"}}"#).unwrap();
     assert_eq!(ui.settings.keyword_chips, crate::state::KeywordChips::Grouped);
 }

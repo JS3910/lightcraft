@@ -60,6 +60,9 @@ impl Review {
         // must be replaced by this exact canonical path and promoted, not duplicated.
         session.recent_keywords =
             ["old0", "old1", "old2", "old3", "italy|rome|market", "old5", "old6", "old7", "old8"].into_iter().map(str::to_owned).collect();
+        // A chosen set, so these stay suggestions instead of standing under Recently added.
+        session.keyword_sets = vec![lightcraft_engine::cmd::keywords::KeywordSet { name: "Coast".into(), keywords: vec!["Harbour".into()] }];
+        session.keyword_set = Some("Coast".into());
         let mut app = LightcraftApp::new(session, Services { local_places: Some(vec![]), png: None, ..Default::default() });
         app.ui.settings.keyword_chips = if grouped { crate::state::KeywordChips::Grouped } else { crate::state::KeywordChips::Paths };
         app.run("panel.keywords", json!({})).unwrap();
@@ -530,7 +533,7 @@ fn keyword_suggestions_actual_grouped_duplicate_leaf_paths_stay_distinct() {
         let mut r = Review::new(true);
         for path in [ROME, PARIS] {
             let rect = r.rect(&Review::alias(path));
-            let label = format!("+ {}", path.replace('|', " › "));
+            let label = path.replace('|', " › ");
             assert!(
                 r.painted.iter().any(|(text, painted)| text == &label && rect.contains_rect(*painted)),
                 "real grouped duplicate leaf must disambiguate {path}"

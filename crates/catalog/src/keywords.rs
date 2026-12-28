@@ -31,6 +31,15 @@ pub fn valid_name(k: &str) -> bool {
     !k.split(SEP).any(|level| level.trim().ends_with('*'))
 }
 
+/// Keywords to suggest for a photo ([`Catalog::keyword_suggestions_beside`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Suggested {
+    /// The keywords, the best first.
+    pub keywords: Vec<String>,
+    /// The first of them are used together with the photo's keywords. Without it they are the most used ones.
+    pub together: bool,
+}
+
 /// What a name typed by a person means ([`Catalog::resolve_typed`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Typed {
@@ -1139,12 +1148,22 @@ impl Catalog {
     /// suggestion, the one the library writes most. What photos' recipes name ([`crate::recipe`]) is left out unless
     /// a prefix asks for it, but still tells what goes with a photo.
     pub fn keyword_suggestions(&self, current: &[String], prefix: &str, n: usize) -> Vec<String> {
+        self.suggest(current, &[], prefix, n).keywords
+    }
+
+    /// [`Catalog::keyword_suggestions`] without a prefix, and without the keywords of `shown`, which the caller offers
+    /// some other way: others take their places, so the list still has `n` when the library has as many.
+    pub fn keyword_suggestions_beside(&self, current: &[String], shown: &[String], n: usize) -> Suggested {
+        self.suggest(current, shown, "", n)
+    }
+
+    fn suggest(&self, current: &[String], shown: &[String], prefix: &str, n: usize) -> Suggested {
         let index = self.keyword_index();
         // asked on every selection change: the only strings copied in here are a keyword that
         // changes under lowercasing and the names offered out of the vocabulary
-        // the keywords `current` already has, by their group
+        // the keywords of `current` and `shown`, by their group
         let mut excluded = vec![false; index.entries().len()];
-        for c in current {
+        for c in current.iter().chain(shown) {
             if let Some(group) = index.group_of(c)
                 && let Some(x) = excluded.get_mut(group)
             {
@@ -1221,15 +1240,18 @@ impl Catalog {
                 index.entries().get(a.3).map_or("", |e| e.lower.as_str()).cmp(index.entries().get(b.3).map_or("", |e| e.lower.as_str()))
             })
         });
+        // (without a prefix the first number is how often it goes with `current`)
+        let together = q.is_empty() && scored.first().is_some_and(|best| best.0 > 0);
         // one offer per keyword: within a group the spelling with the most applications comes first
         let mut offered: std::collections::HashSet<usize> = Default::default();
-        scored
+        let keywords = scored
             .into_iter()
             .filter(|(_, _, _, i)| offered.insert(index.entries()[*i].group))
             .take(n)
             .filter_map(|(_, _, _, i)| index.entries().get(i).map(|e| e.name.as_str()))
             .map(str::to_string)
-            .collect()
+            .collect();
+        Suggested { keywords, together }
     }
 
     /// Keyword suggestions from a given vocabulary and its counts, for a caller that asks

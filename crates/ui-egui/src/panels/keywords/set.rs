@@ -105,10 +105,7 @@ fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
     ui.add_space(gap.item);
     let kws: Vec<String> = sets["keywords"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_string)).collect();
     if kws.is_empty() {
-        let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
-        let (first, last) = (crate::shortcuts::keyword_set_key(1, mac), crate::shortcuts::keyword_set_key(9, mac));
-        let hint = crate::i18n::tr_format!("Keywords you add appear here; {first}–{last} apply them.", first = first, last = last);
-        ui.label(egui::RichText::new(hint).color(t.text_dim));
+        ui.label(egui::RichText::new(keys_hint(ui)).color(t.text_dim));
         return;
     }
     // (three columns would leave a marked keyword no room for its name)
@@ -168,6 +165,13 @@ fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
             }
         }
     });
+}
+
+/// What stands where the keywords added last will be, before there are any.
+pub(super) fn keys_hint(ui: &egui::Ui) -> String {
+    let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
+    let (first, last) = (crate::shortcuts::keyword_set_key(1, mac), crate::shortcuts::keyword_set_key(9, mac));
+    crate::i18n::tr_format!("Keywords you add appear here; {first}–{last} apply them.", first = first, last = last)
 }
 
 /// The slots typed in the set editor, each the keyword its name means

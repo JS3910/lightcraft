@@ -50,6 +50,16 @@ pub(crate) fn chips(catalog: &Catalog, photos: &[PhotoId]) -> Vec<Chip> {
     have.into_values().map(|(k, n)| Chip { path: catalog.listed_path(&k).map(str::to_string).unwrap_or(k), have: n, of: photos.len() }).collect()
 }
 
+/// The keyword `path` as a screen reader says it: its own name first, then where it is.
+pub(super) fn spoken_name(path: &str) -> String {
+    use lightcraft_catalog::keywords::{SEP, one_line};
+    let path = one_line(path);
+    match path.rsplit_once(SEP) {
+        Some((parents, name)) => crate::i18n::tr_format!("{name}, in {parents}", name = name, parents = parents.replace(SEP, ", ")),
+        None => path.to_string(),
+    }
+}
+
 /// Keywords of the selection that are inside the same keyword, as the grouped box shows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Group {
