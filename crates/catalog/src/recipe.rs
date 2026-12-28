@@ -12,33 +12,78 @@ use crate::keywords::{KeywordInfo, SEP};
 use crate::rules::Issue;
 use crate::{Catalog, Filter, Meta, Op, Photo, Rule, RuleSet};
 
-/// The keywords the names go inside.
-const MODEL: &str = "Model";
-const REFINER: &str = "Refiner";
-const LORA: &str = "LORA";
-const EMBEDDING: &str = "Embedding";
-const NEGATIVE_EMBEDDING: &str = "Negative embedding";
+/// What a photo's recipe names something as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RecipeKind {
+    Model,
+    Refiner,
+    Lora,
+    Embedding,
+    NegativeEmbedding,
+}
 
-/// The keywords that say what a photo was made with (`Model|dusk_v2`, `LORA|waves`).
+impl RecipeKind {
+    /// In the order a recipe lists them.
+    pub const ALL: [RecipeKind; 5] = [Self::Model, Self::Refiner, Self::Lora, Self::Embedding, Self::NegativeEmbedding];
+
+    /// The keyword the names of this kind go inside.
+    pub fn parent(self) -> &'static str {
+        match self {
+            Self::Model => "Model",
+            Self::Refiner => "Refiner",
+            Self::Lora => "LORA",
+            Self::Embedding => "Embedding",
+            Self::NegativeEmbedding => "Negative embedding",
+        }
+    }
+
+    /// The keyword for something of this kind called `name`: its own name (the last level) and its path. `None` when
+    /// nothing is left of the name.
+    pub(crate) fn keyword(self, name: &str) -> Option<(String, String)> {
+        // a level separator in a name would make two keywords of it, and a name can't end in `*`
+        let name = name.replace(SEP, "-");
+        let name = name.trim().trim_end_matches('*').trim_end();
+        (!name.is_empty()).then(|| (name.to_string(), format!("{}{SEP}{name}", self.parent())))
+    }
+}
+
+/// A keyword a recipe names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecipeKeyword {
+    pub kind: RecipeKind,
+    /// The keyword's own name, its last level (`waves`).
+    pub name: String,
+    /// The whole keyword (`LORA|waves`). The photo and the library may spell it in another case: compare with
+    /// [`crate::keywords::same`].
+    pub path: String,
+    /// The strength a LoRA was used at, when the file says; `None` for every other kind.
+    pub strength: Option<f64>,
+}
+
+/// The keywords that say what a photo was made with, each with its kind, name and strength, in the recipe's order. A
+/// LoRA used at two strengths is there twice. A photo need not have them all: one may have been taken off it since.
+pub fn named_keywords(r: &Recipe) -> Vec<RecipeKeyword> {
+    named_things(r).filter_map(|(kind, name, strength)| kind.keyword(name).map(|(name, path)| RecipeKeyword { kind, name, path, strength })).collect()
+}
+
+/// The paths of [`named_keywords`] (`Model|dusk_v2`, `LORA|waves`).
 pub fn recipe_keywords(r: &Recipe) -> Vec<String> {
     keyword_names(r).into_iter().flatten().collect()
 }
 
 /// The keyword of each thing the recipe has a place for, in order; `None` where it names none.
 pub(crate) fn keyword_names(r: &Recipe) -> Vec<Option<String>> {
-    let mut named: Vec<(&str, &String)> = vec![(MODEL, &r.model), (REFINER, &r.refiner)];
-    named.extend(r.loras.iter().map(|l| (LORA, &l.name)));
-    named.extend(r.embeddings.iter().map(|n| (EMBEDDING, n)));
-    named.extend(r.negative_embeddings.iter().map(|n| (NEGATIVE_EMBEDDING, n)));
-    named
+    named_things(r).map(|(kind, name, _)| kind.keyword(name).map(|(_, path)| path)).collect()
+}
+
+/// Everything the recipe has a place for, in order: its kind, its name as the recipe has it (empty for none) and its
+/// strength.
+pub(crate) fn named_things(r: &Recipe) -> impl Iterator<Item = (RecipeKind, &str, Option<f64>)> {
+    [(RecipeKind::Model, r.model.as_str(), None), (RecipeKind::Refiner, r.refiner.as_str(), None)]
         .into_iter()
-        .map(|(parent, name)| {
-            // a level separator in a name would make two keywords of it, and a name can't end in `*`
-            let name = name.replace(SEP, "-");
-            let name = name.trim().trim_end_matches('*').trim_end();
-            (!name.is_empty()).then(|| format!("{parent}{SEP}{name}"))
-        })
-        .collect()
+        .chain(r.loras.iter().map(|l| (RecipeKind::Lora, l.name.as_str(), l.strength)))
+        .chain(r.embeddings.iter().map(|n| (RecipeKind::Embedding, n.as_str(), None)))
+        .chain(r.negative_embeddings.iter().map(|n| (RecipeKind::NegativeEmbedding, n.as_str(), None)))
 }
 
 /// Gives photos the keywords of their recipes. Keywords the library has keep their spelling and their options; new ones
@@ -262,6 +307,27 @@ mod tests {
         c.apply(Op::Batch { ops: tagger.listing_ops() }).unwrap();
         assert_eq!(c.export_keywords(&meta.keywords).flat, ["sea", "Waves", "Lora"], "new ones are not exported");
         assert!(tagger.listing_ops().is_empty());
+    }
+
+    #[test]
+    fn a_recipes_keywords_say_their_kind_and_strength() {
+        let r = Recipe {
+            model: "dusk".into(),
+            loras: vec![lora("wa|ves", 0.5), Lora { name: "sun".into(), ..Lora::default() }, lora(" * ", 1.0)],
+            negative_embeddings: vec!["glow-neg".into()],
+            ..Recipe::default()
+        };
+        let named = named_keywords(&r);
+        let told: Vec<_> = named.iter().map(|k| (k.kind, k.name.as_str(), k.path.as_str(), k.strength)).collect();
+        assert_eq!(
+            told,
+            [
+                (RecipeKind::Model, "dusk", "Model|dusk", None),
+                (RecipeKind::Lora, "wa-ves", "LORA|wa-ves", Some(0.5)),
+                (RecipeKind::Lora, "sun", "LORA|sun", None),
+                (RecipeKind::NegativeEmbedding, "glow-neg", "Negative embedding|glow-neg", None),
+            ]
+        );
     }
 
     #[test]

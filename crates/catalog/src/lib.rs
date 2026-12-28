@@ -59,7 +59,7 @@ pub use model::*;
 pub use opened_folder::OpenedFolder;
 pub use person_folders::PersonFolder;
 pub use query::{DateGroup, Filter, Person, RatingOp, Sort, SortKey, mix64};
-pub use recipe::{LoraFilter, RecipeTagger};
+pub use recipe::{LoraFilter, RecipeKeyword, RecipeKind, RecipeTagger};
 pub use rules::{Match, Rule, RuleSet};
 use serde::{Deserialize, Serialize};
 pub use store::{FsStore, MemStore, Store};
@@ -1130,7 +1130,8 @@ impl Catalog {
             Op::SetMeta { id, meta } => {
                 let was = self.photos.get(id).map(|p| &p.meta);
                 let mut now = Aspects::META;
-                if was.is_none_or(|m| m.keywords != meta.keywords) {
+                // (the names in a recipe tell which keywords are suggested, so they count as the keywords do)
+                if was.is_none_or(|m| m.keywords != meta.keywords || !m.same_recipe_names(meta)) {
                     now = now.with(Aspects::KEYWORDS);
                 }
                 if was.is_none_or(|m| !m.same_gear(meta)) {

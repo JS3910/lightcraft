@@ -11,8 +11,8 @@
 //! `AddAlbum`, `RemoveAlbum`, `SetAlbumPhotos`) and those that add, remove or point a photo at
 //! another file (`AddPhoto`, `RemovePhoto`, `Relink`, `SetFile`) update them as they apply,
 //! inverses and the rollback of a failed batch included, as those are ops too. An op that can
-//! change a photo's keywords forgets the keyword index; the next ask builds it anew. The contents index
-//! is kept up to date, and the photos with a photo's content touched, by the ops that change a
+//! change a photo's keywords, or the names in its recipe, forgets the keyword index; the next ask
+//! builds it anew. The contents index is kept up to date, and the photos with a photo's content touched, by the ops that change a
 //! photo's content as the library sees it, once a rule has built it or while a smart album asks
 //! about contents ([`Catalog::follows_contents`], [`Catalog::content_moved`]).
 //! The two texts follow every op that changes a photo's fields, and the photo moving to another place in memory.
@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::keywords::{MAX_LEVELS, SEP};
+use crate::recipe::{RecipeKind, named_things};
 use crate::{AlbumId, Catalog, Photo, PhotoId, Source, StackId};
 
 #[derive(Default)]
@@ -403,6 +404,9 @@ pub(crate) struct Entry {
     pub(crate) count: usize,
     /// The row of the first spelling (by name) that folds to the same `lower`.
     pub(crate) group: usize,
+    /// It says how pictures were generated: a photo's recipe names it, or it is only the parent such names are in
+    /// ([`mark_generated`]).
+    pub(crate) generated: bool,
 }
 
 /// The library's keywords. `keyword_suggestions` runs on every selection change and reads them here.
@@ -451,7 +455,7 @@ impl KeywordIndex {
             let lower = name.to_lowercase();
             let group = *by_lower.entry(lower.clone()).or_insert(entries.len());
             by_name.insert(name.clone(), entries.len());
-            entries.push(Entry { name, lower, count, group });
+            entries.push(Entry { name, lower, count, group, generated: false });
         }
         let used = entries.len();
         for (key, l) in listed {
@@ -459,7 +463,7 @@ impl KeywordIndex {
             let group = entries.len();
             by_name.insert(name.clone(), group);
             by_lower.insert(key.clone(), group);
-            entries.push(Entry { name, lower: key.clone(), count: 0, group });
+            entries.push(Entry { name, lower: key.clone(), count: 0, group, generated: false });
         }
         let mut total = vec![0usize; entries.len()];
         for e in &entries {
@@ -467,6 +471,7 @@ impl KeywordIndex {
                 *t += e.count;
             }
         }
+        mark_generated(c, &mut entries);
         KeywordIndex { entries, used, by_name, by_lower, total, photos }
     }
 
@@ -555,6 +560,33 @@ impl KeywordNames {
     /// The keywords whose own name is `name`, whatever its case.
     pub(crate) fn named(&self, name: &str) -> &[String] {
         self.named.get(&name.to_lowercase()).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Marks the keywords that photos' recipes name, and of the keywords such names go inside (`Model`, `LORA`) those that
+/// are only listed, on no photo themselves, and hold nothing else. Every photo's recipe counts, one in Recently Deleted
+/// too: its names stay in the keyword list.
+fn mark_generated(c: &Catalog, entries: &mut [Entry]) {
+    // each name once: a library has far fewer than photos that use them
+    let things: HashSet<(RecipeKind, &str)> =
+        c.photos().filter_map(|p| p.meta.recipe.as_deref()).flat_map(named_things).map(|(kind, name, _)| (kind, name)).collect();
+    if things.is_empty() {
+        return;
+    }
+    let named: HashMap<String, RecipeKind> =
+        things.into_iter().filter_map(|(kind, name)| kind.keyword(name).map(|(_, path)| (path.to_lowercase(), kind))).collect();
+    for e in entries.iter_mut() {
+        e.generated = named.contains_key(&e.lower);
+    }
+    let kinds: HashSet<RecipeKind> = named.into_values().collect();
+    for kind in kinds {
+        let parent = kind.parent().to_lowercase();
+        let inside = format!("{parent}{SEP}");
+        if entries.iter().all(|e| e.generated || !e.lower.starts_with(&inside))
+            && let Some(e) = entries.iter_mut().find(|e| e.count == 0 && e.lower == parent)
+        {
+            e.generated = true;
+        }
     }
 }
 
