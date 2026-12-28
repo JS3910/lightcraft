@@ -7,6 +7,7 @@ use craft::theme::{Space, TypeRole};
 use egui::epaint::RectShape;
 use egui::{Align2, Rangef, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
+use super::model::chip_label;
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::state::UiState;
@@ -73,12 +74,21 @@ pub(in crate::panels) fn fold_title(app: &mut LightcraftApp, ui: &mut Ui, fold: 
     let t = Tokens::get(ui.ctx());
     let rect = title_rect(ui);
     let open = !app.ui.section_folded(fold);
-    let shown = HitArea::new(title, egui::Id::unique(("keyword-box", fold))).widget(format!("section:{fold}")).expanded(open).show_at(ui, rect);
+    // (folded, the box of a mode that is on says so in its title)
+    let tagging = app.session.tagging().filter(|_| fold == TAGGING && !open).map(|k| k.replace('|', " › "));
+    let name = match &tagging {
+        Some(k) => format!("{title}, {}", crate::i18n::tr_format!("Tagging with {keyword}", keyword = format!("“{k}”"))),
+        None => title.to_owned(),
+    };
+    let shown = HitArea::new(name, egui::Id::unique(("keyword-box", fold))).widget(format!("section:{fold}")).expanded(open).show_at(ui, rect);
     if shown.hovered() {
         ui.painter().rect_filled(rect.shrink(1.0), 3.0, t.hover.gamma_multiply(0.4));
     }
-    paint_title(ui, rect, title);
     let chevron = Rect::from_center_size(pos2(rect.right() - INSET - 7.0, rect.center().y), vec2(14.0, 14.0));
+    match &tagging {
+        Some(k) => paint_mode(ui, rect.with_max_x(chevron.left() - Space::S8.px()), title, k),
+        None => paint_title(ui, rect, title),
+    }
     paint(ui.painter(), chevron, if open { Icon::ChevronDown } else { Icon::ChevronRight }, t.icon);
     shown.face_under_ring();
     if !measuring(ui) && shown.clicked() {
@@ -112,6 +122,32 @@ pub(super) fn plain_title(ui: &mut Ui, title: &str, tip: Option<&str>) -> egui::
 fn title_rect(ui: &mut Ui) -> Rect {
     let (_, row) = ui.allocate_space(vec2(ui.available_width(), TITLE_H));
     Rect::from_x_y_ranges(sides(ui), row.y_range())
+}
+
+/// The title of a box whose mode is on: `title`, and at the right end of `rect` an amber sign with a brush and the keyword
+/// `path` being given. Where both don't fit the keyword matters more: it goes by its own name, and the title is cut.
+fn paint_mode(ui: &Ui, rect: Rect, title: &str, path: &str) {
+    const ICON: f32 = 12.0;
+    const PAD: f32 = 6.0;
+    let t = Tokens::get(ui.ctx());
+    let font = Tokens::role(ui, TypeRole::Caption);
+    let width = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), t.tagging_text).size().x;
+    let around = ICON + PAD * 2.5;
+    let (left, middle, gap) = (rect.left() + INSET, rect.center().y, Space::S8.px());
+    let cut_title = |room: f32| crate::widgets::one_line(ui.painter(), title, Tokens::role(ui, TypeRole::BodyStrong), t.text, room);
+    let beside = rect.right() - left - cut_title(f32::INFINITY).size().x - gap - around;
+    let name = path.rsplit(" › ").next().unwrap_or(path);
+    let shown = if width(name) <= beside {
+        chip_label(path, false, beside, width)
+    } else {
+        chip_label(name, false, ((rect.right() - left) / 2.0 - around).max(0.0), width)
+    };
+    let rect = Rect::from_x_y_ranges(rect.right() - around - width(&shown)..=rect.right(), middle - 10.0..=middle + 10.0);
+    let titled = cut_title(rect.left() - gap - left);
+    ui.painter().galley(pos2(left, middle - titled.size().y / 2.0), titled, t.text);
+    ui.painter().rect(rect, 4.0, t.tagging, Stroke::new(1.0, t.tagging_border), StrokeKind::Inside);
+    paint(ui.painter(), Rect::from_min_size(pos2(rect.left() + PAD, middle - ICON / 2.0), vec2(ICON, ICON)), Icon::Brush, t.tagging_text);
+    ui.painter().text(pos2(rect.right() - PAD, middle), Align2::RIGHT_CENTER, shown, font.clone(), t.tagging_text);
 }
 
 fn paint_title(ui: &Ui, rect: Rect, title: &str) {

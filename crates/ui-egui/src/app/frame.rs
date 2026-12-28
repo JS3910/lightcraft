@@ -509,6 +509,7 @@ impl LightcraftApp {
             crate::find_similar::library_changed(self);
             // the aspect ratios picked per photo are of the other library's photos, which share ids with these
             self.ui.crop_aspect_picked.clear();
+            self.ui.keyword_painter_started.clear();
             // The control queue may have already set an area on the new library.
             self.ui.scope_region = self.ui.scope_region.for_session(&self.session);
             self.renderer.scope_region = self.ui.scope_region;
@@ -805,6 +806,7 @@ impl LightcraftApp {
             }
             crate::library_open::show(self, &ctx);
             panels::toast(self, &ctx);
+            panels::keywords::tagging::read_out(self, &ctx);
             drop_overlay::show(self, &ctx);
             if notice_blocks {
                 // Keep the real press/release state for the next pass: an ordinary click spans
@@ -852,6 +854,7 @@ impl LightcraftApp {
         }
         crate::library_open::show(self, &ctx);
         panels::toast(self, &ctx);
+        panels::keywords::tagging::read_out(self, &ctx);
         drop_overlay::show(self, &ctx);
         // AppKit moves the window on a drag anywhere in the title-bar band unless the window isn't
         // movable: it stops being movable while the pointer is on a bar control or a panel over it

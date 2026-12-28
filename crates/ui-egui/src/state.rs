@@ -899,12 +899,12 @@ pub struct UiState {
     /// Grid or filmstrip thumbnail under the pointer or keyboard focus this frame.
     #[serde(skip)]
     pub second_hover: Option<lightcraft_catalog::PhotoId>,
-    /// The keyword painter: clicking a photo in the grid toggles this keyword on it.
-    #[serde(skip)]
-    pub keyword_painter: Option<String>,
-    /// The text of the Keywords panel's painter box: the keyword Enable Painting paints.
+    /// The text in the field of Tag Photos by Clicking (the keyword being given is [`lightcraft_engine::Session::tagging`]).
     #[serde(skip)]
     pub keyword_painter_text: String,
+    /// The keyword tagging last started with.
+    #[serde(skip)]
+    pub keyword_painter_started: String,
     /// What the Keywording box shows (Lightroom Classic's Keyword Tags views).
     pub keywording_view: KeywordingView,
     /// The Keywording box: every keyword of this selection (its hash) is shown, however
@@ -1376,8 +1376,8 @@ impl Default for UiState {
             second_follow: SecondFollow::Normal,
             second_compare: None,
             second_hover: None,
-            keyword_painter: None,
             keyword_painter_text: String::new(),
+            keyword_painter_started: String::new(),
             keywording_view: KeywordingView::default(),
             keyword_chips_all: None,
             keywords_just_added: None,

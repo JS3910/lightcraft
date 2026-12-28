@@ -886,6 +886,8 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
                     u.dragging_control = app.ui.dragging_control.take();
                     u.dragging_interaction = app.ui.dragging_interaction.take();
                     u.keep_picked_aspect(&app.ui);
+                    u.keyword_painter_text = std::mem::take(&mut app.ui.keyword_painter_text);
+                    u.keyword_painter_started = std::mem::take(&mut app.ui.keyword_painter_started);
                     u.scope_region = app.ui.scope_region;
                     // the Map view's state that isn't saved (a copied position, Show Map approvals)
                     u.map.keep_unsaved(&app.ui.map);
