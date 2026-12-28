@@ -54,7 +54,7 @@ pub fn blocks_input(app: &LightcraftApp) -> bool {
 }
 
 /// Drop the host's key presses and text while an open waits, before egui sees them: a focused text
-/// field (the Enter Keywords box, say) would otherwise apply its edit to the library being left.
+/// field (Edit as Text's, say) would otherwise apply its edit to the library being left.
 /// Releases and modifier changes stay, so no key is left held once the message goes.
 pub fn filter_raw_input(app: &LightcraftApp, raw: &mut egui::RawInput) {
     if !blocks_input(app) {

@@ -1,212 +1,335 @@
-//! The selection's keywords as text (Enter Keywords): the box, and how its text is read.
+//! Edit as Text: the selection's keywords as one text, in place of the capsules while it is open, and how that text is
+//! read.
+//!
+//! The box is open while [`EnterEdit`] is kept. Return, Done, Tab and a click elsewhere apply the text and close it, and
+//! only Esc gives it up. [`edit_box`] does that while the box is drawn, and [`settle_text_edit`] when it is not: its panel
+//! hidden or folded, or other photos selected.
 
+use craft::behavior::Proposal;
+use craft::ui::buttons::Button;
+use craft::ui::contract::{Props as _, Show as _};
+use craft::ui::display::Shade;
+use craft::ui::primitives::IconSpec;
+use craft::ui::runtime::focus::{FocusTarget, request};
+use craft::ui::runtime::overlay;
+use craft::ui::style::TypeRole;
+use egui::{RichText, vec2};
 use lightcraft_catalog::keywords::SeveralKeywords;
 use lightcraft_catalog::{Catalog, PhotoId};
 use serde_json::json;
 
 use super::model::Chip;
+use super::note;
 use crate::LightcraftApp;
+use crate::icons::Icon;
+use crate::panels::detail::host::IconGlyph;
+use crate::panels::scroll_focus::{focus_by_keys, reveal_requested};
+use crate::state::FOCUS_KEYWORDS_PASSES;
+use crate::theme::Tokens;
+use crate::widgets::{measuring, text_button};
 
-/// An edit of the Enter Keywords box: its text, and the selection it was started on. It is made
-/// only once the box is edited, and the selection-sized parts are shared, so the box's data is not
+/// The open box: its text, and the selection it was opened on. The selection-sized parts are shared, so they are not
 /// copied on every frame.
 #[derive(Clone)]
-pub(super) struct EnterEdit {
+struct EnterEdit {
     text: String,
-    /// The selection's keywords when the edit started (shared with `Caches::keyword_chips`).
+    /// The text was changed. Until then it follows the photos' keywords.
+    edited: bool,
+    /// The selection's keywords that the text started from (shared with `Caches::keyword_chips`).
     start: std::sync::Arc<Vec<Chip>>,
     /// The photos the edit is for (`photo.setMeta` `ids`).
     ids: std::sync::Arc<[u64]>,
-    /// The selection the edit was started on (`key_of`).
+    /// The selection the box was opened on (`key_of`).
     selection: u64,
-    /// [`LightcraftApp::selection_changes`] when the edit started: the same photos selected again
-    /// after others are another selection.
+    /// [`LightcraftApp::selection_changes`] when it opened: the same photos selected again after others are another
+    /// selection.
     changes: u64,
-    /// The library the edit was started in ([`lightcraft_engine::Session::library_generation`]):
-    /// photo ids are a library's own, so the same ids in another library are other photos.
+    /// The library it was opened in ([`lightcraft_engine::Session::library_generation`]): photo ids are a library's own,
+    /// so the same ids in another library are other photos.
     library: u64,
-    /// The last try to apply it was refused: the text stays to be put right.
-    pub(super) refused: bool,
+    /// Why the text as it is was refused: the box stays open with it, to be put right.
+    refused: Option<String>,
+    /// The field has had the cursor. Until then the box asks for it.
+    begun: bool,
+    /// The mouse was pressed elsewhere since the field was last worked in.
+    left: bool,
+    /// The frame that last drew the box.
+    drawn: u64,
 }
 
 impl EnterEdit {
-    fn new(text: String, chips: std::sync::Arc<Vec<Chip>>, selection: &[PhotoId], key: u64, changes: u64, library: u64) -> Self {
-        let mut seen = std::collections::HashSet::new();
-        EnterEdit {
-            text,
-            start: chips,
-            ids: selection.iter().filter(|id| seen.insert(**id)).map(|id| id.0).collect(),
-            selection: key,
-            changes,
-            library,
-            refused: false,
-        }
-    }
-
-    /// Whether the edit was started on `selection` (`key_of`) in the open library, with no other
-    /// selection since.
+    /// Whether the box was opened on `selection` (`key_of`) in the open library, with no other selection since.
     fn is_for(&self, app: &mut LightcraftApp, selection: u64) -> bool {
         self.selection == selection && self.changes == app.selection_changes() && self.library == app.session.library_generation()
     }
+
+    /// Applies the text to the photos the box was opened on, as one undo step. A text that changes nothing is applied, and
+    /// so is one saved in memory but not written to disk, which is said. A refusal is said too, and kept.
+    fn apply(&mut self, app: &mut LightcraftApp, ctx: &egui::Context) -> bool {
+        let refused = match entered(&app.session.catalog, &self.start, &self.text) {
+            Ok(change) if change.is_empty() => return true,
+            Ok(change) => {
+                let params = json!({"ids": &*self.ids, "addKeywords": change.add, "removeKeywords": change.remove});
+                match app.run_typed("photo.setMeta", params) {
+                    Ok(_) => return true,
+                    Err(e) if e.kind == crate::ErrorKind::NotSaved => {
+                        app.toast_error(ctx, e.message);
+                        return true;
+                    }
+                    Err(e) => e.message,
+                }
+            }
+            Err(Refused::Asterisk(name)) => crate::i18n::tr_format!("A keyword name can't end with an asterisk: “{name}”", name = name),
+            Err(Refused::Several(e)) => super::several(&e),
+        };
+        app.toast_error(ctx, refused.clone());
+        self.refused = Some(refused);
+        self.left = false;
+        false
+    }
 }
 
-/// The Enter Keywords box's field.
+/// The box's field.
 pub(super) const ENTER_FIELD: &str = "field:enterKeywords";
 
-/// Where the Enter Keywords box keeps its edit between frames.
-pub(super) fn enter_id() -> egui::Id {
+/// Where the open box is kept between frames.
+fn enter_id() -> egui::Id {
     egui::Id::unique("kw-enter")
 }
 
-/// Applies the Enter Keywords `edit` to the photos it was started on, as one undo step. Returns
-/// whether it was applied (an edit that changes nothing is, and so is one saved in memory but not
-/// written to disk); a refusal or a failed write is said.
-fn apply_enter(app: &mut LightcraftApp, ctx: &egui::Context, edit: &EnterEdit) -> bool {
-    match entered(&app.session.catalog, &edit.start, &edit.text) {
-        Ok(change) if change.is_empty() => true,
-        Ok(change) => match app.run_typed("photo.setMeta", json!({"ids": &*edit.ids, "addKeywords": change.add, "removeKeywords": change.remove})) {
-            Ok(_) => true,
-            Err(e) => {
-                let applied = e.kind == crate::ErrorKind::NotSaved;
-                app.toast_error(ctx, e.message);
-                applied
-            }
-        },
-        Err(refused) => {
-            let why = match refused {
-                Refused::Asterisk(name) => crate::i18n::tr_format!("A keyword name can't end with an asterisk: “{name}”", name = name),
-                Refused::Several(e) => super::several(&e),
-            };
-            app.toast_error(ctx, why);
-            false
-        }
-    }
+fn button_id() -> egui::Id {
+    egui::Id::unique("keyword-edit-text")
 }
 
-/// Another view chosen while the Enter Keywords box holds an edit: the edit is applied, as leaving
-/// the box applies it, and the box gives up the cursor. An edit of another selection, or of another
-/// library, is given up. A refused edit is kept, marked refused, and comes back when Enter Keywords
-/// is chosen again.
-pub(super) fn leave_enter_keywords(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
-    let id = enter_id();
-    crate::text_field::blur(ui.ctx(), ENTER_FIELD);
-    let Some(mut edit) = ui.data(|d| d.get_temp::<EnterEdit>(id)) else { return };
-    if edit.is_for(app, crate::key_of(selection)) && !apply_enter(app, ui.ctx(), &edit) {
-        edit.refused = true;
-        ui.data_mut(|d| d.insert_temp(id, edit));
-    } else {
-        ui.data_mut(|d| d.remove::<EnterEdit>(id));
-    }
+/// The pass in which the box closed with the focus to go to the button.
+fn to_button_key() -> egui::Id {
+    egui::Id::unique("keyword-edit-text-closed")
 }
 
-/// Gives up an Enter Keywords edit, applied or not, and the cursor in its box.
-fn give_up_enter_keywords(ctx: &egui::Context) {
+/// Whether the box is open, in place of the capsules.
+pub(super) fn is_open(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<EnterEdit>(enter_id())).is_some()
+}
+
+/// Closes the box, and gives up the cursor in its field.
+fn close(ctx: &egui::Context) {
     crate::text_field::blur(ctx, ENTER_FIELD);
     ctx.data_mut(|d| d.remove::<EnterEdit>(enter_id()));
+    ctx.request_repaint();
 }
 
-/// Gives up an Enter Keywords edit once the selection or the library differs from the one it was
-/// started on, whether its box is drawn or not: the same photos selected again later do not bring
-/// it back.
-pub(crate) fn forget_stale_enter_keywords(app: &mut LightcraftApp, ctx: &egui::Context) {
-    let Some(edit) = ctx.data(|d| d.get_temp::<EnterEdit>(enter_id())) else { return };
+/// Closes the box after a key or Done ended it. The focus goes back to the button for someone who works with the keyboard;
+/// after a click in the box the keys go to the photos.
+fn close_by_hand(ctx: &egui::Context) {
+    close(ctx);
+    if focus_by_keys(ctx) {
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data_mut(|d| d.insert_temp(to_button_key(), pass));
+    }
+}
+
+/// The end of a pass: an open box that was not drawn (its panel hidden or folded) is left, and one whose photos are no
+/// longer the selection closes, whether it is drawn or not. Either way the text is applied to the photos it was opened on.
+/// A refused one waits for the box to be shown again, unless its photos are gone from the selection. With another library
+/// open the text is given up: its photos are not there.
+pub(crate) fn settle_text_edit(app: &mut LightcraftApp, ctx: &egui::Context) {
+    // (a pass to be drawn again may leave the panel out, and an offscreen frame has only a copy of the box)
+    if app.drawing_offscreen || ctx.will_discard() {
+        return;
+    }
+    let Some(mut edit) = ctx.data(|d| d.get_temp::<EnterEdit>(enter_id())) else { return };
     let selection = crate::key_of(app.session.selected());
-    if !edit.is_for(app, selection) {
-        give_up_enter_keywords(ctx);
+    let others = !edit.is_for(app, selection);
+    let hidden = edit.drawn != ctx.cumulative_frame_nr();
+    if !others && (!hidden || edit.refused.is_some()) {
+        return;
+    }
+    let gone = edit.library != app.session.library_generation();
+    let done = gone || (edit.refused.is_none() && edit.apply(app, ctx));
+    close(ctx);
+    if !done && !others {
+        ctx.data_mut(|d| d.insert_temp(enter_id(), edit));
     }
 }
 
-/// Enter Keywords: the selection's keywords as text, separated by commas, one only some of the
-/// photos have marked with an asterisk. Return, leaving the box, choosing another view or folding
-/// the box applies the edit to the photos selected when it started, as one undo step; Esc gives it
-/// up. An edit whose box was hidden with its panel is applied when the box is next drawn. Another
-/// selection while the box is being edited, or another library opened, gives the edit up too. A
-/// refused edit keeps its text and says why.
-pub(super) fn enter_keywords(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
-    let id = enter_id();
-    let key = crate::key_of(selection);
-    let changes = app.selection_changes();
-    let library = app.session.library_generation();
-    let chips = app.caches.keyword_chips(&app.session.catalog, selection);
-    let fid = crate::text_field::id(ENTER_FIELD);
-    // (was the box drawn in the frame before? a panel that hid it for a frame left its field's cursor behind, and
-    // the framework keeps that focus record until the field is drawn again)
-    let frame = ui.ctx().cumulative_frame_nr();
-    let drawn_key = id.with("drawn-frame");
-    let drawn_before = ui.data(|d| d.get_temp::<u64>(drawn_key)).is_some_and(|last| frame <= last.saturating_add(1));
-    ui.data_mut(|d| d.insert_temp(drawn_key, frame));
-    let kept: Option<EnterEdit> = ui.data(|d| d.get_temp(id));
-    if !drawn_before && kept.is_some() {
-        crate::text_field::blur_id(ui.ctx(), fid);
+/// The button Edit as Text, which opens the box on the keywords of `selection`.
+pub(super) fn open_button(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
+    let glyph = IconGlyph(Icon::Pencil);
+    let button = || Button::new(crate::i18n::tr("Edit as Text").to_owned()).id(button_id()).icon(IconSpec::glyph(&glyph));
+    let width = button().measure_in(ui, Proposal::Ideal).x.ceil().min(ui.available_width());
+    let (_, rect) = ui.allocate_space(vec2(width, 24.0));
+    if measuring(ui) {
+        return;
     }
-    let focused = drawn_before && crate::text_field::has_focus_id(ui.ctx(), fid);
-    // (an edit of another selection or library is given up, never applied to this one)
-    if kept.as_ref().is_some_and(|e| !e.is_for(app, key)) && focused {
-        crate::text_field::blur_id(ui.ctx(), fid);
+    let shown = button().show_at(ui, rect);
+    crate::widgets::register_response("button:keywordEditText", rect, &shown.response);
+    let ctx = ui.ctx();
+    let pass = ctx.cumulative_pass_nr();
+    let closed = ctx.data_mut(|d| d.remove_temp::<u64>(to_button_key()));
+    if closed.is_some_and(|at| pass <= at.saturating_add(FOCUS_KEYWORDS_PASSES)) {
+        request(ctx, FocusTarget::Id(button_id()));
+        reveal_requested(ctx, button_id());
     }
-    let kept = kept.filter(|e| e.is_for(app, key));
-    // (an edit kept without the cursor lost it while the box was not drawn, its panel hidden)
-    let left_undrawn = !focused && kept.as_ref().is_some_and(|e| !e.refused);
-    // (no edit held: only the shown text is made, and the edit itself once the box is edited)
-    let (kept, mut text) = match kept {
-        Some(mut e) => {
-            let text = std::mem::take(&mut e.text);
-            (Some(e), text)
-        }
-        None => (None, entered_text(&chips)),
+    if !shown.clicked() {
+        return;
+    }
+    let start = app.caches.keyword_chips(&app.session.catalog, selection);
+    let mut seen = std::collections::HashSet::new();
+    let edit = EnterEdit {
+        text: entered_text(&start),
+        edited: false,
+        start,
+        ids: selection.iter().filter(|id| seen.insert(**id)).map(|id| id.0).collect(),
+        selection: crate::key_of(selection),
+        changes: app.selection_changes(),
+        library: app.session.library_generation(),
+        refused: None,
+        begun: false,
+        left: false,
+        drawn: ctx.cumulative_frame_nr(),
     };
-    // Return applies the edit (Shift+Return or a pasted line break separates keywords as a comma does)
-    let returned = focused
+    // (held, the key that pressed the button would go on to type in the field, or apply it)
+    crate::shortcuts::use_up_held_keys(ctx);
+    ctx.data_mut(|d| d.insert_temp(enter_id(), edit));
+    ctx.request_repaint();
+}
+
+/// Return with the cursor in the field, taken out of its input: it applies the text. Shift+Return and a pasted line break
+/// stay, and separate keywords as a comma does.
+fn take_return(ui: &egui::Ui) -> bool {
+    let plain = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none());
+    crate::text_field::focused(ui.ctx(), ENTER_FIELD)
         && ui.input_mut(|i| {
-            let plain =
-                |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none());
             let found = i.events.iter().any(plain);
             i.events.retain(|e| !plain(e));
             found
-        });
-    let r = crate::text_field::TextField::multiline(ENTER_FIELD, &mut text)
-        .hint(crate::i18n::tr("Keywords, separated by commas"))
-        .label(crate::i18n::tr("Enter Keywords"))
-        .rows(2)
-        .width(f32::INFINITY)
-        .show(ui);
-    r.response.clone().on_hover_text(crate::i18n::tr(
-        "Return applies the edit to the selected photos; Esc gives it up. An asterisk marks a keyword only some of them have.",
-    ));
-    if r.cancelled() {
-        ui.data_mut(|d| d.remove::<EnterEdit>(id));
-        return;
-    }
-    // (applied as leaving the box applies it)
-    let apply = returned || r.committed() || (left_undrawn && !r.editing);
-    if !apply && !r.editing && !returned && !kept.as_ref().is_some_and(|e| e.refused) {
-        ui.data_mut(|d| d.remove::<EnterEdit>(id));
-        return;
-    }
-    let mut edit = match kept {
-        Some(mut e) => {
-            e.text = text;
-            e
-        }
-        None => EnterEdit::new(text, chips, selection, key, changes, library),
-    };
-    let mut done = false;
-    if apply {
-        let applied = apply_enter(app, ui.ctx(), &edit);
-        edit.refused = !applied;
-        done = applied;
-        if applied && returned {
-            crate::text_field::blur_id(ui.ctx(), fid);
-        }
-    }
-    if !done && (r.editing || returned || edit.refused) {
-        ui.data_mut(|d| d.insert_temp(id, edit));
-    } else {
-        ui.data_mut(|d| d.remove::<EnterEdit>(id));
-    }
+        })
 }
 
-/// The Enter Keywords text of the selection's keywords `chips`: each keyword's path, with commas
+/// What was done in the box in this pass.
+struct Did {
+    returned: bool,
+    done: bool,
+    cancelled: bool,
+    /// Tab went on from the field.
+    tabbed: bool,
+    editing: bool,
+}
+
+/// The box: the keywords of `selection` as text, separated by commas, one only some of the photos have marked with an
+/// asterisk; what the marks mean; why the text was refused; and Done.
+///
+/// A click elsewhere applies the text once the button is up and the click has reached its target. Closing the box moves
+/// what is under it, and applying the text changes what the rows there do, so neither happens under a pressed button.
+pub(super) fn edit_box(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
+    let Some(mut edit) = ui.data(|d| d.get_temp::<EnterEdit>(enter_id())) else { return };
+    // (a box of other photos is only drawn: the end of the pass closes it)
+    let live = !measuring(ui) && edit.is_for(app, crate::key_of(selection));
+    if live && !edit.edited {
+        let now = app.caches.keyword_chips(&app.session.catalog, selection);
+        if !std::sync::Arc::ptr_eq(&now, &edit.start) {
+            edit.text = entered_text(&now);
+            edit.start = now;
+        }
+    }
+    let photos = app.caches.selected_photos(&app.session.catalog, selection);
+    let did = draw(ui, &mut edit, photos, live);
+    if !live {
+        return;
+    }
+    let ctx = ui.ctx().clone();
+    if did.cancelled {
+        crate::shortcuts::use_up_held_keys(&ctx);
+        close_by_hand(&ctx);
+        return;
+    }
+    edit.begun |= did.editing;
+    let by_hand = did.returned || did.done;
+    if by_hand || (edit.refused.is_none() && edit.begun && (edit.left || !did.editing) && button_is_up(&ctx)) {
+        let applied = edit.apply(app, &ctx);
+        if by_hand {
+            crate::shortcuts::use_up_held_keys(&ctx);
+        }
+        if applied && (by_hand || did.tabbed) {
+            // (Tab went to Done, which closes with the box: it goes on from the button in its place)
+            close_by_hand(&ctx);
+            return;
+        } else if applied {
+            close(&ctx);
+            return;
+        } else if by_hand {
+            crate::text_field::focus(&ctx, ENTER_FIELD);
+        }
+        ctx.request_repaint();
+    }
+    edit.drawn = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(enter_id(), edit));
+}
+
+/// Whether no mouse button is down, nor went up in this pass; one that did gets another pass.
+fn button_is_up(ctx: &egui::Context) -> bool {
+    let (down, moved) = ctx.input(|i| (i.pointer.any_down(), i.pointer.any_pressed() || i.pointer.any_released()));
+    if moved {
+        ctx.request_repaint();
+    }
+    !down && !moved
+}
+
+/// Draws the box of `edit`, which is for so many `photos`, and takes its keys when it is `live`.
+fn draw(ui: &mut egui::Ui, edit: &mut EnterEdit, photos: usize, live: bool) -> Did {
+    let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
+    let label = match photos {
+        1 => crate::i18n::tr("Keywords on this photo, as text").to_owned(),
+        n => crate::i18n::tr_format!("Keywords on {n} selected photos, as text", n = n),
+    };
+    note(ui, label.clone(), TypeRole::Body, Shade::Muted);
+    ui.add_space(gap.row);
+    let returned = live && take_return(ui);
+    let before = edit.text.clone();
+    let r = crate::text_field::TextField::multiline(ENTER_FIELD, &mut edit.text)
+        .label(label)
+        .rows(4)
+        .width(f32::INFINITY)
+        .begin_edit(live && !edit.begun)
+        .show(ui);
+    // (an Esc with nothing typed is one the field leaves)
+    let cancelled = live
+        && (r.cancelled() || {
+            let field = crate::text_field::id(ENTER_FIELD);
+            crate::shortcuts::take_focused_cancel(ui.ctx(), |rec| rec.stop.id == field || rec.stop.root == field)
+        });
+    if live {
+        if edit.text != before {
+            edit.edited = true;
+            edit.refused = None;
+        }
+        // (a press on the field's own Cut / Copy / Paste menu is not elsewhere)
+        let menu = overlay::any_open(ui.ctx(), overlay::OpenFilter::Keys);
+        let pressed = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+        if let Some(at) = pressed.filter(|_| !menu) {
+            edit.left = !r.response.rect.contains(at);
+        }
+    }
+    ui.add_space(gap.row);
+    if let Some(why) = &edit.refused {
+        let color = Tokens::get(ui.ctx()).caution;
+        let font = Tokens::role(ui, TypeRole::Body);
+        let shown = ui.add(egui::Label::new(RichText::new(why).color(color).font(font)).wrap());
+        if !measuring(ui) {
+            crate::widgets::register(ui, "keywordEditTextRefused", shown.rect);
+        }
+        ui.add_space(gap.row);
+    }
+    let marks = crate::i18n::tr(
+        "Commas separate keywords, | separates levels. A * means only some of the photos have it. Return or Done applies, Esc gives the edit up.",
+    );
+    note(ui, marks.to_owned(), TypeRole::Caption, Shade::Muted);
+    ui.add_space(gap.item);
+    let done = text_button(ui, "keywordEditTextDone", "Done", false).clicked();
+    Did { returned, done: live && done, cancelled, tabbed: r.tab_forward == Some(true), editing: r.editing }
+}
+
+/// The box's text of the selection's keywords `chips`: each keyword's path, with commas
 /// between them and an asterisk after a keyword only some of the selected photos have. A keyword
 /// whose name holds a comma, a new line, a double quote, `>` or `<` is written in double quotes
 /// (before its asterisk), each double quote inside written twice, so that it reads as one name as
@@ -248,7 +371,7 @@ fn quoted(token: &str) -> Option<String> {
     Some(name)
 }
 
-/// What an edit of the Enter Keywords text gives to and takes off the selected photos.
+/// What an edit of the text gives to and takes off the selected photos.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Entered {
     /// Keywords for every selected photo.
@@ -264,7 +387,7 @@ impl Entered {
     }
 }
 
-/// Why an Enter Keywords text is refused.
+/// Why a text is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Refused {
     /// An asterisk after a name that is no keyword only some of the photos have: the name as typed.
@@ -273,7 +396,7 @@ enum Refused {
     Several(SeveralKeywords),
 }
 
-/// The names in the Enter Keywords `text`, trimmed: the text split at commas and new lines, except
+/// The names in the box's `text`, trimmed: the text split at commas and new lines, except
 /// where a name opened with a double quote closes with one (the next piece holding a double quote
 /// not written twice ends with it, or with it and an asterisk), only commas lie between or the
 /// name spells a keyword of `start` the text has not named yet, and each double quote inside is
@@ -363,7 +486,7 @@ pub(super) fn levels(name: &str) -> String {
     name.split('>').flat_map(|part| part.rsplit('<')).collect::<Vec<_>>().join("|")
 }
 
-/// Reads the Enter Keywords `text` against `start`, the selection's keywords when the edit began.
+/// Reads the box's `text` against `start`, the selection's keywords when the edit began.
 /// Keywords are separated by commas or new lines; a name in double quotes holding commas (or new
 /// lines, when it is a keyword of `start`), and a keyword of `start` whose name holds a comma
 /// written without its quotes, are each read as one name (see `entered_names`). A keyword of
@@ -444,7 +567,7 @@ mod tests {
         Entered { add: add.iter().map(|s| s.to_string()).collect(), remove: remove.iter().map(|s| s.to_string()).collect() }
     }
 
-    /// The Enter Keywords text is the selection's keywords with their paths, commas between them, and
+    /// The box's text is the selection's keywords with their paths, commas between them, and
     /// an asterisk after one only some of the selected photos have; left as it is, it changes nothing.
     #[test]
     fn the_entered_text_is_the_selections_keywords() {

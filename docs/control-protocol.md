@@ -369,6 +369,23 @@ A long list opens by itself when a command gives the selected photos a keyword i
 `addKeywords`, `photo.pasteMetadata`, `metadata.applyPreset`, `keyword.create`, `keyword.toggleFromSet` or
 `keyword.toggleShortcut`. A `photo.setMeta` that gives the whole list (`keywords`) leaves it short.
 
+Edit as Text shows those keywords as one text, in place of the widgets above:
+
+| Widget | | |
+|---|---|---|
+| `button:keywordEditText` | Edit as Text | Added, in place of `keywordView:enter`: opens the text, with the cursor in it. Not there while the text is open |
+| `field:enterKeywords` | The text | Moved: only there while the text is open. `ui.key` `Enter` applies it and closes it, `Enter` with `shift` starts a line, `Escape` gives the edit up |
+| `button:keywordEditTextDone` | Done | Added: applies the text and closes it |
+| `keywordEditTextRefused` | Why the text was refused | Added; there until the text is changed. The toast says the same |
+
+A click on any other widget applies the text too, and does what it does otherwise. So does selecting other photos: the
+text goes to the photos it was opened on.
+
+Removed, with the views they were of: `keywordView:enter`, `keywordView:keywords`, `keywordView:containing`,
+`keywordView:willExport`, the names `keywordContaining:<keyword>` and `keywordExport:<keyword>`, and `keywordingView` in the
+UI state, which is ignored where a settings file or `ui.set` still has it. `keyword.info` says what contains a keyword,
+and what exported files carry has not changed.
+
 In All Keywords, `keywordListHint` is the line over the rows that says what a tick does; it is not there when the list
 has no rows. `keywordList:create` is New Keyword… and `keywordList:delete` is Delete Keyword from Library…, which can't be
 used until a keyword is picked.

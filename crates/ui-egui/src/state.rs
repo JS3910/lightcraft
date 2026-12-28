@@ -19,8 +19,8 @@ pub use settings::{
 };
 pub use view::{
     BRIEF_INFO_SECS, BeforeAfter, BriefInfo, CLICK_ZOOMS, ClickZoom, CropOverlay, FILM_HEIGHT_MAX, FILM_HEIGHT_MIN, FILM_HEIGHT_STEP,
-    FOCUS_KEYWORDS_PASSES, InfoOverlay, KeywordingView, LEFT_WIDTH, LayoutImage, LightsOut, LoupeInfo, LoupeInfoField, MAX_ZOOM, MIN_PHOTO_WIDTH,
-    PanelWidth, RIGHT_WIDTH, RightPanel, SecondView, THUMB_SIZE_MAX, THUMB_SIZE_MIN, THUMB_SIZE_STEP, ToolOverlay, ViewMode, Zoom, film_height,
+    FOCUS_KEYWORDS_PASSES, InfoOverlay, LEFT_WIDTH, LayoutImage, LightsOut, LoupeInfo, LoupeInfoField, MAX_ZOOM, MIN_PHOTO_WIDTH, PanelWidth,
+    RIGHT_WIDTH, RightPanel, SecondView, THUMB_SIZE_MAX, THUMB_SIZE_MIN, THUMB_SIZE_STEP, ToolOverlay, ViewMode, Zoom, film_height,
 };
 
 /// Distribution shown in the Edit panel's histogram.
@@ -905,8 +905,6 @@ pub struct UiState {
     /// The keyword tagging last started with.
     #[serde(skip)]
     pub keyword_painter_started: String,
-    /// What the Keywording box shows (Lightroom Classic's Keyword Tags views).
-    pub keywording_view: KeywordingView,
     /// The Keywording box: every keyword of this selection (its hash) is shown, however
     /// many lines that takes (Show N More was clicked, or a keyword just added would be hidden). Another selection's list is short again.
     #[serde(skip)]
@@ -1378,7 +1376,6 @@ impl Default for UiState {
             second_hover: None,
             keyword_painter_text: String::new(),
             keyword_painter_started: String::new(),
-            keywording_view: KeywordingView::default(),
             keyword_chips_all: None,
             keywords_just_added: None,
             folded_sections: Vec::new(),

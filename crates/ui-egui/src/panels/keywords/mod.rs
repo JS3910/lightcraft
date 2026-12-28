@@ -16,7 +16,6 @@ mod on_photo;
 mod set;
 mod suggestions;
 pub(crate) mod tagging;
-mod views;
 
 #[cfg(test)]
 mod flow_tests;
@@ -26,7 +25,7 @@ mod keyword_suggestions_flow_tests;
 mod tests_library;
 
 pub(crate) use add::field_focused;
-pub(crate) use edit_text::forget_stale_enter_keywords;
+pub(crate) use edit_text::settle_text_edit;
 pub(in crate::panels) use hold::{AREA, ENDED, OFFSET, held_offset};
 pub(crate) use keys::handle_delete_key;
 pub(crate) use model::{Chip, Group, chips, distinct, grouped};
@@ -34,7 +33,6 @@ pub(crate) use offers::{Offers, offers, several};
 pub use on_photo::JustAdded;
 pub(crate) use on_photo::{before_adding, note_added};
 pub(crate) use set::typed_slots;
-pub(crate) use views::{will_export, with_containing};
 
 use craft::ui::contract::Show as _;
 use craft::ui::display::{Shade, Text};
@@ -44,7 +42,6 @@ use lightcraft_catalog::PhotoId;
 use super::right::fold_header;
 use crate::LightcraftApp;
 use crate::widgets::measuring;
-use edit_text::{EnterEdit, enter_id, leave_enter_keywords};
 use hold::hold_list_in_place;
 use keys::noting_focus;
 
@@ -70,9 +67,6 @@ fn boxes_and_list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             suggestions::show(app, ui, &selection, &have);
         }
         tagging::show(app, ui);
-    } else if ui.data(|d| d.get_temp::<EnterEdit>(enter_id())).is_some_and(|e| !e.refused) {
-        // folded, the panel applies the Enter Keywords edit it held, as leaving the box does
-        leave_enter_keywords(app, ui, &selection);
     }
     hold_list_in_place(ui, top, photo, app.session.library_generation());
     crate::panels::keyword_list::show(app, ui);

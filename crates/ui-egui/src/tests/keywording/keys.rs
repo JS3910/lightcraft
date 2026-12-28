@@ -102,7 +102,7 @@ fn the_focus_goes_on_from_a_keywords_name_and_after_return_on_its_cross() {
 #[test]
 fn delete_does_nothing_on_the_panels_other_controls() {
     let (mut h, ids) = three_keywords();
-    for control in ["kwSet:", "kwSuggest:", "keywordRow:", "keywordCheck:", "keywordView:"] {
+    for control in ["kwSet:", "kwSuggest:", "keywordRow:", "keywordCheck:", "button:keywordEditText"] {
         let name = tab_to(&mut h, control);
         let (undo, listed) = (h.app.session.undo.len(), h.app.session.catalog.keywords().len());
         for press in ["Delete", "delete"] {

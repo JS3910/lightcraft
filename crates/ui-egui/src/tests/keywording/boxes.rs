@@ -426,6 +426,18 @@ fn the_sections_fold_by_their_titles() {
     assert!(has(&h, "field:keyword") && has(&h, "field:keywordFilter") && has(&h, "keywordChip:beach"));
 }
 
+// A settings file from before Edit as Text still has the view that was chosen then: it loads with every other setting, and
+// is saved without it.
+#[test]
+fn a_settings_file_with_the_old_keyword_view_loads() {
+    for view in [json!("enter"), json!("willExport"), json!("something else"), json!({"a": 1})] {
+        let file = json!({"keywordingView": view, "foldedSections": ["keywordList"], "rightWidth": 300.0, "settings": {"filmNames": true}});
+        let ui: crate::UiState = serde_json::from_str(&file.to_string()).unwrap();
+        assert!(ui.section_folded("keywordList") && ui.right_width == 300.0 && ui.settings.film_names, "{view}");
+        assert_eq!(serde_json::to_value(&ui).unwrap().get("keywordingView"), None);
+    }
+}
+
 // Settings files with something else under the two new keys keep every other setting (and these
 // two at their defaults): a wrong value used to discard the whole file.
 #[test]

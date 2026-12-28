@@ -263,7 +263,6 @@ mod tests {
 
     use super::super::on_photo::GAP;
     use super::super::tests_library::{library, shown};
-    use super::super::will_export;
     use super::*;
 
     /// The chips are the keywords of every selected photo, by name, each saying how many of the
@@ -323,7 +322,6 @@ mod tests {
         let (c, ids) = library(&[&["beach"], &["sea"]]);
         let selection = [ids[0], ids[0], ids[1], PhotoId(999)];
         assert_eq!(shown(&chips(&c, &selection)), [("beach", 1, 2), ("sea", 1, 2)]);
-        assert_eq!(shown(&will_export(&c, &selection)), [("beach", 1, 2), ("sea", 1, 2)]);
         let ticks = crate::panels::keyword_list::Ticks::of(&c, &selection);
         assert_eq!(ticks.tick("beach"), crate::panels::keyword_list::Tick::Some);
         assert_eq!(crate::panels::keyword_list::Ticks::of(&c, &[ids[0], ids[0]]).tick("beach"), crate::panels::keyword_list::Tick::All);

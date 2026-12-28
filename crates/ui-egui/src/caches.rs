@@ -627,31 +627,6 @@ impl Caches {
             }
         }
     }
-    /// The Keywording box's read-only names for the selection: what exported files carry
-    /// (`export`), or the keywords with those containing them.
-    pub(crate) fn keyword_names(
-        &mut self,
-        cat: &lightcraft_catalog::Catalog,
-        selection: &[lightcraft_catalog::PhotoId],
-        export: bool,
-    ) -> std::sync::Arc<Vec<panels::keywords::Chip>> {
-        let key = key_of((selection, export));
-        match &mut self.keyword_names {
-            Some((r, k, c)) if *k == key && still_right(cat, *r, READS_KEYWORDS) => {
-                *r = cat.revision;
-                c.clone()
-            }
-            _ => {
-                let c = std::sync::Arc::new(if export {
-                    panels::keywords::will_export(cat, selection)
-                } else {
-                    panels::keywords::with_containing(cat, selection)
-                });
-                self.keyword_names = Some((cat.revision, key, c.clone()));
-                c
-            }
-        }
-    }
     /// The selection's keywords (the Keywording box's chips).
     pub(crate) fn keyword_chips(
         &mut self,

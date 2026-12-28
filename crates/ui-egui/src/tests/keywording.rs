@@ -11,7 +11,6 @@ mod pick;
 mod set;
 mod suggestions;
 mod tagging;
-mod views;
 
 use std::time::Duration;
 

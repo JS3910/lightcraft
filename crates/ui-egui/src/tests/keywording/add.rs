@@ -459,7 +459,7 @@ fn offers_never_cover_the_box() {
     }
 }
 
-/// The Add keyword box reads `>` and `<` as Enter Keywords does: `animal > dog, cat < animal`
+/// The Add keyword box reads `>` and `<` as Edit as Text does: `animal > dog, cat < animal`
 /// gives both photos `animal|dog` and `animal|cat`, and so does an offer taken after them.
 #[test]
 fn the_add_keyword_box_reads_a_hierarchy_typed_with_greater_or_less_than() {

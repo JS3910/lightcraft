@@ -200,7 +200,7 @@ reassigned in Help → Keyboard Shortcuts.
 
 ## Typing a keyword
 
-Wherever a keyword is typed (the Add keyword box, Enter Keywords, Tag Photos by Clicking, the slots of a keyword set and Set
+Wherever a keyword is typed (the Add keyword box, Edit as Text, Tag Photos by Clicking, the slots of a keyword set and Set
 Keyword Shortcut), its own name is enough: with `Places|Italy|Rome` in the library, `rome` is that keyword. A whole
 path comes first, then the one keyword with that name, whatever its case. When several keywords have the name, the
 Add keyword box and Tag Photos by Clicking keep their list open to pick one, and the other fields name the paths and
