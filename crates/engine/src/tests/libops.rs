@@ -164,18 +164,21 @@ fn keyword_rename_merge_delete_undo_and_replay() {
     // filter by a parent keyword: its children match
     s.execute("library.filter", &json!({"keyword": "travel|italy"})).unwrap();
     assert_eq!(s.visible().len(), 2);
+    s.set_tagging(Some("travel|italy|rome".into()));
     let undo_before = s.undo.len();
     let r = s.execute("keyword.rename", &json!({"from": "travel|italy", "to": "Europe|Italy"})).unwrap();
     assert_eq!(r["changed"], 2);
     assert_eq!(s.undo.len(), undo_before + 1, "one undo step");
     assert_eq!(keywords_of(&s, ids[0]), ["Europe|Italy|rome", "sea"]);
     assert_eq!(s.filter.keyword.as_deref(), Some("Europe|Italy"), "the filter follows the rename");
+    assert_eq!(s.tagging(), Some("Europe|Italy|rome"), "and so does the keyword being given");
     assert_eq!(s.visible().len(), 2);
     s.execute("keyword.merge", &json!({"from": ["Italia"], "into": "Europe|Italy"})).unwrap();
     assert_eq!(keywords_of(&s, ids[2]), ["Europe|Italy"]);
     assert_eq!(s.visible().len(), 3);
     s.execute("keyword.delete", &json!({"keyword": "travel"})).unwrap();
     assert_eq!(keywords_of(&s, ids[3]), ["sea"]);
+    assert!(s.tagging().is_some(), "another keyword was deleted");
     // suggestions: keywords used together with `sea` first
     let sug = s.execute("keyword.suggest", &json!({"ids": [ids[3]]})).unwrap();
     assert_eq!(sug[0], "Europe|Italy|rome", "{sug}");
@@ -194,6 +197,31 @@ fn keyword_rename_merge_delete_undo_and_replay() {
     assert!(s.execute("keyword.rename", &json!({"from": "sea", "to": ""})).is_err());
     assert!(s.execute("keyword.merge", &json!({"from": [], "into": "x"})).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The keyword being given by clicking follows a rename and its undo and redo, stays when undo takes it off its last
+/// photo, and is let go of when it is deleted (done again too) or another library opens.
+#[test]
+fn tagging_follows_its_keyword_through_undo_and_redo() {
+    let mut s = Session::with_demo();
+    let id = s.visible_cloned()[0].0;
+    s.set_tagging(Some("dusk".into()));
+    s.execute("photo.setMeta", &json!({"ids": [id], "addKeywords": ["dusk"]})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(s.tagging(), Some("dusk"), "undoing the click that made it");
+    s.execute("edit.redo", &json!({})).unwrap();
+    s.execute("keyword.rename", &json!({"from": "dusk", "to": "evening"})).unwrap();
+    assert_eq!(s.tagging(), Some("evening"));
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(s.tagging(), Some("dusk"));
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert_eq!(s.tagging(), Some("evening"));
+    s.execute("keyword.delete", &json!({"keyword": "evening"})).unwrap();
+    assert_eq!(s.tagging(), None);
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.set_tagging(Some("evening".into()));
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert_eq!(s.tagging(), None, "deleted again");
 }
 
 fn write_png(path: &std::path::Path, seed: u8) {

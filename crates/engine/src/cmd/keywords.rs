@@ -33,6 +33,7 @@ fn commit_keywords(s: &mut Session, label: &str, op: lightcraft_catalog::Op, fol
     if let Some(k) = s.filter.keyword.clone() {
         s.filter.keyword = follow(&k);
     }
+    s.tagging.follow(&follow);
     // a filter put aside by Enable Filters follows the keyword too
     let mut gone_from_put_aside = false;
     if let Some(f) = s.shelved_filter.as_mut()

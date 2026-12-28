@@ -100,7 +100,7 @@ fn the_filter_box_narrows_the_list() {
 #[test]
 fn the_arrow_shows_the_photos_with_the_keyword() {
     // (the Keywords box is taller than it was, so the window is too: the list's rows are in sight)
-    let (mut h, _) = keywords_panel_at([1400.0, 1160.0]);
+    let (mut h, _) = keywords_panel_at([1400.0, 1260.0]);
     ask(&mut h, "ui.hoverWidget", json!({"id": "keywordRow:mountains"}));
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordShow:mountains"}));
     assert_eq!(h.app.session.filter.keyword.as_deref(), Some("mountains"));
@@ -284,11 +284,11 @@ fn the_keyword_painter_refuses_a_name_ending_in_an_asterisk() {
         let r = h.request("engine.execute", json!({"command": "tool.keywordPainter", "params": {"keyword": typed}}), T);
         h.settle(SETTLE);
         assert!(r["ok"] == false && r["error"].as_str().is_some_and(|e| e.contains("can't end in “*”")), "{typed}: {r}");
-        assert_eq!(h.app.ui.keyword_painter, None, "{typed}: not painting");
+        assert_eq!(h.app.session.tagging(), None, "{typed}: not painting");
         assert!(h.app.ui.toast.as_ref().is_some_and(|t| t.0.contains("can't end in “*”")), "{typed}: {:?}", h.app.ui.toast);
     }
     run(&mut h, "tool.keywordPainter", json!({"keyword": "mountains"}));
-    assert_eq!(h.app.ui.keyword_painter.as_deref(), Some("mountains"));
+    assert_eq!(h.app.session.tagging(), Some("mountains"));
 }
 
 /// A keyword's context menu: create a keyword inside it, edit it, make it where new keywords go
@@ -771,7 +771,10 @@ fn ticks_in_quick_succession_land_on_their_rows() {
 pub(crate) fn scroll_row_to(h: &mut Headless, id: &str, y: f32) {
     let path = id.strip_prefix("keywordRow:").unwrap_or(id).to_string();
     let place = listed(h).iter().position(|p| *p == path).unwrap_or_else(|| panic!("{path} is not in the list"));
-    ask(h, "ui.hoverWidget", json!({"id": "keywordList:topLevel"}));
+    // (the list itself may start below a short window)
+    let over = rect(h, "keywordList:topLevel").center();
+    let bottom = h.view.ctx.content_rect().bottom() - 40.0;
+    ask(h, "ui.move", json!({"x": over.x, "y": over.y.clamp(120.0, bottom)}));
     for _ in 0..50 {
         if let Some(r) = h.app.widgets.iter().rev().find(|(w, _)| w == id).map(|(_, r)| *r) {
             ask(h, "ui.scroll", json!({"dx": 0, "dy": -(r.top() - y)}));

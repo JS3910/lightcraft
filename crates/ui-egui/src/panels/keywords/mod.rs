@@ -14,7 +14,7 @@ mod offers;
 mod on_photo;
 mod set;
 mod suggestions;
-mod tagging;
+pub(crate) mod tagging;
 mod views;
 
 #[cfg(test)]
@@ -31,7 +31,6 @@ pub(crate) use keys::handle_delete_key;
 pub(crate) use model::{Chip, Group, chips, distinct, grouped};
 pub(crate) use offers::{Offers, offers, several};
 pub(crate) use set::typed_slots;
-pub(crate) use tagging::keyword_to_paint;
 pub(crate) use views::{will_export, with_containing};
 
 use craft::ui::contract::Show as _;

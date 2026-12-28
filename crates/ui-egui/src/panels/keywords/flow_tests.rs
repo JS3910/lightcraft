@@ -323,13 +323,11 @@ fn tab_between_add_and_painter_preserves_distinct_drafts_and_native_caret_edits(
     assert_eq!(h.app.ui.keyword_painter_text, "Weddingxs", "typing inserts at the actual caret");
     ask(&mut h, "ui.key", json!({"key": "Escape"}));
     assert_eq!(h.app.ui.keyword_painter_text, "Weddings", "Escape restores the painter's own last blurred draft");
-    assert!(h.app.ui.keyword_painter.is_none());
+    assert!(h.app.session.tagging().is_none());
     ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordPainter"}));
     ask(&mut h, "ui.key", json!({"key": "Enter"}));
-    assert_eq!(h.app.ui.keyword_painter.as_deref(), Some("Weddings"));
-    ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordPainter"}));
-    ask(&mut h, "ui.text", json!({"text": "disabled edit"}));
-    assert_eq!(h.app.ui.keyword_painter_text, "Weddings", "the painter keyword is fixed while painting");
+    assert_eq!(h.app.session.tagging(), Some("Weddings"));
+    assert!(!h.app.widgets.iter().any(|(id, _)| id == "field:keywordPainter"), "the keyword is fixed while tagging is on");
     assert_eq!(h.app.session.undo.len(), undo, "drafts and enabling the painter do not edit photos");
     assert_eq!(photos.iter().map(|id| keywords(&h, *id)).collect::<Vec<_>>(), before);
 }

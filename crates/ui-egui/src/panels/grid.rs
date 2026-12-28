@@ -29,6 +29,7 @@ use crate::theme::Tokens;
 use crate::widgets::register;
 
 use super::detail::host;
+use super::keywords::tagging;
 
 /// Thumbnail render size (pixels, long edge) for a cell of `pts` points.
 pub(crate) fn thumb_px(pts: f32, ppp: f32) -> usize {
@@ -387,12 +388,17 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let total = app.session.source_total();
     let counted = super::chips::count_text(ids.len(), total, !chips.is_empty());
     let cnt = if sel_n > 0 { crate::i18n::tr_format!("{sel_n} selected · {counted}", counted = counted, sel_n = sel_n) } else { counted };
-    match app.session.browse.clone().filter(|_| app.session.source == lightcraft_engine::LibrarySource::Folder) {
-        Some(b) => {
+    let browse = app.session.browse.clone().filter(|_| app.session.source == lightcraft_engine::LibrarySource::Folder);
+    match (tagging::clicking(app).map(str::to_owned), browse) {
+        (Some(keyword), b) => {
+            let room = header_room(app, ui, b.as_ref(), (&ids, generation), &cnt);
+            tagging::bar(app, ui, room, &keyword);
+        }
+        (None, Some(b)) => {
             let local = app.caches.grid.local(&app.session.catalog, &ids, generation);
             folder_header(app, ui, &b, &ids, local, &cnt);
         }
-        None => {
+        (None, None) => {
             library_header(app, ui, &cnt);
         }
     }
@@ -594,6 +600,26 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     app.renderer.evict_thumbs(&prefetched_ids);
     // never painted
     let _ = (Color32::BLACK, StrokeKind::Inside, Stroke::NONE);
+}
+
+/// Takes the room of the grid's title without drawing it, for the bar that takes its place: exactly as high, so the
+/// photos don't move.
+fn header_room(
+    app: &mut LightcraftApp,
+    ui: &mut egui::Ui,
+    browse: Option<&lightcraft_engine::Browse>,
+    (ids, generation): (&[PhotoId], u64),
+    cnt: &str,
+) -> Rect {
+    let height = match browse {
+        Some(b) => {
+            let local = app.caches.grid.local(&app.session.catalog, ids, generation);
+            let room = egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()).sizing_pass().invisible();
+            folder_header(app, &mut ui.new_child(room), b, ids, local, cnt).height()
+        }
+        None => TITLE_H,
+    };
+    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover()).0
 }
 
 /// Where a grid re-laid from `old` to `new` (the same photos in the same order, as Photo Grid and
@@ -1338,16 +1364,20 @@ fn cell_interaction(
     photo: &lightcraft_catalog::Photo,
     badge: Option<egui::Response>,
 ) {
-    if let Some(k) = app.ui.keyword_painter.clone() {
-        // painting: a click toggles the keyword on this photo (a collapsed stack: on all of it)
+    if let Some(k) = tagging::clicking(app).map(str::to_owned) {
+        // tagging: a click toggles the keyword on this photo (a collapsed stack: on all of it)
+        let has = || photo.meta.keywords.iter().any(|x| lightcraft_catalog::keywords::same(x, &k));
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            tagging::pointer_hint(app, ui, &k, has());
         }
         if resp.clicked() {
-            let has = photo.meta.keywords.iter().any(|x| x.eq_ignore_ascii_case(&k));
+            let has = has();
             let key = if has { "removeKeywords" } else { "addKeywords" };
             let ids: Vec<u64> = app.session.with_stacks(&[id]).iter().map(|p| p.0).collect();
-            let _ = app.run("photo.setMeta", json!({"ids": ids, key: [k]}));
+            if let Err(e) = app.run("photo.setMeta", json!({"ids": ids, key: [k]})) {
+                app.toast_error(ui.ctx(), e);
+            }
         }
         return;
     }
@@ -1439,11 +1469,14 @@ fn reorder_drop(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect
     }
 }
 
+/// The header of a library view is this tall.
+const TITLE_H: f32 = 44.0;
+
 /// The header of a library view (All Photos, an album, a library folder…): the source's title and
 /// the photo count.
 fn library_header(app: &LightcraftApp, ui: &mut egui::Ui, cnt: &str) -> Rect {
     let t = Tokens::get(ui.ctx());
-    let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+    let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITLE_H), Sense::hover());
     ui.painter().rect_filled(hr, 0.0, t.canvas);
     let full = crate::i18n::source_title(&app.session);
     // the title gives way to the count: a long album or folder name is trimmed, in full on hover;
@@ -1512,8 +1545,10 @@ fn folder_header(app: &mut LightcraftApp, ui: &mut egui::Ui, b: &lightcraft_engi
                     vec2(count_w, 24.0),
                     egui::Label::new(egui::RichText::new(cnt).font(Tokens::role(ui, TypeRole::Label)).color(t.text_dim)).truncate(),
                 );
-                register(ui, "grid:count", count.rect);
-                craft::ui::contract::tooltip::attach(&count, &cnt.to_owned().into());
+                if host::live(ui) {
+                    register(ui, "grid:count", count.rect);
+                    craft::ui::contract::tooltip::attach(&count, &cnt.to_owned().into());
+                }
             });
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = gap.section;
@@ -1580,7 +1615,9 @@ fn folder_header(app: &mut LightcraftApp, ui: &mut egui::Ui, b: &lightcraft_engi
             });
         },
     );
-    register(ui, "grid:folderHeader", header.response.rect);
+    if host::live(ui) {
+        register(ui, "grid:folderHeader", header.response.rect);
+    }
     header.response.rect
 }
 
