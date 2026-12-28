@@ -160,6 +160,8 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
     use egui::{Align2, Sense, vec2};
     use lightcraft_catalog::keywords::SEP;
     const ROW_HEIGHT: f32 = 24.0;
+    // what a line's button keeps free beside its text
+    const ROW_SIDES: f32 = 32.0;
     let t = Tokens::get(ui.ctx());
     let mut picked = None;
     let width = (below.width() - 10.0).max(60.0);
@@ -211,6 +213,10 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
             // as the offers, whose text starts at its edge
             let line = |ui: &mut egui::Ui, id: egui::Id, name: String, place: &str, said: &str, lit: bool, tip: Option<String>| {
                 let (r, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
+                if lit {
+                    // (a ghost button looks the same selected or not)
+                    ui.painter().rect(r, 4.0, t.hover, egui::Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
+                }
                 let text = if place.is_empty() { name } else { format!("{name}   ·   {place}") };
                 let mut button =
                     Button::new(said.to_owned()).painted(text).id(id).variant(craft::theme::Variant::GHOST).align(HAlign::Start).selected(lit);
@@ -224,7 +230,7 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
                 let (place, name) = k.rsplit_once(SEP).unwrap_or(("", k));
                 let whole = k.replace(SEP, " › ");
                 let lit = at == Some(k.as_str());
-                let name = chip_label(name, false, width - 16.0, |s| wide(ui, s));
+                let name = chip_label(name, false, width - ROW_SIDES, |s| wide(ui, s));
                 let place = place.replace(SEP, " › ");
                 let (_, shown) = line(ui, egui::Id::unique(("keyword-offer", k.to_lowercase())), name, &place, &whole, lit, None);
                 if !measuring(ui) {
@@ -246,15 +252,17 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
                 }
                 let (place, name) = new.rsplit_once(SEP).unwrap_or(("", new));
                 let titled = |name: &str| crate::i18n::tr_format!("New keyword “{name}”", name = name);
-                // (the name is cut, never the words around it)
-                let shown_name = titled(&chip_label(name, false, width - 16.0 - wide(ui, &titled("")), |s| wide(ui, s)));
                 let place =
                     if place.is_empty() { String::new() } else { crate::i18n::tr_format!("inside {parent}", parent = place.replace(SEP, " › ")) };
                 let said = if place.is_empty() { titled(name) } else { format!("{}, {place}", titled(name)) };
                 // (Return gives the highlighted offer, or the keyword called so, while there is one)
-                let tip = (at.is_none() && !offers.known)
-                    .then(|| crate::i18n::tr("Return creates this keyword and gives it to the selected photos").to_owned());
-                let (_, shown) = line(ui, egui::Id::unique("keyword-offer-create"), shown_name, &place, &said, new_lit, tip);
+                let tip = if at.is_none() && !offers.known {
+                    Some(crate::i18n::tr("Return creates this keyword and gives it to the selected photos").to_owned())
+                } else {
+                    // (where it goes, which a narrow panel cuts)
+                    (!place.is_empty()).then(|| said.clone())
+                };
+                let (_, shown) = line(ui, egui::Id::unique("keyword-offer-create"), titled(name), &place, &said, new_lit, tip);
                 if !measuring(ui) {
                     crate::widgets::register_response("kwCompleteCreate", shown.response.rect, &shown.response);
                     if new_lit {
@@ -348,6 +356,30 @@ mod tests {
         assert!(heights().any(|h| !drawn(h, Some("Old harbour")).1), "no height had room for one row only");
         assert_eq!(drawn(200.0, Some("Old harbour")), (true, true), "both where there is room");
         assert!(heights().all(|h| drawn(h, None).1), "without a highlight Return creates the new one: it shows");
+    }
+
+    /// The offer Return takes looks different from the others.
+    #[test]
+    fn the_highlight_is_painted() {
+        let offers = Offers { keywords: vec!["Places|Rome".to_owned(), "Trips|Rome".to_owned()], create: Some("rome".to_owned()), known: true };
+        let field = egui::Rect::from_min_size(egui::pos2(24.0, 0.0), egui::vec2(200.0, 12.0));
+        let painted = |at: Option<&str>| {
+            let ctx = egui::Context::default();
+            let mut shapes = String::new();
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    offers_below(ui, field, &offers, at);
+                });
+                out.textures_delta.clear();
+                shapes = format!("{:?}", out.shapes);
+            }
+            shapes
+        };
+        let looks = [None, Some("Places|Rome"), Some("Trips|Rome"), Some("rome")].map(painted);
+        assert_eq!(looks[0], painted(None), "the same offers look the same");
+        for (i, a) in looks.iter().enumerate() {
+            assert!(looks.iter().skip(i + 1).all(|b| a != b), "look {i} is shared");
+        }
     }
 
     /// A keyword two photos spell differently is offered once.
