@@ -1,11 +1,11 @@
-//! What the Keyword List shows of the selection's keywords.
+//! What All Keywords shows of the selection's keywords.
 
 use serde_json::json;
 
-use super::{SETTLE, ask, has, two_selected};
+use super::{SETTLE, ask, has, on_screen, two_selected};
 use crate::headless::Headless;
 
-/// Given a selection with a keyword that is inside others, when the Keyword List is shown, then
+/// Given a selection with a keyword that is inside others, when All Keywords is shown, then
 /// every keyword above it carries a dot in its box (also folded, where the keyword itself is out
 /// of sight), and its own box is the one that is ticked. A keyword above it that the selection
 /// has itself shows its tick and no dot; a keyword with nothing applied inside shows neither.
@@ -39,4 +39,74 @@ fn a_keyword_shows_that_one_inside_it_is_applied() {
     ask(&mut h, "engine.execute", json!({"command": "library.select", "params": {"ids": []}}));
     h.settle(SETTLE);
     assert!(has(&h, "keywordRow:travel") && !h.app.widgets.iter().any(|(w, _)| w.starts_with("keywordInside:")));
+}
+
+fn select(h: &mut Headless, ids: &[u64]) {
+    ask(h, "engine.execute", json!({"command": "library.select", "params": {"ids": ids}}));
+}
+
+/// Given one photo, several, a closed stack or none selected, when All Keywords is shown, then a line over its rows
+/// says what a tick does or that it needs a photo; when no keyword matches the filter there is nothing to tick and no
+/// line.
+#[test]
+fn a_line_over_the_rows_says_what_a_tick_does() {
+    const LINES: [&str; 3] = ["Tick to add to this photo", "Tick to add to the 2 selected photos", "Select photos to use the tick boxes"];
+    let (mut h, ids) = two_selected();
+    let said = |h: &Headless| LINES.into_iter().filter(|line| h.painted_text().iter().any(|text| text == line)).collect::<Vec<_>>();
+    assert_eq!(said(&h), [LINES[1]]);
+    select(&mut h, &ids[..1]);
+    assert_eq!(said(&h), [LINES[0]]);
+    ask(&mut h, "engine.execute", json!({"command": "stack.group", "params": {"ids": ids, "collapsed": true}}));
+    select(&mut h, &ids[..1]);
+    assert_eq!(said(&h), [LINES[1]], "a tick changes every photo of a closed stack");
+    select(&mut h, &[]);
+    assert_eq!(said(&h), [LINES[2]]);
+    ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordFilter"}));
+    ask(&mut h, "ui.text", json!({"text": "no such keyword"}));
+    assert!(said(&h).is_empty() && !has(&h, "keywordListHint"), "{:?}", said(&h));
+}
+
+/// Given no keyword picked, the trash button is greyed and its tooltip says what to do first; once one is picked, it can
+/// be used and its tooltip is its name.
+#[test]
+fn the_trash_button_waits_for_a_picked_keyword_and_says_so() {
+    const WHY: &str = "Click a keyword's name in the list first";
+    const NAME: &str = "Delete Keyword from Library…";
+    let (mut h, _) = two_selected();
+    let hovered = |h: &mut Headless| {
+        ask(h, "ui.hoverWidget", json!({"id": "keywordList:delete"}));
+        for _ in 0..90 {
+            h.step();
+        }
+        let enabled = h.app.widget_hits.iter().find(|(name, _)| name == "keywordList:delete").expect("the button").1.enabled;
+        (enabled, on_screen(h))
+    };
+    let (enabled, said) = hovered(&mut h);
+    assert!(!enabled && said.contains(WHY), "{said}");
+    crate::tests::keyword_list::scroll_row_to(&mut h, "keywordRow:beach", 500.0);
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordRow:beach"}));
+    let (enabled, said) = hovered(&mut h);
+    assert!(enabled && said.contains(NAME) && !said.contains(WHY), "{said}");
+}
+
+/// Given the menus and dialogs that make or edit a keyword, when each is open, then it speaks of a keyword and of All
+/// Keywords, never of a keyword tag or of the Keyword List.
+#[test]
+fn keywords_are_not_called_tags() {
+    let (mut h, _) = two_selected();
+    crate::tests::keyword_list::scroll_row_to(&mut h, "keywordRow:beach", 500.0);
+    let shows = |h: &Headless, expected: &str| {
+        let said = on_screen(h);
+        assert!(said.contains(expected), "{expected}: {said}");
+        assert!(!said.contains("Keyword Tag") && !said.contains("Keyword List"), "{expected}: {said}");
+    };
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordRow:beach", "button": "right"}));
+    shows(&h, "New Keyword Inside “beach”…");
+    shows(&h, "Edit Keyword…");
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordMenu:create"}));
+    shows(&h, "New Keyword");
+    shows(&h, "Keyword Options");
+    ask(&mut h, "ui.dialog.cancel", json!({}));
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordRow:beach", "count": 2}));
+    shows(&h, "Edit Keyword");
 }

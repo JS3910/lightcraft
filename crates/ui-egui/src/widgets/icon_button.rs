@@ -205,7 +205,7 @@ pub(super) fn show(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, active: bool, 
     let tooltip = crate::i18n::tr(tooltip);
     let (label, hint) = super::split_key_hint(tooltip);
     let palette = Palette::from(&Tokens::get(ui.ctx()));
-    show_named(ui, id, icon, size, active, enabled, (label, hint, tooltip, false, palette))
+    show_named(ui, &format!("icon:{id}"), icon, size, active, enabled, (label, hint, tooltip, false, palette))
 }
 
 /// [`show`] with fixed over-photo colours, for buttons sitting on a dark bar over a photo.
@@ -213,7 +213,7 @@ pub(super) fn show_over_photo(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, act
     let tooltip = crate::i18n::tr(tooltip);
     let (label, hint) = super::split_key_hint(tooltip);
     let palette = Palette::over_photo(&Tokens::get(ui.ctx()));
-    show_named(ui, id, icon, size, active, enabled, (label, hint, tooltip, false, palette))
+    show_named(ui, &format!("icon:{id}"), icon, size, active, enabled, (label, hint, tooltip, false, palette))
 }
 
 /// [`show`] with the ordinary filled button face over the whole of `size`.
@@ -221,7 +221,7 @@ pub(super) fn show_filled(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, active:
     let tooltip = crate::i18n::tr(tooltip);
     let (label, hint) = super::split_key_hint(tooltip);
     let palette = Palette::from(&Tokens::get(ui.ctx()));
-    show_named(ui, id, icon, size, active, enabled, (label, hint, tooltip, true, palette))
+    show_named(ui, &format!("icon:{id}"), icon, size, active, enabled, (label, hint, tooltip, true, palette))
 }
 
 /// [`show`] with `name` as the button's whole accessible name, brackets and all (text that is not
@@ -229,13 +229,20 @@ pub(super) fn show_filled(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, active:
 /// tooltip. It is already in the person's language: not looked up.
 pub(super) fn show_with_name(ui: &mut Ui, id: &str, icon: Icon, size: Vec2, active: bool, enabled: bool, name: &str) -> IconButtonOutput {
     let palette = Palette::from(&Tokens::get(ui.ctx()));
-    show_named(ui, id, icon, size, active, enabled, (name, None, name, false, palette))
+    show_named(ui, &format!("icon:{id}"), icon, size, active, enabled, (name, None, name, false, palette))
 }
 
-/// The button with its accessible `(name, key hint, tooltip)`, whether it has the filled face, and its palette.
+/// [`show_filled`], registered as `widget` itself and named `name` (already translated). With `why_not` it is greyed, and
+/// that is its tooltip and description in place of the name.
+pub(super) fn show_filled_unless(ui: &mut Ui, widget: &str, icon: Icon, size: Vec2, name: &str, why_not: Option<&str>) -> IconButtonOutput {
+    let palette = Palette::from(&Tokens::get(ui.ctx()));
+    show_named(ui, widget, icon, size, false, why_not.is_none(), (name, why_not, why_not.unwrap_or(name), true, palette))
+}
+
+/// The button `widget` with its accessible `(name, description, tooltip)`, whether it has the filled face, and its palette.
 fn show_named(
     ui: &mut Ui,
-    id: &str,
+    widget: &str,
     icon: Icon,
     size: Vec2,
     active: bool,
@@ -260,7 +267,7 @@ fn show_named(
     let output = button.show_at(ui, hit);
     // Invisible SDK/egui measurement is not an automation target or a second registration.
     if !ui.is_sizing_pass() && !craft::ui::runtime::measure::active(ui.ctx()) {
-        super::register_response(format!("icon:{id}"), face, &output.response);
+        super::register_response(widget, face, &output.response);
     }
     output
 }

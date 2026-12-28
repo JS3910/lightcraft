@@ -1,4 +1,4 @@
-//! The Keyword List in the right panel's Keywords (Lightroom Classic's Keyword List panel),
+//! All Keywords in the right panel's Keywords (Lightroom Classic's Keyword List panel),
 //! driven through the control channel.
 
 use std::time::Duration;
@@ -116,7 +116,7 @@ fn info(h: &mut Headless, keyword: &str) -> serde_json::Value {
     h.app.session.execute("keyword.info", &json!({"keyword": keyword})).unwrap_or(serde_json::Value::Null)
 }
 
-/// The + button creates a keyword (Create Keyword Tag): inside the keyword picked in the list, with
+/// The New Keyword… button creates a keyword: inside the keyword picked in the list, with
 /// synonyms, and given to the selected photos when asked; Return creates it.
 #[test]
 fn plus_creates_a_keyword_inside_the_picked_one() {
@@ -137,7 +137,7 @@ fn plus_creates_a_keyword_inside_the_picked_one() {
     assert!(ids.iter().all(|id| keywords_of(&h, *id).contains(&"mountains|Alps".to_string())), "given to the selection");
 }
 
-/// Double-clicking a keyword edits it (Edit Keyword Tag): the dialog shows what it is, and a new
+/// Double-clicking a keyword edits it (Edit Keyword): the dialog shows what it is, and a new
 /// name and an option change apply together, in one undo step.
 #[test]
 fn double_clicking_a_keyword_edits_it() {
@@ -156,8 +156,8 @@ fn double_clicking_a_keyword_edits_it() {
     assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
 }
 
-/// ⌘⇧K (Ctrl+Shift+K) is Edit Keywords: it shows the Keywords panel with its Keyword List open,
-/// and the keyword picked there opens in Edit Keyword Tag.
+/// ⌘⇧K (Ctrl+Shift+K) is Edit Keywords: it shows the Keywords panel with its All Keywords open,
+/// and the keyword picked there opens in Edit Keyword.
 #[test]
 fn cmd_shift_k_edits_the_picked_keyword() {
     let (mut h, _) = keywords_panel();
@@ -171,7 +171,7 @@ fn cmd_shift_k_edits_the_picked_keyword() {
     assert_eq!(h.app.ui.right, crate::state::RightPanel::None, "the panel is closed");
     ask(&mut h, "ui.key", json!({"key": "K", "cmd": true, "shift": true}));
     assert_eq!(h.app.ui.right, crate::state::RightPanel::Keywords, "the Keywords panel");
-    assert!(!h.app.ui.section_folded("keywordList"), "the Keyword List is open");
+    assert!(!h.app.ui.section_folded("keywordList"), "All Keywords is open");
     let Some(crate::state::Dialog::KeywordTag { editing, name, synonyms, .. }) = h.app.ui.dialog.clone() else { panic!("{:?}", h.app.ui.dialog) };
     assert_eq!((editing.as_deref(), name.as_str(), synonyms.as_str()), (Some("Weddings"), "Weddings", "marriage"));
     ask(&mut h, "ui.dialog.cancel", json!({}));
@@ -180,7 +180,7 @@ fn cmd_shift_k_edits_the_picked_keyword() {
     assert!(matches!(&h.app.ui.dialog, Some(crate::state::Dialog::KeywordTag { editing: Some(k), .. }) if k == "Weddings"), "{:?}", h.app.ui.dialog);
 }
 
-/// With no keyword picked in the Keyword List, or with the picked one deleted, ⌘⇧K shows the
+/// With no keyword picked in All Keywords, or with the picked one deleted, ⌘⇧K shows the
 /// Keywords panel and its list and opens no dialog.
 #[test]
 fn cmd_shift_k_without_a_picked_keyword_opens_no_dialog() {
@@ -188,7 +188,7 @@ fn cmd_shift_k_without_a_picked_keyword_opens_no_dialog() {
     ask(&mut h, "ui.set", json!({"right": "none"}));
     ask(&mut h, "ui.key", json!({"key": "K", "cmd": true, "shift": true}));
     assert_eq!(h.app.ui.right, crate::state::RightPanel::Keywords, "the Keywords panel");
-    assert!(has(&h, "field:keywordFilter"), "the Keyword List is shown");
+    assert!(has(&h, "field:keywordFilter"), "All Keywords is shown");
     assert_eq!(h.app.ui.dialog, None, "nothing picked");
     run(&mut h, "keyword.create", json!({"name": "Weddings"}));
     find(&mut h, "wedd");
@@ -222,7 +222,7 @@ fn opening_another_library_drops_the_picked_keyword() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The − button deletes the picked keyword after asking how many photos lose it; Cancel keeps it, and undo
+/// The trash button deletes the picked keyword after asking how many photos lose it; Cancel keeps it, and undo
 /// brings a deleted one back.
 #[test]
 fn minus_deletes_a_keyword_after_asking() {
@@ -251,7 +251,7 @@ fn creating_a_keyword_that_exists_keeps_the_dialog() {
     assert!(h.app.ui.toast.as_ref().is_some_and(|t| t.0.contains("already")), "{:?}", h.app.ui.toast);
 }
 
-/// Create Keyword Tag and Edit Keyword Tag refuse a name ending in `*` (at any level) and stay
+/// New Keyword and Edit Keyword refuse a name ending in `*` (at any level) and stay
 /// open with what was typed; nothing is created or renamed.
 #[test]
 fn keyword_tag_dialogs_refuse_a_name_ending_in_an_asterisk() {
@@ -524,7 +524,7 @@ fn drops_land_only_on_what_is_shown() {
     assert_eq!(keywords_of(&h, ids[0]), ["aaa|zz"], "not moved to the top level");
 }
 
-/// With no photo selected the Keyword List is still there, to create and organize keywords; its
+/// With no photo selected All Keywords is still there, to create and organize keywords; its
 /// tick boxes wait for a selection.
 #[test]
 fn the_keyword_list_needs_no_selection() {
@@ -648,7 +648,7 @@ fn escape_gives_up_a_keyword_drag() {
     assert_eq!(keywords_of(&h, ids[0]), ["Lisbon"]);
 }
 
-/// A drag ends with the button's release even when the Keyword List went away meanwhile (another
+/// A drag ends with the button's release even when All Keywords went away meanwhile (another
 /// panel opened): it doesn't linger to the next time the list is shown.
 #[test]
 fn a_keyword_drag_ends_without_the_list() {
@@ -765,7 +765,7 @@ fn ticks_in_quick_succession_land_on_their_rows() {
     assert_eq!(have, picked);
 }
 
-/// Scroll the panel holding the Keyword List until the row `id` is at `y`. Rows out of sight
+/// Scroll the panel holding All Keywords until the row `id` is at `y`. Rows out of sight
 /// are not built (issue #4353), so the panel is scrolled toward the row until it is: down when it
 /// comes after the rows built, up when it comes before them.
 pub(crate) fn scroll_row_to(h: &mut Headless, id: &str, y: f32) {
@@ -784,7 +784,7 @@ pub(crate) fn scroll_row_to(h: &mut Headless, id: &str, y: f32) {
     panic!("no {id} after scrolling");
 }
 
-/// The keywords the Keyword List lists, in order, built or not: what a test that a row is not
+/// The keywords All Keywords lists, in order, built or not: what a test that a row is not
 /// shown checks, since a row out of view is not built either.
 pub(crate) fn listed(h: &mut Headless) -> Vec<String> {
     let filter: String = h.view.ctx.data(|d| d.get_temp(egui::Id::unique("keyword-list-filter"))).unwrap_or_default();
@@ -798,7 +798,7 @@ fn keyword_rows(h: &Headless) -> Vec<String> {
     h.app.widgets.iter().filter_map(|(w, _)| w.strip_prefix("keywordRow:")).map(str::to_string).collect()
 }
 
-/// A library with `keywords` top-level keywords (six to a photo), its Keyword List open.
+/// A library with `keywords` top-level keywords (six to a photo), its All Keywords open.
 fn many_keywords(keywords: u64) -> Headless {
     let mut s = lightcraft_engine::Session::new();
     for i in 0..keywords / 6 {
@@ -814,7 +814,7 @@ fn many_keywords(keywords: u64) -> Headless {
     h
 }
 
-/// Given a library with 3,000 keywords, when the Keyword List is open, then a frame builds only
+/// Given a library with 3,000 keywords, when All Keywords is open, then a frame builds only
 /// the few dozen rows near the screen (not all 3,000), and scrolling to the end reaches the last
 /// keyword: the rows out of sight keep their room (issue #4353).
 #[test]
@@ -857,7 +857,7 @@ fn a_keywords_menu_stays_with_it_while_the_list_scrolls() {
     assert_eq!(h.app.session.catalog.default_keyword_parent().as_deref(), Some("Keyword 00010"));
 }
 
-/// Given a library with 3,000 keywords, when the Keyword List shows the first few dozen, then each
+/// Given a library with 3,000 keywords, when All Keywords shows the first few dozen, then each
 /// row tells screen readers its place in the whole list and the list's length, so the rows out of
 /// view and not built are still known to be there.
 #[test]
@@ -893,8 +893,8 @@ fn a_script_reveals_a_far_row_then_clicks_it() {
     assert_eq!(h.app.ui.keyword_list_selected.as_deref(), Some("Keyword 02500"));
 }
 
-/// Revealing a keyword inside a closed level opens the levels above it. A widget that is not a
-/// Keyword List row, a keyword the library doesn't have, one the filter leaves out, and any row
+/// Revealing a keyword inside a closed level opens the levels above it. A widget that is not an
+/// All Keywords row, a keyword the library doesn't have, one the filter leaves out, and any row
 /// while the list isn't shown are refused, saying why.
 #[test]
 fn revealing_a_keyword_opens_its_level_and_refuses_what_it_cannot_show() {
@@ -908,7 +908,7 @@ fn revealing_a_keyword_opens_its_level_and_refuses_what_it_cannot_show() {
         assert_eq!(r["ok"], false, "{id}: {r}");
         r["error"].as_str().unwrap_or_default().to_string()
     };
-    assert!(refused(&mut h, "keywordList:create").contains("not a Keyword List row"));
+    assert!(refused(&mut h, "keywordList:create").contains("not an All Keywords row"));
     assert!(refused(&mut h, "keywordRow:Lisbon").contains("no keyword"));
     ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordFilter"}));
     ask(&mut h, "ui.text", json!({"text": "mountain"}));

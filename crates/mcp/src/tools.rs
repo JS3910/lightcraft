@@ -323,7 +323,7 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
             tool(
                 "reveal_widget",
                 "Reveal widget",
-                "Scroll a Keyword List row into view by automation id (`keywordRow:<keyword>`, or its `keywordRowToggle:`, `keywordCheck:` or `keywordShow:` control), opening the levels above it. Only the rows near the view are built and listed, so reveal a far row before clicking it.",
+                "Scroll an All Keywords row into view by automation id (`keywordRow:<keyword>`, or its `keywordRowToggle:`, `keywordCheck:` or `keywordShow:` control), opening the levels above it. Only the rows near the view are built and listed, so reveal a far row before clicking it.",
                 json!({"widget": {"type": "string"}}),
                 &["widget"],
             ),
