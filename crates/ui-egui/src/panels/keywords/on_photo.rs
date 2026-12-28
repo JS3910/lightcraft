@@ -9,7 +9,7 @@ use craft::ui::style::TypeRole;
 use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
-use super::keys::Onward;
+use super::keys::{keep_focus, saw};
 use super::model::{Chip, Group, Line, chip_label, lines, measured, path_lines};
 use super::note;
 use crate::LightcraftApp;
@@ -107,17 +107,13 @@ pub(super) fn chip(ui: &mut egui::Ui, path: &str, name: &str, partial: bool, cro
     Drawn { body: name.response, cross: Some(x.response), removed }
 }
 
-/// Take the chip's keyword off the selected photos; the focus, if it is on the chip, goes on to the next. The command says
-/// so itself (`app::cull_toast`); a refusal is said here.
+/// Take the chip's keyword off the selected photos; the focus, if it is on the chip, goes on to the next ([`keep_focus`]).
+/// A key that did it is used up until it goes up: held, it would do the same to the next one. The command says what it did
+/// itself (`app::cull_toast`); a refusal is said here.
 pub(super) fn remove(app: &mut LightcraftApp, ctx: &egui::Context, chip: &Chip) {
-    let onward = Onward::from(app, ctx, &chip.path);
-    match app.run("photo.setMeta", json!({"removeKeywords": [chip.path]})) {
-        Ok(_) => {
-            if let Some(onward) = onward {
-                onward.leave(ctx);
-            }
-        }
-        Err(e) => app.toast_error(ctx, e),
+    crate::shortcuts::use_up_held_keys(ctx);
+    if let Err(e) = app.run("photo.setMeta", json!({"removeKeywords": [chip.path]})) {
+        app.toast_error(ctx, e);
     }
 }
 
@@ -169,7 +165,7 @@ pub(super) fn scope(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[Pho
 /// after eight lines with "+N more".
 pub(super) fn chip_row(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     selection_chips(app, ui, selection);
-    Onward::arrive(ui);
+    keep_focus(app, ui, selection);
 }
 
 fn selection_chips(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
@@ -267,7 +263,7 @@ fn chip_tip(c: &Chip) -> String {
 /// menu.
 fn chip_acts(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &Chip, drawn: Drawn) {
     if !measuring(ui) {
-        Onward::saw(ui.ctx(), &c.path);
+        saw(ui.ctx(), &c.path);
         crate::widgets::register_response(format!("keywordChip:{}", c.path), drawn.body.rect, &drawn.body);
         if !c.on_all() {
             crate::widgets::register_response(format!("keywordChipPartial:{}", c.path), drawn.body.rect, &drawn.body);

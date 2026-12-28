@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{SETTLE, all_have, ask, give, has, keywords_of, none_has, sixteen, two_selected};
+use super::{SETTLE, T, all_have, ask, give, has, keywords_of, none_has, rect, sixteen, two_selected};
 use crate::headless::Headless;
 
 /// The control with the keyboard focus, by the first name it is registered under that starts with `widget`.
@@ -129,6 +129,134 @@ fn a_held_delete_takes_one_keyword_off() {
     assert!(photos_are_safe(&h, &ids));
 }
 
+/// Holds `key` for a few frames as a host sends it, a press for each repeat with none marked as one, and lets it go.
+/// `typed` is the text each press types.
+fn hold(h: &mut Headless, key: egui::Key, typed: Option<&str>) {
+    let event = |pressed: bool| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+    for _ in 0..5 {
+        h.events.push(event(true));
+        h.events.extend(typed.map(|text| egui::Event::Text(text.to_owned())));
+        h.step();
+    }
+    h.events.push(event(false));
+    h.settle(SETTLE);
+}
+
+// Given the focus on the × of a keyword,
+// when Return, Space or Delete is held,
+// then that one keyword goes, as one undo step, and the key does nothing where the focus went, be it the next × or the
+// Add keyword field. Pressed again, it acts again.
+#[test]
+fn a_held_key_on_a_cross_takes_one_keyword_off() {
+    for (key, typed) in [(egui::Key::Enter, None), (egui::Key::Space, Some(" ")), (egui::Key::Delete, None)] {
+        let (mut h, ids) = three_keywords();
+        tab_to(&mut h, "keywordChipRemove:dusk");
+        let undo = h.app.session.undo.len();
+        for (gone, next) in [("dusk", "keywordChipRemove:Harbour"), ("Harbour", "keywordChipRemove:waves"), ("waves", "")] {
+            hold(&mut h, key, typed);
+            assert!(none_has(&h, &ids, gone), "{key:?} on {gone}");
+            if !next.is_empty() {
+                assert_eq!(focused(&h, "keywordChip").as_deref(), Some(next), "{key:?}");
+                assert!(has(&h, next), "{key:?} leaves the next one");
+            }
+        }
+        assert_eq!(h.app.session.undo.len(), undo + 3, "{key:?}: one undo step each");
+        assert!(crate::panels::keywords::field_focused(&h.view.ctx), "{key:?}: the focus stays in the field");
+        assert!(h.app.ui.view.is_grid() && photos_are_safe(&h, &ids), "{key:?}");
+        ask(&mut h, "ui.text", json!({"text": "Rome"}));
+        key_enter_gives(&mut h, &ids, "Rome");
+    }
+}
+
+/// Return gives the photos `ids` what the Add keyword field holds: `keyword` and nothing else.
+fn key_enter_gives(h: &mut Headless, ids: &[u64], keyword: &str) {
+    key(h, "Enter");
+    assert!(ids.iter().all(|id| keywords_of(h, *id) == [keyword]), "{:?}", keywords_of(h, ids[0]));
+}
+
+// On Windows and Linux Ctrl+C, Ctrl+X and Ctrl+V reach the app as clipboard events, not as keys. Given to Delete Photo
+// they too act on the keyword, once while held, and never reach the photo.
+#[test]
+fn a_clipboard_key_given_to_delete_photo_stays_in_the_panel() {
+    let events = [("Cmd+C", egui::Event::Copy), ("Cmd+X", egui::Event::Cut), ("Cmd+V", egui::Event::Paste("text".into()))];
+    for (shortcut, event) in events {
+        let (mut h, ids) = three_keywords();
+        crate::shortcuts::assign(&mut h.app.ui.settings.keymap, "photo.delete", Some(shortcut)).unwrap();
+        for control in ["kwSuggest:", "keywordChipRemove:dusk"] {
+            tab_to(&mut h, control);
+            h.events.push(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+            for _ in 0..3 {
+                h.events.push(event.clone());
+                h.step();
+            }
+            h.events.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+            h.settle(SETTLE);
+            assert!(photos_are_safe(&h, &ids), "{shortcut} on {control}");
+        }
+        assert!(none_has(&h, &ids, "dusk") && all_have(&h, &ids, "Harbour") && all_have(&h, &ids, "waves"), "{shortcut}");
+    }
+}
+
+// Given the focus on a keyword,
+// when another key takes that keyword off (Undo of adding it, its place in the keyword set, the keyword shortcut),
+// then the focus goes on as after Delete, and the next Delete is not the photo's.
+#[test]
+fn the_focus_goes_on_when_another_key_takes_the_keyword_off() {
+    for (press, params) in [
+        ("Undo", json!({"key": "Z", "cmd": true})),
+        ("the set's key", json!({"key": "1", "alt": true})),
+        ("the keyword shortcut", json!({"key": "K", "shift": true})),
+    ] {
+        let (mut h, ids) = three_keywords();
+        for (command, params) in [
+            ("keyword.saveSet", json!({"name": "Travel", "keywords": ["Rome"]})),
+            ("keyword.setShortcut", json!({"keywords": ["Rome"]})),
+            ("photo.setMeta", json!({"ids": ids, "addKeywords": ["Rome"]})),
+        ] {
+            ask(&mut h, "engine.execute", json!({"command": command, "params": params}));
+        }
+        tab_to(&mut h, "keywordChipRemove:Rome");
+        ask(&mut h, "ui.key", params);
+        assert!(none_has(&h, &ids, "Rome"), "{press}");
+        let on = focused(&h, "keywordChipRemove:").unwrap_or_else(|| panic!("{press}: the focus is on no keyword"));
+        key(&mut h, "Delete");
+        assert!(none_has(&h, &ids, on.trim_start_matches("keywordChipRemove:")), "{press}: Delete is the panel's, on {on}");
+        assert!(photos_are_safe(&h, &ids), "{press}");
+    }
+}
+
+// Given the focus on a keyword the newly selected photo does not have, the focus doesn't jump to another control.
+#[test]
+fn another_selection_takes_the_focus_nowhere() {
+    let (mut h, _) = three_keywords();
+    let third = h.app.session.visible_cloned().get(2).map(|p| p.0).expect("a third photo");
+    ask(&mut h, "engine.execute", json!({"command": "photo.setMeta", "params": {"ids": [third], "keywords": ["Rome"]}}));
+    tab_to(&mut h, "keywordChipRemove:dusk");
+    ask(&mut h, "engine.execute", json!({"command": "library.select", "params": {"ids": [third]}}));
+    assert!(has(&h, "keywordChipRemove:Rome"));
+    assert!(craft::ui::runtime::focus::focused_rec(&h.view.ctx).is_none(), "{:?}", focused(&h, ""));
+}
+
+// Given the focus on the only keyword and the Add keyword field scrolled out above the panel,
+// when Delete takes the keyword off,
+// then the panel scrolls to the field, which has the focus.
+#[test]
+fn the_add_keyword_field_is_in_sight_when_it_gets_the_focus() {
+    let (mut h, ids) = two_selected();
+    give(&mut h, &ids, &["waves".to_owned()]);
+    ask(&mut h, "ui.resize", json!({"width": 1400, "height": 500}));
+    tab_to(&mut h, "keywordChipRemove:waves");
+    let panel = rect(&h, "panel:right_panel");
+    ask(&mut h, "ui.move", json!({"x": panel.center().x, "y": panel.center().y}));
+    let above = rect(&h, "field:keyword").bottom() - panel.top() + 10.0;
+    ask(&mut h, "ui.scroll", json!({"dx": 0, "dy": -above}));
+    let click = json!({"id": "field:keyword"});
+    assert_eq!(h.request("ui.clickWidget", click.clone(), T)["ok"], false, "scrolled out: {:?}", rect(&h, "field:keyword"));
+    assert_eq!(focused(&h, "keywordChip").as_deref(), Some("keywordChipRemove:waves"));
+    key(&mut h, "Delete");
+    assert!(crate::panels::keywords::field_focused(&h.view.ctx));
+    ask(&mut h, "ui.clickWidget", click);
+}
 // The key the user gave Delete Photo does in the panel what Delete does.
 #[test]
 fn the_users_own_delete_key_takes_the_focused_keyword_off() {

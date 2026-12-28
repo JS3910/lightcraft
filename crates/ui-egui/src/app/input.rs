@@ -155,6 +155,7 @@ impl LightcraftApp {
         let area = matches!(self.gesture, Some(panels::detail::Gesture::ColorArea { .. }));
         self.drop_cancel_requested |= (self.ui.drag_active() || area) && escape;
         self.text_save_escape |= escape;
+        crate::shortcuts::drop_used_up_keys(ctx, raw);
         // Decide the app-owned bare panel shortcut before the framework's Tab traversal. Then
         // retain clipboard events on the actual input egui gets for the shortcut pass.
         crate::shortcuts::reserve_panel_tab(ctx, raw);

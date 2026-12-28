@@ -41,17 +41,18 @@ fn panel_has_focus(ctx: &egui::Context) -> bool {
 
 /// Delete and Backspace, and the key the user gave Delete Photo, while a control of the panel has the focus: on a keyword
 /// of the selected photos they take it off them, on any other control they do nothing. They never reach the photo. A
-/// held key acts once, and a text field keeps its keys.
-pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context) {
+/// held key acts once, and a text field keeps its keys. `clips` are the clipboard events of the pass and `held` the keys
+/// that were down before it. Called before any other key of the pass acts, so it also notes the keyword the focus is on
+/// ([`Place`]).
+pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context, clips: &mut Vec<egui::Event>, held: &crate::shortcuts::HeldKeys) {
     if !panel_has_focus(ctx) || crate::text_field::typing(ctx) {
         return;
     }
-    if crate::shortcuts::take_delete(app, ctx) != Some(crate::shortcuts::Press::First) {
+    let focused = Place::note(app, ctx);
+    if crate::shortcuts::take_delete(app, ctx, clips, held) != Some(crate::shortcuts::Press::First) {
         return;
     }
-    let Some(stop) = focused_rec(ctx).map(|rec| rec.stop.id) else { return };
-    let selection = app.session.selected();
-    if let Some(chip) = in_order(app, &selection).into_iter().find(|c| stop == chip_id(&c.path) || stop == cross_id(&c.path)) {
+    if let Some(chip) = focused {
         remove(app, ctx, &chip);
     }
 }
@@ -65,94 +66,88 @@ fn in_order(app: &mut LightcraftApp, selection: &[PhotoId]) -> Vec<Chip> {
     app.caches.keyword_chips(&app.session.catalog, selection).iter().cloned().collect()
 }
 
-/// Where the focus goes once the keyword it is on is gone: the next keyword, else the one before, else the Add keyword
-/// field. Without this it would be nowhere, and the next Delete would be the photo's.
-#[derive(Clone, Default)]
-pub(super) struct Onward {
-    removed: String,
-    next: Option<String>,
-    previous: Option<String>,
-    /// On the ×, not the name.
+/// The keyword the focus was last on, and those around it. When that keyword goes, whatever took it off (its ×, Delete,
+/// Undo, a keyword set's key), the focus goes to the next one, else to the one before, else to the Add keyword field
+/// ([`keep_focus`]). Without this it would be nowhere, and the next Delete would be the photo's.
+#[derive(Clone)]
+struct Place {
+    /// The control: the keyword's name, or its ×.
+    stop: egui::Id,
     cross: bool,
-    /// When the keyword was taken off.
-    pass: u64,
-    /// Which of the three this pass drew.
-    drawn: [bool; 3],
+    photos: Vec<PhotoId>,
+    /// The keywords of the photos in the order shown, and which of them it is.
+    order: Vec<String>,
+    at: usize,
 }
 
-impl Onward {
+impl Place {
     fn key() -> egui::Id {
-        egui::Id::unique("kw-focus-onward")
+        egui::Id::unique("kw-focus-place")
     }
 
-    /// For the keyword `path`, about to be taken off the selected photos; `None` when the focus isn't on it.
-    pub(super) fn from(app: &mut LightcraftApp, ctx: &egui::Context, path: &str) -> Option<Onward> {
+    /// Notes the keyword the focus is on, and answers with it. With the focus anywhere else, also on a keyword that has
+    /// just gone, the last note stays.
+    fn note(app: &mut LightcraftApp, ctx: &egui::Context) -> Option<Chip> {
         let stop = focused_rec(ctx)?.stop.id;
-        let cross = stop == cross_id(path);
-        if !cross && stop != chip_id(path) {
-            return None;
-        }
-        let selection = app.session.selected();
-        let chips = in_order(app, &selection);
-        let at = chips.iter().position(|c| c.path == path)?;
-        let named = |i: Option<usize>| i.and_then(|i| chips.get(i)).map(|c| c.path.clone());
-        Some(Onward {
-            removed: path.to_owned(),
-            next: named(at.checked_add(1)),
-            previous: named(at.checked_sub(1)),
-            cross,
-            pass: ctx.cumulative_pass_nr(),
-            drawn: [false; 3],
-        })
+        let photos = app.session.selected();
+        let chips = in_order(app, &photos);
+        let at = chips.iter().position(|c| stop == chip_id(&c.path) || stop == cross_id(&c.path))?;
+        let chip = chips.get(at)?.clone();
+        let place = Place { stop, cross: stop == cross_id(&chip.path), photos, order: chips.into_iter().map(|c| c.path).collect(), at };
+        ctx.data_mut(|d| d.insert_temp(Self::key(), place));
+        Some(chip)
     }
+}
 
-    /// The keyword is gone: the pass that draws the keywords without it moves the focus ([`Onward::arrive`]).
-    pub(super) fn leave(self, ctx: &egui::Context) {
-        ctx.data_mut(|d| d.insert_temp(Self::key(), self));
-        ctx.request_repaint();
-    }
+/// The keywords drawn in this pass, by the ids of their names.
+fn drawn_key() -> egui::Id {
+    egui::Id::unique("kw-chips-drawn")
+}
 
-    /// The keyword `path` was drawn in this pass.
-    pub(super) fn saw(ctx: &egui::Context, path: &str) {
-        ctx.data_mut(|d| {
-            if let Some(mut to) = d.get_temp::<Onward>(Self::key()) {
-                let [removed, next, previous] = &mut to.drawn;
-                *removed |= to.removed == path;
-                *next |= to.next.as_deref() == Some(path);
-                *previous |= to.previous.as_deref() == Some(path);
-                d.insert_temp(Self::key(), to);
-            }
-        });
-    }
+/// The keyword `path` was drawn in this pass.
+pub(super) fn saw(ctx: &egui::Context, path: &str) {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<egui::Id>>(drawn_key()).push(chip_id(path)));
+}
 
-    /// The keywords of this pass are drawn: moves the focus on to one that is shown (a long list may leave the next one
-    /// out).
-    pub(super) fn arrive(ui: &egui::Ui) {
-        if measuring(ui) {
-            return;
+/// The keywords of `selection` are drawn: when the one with the focus is no longer among them, moves the focus on to one
+/// that is shown (see [`Place`]; a long list may leave the next one out). For another selection the focus goes, as it
+/// does from any control that is gone.
+pub(super) fn keep_focus(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[PhotoId]) {
+    if measuring(ui) {
+        return;
+    }
+    let ctx = ui.ctx();
+    let drawn = ctx.data_mut(|d| d.remove_temp::<Vec<egui::Id>>(drawn_key())).unwrap_or_default();
+    let Some(place) = ctx.data(|d| d.get_temp::<Place>(Place::key())) else { return };
+    let shown = |path: &&String| drawn.contains(&chip_id(path));
+    if place.photos != selection
+        || focused_rec(ctx).is_none_or(|rec| rec.stop.id != place.stop)
+        || place.order.get(place.at).as_ref().is_some_and(shown)
+    {
+        return;
+    }
+    let next = place.order.iter().skip(place.at.saturating_add(1)).find(shown);
+    let pass = ctx.cumulative_pass_nr();
+    match next.or_else(|| place.order.iter().take(place.at).rev().find(shown)) {
+        Some(path) => {
+            request(ctx, FocusTarget::Id(if place.cross { cross_id(path) } else { chip_id(path) }));
+            crate::panels::scroll_focus::follow_focus(ctx);
         }
-        let ctx = ui.ctx();
-        let Some(mut to) = ctx.data_mut(|d| d.remove_temp::<Onward>(Self::key())) else { return };
-        let pass = ctx.cumulative_pass_nr();
-        let [removed, next, previous] = std::mem::take(&mut to.drawn);
-        if removed {
-            // (its own × took it off while this pass drew it: the next pass draws the others)
-            if to.pass == pass {
-                ctx.data_mut(|d| d.insert_temp(Self::key(), to));
-            }
-            return;
-        }
-        // (the keywords weren't drawn for a while: the focus is elsewhere by now)
-        if pass > to.pass.saturating_add(3) {
-            return;
-        }
-        let path = to.next.filter(|_| next).or(to.previous.filter(|_| previous));
-        match path {
-            Some(path) => {
-                request(ctx, FocusTarget::Id(if to.cross { cross_id(&path) } else { chip_id(&path) }));
-                crate::panels::scroll_focus::follow_focus(ctx);
-            }
-            None => super::add::focus_field(ctx),
+        None => {
+            super::add::focus_field(ctx);
+            // (the field scrolls itself into sight in the next pass, as for Add Keywords)
+            app.ui.focus_keywords = Some(pass);
+            ctx.request_repaint();
         }
     }
+    ctx.data_mut(|d| d.insert_temp(moved_key(), pass));
+}
+
+fn moved_key() -> egui::Id {
+    egui::Id::unique("kw-focus-moved")
+}
+
+/// Whether [`keep_focus`] moved the focus in this pass.
+pub(super) fn focus_moved(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(moved_key())) == Some(ctx.cumulative_pass_nr())
 }
