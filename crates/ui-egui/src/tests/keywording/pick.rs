@@ -237,6 +237,7 @@ fn delete_leaves_a_picked_keyword_alone_that_is_not_on_show() {
 #[test]
 fn the_picked_row_is_in_sight_when_delete_asks() {
     let (mut h, ids) = two_selected();
+    ask(&mut h, "ui.resize", json!({"width": 1400, "height": 1000}));
     h.app.ui.settings.confirm_delete = false;
     for i in 0..40 {
         run(&mut h, "keyword.create", json!({"name": format!("zz{i:02}")}));

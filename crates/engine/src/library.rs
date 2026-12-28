@@ -1279,6 +1279,7 @@ impl Session {
         // (as after a restart; the view file keeps none), no target album, no photo come from
         self.filter = Default::default();
         self.shelved_filter = None;
+        self.set_tagging(None);
         self.target_album = None;
         self.previous_active = None;
         self.active_mask = None;

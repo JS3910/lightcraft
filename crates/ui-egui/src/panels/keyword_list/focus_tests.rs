@@ -55,7 +55,7 @@ fn action_focused(h: &Headless, widget: &str) -> bool {
 
 fn keywords() -> Headless {
     let app = LightcraftApp::new(lightcraft_engine::Session::with_demo(), Services { png: None, ..Default::default() });
-    let mut h = Headless::new(app, [1400.0, 1000.0], 1.0);
+    let mut h = Headless::new(app, [1400.0, 1600.0], 1.0);
     ask(&mut h, "ui.set", json!({"view": "photoGrid", "right": "keywords"}));
     for name in ["Seam boundary A", "Seam boundary Z"] {
         ask(&mut h, "engine.execute", json!({"command": "keyword.create", "params": {"name": name}}));

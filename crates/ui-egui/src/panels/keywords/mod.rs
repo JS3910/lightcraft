@@ -15,7 +15,7 @@ mod offers;
 mod on_photo;
 mod set;
 mod suggestions;
-mod tagging;
+pub(crate) mod tagging;
 mod views;
 
 #[cfg(test)]
@@ -35,7 +35,6 @@ pub use on_photo::JustAdded;
 pub(crate) use on_photo::{before_adding, note_added};
 pub(crate) use set::typed_slots;
 pub(crate) use suggestions::HeldSuggestions;
-pub(crate) use tagging::keyword_to_paint;
 pub(crate) use views::{will_export, with_containing};
 
 use craft::ui::contract::Show as _;

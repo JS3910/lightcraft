@@ -110,6 +110,7 @@ pub mod slideshow_export;
 pub mod smart;
 pub mod sync;
 mod sync_same;
+mod tagging;
 pub mod text;
 pub mod tracklog;
 pub mod trash;
@@ -724,6 +725,7 @@ pub struct Session {
     pub filter: Filter,
     /// The filter `library.toggleFilters` put aside (Library > Enable Filters off); not persisted.
     pub(crate) shelved_filter: Option<Filter>,
+    tagging: tagging::Tagging,
     pub sort: Sort,
     pub selection: Selection,
     /// The grid order for the current source/filter/sort (cached by catalog revision, and kept through an edit
@@ -1125,6 +1127,7 @@ impl Session {
             source: LibrarySource::All,
             filter: Filter::default(),
             shelved_filter: None,
+            tagging: Default::default(),
             sort: Sort::default(),
             selection: Selection::default(),
             visible: Vec::new().into(),
