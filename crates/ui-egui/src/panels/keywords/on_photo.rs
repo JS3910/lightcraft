@@ -107,26 +107,16 @@ pub(super) fn chip(ui: &mut egui::Ui, path: &str, name: &str, partial: bool, cro
     Drawn { body: name.response, cross: Some(x.response), removed }
 }
 
-/// Take the chip's keyword off the selected photos. Several photos losing it at once is said, with
-/// the way back (one photo's chip going is enough); a refusal is said too. The focus on the chip goes on to the next.
+/// Take the chip's keyword off the selected photos; the focus, if it is on the chip, goes on to the next. The command says
+/// so itself (`app::cull_toast`); a refusal is said here.
 pub(super) fn remove(app: &mut LightcraftApp, ctx: &egui::Context, chip: &Chip) {
     let onward = Onward::from(app, ctx, &chip.path);
-    let removed = app.run("photo.setMeta", json!({"removeKeywords": [chip.path]}));
-    if removed.is_ok()
-        && let Some(onward) = onward
-    {
-        onward.leave(ctx);
-    }
-    match removed {
-        Ok(_) if chip.have > 1 => {
-            let name = chip.path.replace('|', " › ");
-            app.toast_for(
-                ctx,
-                crate::i18n::tr_format!("Removed “{name}” from {n} photos. Edit → Undo puts it back.", name = name, n = chip.have),
-                6.0,
-            );
+    match app.run("photo.setMeta", json!({"removeKeywords": [chip.path]})) {
+        Ok(_) => {
+            if let Some(onward) = onward {
+                onward.leave(ctx);
+            }
         }
-        Ok(_) => {}
         Err(e) => app.toast_error(ctx, e),
     }
 }

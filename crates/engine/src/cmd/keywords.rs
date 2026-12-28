@@ -214,10 +214,14 @@ fn shortcut_keywords(s: &Session, p: &Value) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// The chosen keyword set: none when none is chosen, or when the stored name has no set.
+pub fn current_set(s: &Session) -> Option<&KeywordSet> {
+    s.keyword_set.as_deref().and_then(|n| s.keyword_sets.iter().find(|x| same_set(&x.name, n)))
+}
+
 /// The nine keywords ⌥1–⌥9 apply: the current set's, or the recent ones.
 pub fn current_keywords(s: &Session) -> Vec<String> {
-    let set = s.keyword_set.as_deref().and_then(|n| s.keyword_sets.iter().find(|x| same_set(&x.name, n)));
-    let mut v = set.map_or_else(|| s.recent_keywords.clone(), |x| x.keywords.clone());
+    let mut v = current_set(s).map_or_else(|| s.recent_keywords.clone(), |x| x.keywords.clone());
     v.truncate(9);
     v
 }
@@ -357,7 +361,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Toggle Keyword from Set",
             [],
             None,
-            "{index: 1..9, ids?} — the set's keyword N: added to the target photos, or removed when they all have it",
+            "{index: 1..9, ids?} — the set's keyword N: added to the target photos, or removed when they all have it → {changed, changedIds, keywordsAdded, keywordsRemoved, keyword, added}; an empty slot changes nothing → {changed: 0, index, set}",
             super::has_selection,
             |s, p| {
                 let i = p
@@ -367,7 +371,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     .ok_or_else(|| bad("keyword.toggleFromSet", "`index` must be 1..9"))?;
                 // (an empty slot does nothing)
                 let Some(k) = current_keywords(s).get(i as usize - 1).cloned().filter(|k| !k.is_empty()) else {
-                    return Ok(json!({"changed": 0}));
+                    let set = current_set(s).map_or(RECENT, |x| x.name.as_str());
+                    return Ok(json!({"changed": 0, "index": i, "set": set}));
                 };
                 let ids = s.targets(p)?;
                 let all = !ids.is_empty()
@@ -412,7 +417,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add or Remove Keyword Shortcut",
             [],
             Some("Shift+K"),
-            "{ids?}: removes the keyword shortcut's keywords from the target photos when they all have every one, else adds them → {changed, keywords, added}",
+            "{ids?}: removes the keyword shortcut's keywords from the target photos when they all have every one, else adds them → {changed, changedIds, keywordsAdded, keywordsRemoved, keywords, added}",
             super::has_selection,
             |s, p| {
                 let keywords = s.catalog.keyword_shortcut();
@@ -441,7 +446,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Keyword Suggestions",
             [],
             None,
-            "{prefix?: typed text, ids?, limit?: 12} → keywords to suggest for the photos (co-occurring / most used, or matching the prefix)",
+            "{prefix?: typed text, ids?, limit?: 12} → keywords to suggest for the photos (co-occurring / most used, without the names an image generator's recipe gives; or matching the prefix, those names included)",
             always,
             |s, p| {
                 let mut current: Vec<String> = Vec::new();

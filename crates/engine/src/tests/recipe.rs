@@ -110,3 +110,23 @@ fn photos_imported_before_are_read_and_tagged() {
     assert!(keywords(&s, "a.png").contains(&"Model|dusk".to_string()) && !keywords(&s, "b.png").contains(&"Model|noon".to_string()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn what_made_the_photos_is_found_by_typing_but_not_suggested() {
+    let dir = folder("suggest");
+    let mut s = Session::new().with_fs();
+    s.catalog = Catalog::new();
+    import(&mut s, &[dir.to_string_lossy().to_string()], ImportMode::Add).unwrap();
+    let id = |name: &str| s.catalog.photos().find(|p| p.file_name == name).unwrap().id.0;
+    let (a, b, plain) = (id("a.png"), id("b.png"), id("plain.png"));
+    s.execute("photo.setMeta", &json!({"ids": [b], "addKeywords": ["harbour"]})).unwrap();
+    s.execute("photo.setMeta", &json!({"ids": [plain], "addKeywords": ["Model|Anna", "boat"]})).unwrap();
+    // `waves` is on a.png and b.png, so harbour goes with a.png; Model holds a keyword no recipe names
+    let suggested = |s: &mut Session, params: Value| s.execute("keyword.suggest", &params).unwrap();
+    assert_eq!(suggested(&mut s, json!({"ids": [a]})), json!(["harbour", "boat", "Model|Anna", "Model"]));
+    assert_eq!(suggested(&mut s, json!({"ids": [a], "limit": 3})), json!(["harbour", "boat", "Model|Anna"]), "the list fills");
+    assert_eq!(suggested(&mut s, json!({"ids": [plain], "prefix": "wav"})), json!(["LORA|waves"]));
+    let listed = s.execute("keyword.list", &json!({})).unwrap().to_string();
+    assert!(listed.contains("LORA|waves") && listed.contains("Model|dusk"), "{listed}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -290,6 +290,16 @@ impl Meta {
             && self.recipe.as_deref().map_or(&[][..], |r| &r.loras) == other.recipe.as_deref().map_or(&[][..], |r| &r.loras)
     }
 
+    /// Whether `other`'s recipe names the same model, refiner, LoRAs and embeddings, whatever the strengths and settings.
+    pub(crate) fn same_recipe_names(&self, other: &Meta) -> bool {
+        // (a recipe that names nothing is as none)
+        fn names(m: &Meta) -> impl Iterator<Item = (crate::RecipeKind, &str)> {
+            let things = m.recipe.as_deref().into_iter().flat_map(crate::recipe::named_things);
+            things.map(|(kind, name, _)| (kind, name)).filter(|(_, name)| !name.is_empty())
+        }
+        names(self).eq(names(other))
+    }
+
     /// Shutter speed in seconds: the exact [`Meta::exposure_time`] while `shutter` still shows it,
     /// otherwise whatever `shutter` says (set by hand, or a catalog from before the exact time was kept).
     pub fn shutter_seconds(&self) -> Option<f64> {
