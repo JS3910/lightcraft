@@ -2391,6 +2391,7 @@ impl Session {
     pub(crate) fn undo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         self.refuse_step_while_trashing("edit.undo", self.undo.last())?;
         let mut e = self.undo.pop().ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
+        let selects = !self.tagged_by_click(&e.op);
         let album_order = self.album_removal_order(&e.op);
         let redo = match self.apply_with_files(&mut e, fs) {
             Ok(r) => r,
@@ -2407,7 +2408,7 @@ impl Session {
         let (trash, note) = self.trash_step(e.trash.as_ref(), false, undo_label_text(&e.label));
         let album_selection = self.follow_album_change(album_order, e.album_selection);
         let sort = self.put_back_sort(e.sort);
-        self.show_undone(&e.op);
+        self.show_undone(&e.op, selects);
         self.reconcile_view();
         self.forget_stale_subject_requests();
         // (consumed when the command ends: a call outside one must not hold back a later command's write)
@@ -2524,6 +2525,7 @@ impl Session {
             cmd::missing::FIND_LABEL => cmd::missing::redo_find(&self.catalog, &mut e.op),
             _ => {}
         }
+        let selects = !self.tagged_by_click(&e.op);
         let album_order = self.album_removal_order(&e.op);
         // Finish the drag with its original Auto Sync selection. A new edit
         // clears redo, so hold this entry out of the stack until it commits.
@@ -2549,7 +2551,7 @@ impl Session {
         // (a drag still open takes the redone edit as its start, as a committed one: its end must not put the
         // white balance from before the redo back)
         self.follow_edit_in_interaction(&e.op);
-        self.show_undone(&e.op);
+        self.show_undone(&e.op, selects);
         self.reconcile_view();
         self.forget_stale_subject_requests();
         // (consumed when the command ends: a call outside one must not hold back a later command's write)
@@ -2583,9 +2585,10 @@ impl Session {
     /// versions), that photo becomes the active one, as in Lightroom Classic, so the change is on
     /// screen (issue #293). It joins the selection if it isn't in it; nothing changes for steps
     /// that touch several photos or files, or for a photo not in the current view. Album
-    /// membership changes handle their own selection in `follow_album_change`.
-    fn show_undone(&mut self, op: &Op) {
-        let Some(id) = single_photo(op, 0) else { return };
+    /// membership changes handle their own selection in `follow_album_change`. `selects` is off for a
+    /// click of Tag Photos by Clicking (`tagged_by_click`).
+    fn show_undone(&mut self, op: &Op, selects: bool) {
+        let Some(id) = single_photo(op, 0).filter(|_| selects) else { return };
         if self.selection.active == Some(id) || !self.visible().contains(&id) {
             return;
         }

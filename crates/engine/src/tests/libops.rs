@@ -224,6 +224,38 @@ fn tagging_follows_its_keyword_through_undo_and_redo() {
     assert_eq!(s.tagging(), None, "deleted again");
 }
 
+/// Undoing and redoing a click while tagging leaves the selection as it is, also a click that gave the keyword before. A
+/// rating shows its photo as ever, and so do another keyword, a rename on one photo, and a keyword while tagging is off.
+#[test]
+fn undoing_a_tagging_click_keeps_the_selection() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible_cloned().iter().take(3).map(|p| p.0).collect();
+    let select = |s: &mut Session| {
+        s.execute("library.select", &json!({"ids": [ids[0], ids[1]]})).unwrap();
+        s.selection.clone()
+    };
+    for (given, then, command, params, stays) in [
+        ("dusk", Some("dusk"), "photo.setMeta", json!({"ids": [ids[2]], "addKeywords": ["dusk"]}), true),
+        ("dusk", Some("dusk"), "photo.setMeta", json!({"ids": [ids[2]], "removeKeywords": ["dusk"]}), true),
+        ("waves", Some("dusk"), "photo.setMeta", json!({"ids": [ids[2]], "addKeywords": ["waves"]}), true),
+        ("dusk", Some("dusk"), "photo.setMeta", json!({"ids": [ids[2]], "addKeywords": ["Harbour"]}), false),
+        ("dusk", Some("dusk"), "photo.setMeta", json!({"ids": [ids[2]], "addKeywords": ["dusk", "Rome"]}), false),
+        ("waves", Some("waves"), "keyword.rename", json!({"from": "waves", "to": "sea waves"}), false),
+        ("dusk", Some("dusk"), "photo.rate", json!({"ids": [ids[2]], "rating": 3}), false),
+        ("evening", None, "photo.setMeta", json!({"ids": [ids[2]], "addKeywords": ["evening"]}), false),
+    ] {
+        s.set_tagging(Some(given.into()));
+        select(&mut s);
+        s.execute(command, &params).unwrap();
+        s.set_tagging(then.map(Into::into));
+        for step in ["edit.undo", "edit.redo"] {
+            let before = select(&mut s);
+            s.execute(step, &json!({})).unwrap();
+            assert_eq!(s.selection == before, stays, "{command} {params}, tagging {then:?}: {step}");
+        }
+    }
+}
+
 /// A keyword still to be made by its first photo follows a rename of the keyword it is inside, and the rename's undo and
 /// redo, also after a click made it and was undone.
 #[test]

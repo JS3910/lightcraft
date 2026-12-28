@@ -5,7 +5,7 @@ use craft::ui::runtime::overlay;
 use craft::ui::style::TypeRole;
 use egui::{Align2, Rect, Stroke, StrokeKind, UiBuilder, pos2, vec2};
 
-use super::{ICON, note_keyboard, quoted, stop_button};
+use super::{ICON, Target, note_keyboard, quoted, stop_button};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::panels::keywords::model::chip_label;
@@ -15,7 +15,7 @@ use crate::widgets::{measuring, register, text_button_size};
 /// From the bar's ends to what is in it, as the grid's title has it.
 const SIDE: f32 = 16.0;
 const GAP: f32 = 8.0;
-/// The hint's text is cut at this width.
+/// The hint is this wide at most: a longer name is cut.
 const HINT_W: f32 = 260.0;
 
 /// The bar's whole text, for the keyword as [`quoted`] has it.
@@ -71,19 +71,33 @@ pub(in crate::panels) fn bar(app: &mut LightcraftApp, ui: &mut egui::Ui, rect: R
     note_keyboard(&ctx, stops.focused);
 }
 
-/// At the pointer over a photo: what a click does, `Add “dusk”` or, when the photo `has` the keyword, `Remove “dusk”`. Not
-/// while something is dragged or a menu is open.
-pub(in crate::panels) fn pointer_hint(app: &LightcraftApp, ui: &egui::Ui, keyword: &str, has: bool) {
+/// At the pointer over a photo: what a click does, `Add “dusk”` or `Remove “dusk”`, and for a closed stack to how many
+/// photos. Not while something is dragged or a menu is open.
+pub(in crate::panels) fn pointer_hint(app: &LightcraftApp, ui: &egui::Ui, target: &Target) {
     let ctx = ui.ctx();
     if measuring(ui) || app.ui.drag_active() || egui::Popup::is_any_open(ctx) || overlay::any_open(ctx, overlay::OpenFilter::Keys) {
         return;
     }
     let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else { return };
+    ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
     let t = Tokens::get(ctx);
-    let name = keyword.rsplit('|').next().unwrap_or(keyword);
-    let text =
-        if has { crate::i18n::tr_format!("Remove “{name}”", name = name) } else { crate::i18n::tr_format!("Add “{name}”", name = name) };
-    let galley = crate::widgets::one_line(ui.painter(), &text, Tokens::role(ui, TypeRole::Body), t.tagging_text, HINT_W);
+    let font = Tokens::role(ui, TypeRole::Body);
+    let says = |name: &str| {
+        let does = if target.removes() {
+            crate::i18n::tr_format!("Remove “{name}”", name = name)
+        } else {
+            crate::i18n::tr_format!("Add “{name}”", name = name)
+        };
+        match target.count() {
+            None => does,
+            Some(1) => crate::i18n::tr_format!("{toast} · 1 photo", toast = does),
+            Some(n) => crate::i18n::tr_format!("{toast} · {n} photos", toast = does, n = n),
+        }
+    };
+    let galley = |text: String| ui.painter().layout_no_wrap(text, font.clone(), t.tagging_text);
+    // (only the name is cut, so the number of photos stays)
+    let name = target.name();
+    let galley = galley(says(&crate::widgets::elide_end(&name, |name| galley(says(name)).size().x <= HINT_W)));
     let area = egui::Area::new(egui::Id::unique("tagging-hint")).order(egui::Order::Tooltip).interactable(false).fade_in(false);
     area.fixed_pos(pos + vec2(14.0, 14.0)).show(ctx, |ui| {
         let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(16.0, 8.0), egui::Sense::hover());
