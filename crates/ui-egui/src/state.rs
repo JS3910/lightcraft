@@ -908,9 +908,12 @@ pub struct UiState {
     /// What the Keywording box shows (Lightroom Classic's Keyword Tags views).
     pub keywording_view: KeywordingView,
     /// The Keywording box: every keyword of this selection (its hash) is shown, however
-    /// many lines that takes ("+N more" was clicked). Another selection's list is short again.
+    /// many lines that takes (Show N More was clicked, or a keyword just added would be hidden). Another selection's list is short again.
     #[serde(skip)]
     pub keyword_chips_all: Option<u64>,
+    /// The keywords just added to the selection, until its list is drawn: it opens when one would be hidden.
+    #[serde(skip)]
+    pub keywords_just_added: Option<crate::panels::keywords::JustAdded>,
     /// Sections of the right panel folded shut by a click on their title (the Keywords panel's are named in
     /// `panels/keywords/boxes.rs`); the others are open.
     #[serde(deserialize_with = "lenient_ids")]
@@ -1373,6 +1376,7 @@ impl Default for UiState {
             keyword_painter_text: String::new(),
             keywording_view: KeywordingView::default(),
             keyword_chips_all: None,
+            keywords_just_added: None,
             folded_sections: Vec::new(),
             crop_manual_open: false,
             mask_create_open: None,

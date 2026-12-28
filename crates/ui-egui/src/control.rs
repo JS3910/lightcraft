@@ -848,6 +848,8 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
                     u.keep_second_compare(&app.ui);
                     u.metadata_failed_toast = app.ui.metadata_failed_toast.clone();
                     u.second_follow = app.ui.second_follow;
+                    u.keyword_chips_all = app.ui.keyword_chips_all;
+                    u.keywords_just_added = app.ui.keywords_just_added.take();
                     u.masks_hidden = app.ui.masks_hidden.clone();
                     u.mask_create_open = app.ui.mask_create_open;
                     // (an eyedropper armed by this request samples the mask's first Color Range, not an earlier pick's; one

@@ -1,14 +1,14 @@
 //! The Keywording box's view switch, and its two read-only views.
 
 use craft::ui::contract::{Props as _, Show as _};
-use craft::ui::display::Shade;
+use craft::ui::display::{Badge, Shade};
 use craft::ui::style::TypeRole;
 use lightcraft_catalog::{Catalog, PhotoId};
 
-use super::model::{Chip, distinct};
+use super::model::{Chip, chip_label, distinct};
 use super::note;
-use super::on_photo::chip;
 use crate::LightcraftApp;
+use crate::theme::Tokens;
 use crate::widgets::measuring;
 
 /// The Keywording box's view: the keywords as text (Enter Keywords), the keywords (chips), them
@@ -63,12 +63,23 @@ pub(super) fn names_row(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 let count = crate::i18n::tr_format!("On {have} of {of} selected photos", have = n.have, of = n.of);
                 format!("{}\n{count}", n.path)
             };
-            let drawn = chip(ui, &n.path, &n.path, !n.on_all(), false, ui.max_rect().width(), tip);
+            let drawn = badge(ui, n, ui.max_rect().width(), tip);
             if !measuring(ui) {
-                crate::widgets::register_response(format!("{prefix}:{}", n.path), drawn.body.rect, &drawn.body);
+                crate::widgets::register_response(format!("{prefix}:{}", n.path), drawn.rect, &drawn);
             }
         }
     });
+}
+
+/// One name of a read-only view, cut short to fit a row `row_w` wide.
+fn badge(ui: &mut egui::Ui, n: &Chip, row_w: f32, tip: String) -> egui::Response {
+    const PAD: f32 = 8.0;
+    let font = Tokens::role(ui, TypeRole::Body);
+    let measure = |s: &str| ui.painter().layout_no_wrap(s.to_string(), font.clone(), egui::Color32::WHITE).size().x;
+    let shown = chip_label(&n.path, !n.on_all(), (row_w - 2.0 * PAD).max(24.0), measure);
+    let (_, rect) = ui.allocate_space(egui::vec2(measure(&shown) + 2.0 * PAD, 22.0));
+    let id = egui::Id::unique(("keyword-chip", n.path.to_lowercase(), false));
+    Badge::new(shown).id(id).variant(craft::theme::Variant::SECONDARY).tooltip(tip).show_at(ui, rect)
 }
 
 /// "Will Export" (Lightroom Classic's Keyword Tags ▸ Will Export): the names exported files carry

@@ -1,8 +1,32 @@
-//! The selection's keywords as chips.
+//! The selection's keywords as capsules.
 
 use serde_json::json;
 
 use super::{SETTLE, T, all_have, ask, count, give, has, keywords_of, none_has, on_screen, others, rect, sixteen, toast, two_selected, typed};
+use crate::headless::Headless;
+
+/// Closes the open menu with Esc and waits until it has faded.
+fn close_menu(h: &mut Headless) {
+    ask(h, "ui.key", json!({"key": "Escape"}));
+    for _ in 0..30 {
+        h.step();
+    }
+    assert!(!has(h, "keywordChipMenu:show"), "the menu is shut");
+}
+
+/// Moves the keyboard focus from the Add keyword field to the name of `keyword`.
+fn tab_to_name(h: &mut Headless, keyword: &str) {
+    ask(h, "ui.clickWidget", json!({"id": "field:keyword"}));
+    let widget = format!("keywordChip:{keyword}");
+    for _ in 0..40 {
+        ask(h, "ui.key", json!({"key": "Tab"}));
+        let on = craft::ui::runtime::focus::focused_rec(&h.view.ctx).map(|rec| rec.stop.id);
+        if h.app.widget_hits.iter().any(|(name, hit)| *name == widget && Some(hit.id) == on) {
+            return;
+        }
+    }
+    panic!("Tab does not reach {widget}");
+}
 
 /// The chips are the keywords of every selected photo, not only the active one's; a keyword only
 /// some of them have is marked.
@@ -18,33 +42,141 @@ fn the_chips_are_the_selections_keywords() {
     assert!(!has(&h, "keywordChipPartial:beach"), "both have beach");
 }
 
+// A keyword that only some of the selected photos have says how many, on screen and to a screen reader; one they all have
+// says no number.
+#[test]
+fn a_keyword_only_some_photos_have_says_how_many() {
+    let (mut h, _) = two_selected();
+    let said = h.painted_text();
+    assert_eq!(said.iter().filter(|text| *text == "1 of 2").count(), 1, "{said:?}");
+    assert!(!said.iter().any(|text| text.ends_with('*') || text == "2 of 2"), "{said:?}");
+    h.view.ctx.enable_accesskit();
+    for _ in 0..3 {
+        h.step();
+    }
+    let tree = h.view.accesskit.as_ref().expect("AccessKit is on");
+    let name = |label: &str| {
+        let button = |n: &&egui::accesskit::Node| n.label() == Some(label) && n.has_popup().is_some();
+        tree.nodes.iter().map(|(_, n)| n).find(button).unwrap_or_else(|| panic!("no {label}"))
+    };
+    assert!(name("Weddings").description().is_some_and(|d| d.contains("1 of 2")), "{:?}", name("Weddings"));
+    assert!(!name("beach").description().is_some_and(|d| d.contains(" of ")), "{:?}", name("beach"));
+    assert_eq!(name("beach").has_popup(), Some(egui::accesskit::HasPopup::Menu));
+}
+
 /// Only the × removes a keyword, from every selected photo; a click on the chip itself doesn't.
 #[test]
 fn only_the_cross_removes_a_keyword() {
     let (mut h, ids) = two_selected();
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:beach"}));
     assert!(ids.iter().all(|id| keywords_of(&h, *id).contains(&"beach".to_string())), "a click on the chip keeps it");
+    close_menu(&mut h);
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipRemove:beach"}));
     assert!(ids.iter().all(|id| !keywords_of(&h, *id).contains(&"beach".to_string())), "× took it off both");
 }
 
+// Given a keyword's name,
+// when it is clicked, right-clicked, or has the focus and Return, Space, Shift+F10 or the Menu key is pressed,
+// then its menu opens and no photo's keywords change. "Add to All Selected Photos" is in it only while a photo lacks the
+// keyword.
+#[test]
+fn a_click_and_the_menu_keys_open_a_keywords_menu() {
+    let (mut h, ids) = two_selected();
+    let before: Vec<_> = ids.iter().map(|id| keywords_of(&h, *id)).collect();
+    let undo = h.app.session.undo.len();
+    for (keyword, partial) in [("Weddings", true), ("beach", false)] {
+        for (how, by_key, params) in [
+            ("click", false, json!({"id": format!("keywordChip:{keyword}")})),
+            ("right-click", false, json!({"id": format!("keywordChip:{keyword}"), "button": "right"})),
+            ("Return", true, json!({"key": "Enter"})),
+            ("Space", true, json!({"key": "Space"})),
+            ("Shift+F10", true, json!({"key": "F10", "shift": true})),
+            ("the Menu key", true, json!({"key": "Menu"})),
+        ] {
+            if by_key {
+                tab_to_name(&mut h, keyword);
+            }
+            ask(&mut h, if by_key { "ui.key" } else { "ui.clickWidget" }, params);
+            for item in ["remove", "show", "edit"] {
+                assert!(has(&h, &format!("keywordChipMenu:{item}")), "{how} on {keyword}: {item}");
+            }
+            assert_eq!(has(&h, "keywordChipMenu:add"), partial, "{how} on {keyword}");
+            assert!(!has(&h, "keywordChipMenu:delete"), "no library-wide delete");
+            close_menu(&mut h);
+        }
+    }
+    assert_eq!(ids.iter().map(|id| keywords_of(&h, *id)).collect::<Vec<_>>(), before);
+    assert_eq!(h.app.session.undo.len(), undo);
+}
+
+// A key held on a keyword's name opens the menu and does nothing in it: the menu's first row would change the photos.
+#[test]
+fn a_held_key_on_a_keywords_name_only_opens_its_menu() {
+    for (key, typed) in [(egui::Key::Enter, None), (egui::Key::Space, Some(" "))] {
+        let (mut h, ids) = two_selected();
+        let before: Vec<_> = ids.iter().map(|id| keywords_of(&h, *id)).collect();
+        tab_to_name(&mut h, "Weddings");
+        let event = |pressed| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        for _ in 0..12 {
+            h.events.push(event(true));
+            h.events.extend(typed.map(|text: &str| egui::Event::Text(text.to_owned())));
+            h.step();
+        }
+        h.events.push(event(false));
+        h.settle(SETTLE);
+        assert!(has(&h, "keywordChipMenu:add"), "{key:?}: the menu is open");
+        assert_eq!(ids.iter().map(|id| keywords_of(&h, *id)).collect::<Vec<_>>(), before, "{key:?}");
+    }
+}
+
 /// A chip's menu acts on the selection, never on the whole library: give a keyword only some have
-/// to all of them, take it off them, show its photos, or edit it (Edit Keyword Tag). Deleting a
+/// to all of them, take it off them, show its photos, or edit it (Edit Keyword). Deleting a
 /// keyword from every photo of the library is the Keyword List's.
 #[test]
 fn a_chips_menu_acts_on_the_selection() {
     let (mut h, ids) = two_selected();
-    ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:Weddings", "button": "right"}));
-    for item in ["add", "remove", "show", "edit"] {
-        assert!(has(&h, &format!("keywordChipMenu:{item}")), "{item}");
-    }
-    assert!(!has(&h, "keywordChipMenu:delete"), "no library-wide delete");
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:Weddings"}));
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipMenu:add"}));
-    assert!(ids.iter().all(|id| keywords_of(&h, *id).contains(&"Weddings".to_string())), "given to both");
+    assert!(all_have(&h, &ids, "Weddings"), "given to both");
+    assert!(!on_screen(&h).contains("1 of 2"));
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:Weddings", "button": "right"}));
-    assert!(!has(&h, "keywordChipMenu:add"), "both have it now");
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipMenu:edit"}));
     assert!(matches!(&h.app.ui.dialog, Some(crate::state::Dialog::KeywordTag { editing: Some(k), .. }) if k == "Weddings"), "{:?}", h.app.ui.dialog);
+}
+
+// Show Photos with Keyword shows the photos of the library that have it.
+#[test]
+fn a_keywords_menu_shows_its_photos() {
+    let (mut h, ids) = two_selected();
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:Weddings"}));
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipMenu:show"}));
+    let shown: Vec<u64> = h.app.session.visible_cloned().iter().map(|p| p.0).collect();
+    assert!(shown.contains(&ids[0]) && !shown.contains(&ids[1]), "{shown:?}");
+    assert!(shown.iter().all(|id| keywords_of(&h, *id).iter().any(|k| k == "Weddings")), "{shown:?}");
+}
+
+// Given the panel at its least width and a keyword deep inside others that only one of two photos has,
+// then its upper levels give way: its own name, "1 of 2" and the × stay. The tooltip has the whole path.
+#[test]
+fn a_long_path_keeps_its_own_name_and_count() {
+    let (mut h, ids) = two_selected();
+    ask(
+        &mut h,
+        "engine.execute",
+        json!({"command": "photo.setMeta", "params": {"ids": [ids[0]], "keywords": ["Places|Italy|Lazio|Rome|Trastevere"]}}),
+    );
+    ask(&mut h, "ui.set", json!({"rightWidth": 250}));
+    let said = h.painted_text();
+    let shown = said.iter().find(|text| text.ends_with(" › Trastevere")).unwrap_or_else(|| panic!("{said:?}"));
+    assert!(shown.starts_with('…') && !shown.contains("Places"), "{shown}");
+    assert!(said.iter().any(|text| text == "1 of 2"));
+    let (panel, chip) = (rect(&h, "panel:right_panel"), "Places|Italy|Lazio|Rome|Trastevere");
+    assert!(rect(&h, &format!("keywordChipRemove:{chip}")).right() < panel.right());
+    ask(&mut h, "ui.hoverWidget", json!({"id": format!("keywordChip:{chip}")}));
+    for _ in 0..90 {
+        h.step();
+    }
+    assert!(on_screen(&h).contains("Places › Italy › Lazio › Rome › Trastevere"), "{:?}", h.painted_text());
 }
 
 /// Chips wrap whole and stay inside the panel: none overlaps another or runs past the panel's
@@ -122,7 +254,7 @@ fn grouped_keywords_share_a_line_naming_their_parent() {
 
 // Given sixteen keywords and the grouped box,
 // when the panel is drawn,
-// then eight lines show with "+N more" for the rest, which shows them all; "Show fewer" brings the
+// then eight lines show with "Show N More" for the rest, which shows them all; "Show Fewer" brings the
 // short list back. The Keyword List is nearer the top for it.
 #[test]
 fn a_long_grouped_list_is_shortened_until_asked_for() {
@@ -131,6 +263,7 @@ fn a_long_grouped_list_is_shortened_until_asked_for() {
     give(&mut h, &ids, &sixteen());
     assert_eq!(count(&h, "keywordChip:"), 7, "a heading and seven chips");
     assert!(has(&h, "keywordChipsMore") && !has(&h, "keywordChipsFewer"));
+    assert!(on_screen(&h).contains("Show 9 More"));
     let list_short = rect(&h, "field:keywordFilter").top();
 
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipsMore"}));
@@ -143,8 +276,8 @@ fn a_long_grouped_list_is_shortened_until_asked_for() {
 
 // Given a selection with hundreds of keywords and the whole-name box (the default),
 // when the panel is drawn,
-// then only the chips of its first lines are laid out, with "+N more" for the rest, which shows
-// them all; "Show fewer" brings the short list back (issue #4352).
+// then only the chips of its first lines are laid out, with "Show N More" for the rest, which shows
+// them all; "Show Fewer" brings the short list back (issue #4352).
 #[test]
 fn a_long_whole_name_list_is_shortened_until_asked_for() {
     let (mut h, ids) = two_selected();
@@ -215,7 +348,7 @@ fn the_box_says_how_many_photos_it_is_for() {
 fn the_cross_is_as_tall_as_its_chip() {
     let (h, _) = two_selected();
     let (name, cross) = (rect(&h, "keywordChip:beach"), rect(&h, "keywordChipRemove:beach"));
-    assert!(cross.height() >= 22.0 && cross.width() >= 22.0, "{cross:?}");
+    assert!(cross.height() >= 24.0 && cross.width() >= 24.0, "{cross:?}");
     assert_eq!(cross.height(), name.height());
     assert!(cross.left() >= name.right() - 0.5, "beside the name, not over it: {cross:?} {name:?}");
 }
@@ -236,7 +369,7 @@ fn taking_a_keyword_off_several_photos_says_so_and_undo_puts_it_back() {
 
     // the menu's Remove from Selected Photos says the same
     h.app.ui.toast = None;
-    ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:beach", "button": "right"}));
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:beach"}));
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipMenu:remove"}));
     assert!(none_has(&h, &ids, "beach"));
     assert_eq!(toast(&h), "Removed beach · 2 photos");
@@ -276,7 +409,7 @@ fn any_name_fits_the_panel() {
     assert!(has(&h, "kwComplete:🙂|العربية|سلام"), "{:?}", h.app.widgets.iter().filter(|(w, _)| w.starts_with("kwComplete")).collect::<Vec<_>>());
 }
 
-// Given a long grouped list shown whole after "+N more",
+// Given a long grouped list shown whole after "Show N More",
 // when other photos with a long list are selected,
 // then theirs is short again: asking for more was for the photos it was asked of.
 #[test]
@@ -293,5 +426,44 @@ fn asking_for_more_is_for_the_selection_it_was_asked_of() {
     assert_eq!(count(&h, "keywordChip:"), 15);
     ask(&mut h, "engine.execute", json!({"command": "library.select", "params": {"ids": next}}));
     assert_eq!(count(&h, "keywordChip:"), 7, "short again");
+    assert!(has(&h, "keywordChipsMore") && !has(&h, "keywordChipsFewer"));
+}
+
+// Given a long list that is shortened,
+// when a keyword is typed, or given with its key of the keyword set, and its place in the list is among the hidden ones,
+// then the list opens to show it, and Show Fewer shuts it again. One that is shown anyway leaves the list short.
+#[test]
+fn a_long_list_opens_for_a_keyword_just_added_that_it_would_hide() {
+    for layout in [crate::state::KeywordChips::Paths, crate::state::KeywordChips::Grouped] {
+        let (mut h, ids) = two_selected();
+        h.app.ui.settings.keyword_chips = layout;
+        ask(&mut h, "engine.execute", json!({"command": "keyword.saveSet", "params": {"name": "Travel", "keywords": ["Subjects|zz last"]}}));
+        give(&mut h, &ids, &sixteen());
+        assert!(has(&h, "keywordChipsMore"), "{layout:?}: a list given whole stays short");
+        typed(&mut h, "Subjects|a first");
+        ask(&mut h, "ui.key", json!({"key": "Enter"}));
+        assert!(all_have(&h, &ids, "Subjects|a first"));
+        assert!(has(&h, "keywordChip:Subjects|a first") && has(&h, "keywordChipsMore"), "{layout:?}: it is in sight");
+
+        typed(&mut h, "Subjects|zz typed");
+        ask(&mut h, "ui.key", json!({"key": "Enter"}));
+        assert!(has(&h, "keywordChip:Subjects|zz typed") && has(&h, "keywordChipsFewer"), "{layout:?}: typed");
+        ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipsFewer"}));
+        assert!(!has(&h, "keywordChip:Subjects|zz typed") && has(&h, "keywordChipsMore"), "{layout:?}: shut again");
+
+        ask(&mut h, "ui.key", json!({"key": "1", "alt": true}));
+        assert!(all_have(&h, &ids, "Subjects|zz last"));
+        assert!(has(&h, "keywordChip:Subjects|zz last"), "{layout:?}: with its key");
+    }
+}
+
+// A keyword given to a photo that is not selected opens nothing, also when the selected ones have it among the hidden.
+#[test]
+fn a_keyword_given_to_another_photo_leaves_the_long_list_short() {
+    let (mut h, ids) = two_selected();
+    give(&mut h, &ids, &sixteen());
+    let next = others(&mut h);
+    ask(&mut h, "engine.execute", json!({"command": "photo.setMeta", "params": {"ids": next, "addKeywords": [sixteen()[15]]}}));
+    assert!(all_have(&h, &next, &sixteen()[15]));
     assert!(has(&h, "keywordChipsMore") && !has(&h, "keywordChipsFewer"));
 }

@@ -736,9 +736,11 @@ impl LightcraftApp {
         }
         if let Ok(result) = &r
             && let Some(targets) = cull_targets
-            && let Some((text, color)) = cull_toast::feedback(self, id, &params, result, &targets)
         {
-            self.ui.toast = Some((text, self.tick_now() + TOAST_SECONDS, color));
+            panels::keywords::note_added(self, cull_toast::keywords_added(id, &params, result), &targets);
+            if let Some((text, color)) = cull_toast::feedback(self, id, &params, result, &targets) {
+                self.ui.toast = Some((text, self.tick_now() + TOAST_SECONDS, color));
+            }
         }
         r
     }

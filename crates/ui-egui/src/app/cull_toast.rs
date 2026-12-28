@@ -126,6 +126,21 @@ fn already_text(params: &Value, photos: usize) -> Option<String> {
     })
 }
 
+/// The keywords (whole paths) a command that adds or removes some gave to a photo that lacked them. None for a call that
+/// gives a photo's whole list.
+pub(super) fn keywords_added(id: &str, params: &Value, result: &Value) -> Vec<String> {
+    let added = || result.get("added").and_then(Value::as_bool) == Some(true);
+    let given = match id {
+        "photo.setMeta" if params.get("keywords").is_none() => result.get("keywordsAdded"),
+        "keyword.toggleFromSet" if added() => result.get("keyword"),
+        "keyword.toggleShortcut" if added() => result.get("keywords"),
+        "keyword.create" if params.get("addToSelected").and_then(Value::as_bool) == Some(true) => result.get("keyword"),
+        _ => None,
+    };
+    let several = given.and_then(Value::as_array).into_iter().flatten();
+    several.chain(given).filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
 /// What a command did to the photos' keywords, or `None` when it wasn't (only) keywords it changed.
 fn keywords_text(id: &str, params: &Value, result: &Value) -> Option<String> {
     let added = |added: bool, what: &str| {
