@@ -1,6 +1,7 @@
 use super::files::{edit_in, open_log_folder, open_original_in, show_in_finder, show_in_folders};
 use super::ui_commands::{UI_COMMANDS, language_from_command};
 use super::{BeforeAfter, Dialog, LightcraftApp, PickRequest, Picked, RightPanel, Value, ViewMode, Zoom, json, thumb_size_view};
+use crate::panels::keywords::boxes;
 
 /// A picker tool armed from the Edit panel that outlives panel switches (it ends with a pick on the
 /// photo, the White Balance Selector only while Close after a pick is on): closing or switching a panel
@@ -757,9 +758,7 @@ fn ui_commands_1(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
                         app.ui.tool.clear();
                     }
                     app.end_drag();
-                    if app.ui.section_folded("keywording") {
-                        app.ui.toggle_folded("keywording");
-                    }
+                    boxes::open_box(&mut app.ui, boxes::TAGGING);
                     app.toast(ctx, crate::i18n::tr("Type a keyword to paint in the Keywords panel"));
                     Ok(json!({"keyword": null}))
                 } else {
@@ -1869,26 +1868,26 @@ fn ui_commands_7(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
         "panel.info" => panel(app, ctx, RightPanel::Info, "Info"),
         "panel.keywords" => panel(app, ctx, RightPanel::Keywords, "Keywords"),
         "panel.addKeywords" => {
-            // opens Keywording when it is folded shut; the panel stays open when pressed again
+            // opens the panel's boxes when they are folded shut; the panel stays open when pressed again
             if app.ui.right != RightPanel::Keywords
                 && let Err(e) = panel(app, ctx, RightPanel::Keywords, "Keywords")
             {
                 return Some(Err(e));
             }
-            app.ui.folded_sections.retain(|s| s != "keywording");
+            boxes::open_box(&mut app.ui, boxes::PANEL);
             app.ui.focus_keywords = Some(ctx.cumulative_pass_nr());
             Ok(Value::Null)
         }
         "panel.versions" => panel(app, ctx, RightPanel::Versions, "Versions"),
         "panel.editKeywords" => {
-            // the Keywords panel with its Keyword List open; the keyword picked there opens in
+            // the Keywords panel with All Keywords open; the keyword picked there opens in
             // Edit Keyword Tag (with none picked, no dialog opens)
             if app.ui.right != RightPanel::Keywords
                 && let Err(e) = panel(app, ctx, RightPanel::Keywords, "Keywords")
             {
                 return Some(Err(e));
             }
-            app.ui.folded_sections.retain(|s| s != "keywordList");
+            boxes::open_box(&mut app.ui, boxes::LIST);
             if let Some(k) = app.ui.keyword_list_selected.clone().filter(|k| app.session.catalog.has_keyword(k)) {
                 app.ui.dialog = Some(crate::panels::keyword_list::edit_dialog(app, &k));
             }

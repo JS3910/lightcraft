@@ -111,7 +111,7 @@ pub(super) fn saw(ctx: &egui::Context, path: &str) {
 
 /// The keywords of `selection` are drawn: when the one with the focus is no longer among them, moves the focus on to one
 /// that is shown (see [`Place`]; a long list may leave the next one out). For another selection the focus goes, as it
-/// does from any control that is gone.
+/// does from any control that is gone, and after a mouse click in the panel, which leaves the keys with the photos.
 pub(super) fn keep_focus(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[PhotoId]) {
     if measuring(ui) {
         return;
@@ -120,7 +120,8 @@ pub(super) fn keep_focus(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[Ph
     let drawn = ctx.data_mut(|d| d.remove_temp::<Vec<egui::Id>>(drawn_key())).unwrap_or_default();
     let Some(place) = ctx.data(|d| d.get_temp::<Place>(Place::key())) else { return };
     let shown = |path: &&String| drawn.contains(&chip_id(path));
-    if place.photos != selection
+    if super::mouse::clicked(ctx)
+        || place.photos != selection
         || focused_rec(ctx).is_none_or(|rec| rec.stop.id != place.stop)
         || place.order.get(place.at).as_ref().is_some_and(shown)
     {

@@ -1,46 +1,52 @@
 //! Suggestions: keywords to give with a click.
 
 use craft::ui::contract::{Props as _, Show as _};
+use craft::ui::display::Shade;
+use craft::ui::style::TypeRole;
 use egui::vec2;
 use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
 use super::on_photo::GAP;
+use super::{boxes, note};
 use crate::LightcraftApp;
-use crate::theme::Tokens;
 use crate::widgets::measuring;
 
-/// The suggestions for the photos of `selection`, which all have the keywords `have`.
-pub(super) fn suggestions(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], have: &[String]) {
-    let t = Tokens::get(ui.ctx());
+/// Suggestions for the photos of `selection`, which all have the keywords `have`.
+pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], have: &[String]) {
+    boxes::fold_box(app, ui, boxes::SUGGESTIONS, "Suggestions", |app, ui| suggestions(app, ui, selection, have));
+}
+
+fn suggestions(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], have: &[String]) {
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
     // suggestions: keywords used together with the selection's keywords, else the most used
     // ones (what matches the text being typed is offered under the box itself)
     let suggestions = (*app.caches.suggestions(&app.session.catalog, have, "", 12)).clone();
-    if !suggestions.is_empty() {
-        ui.label(egui::RichText::new(crate::i18n::tr("Suggestions")).color(t.text_dim));
-        // grouped: the keyword's own name, its whole path in the tooltip
-        let grouped = app.ui.settings.keyword_chips == crate::state::KeywordChips::Grouped;
-        let names = if grouped { suggestion_names(&suggestions) } else { Vec::new() };
-        let generation = app.session.library_generation();
-        let active = app.session.active();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(if grouped { GAP } else { gap.inline }, gap.row);
-            for (i, k) in suggestions.into_iter().enumerate() {
-                let whole = k.replace('|', " › ");
-                let name = names.get(i).unwrap_or(&whole);
-                // A different library, selection or active photo is a different input owner.
-                let owner = egui::Id::unique(("lc-keyword-suggestion", generation, active, selection, &k));
-                if suggestion_button(ui, owner, &k, name, &whole, grouped)
-                    && app.session.library_generation() == generation
-                    && app.session.active() == active
-                    && app.session.selected() == selection
-                {
-                    let _ = app.run("photo.setMeta", json!({"addKeywords": [k]}));
-                }
-            }
-        });
+    if suggestions.is_empty() {
+        note(ui, crate::i18n::tr("Nothing to suggest yet.").to_owned(), TypeRole::Body, Shade::Muted);
+        return;
     }
+    // grouped: the keyword's own name, its whole path in the tooltip
+    let grouped = app.ui.settings.keyword_chips == crate::state::KeywordChips::Grouped;
+    let names = if grouped { suggestion_names(&suggestions) } else { Vec::new() };
+    let generation = app.session.library_generation();
+    let active = app.session.active();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(if grouped { GAP } else { gap.inline }, gap.row);
+        for (i, k) in suggestions.into_iter().enumerate() {
+            let whole = k.replace('|', " › ");
+            let name = names.get(i).unwrap_or(&whole);
+            // A different library, selection or active photo is a different input owner.
+            let owner = egui::Id::unique(("lc-keyword-suggestion", generation, active, selection, &k));
+            if suggestion_button(ui, owner, &k, name, &whole, grouped)
+                && app.session.library_generation() == generation
+                && app.session.active() == active
+                && app.session.selected() == selection
+            {
+                let _ = app.run("photo.setMeta", json!({"addKeywords": [k]}));
+            }
+        }
+    });
 }
 
 /// Only the suggestion leaf changes: the caller keeps its full-path command and selection.

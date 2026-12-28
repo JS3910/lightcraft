@@ -1,14 +1,20 @@
-//! The painter: click photos in the grid to give them a keyword or take it away.
+//! Tag Photos by Clicking (the painter): click photos in the grid to give them a keyword or take it away.
 
 use craft::ui::contract::{Bind, Props as _, Show as _};
 use craft::ui::text::TextField;
 use serde_json::json;
 
+use super::boxes;
 use crate::LightcraftApp;
 use crate::widgets::text_button;
 
+/// Tag Photos by Clicking, which needs no selected photo.
+pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    boxes::fold_box(app, ui, boxes::TAGGING, "Tag Photos by Clicking", painter);
+}
+
 /// The painter's field and its Paint / Stop button.
-pub(super) fn painter(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+fn painter(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // the painter: click photos in the grid to give them (or take away) a keyword
     ui.horizontal(|ui| {
         let painting = app.ui.keyword_painter.clone();

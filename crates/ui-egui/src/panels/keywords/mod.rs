@@ -1,11 +1,15 @@
-//! The right panel's Keywords: the boxes for the selected photos' keywords, one file per box, with the Keyword List
-//! under them (`panels/keyword_list.rs`).
+//! The right panel's Keywords: the boxes for the selected photos' keywords, one file per box, with All
+//! Keywords under them (`panels/keyword_list.rs`). `boxes.rs` has the frame and the title they share, `hold.rs` keeps All
+//! Keywords in place as they change height, `keys.rs` has Delete and where the focus goes when its keyword is taken off, and `mouse.rs`
+//! gives the keys back to the photos after a click in any of them.
 
 mod add;
+pub(crate) mod boxes;
 mod edit_text;
 mod hold;
 mod keys;
 mod model;
+mod mouse;
 mod offers;
 mod on_photo;
 mod set;
@@ -35,81 +39,42 @@ use craft::ui::display::{Shade, Text};
 use craft::ui::style::TypeRole;
 use lightcraft_catalog::PhotoId;
 
-use super::right::{fold_header, padded};
+use super::right::fold_header;
 use crate::LightcraftApp;
-use crate::theme::Tokens;
-use add::add_field;
-use edit_text::{EnterEdit, enter_id, enter_keywords, leave_enter_keywords};
+use crate::widgets::measuring;
+use edit_text::{EnterEdit, enter_id, leave_enter_keywords};
 use hold::hold_list_in_place;
 use keys::noting_focus;
-use on_photo::{chip_row, scope};
-use set::keyword_set;
-use suggestions::suggestions;
-use tagging::painter;
-use views::{names_row, view_switch};
 
-pub(in crate::panels) fn keywords(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
-    noting_focus(ui, |ui| boxes(app, ui, id));
+/// The panel, with or without a selected photo: the boxes under the title Keywords, which folds them all, then All
+/// Keywords.
+pub(in crate::panels) fn keywords(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    noting_focus(ui, |ui| boxes_and_list(app, ui));
 }
 
-/// The boxes for the selected photos, and the Keyword List.
-fn boxes(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
-    // (the box is the selection's: the active photo only says that there is one)
-    if app.session.catalog.photo(id).is_none() {
-        return;
+fn boxes_and_list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    let selection = app.session.selected();
+    let photo = !selection.is_empty();
+    if !photo && !measuring(ui) {
+        // (without a photo there is no Add keyword field for Add Keywords to put the cursor in)
+        app.ui.focus_keywords = None;
     }
     let top = ui.cursor().top();
-    if fold_header(app, ui, "keywording", "Keywords") {
-        keywording(app, ui);
+    if fold_header(app, ui, boxes::PANEL, "Keywords") {
+        let have = on_every_photo(app, &selection);
+        on_photo::show(app, ui, &selection, &have);
+        set::show(app, ui, &selection);
+        if photo {
+            suggestions::show(app, ui, &selection, &have);
+        }
+        tagging::show(app, ui);
     } else if ui.data(|d| d.get_temp::<EnterEdit>(enter_id())).is_some_and(|e| !e.refused) {
-        // a folded box applies the Enter Keywords edit it held, as leaving the box does
-        let selection = app.session.selected();
+        // folded, the panel applies the Enter Keywords edit it held, as leaving the box does
         leave_enter_keywords(app, ui, &selection);
     }
-    hold_list_in_place(ui, top);
+    hold_list_in_place(ui, top, photo, app.session.library_generation());
     crate::panels::keyword_list::show(app, ui);
-}
-
-/// The panel without a selected photo: a note in place of the boxes, and the Keyword List, which is the library's.
-pub(in crate::panels) fn without_photo(app: &mut LightcraftApp, ui: &mut egui::Ui) {
-    noting_focus(ui, |ui| {
-        if fold_header(app, ui, "keywording", "Keywords") {
-            padded(ui, |ui| {
-                ui.label(egui::RichText::new(crate::i18n::tr("Select photos to give them keywords.")).color(Tokens::get(ui.ctx()).text_dim));
-            });
-        }
-        crate::panels::keyword_list::show(app, ui);
-    });
-}
-
-/// The Keywording box: the field that adds keywords, the selection's keywords, the keyword set,
-/// the painter and the suggestions.
-fn keywording(app: &mut LightcraftApp, ui: &mut egui::Ui) {
-    let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
-    padded(ui, |ui| {
-        let selection = app.session.selected();
-        let have = on_every_photo(app, &selection);
-        add_field(app, ui, &selection, &have);
-        ui.add_space(gap.item);
-        let view = app.ui.keywording_view;
-        view_switch(app, ui);
-        if view == crate::state::KeywordingView::Enter && app.ui.keywording_view != view {
-            leave_enter_keywords(app, ui, &selection);
-        }
-        ui.add_space(gap.row);
-        scope(app, ui, &selection);
-        match app.ui.keywording_view {
-            crate::state::KeywordingView::Enter => enter_keywords(app, ui, &selection),
-            crate::state::KeywordingView::Keywords => chip_row(app, ui, &selection),
-            _ => names_row(app, ui),
-        }
-        ui.add_space(gap.section);
-        keyword_set(app, ui);
-        ui.add_space(gap.item);
-        painter(app, ui);
-        ui.add_space(gap.section);
-        suggestions(app, ui, &selection, &have);
-    });
+    mouse::leaves_the_keys_with_the_photos(app, ui);
 }
 
 /// The keywords every photo of `selection` has.

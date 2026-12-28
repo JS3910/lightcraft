@@ -97,6 +97,11 @@ pub(crate) fn focus_by_keys(ctx: &egui::Context) -> bool {
     at(tab_key()).is_some_and(|tab| at(press_key()).is_none_or(|press| tab > press))
 }
 
+/// Whether a Tab (or Shift+F6) came in after the pass `pass`.
+pub(crate) fn tab_after(ctx: &egui::Context, pass: u64) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(tab_key())).is_some_and(|tab| tab > pass)
+}
+
 /// Whether a key that walks the focus came in for this pass (or the one just before, which a reveal draws again).
 pub(crate) fn walked(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<u64>(navigation_key())).is_some_and(|noted| noted.saturating_add(3) >= ctx.cumulative_pass_nr())

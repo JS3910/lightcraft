@@ -104,6 +104,11 @@ fn none_has(h: &Headless, ids: &[u64], keyword: &str) -> bool {
     ids.iter().all(|id| !keywords_of(h, *id).iter().any(|k| k == keyword))
 }
 
+/// All the text on screen.
+fn on_screen(h: &Headless) -> String {
+    h.painted_text().join("\n")
+}
+
 fn toast(h: &Headless) -> String {
     h.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default()
 }

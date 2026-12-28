@@ -194,6 +194,8 @@ fn long_list() -> Headless {
     }
     let app = LightcraftApp::new(session, Services { png: None, ..Default::default() });
     let mut h = Headless::new(app, [1400.0, 760.0], 1.0);
+    // (the list alone: the boxes above it are shut)
+    h.app.ui.toggle_folded("keywording");
     ask(&mut h, "ui.set", json!({"view": "photoGrid", "right": "keywords"}));
     ask(&mut h, "engine.execute", json!({"command": "library.select", "params": {"ids": []}}));
     click(&mut h, FILTER);

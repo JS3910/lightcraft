@@ -1,4 +1,4 @@
-//! The selection's keywords as chips, and what a chip does.
+//! On This Photo: the field that adds keywords, the selection's keywords as chips, and what a chip does.
 
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::contract::{Props as _, Show as _, ShowContainer as _};
@@ -9,12 +9,62 @@ use craft::ui::style::TypeRole;
 use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
+use super::add::add_field;
+use super::edit_text::{enter_keywords, leave_enter_keywords};
+use super::hold::kept_room;
 use super::keys::{keep_focus, saw};
 use super::model::{Chip, Group, Line, chip_label, lines, measured, path_lines};
-use super::note;
+use super::views::{names_row, view_switch};
+use super::{boxes, note};
 use crate::LightcraftApp;
+use crate::state::KeywordingView;
 use crate::theme::Tokens;
 use crate::widgets::measuring;
+
+/// On This Photo: the field that adds keywords and the keywords of `selection`, which all have the keywords `have`.
+/// Without a photo it says what to do.
+pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], have: &[String]) {
+    boxes::framed(ui, |ui| {
+        title(app, ui, selection);
+        boxes::contents(ui, |ui| {
+            if selection.is_empty() {
+                note(ui, crate::i18n::tr("Select photos to give them keywords.").to_owned(), TypeRole::Body, Shade::Muted);
+                ui.add_space(kept_room(ui.ctx(), app.session.library_generation()));
+                return;
+            }
+            let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
+            add_field(app, ui, selection, have);
+            ui.add_space(gap.item);
+            let view = app.ui.keywording_view;
+            view_switch(app, ui);
+            if view == KeywordingView::Enter && app.ui.keywording_view != view {
+                leave_enter_keywords(app, ui, selection);
+            }
+            ui.add_space(gap.item);
+            match app.ui.keywording_view {
+                KeywordingView::Enter => enter_keywords(app, ui, selection),
+                KeywordingView::Keywords => chip_row(app, ui, selection),
+                _ => names_row(app, ui),
+            }
+        });
+    });
+}
+
+/// The box's title (`keywordScope`): how many photos a click in the panel changes, those in a closed stack too, which
+/// its tooltip then says.
+fn title(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
+    let said = match app.caches.selected_photos(&app.session.catalog, selection) {
+        0 => crate::i18n::tr("On the Selected Photos").to_owned(),
+        1 => crate::i18n::tr("On This Photo").to_owned(),
+        n => crate::i18n::tr_format!("On {n} Selected Photos", n = n),
+    };
+    let stacked = selection.len() > app.session.selected_shown().len();
+    let tip = stacked.then(|| crate::i18n::tr("The photos in a closed stack count too: a click changes them all."));
+    let r = boxes::plain_title(ui, &said, tip);
+    if !measuring(ui) {
+        crate::widgets::register_response("keywordScope", r.rect, &r);
+    }
+}
 
 /// Chips on a line of the grouped box are this far apart.
 pub(super) const GAP: f32 = 6.0;
@@ -144,26 +194,11 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, chip: &Chip) {
     }
 }
 
-/// With several photos selected, how many the box's keywords are of (`keywordScope`): what a ×
-/// or a keyword typed here acts on.
-pub(super) fn scope(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
-    let photos = app.caches.selected_photos(&app.session.catalog, selection);
-    if photos < 2 {
-        return;
-    }
-    let said = crate::i18n::tr_format!("Keywords of {n} selected photos", n = photos);
-    let r = note(ui, said, TypeRole::Caption, Shade::Normal);
-    if !measuring(ui) {
-        crate::widgets::register_response("keywordScope", r.rect, &r);
-    }
-    ui.add_space(craft::ui::runtime::env::Env::of(ui).tokens.space.gap.row);
-}
-
 /// The selection's keywords as chips: the name (right-click for its menu), and × to take it off
 /// every selected photo. One only some of them have is marked with an asterisk. Whole names, or
 /// grouped by the keyword they are inside (Settings ▸ Interface). Either way a long list stops
 /// after eight lines with "+N more".
-pub(super) fn chip_row(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
+fn chip_row(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     selection_chips(app, ui, selection);
     keep_focus(app, ui, selection);
 }

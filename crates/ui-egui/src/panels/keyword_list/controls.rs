@@ -108,7 +108,7 @@ impl Component for KeywordControl {
         let mut shapes = Vec::with_capacity(3);
         match self.face {
             Face::Row { selected, .. } => {
-                let inner = Rect::from_min_max(r.min + vec2(16.0, 0.0), r.max - vec2(16.0, 0.0));
+                let inner = super::face(r);
                 if selected || hover {
                     shapes.push(Shape::rect_filled(inner, 4.0, if selected { ink(t.canvas) } else { ink(t.hover).gamma_multiply(0.6) }));
                 }

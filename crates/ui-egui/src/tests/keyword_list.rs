@@ -57,7 +57,7 @@ fn keywords_of(h: &Headless, id: u64) -> Vec<String> {
 /// opens a level.
 #[test]
 fn the_keyword_list_shows_every_keyword() {
-    let (mut h, _) = keywords_panel();
+    let (mut h, _) = keywords_panel_at([1400.0, 1300.0]);
     run(&mut h, "keyword.create", json!({"name": "Weddings", "parent": "Events"}));
     assert!(has(&h, "keywordRow:Events"), "a keyword with no photos is listed");
     assert!(!has(&h, "keywordRow:Events|Weddings"), "inside a closed level");
@@ -506,6 +506,11 @@ fn rect(h: &Headless, id: &str) -> egui::Rect {
 fn drops_land_only_on_what_is_shown() {
     let (mut h, ids) = keywords_panel_at([1400.0, 700.0]);
     run(&mut h, "photo.setMeta", json!({"ids": [ids[0]], "keywords": ["aaa|zz"]}));
+    // (the boxes that fold are shut, so the list's first rows are in sight)
+    for fold in ["keywordSet", "keywordSuggestions", "keywordTagging"] {
+        h.app.ui.toggle_folded(fold);
+    }
+    h.settle(SETTLE);
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordRowToggle:aaa"}));
     let title = rect(&h, "keywordList:topLevel");
     ask(&mut h, "ui.hoverWidget", json!({"id": "keywordRow:aaa"}));
@@ -837,6 +842,9 @@ fn the_keyword_list_builds_only_the_rows_near_the_screen() {
 #[test]
 fn a_keywords_menu_stays_with_it_while_the_list_scrolls() {
     let mut h = many_keywords(3000);
+    // (the list alone: the boxes above it are shut)
+    h.app.ui.toggle_folded("keywording");
+    h.settle(SETTLE);
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordRow:Keyword 00010", "button": "right"}));
     assert!(has(&h, "keywordMenu:defaultParent"), "the menu is open");
     ask(&mut h, "ui.hoverWidget", json!({"id": "keywordRow:Keyword 00004"}));

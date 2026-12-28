@@ -14,6 +14,7 @@ use lightcraft_catalog::keywords::{KeywordInfo, KeywordNode, same};
 use lightcraft_catalog::{Catalog, PhotoId};
 use serde_json::json;
 
+use super::keywords::boxes;
 use crate::LightcraftApp;
 use crate::state::Dialog;
 use crate::theme::Tokens;
@@ -27,7 +28,11 @@ use controls::Face;
 const ROW_H: f32 = 24.0;
 const INDENT: f32 = 14.0;
 
-/// The Keyword List section: a filter box, then the rows.
+/// The part of a row's `rect` that lights up: inside the box's frame, as far from it on both sides.
+fn face(rect: Rect) -> Rect {
+    Rect::from_min_max(rect.min + vec2(18.0, 0.0), rect.max - vec2(16.0, 0.0))
+}
+
 /// Where the filter's text is kept, from one frame to the next.
 const FILTER: &str = "keyword-list-filter";
 
@@ -45,7 +50,7 @@ pub(crate) fn reveal(app: &mut LightcraftApp, ctx: &egui::Context, id: &str) -> 
             ROW_PARTS.join("<keyword>, ")
         ));
     };
-    if app.ui.right != crate::state::RightPanel::Keywords || app.ui.section_folded("keywordList") {
+    if app.ui.right != crate::state::RightPanel::Keywords || app.ui.section_folded(boxes::LIST) {
         return Err("ui.revealWidget: the Keyword List isn't shown (ui.set {\"right\": \"keywords\"}, and its title unfolded)".into());
     }
     let flat = app.caches.keyword_flat(&app.session.catalog);
@@ -70,30 +75,25 @@ pub(crate) fn reveal(app: &mut LightcraftApp, ctx: &egui::Context, id: &str) -> 
     Ok(())
 }
 
+/// The All Keywords box: a filter field, then the rows.
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    boxes::framed(ui, |ui| list(app, ui));
+}
+
+fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
     let t = Tokens::get(ui.ctx());
-    crate::widgets::divider(ui);
-    // the title, where a dragged keyword goes back to the top level
-    let (_, title) = ui.allocate_space(vec2(ui.available_width(), 46.0));
-    // (the framework target is the title's pointer and keyboard sensing; the fold title paints over it)
-    let title_resp = crate::panels::detail::host::target(
-        ui,
-        "keyword-list-title",
-        title,
-        crate::panels::detail::host::Target::new(crate::i18n::tr("Keyword List")),
-    )
-    .response;
-    register(ui, "keywordList:topLevel", title);
+    // the title, where a dragged keyword goes back to the top level: it folds the list shut, and while a keyword is
+    // dragged it says where the drop goes
     let dragging = app.ui.dragging_keyword.clone();
+    let heading = if dragging.is_some() { crate::i18n::tr("Drop here for the top level") } else { crate::i18n::tr("All Keywords") };
+    let boxes::Title { open, rect: title } = boxes::fold_title(app, ui, boxes::LIST, heading);
+    register(ui, "keywordList:topLevel", title);
     let (pointer, released) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_released()));
     let over_title = shown_under(ui, title, pointer);
     if dragging.is_some() && over_title {
-        ui.painter().rect_stroke(title.shrink2(vec2(16.0, 6.0)), 4.0, Stroke::new(1.5, t.accent), StrokeKind::Inside);
+        ui.painter().rect_stroke(title.shrink(3.0), 4.0, Stroke::new(1.5, t.accent), StrokeKind::Inside);
     }
-    // (it folds the list shut; while a keyword is dragged it says where the drop goes)
-    let heading = if dragging.is_some() { crate::i18n::tr("Drop here for the top level") } else { crate::i18n::tr("Keyword List") };
-    let open = super::right::fold_title(app, ui, "keywordList", title, &title_resp, heading);
     if released
         && over_title
         && let Some(k) = dragging.clone()
@@ -180,7 +180,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     if !measuring(ui) {
         next.put(ui.ctx());
     }
-    ui.add_space(gap.section);
+    ui.add_space(gap.item);
 }
 
 /// What keeps a Keyword List row built while it is out of view, from one pass to the next: the
@@ -444,8 +444,8 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, r: &Row, place: SetPosition, 
         app.ui.dragging_keyword = None;
     }
     drop_target(app, ui, rect, r.path);
-    let inner = Rect::from_min_max(rect.min + vec2(16.0, 0.0), rect.max - vec2(16.0, 0.0));
-    let x = inner.left() + 4.0 + r.depth as f32 * INDENT;
+    let inner = face(rect);
+    let x = inner.left() + 2.0 + r.depth as f32 * INDENT;
     let cy = rect.center().y;
     // the triangle
     if r.has_children {
@@ -600,7 +600,7 @@ fn drop_target(app: &mut LightcraftApp, ui: &mut egui::Ui, rect: Rect, path: &st
     }
     let t = Tokens::get(ui.ctx());
     let outline = |ui: &egui::Ui| {
-        ui.painter().rect_stroke(rect.shrink2(vec2(16.0, 1.0)), 4.0, Stroke::new(1.5, t.accent), StrokeKind::Inside);
+        ui.painter().rect_stroke(face(rect).shrink2(vec2(0.0, 1.0)), 4.0, Stroke::new(1.5, t.accent), StrokeKind::Inside);
     };
     if let Some(k) = app.ui.dragging_keyword.clone() {
         if lightcraft_catalog::keywords::is_under(path, &k) {
@@ -1022,6 +1022,9 @@ pub(crate) const VARIABLE_LABELS: &[&str] = &[
     "Add to Selected Photos",
     "Remove from Selected Photos",
     "Keywords",
+    "Your Keyword Set",
+    "Suggestions",
+    "Tag Photos by Clicking",
     "& Containing",
     "Will Export",
     "No keywords are exported",

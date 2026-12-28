@@ -583,13 +583,17 @@ fn keyword_suggestions_actual_egui_sizing_does_not_dispatch_or_replay() {
 
 /// What Tab passes on its way through the panel, in this order, by the start of each control's name: a box may gain or
 /// lose stops between them.
-const LANDMARKS: [&str; 8] = [
+const LANDMARKS: [&str; 12] = [
     "section:keywording",
     "field:keyword",
     "keywordChip:",
+    "section:keywordSet",
     "keywordSetCombo",
-    "field:keywordPainter",
+    "section:keywordSuggestions",
     "kwSuggest:",
+    "section:keywordTagging",
+    "field:keywordPainter",
+    "section:keywordList",
     "field:keywordFilter",
     "keywordRow:",
 ];
