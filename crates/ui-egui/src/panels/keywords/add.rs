@@ -3,11 +3,10 @@
 use craft::ui::contract::{Bind, Props as _, Show as _, Sizing};
 use craft::ui::runtime::focus::FocusTarget;
 use craft::ui::text::TextField;
-use egui::Rect;
 use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
-use super::offers::{offers_below, several, typed_before, typed_names, typing};
+use super::offers::{OfferList, several, typed_before, typed_names, typing};
 use crate::LightcraftApp;
 
 #[derive(Clone, Default)]
@@ -81,10 +80,8 @@ pub(super) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
     }
     if restart {
         // Same-owner reopening keeps the typed text, but never revives an old offer or focus.
-        ui.data_mut(|d| {
-            d.remove::<(String, Option<String>, Rect, u64, bool)>(egui::Id::unique("kw-offers"));
-            d.remove::<u64>(egui::Id::unique("kw-begin"));
-        });
+        OfferList::forget(ui, egui::Id::unique("kw-offers"));
+        ui.data_mut(|d| d.remove::<u64>(egui::Id::unique("kw-begin")));
     }
     ui.data_mut(|d| d.insert_temp(owner_key, owner.clone()));
     // while the box has the cursor it offers the library's keywords for what is being typed,
@@ -92,23 +89,14 @@ pub(super) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
     let field = owner.field();
     let oid = egui::Id::unique("kw-offers");
     let pass = ui.ctx().cumulative_pass_nr();
-    // (remembered from the last frame: the text the highlight was for and the keyword it was
-    // on, where the offers were drawn, and whether the box was in sight)
-    let (typed_then, at_then, drawn, drawn_pass, hidden): (String, Option<String>, Rect, u64, bool) =
-        ui.data(|d| d.get_temp(oid)).unwrap_or((String::new(), None, Rect::NOTHING, 0, false));
-    let last_frame = drawn_pass.checked_add(1) == Some(pass);
-    let clicking =
-        last_frame && ui.input(|i| (i.pointer.any_down() || i.pointer.any_released()) && i.pointer.interact_pos().is_some_and(|p| drawn.contains(p)));
     let typed = typing(&text).to_string();
-    // (none while the box is scrolled out of the panel: they would float over what is there)
-    let offers = ((focused(ui.ctx(), field) || clicking) && !(last_frame && hidden))
+    let mut list = OfferList::of(ui, oid, &typed);
+    let offers = list
+        .open(ui, focused(ui.ctx(), field))
         .then(|| app.caches.completions(&app.session.catalog, have, &typed))
         .filter(|o| !o.keywords.is_empty() || o.create.is_some());
-    // ↓ / ↑ move through the offers and Return gives the highlighted one. The highlight is on a
-    // keyword, not a line: it stays with it when the library changes under it, and goes when the
-    // keyword does.
-    let (at, taken) = offers.as_ref().map(|o| o.keys(ui, at_then.filter(|_| typed_then == typed))).unwrap_or_default();
-    let mut picked = at.clone().filter(|_| taken);
+    // ↓ / ↑ move through the offers and Return gives the highlighted one
+    let taken = list.keys(ui, offers.as_deref());
     // (after an offer was taken the box starts a new edit, empty: Esc has nothing to bring back)
     // (asked for on the frame before this one only: a box that wasn't drawn then, its panel
     // switched away, doesn't claim the cursor whenever it is next drawn)
@@ -135,22 +123,14 @@ pub(super) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
     if asked {
         ui.scroll_to_rect(field_rect, None);
     }
-    let in_sight = field_rect.is_positive() && ui.clip_rect().contains(field_rect.center());
-    let mut drawn = Rect::NOTHING;
-    // (what isn't drawn can't be taken: Return on the frame the box scrolls out gives nothing)
-    if !in_sight {
-        picked = None;
-    }
     if offers.is_none() {
         // (not over the offers)
         r.response.clone().on_hover_text(crate::i18n::tr("Separate several keywords with commas. Return gives them to the selected photos."));
     }
-    if let Some(o) = offers.as_ref().filter(|_| in_sight) {
-        let (clicked, rect) = offers_below(ui, field_rect, o, at.as_deref());
-        drawn = rect;
-        picked = picked.or(clicked);
-    }
-    ui.data_mut(|d| d.insert_temp(oid, (typed.clone(), at, drawn, pass, !in_sight)));
+    let clicked =
+        list.show(ui, oid, field_rect, offers.as_deref(), crate::i18n::tr("Return creates this keyword and gives it to the selected photos"));
+    // (what isn't drawn can't be taken: Return on the frame the box scrolls out gives nothing)
+    let picked = taken.filter(|_| !list.hidden).or(clicked);
     // Return gives the keywords to the selected photos; Esc gives back what was there before
     // this edit (the shared field does)
     let returned = r.submitted && !text.trim().is_empty();
@@ -175,7 +155,7 @@ pub(super) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
         Some(Err(e)) => {
             stay = true;
             // (the name being typed, after the last comma, is the one several keywords have, and they are listed)
-            if returned && drawn.is_positive() && typed_before(&app.session.catalog, &text).is_ok() {
+            if returned && list.drawn.is_positive() && typed_before(&app.session.catalog, &text).is_ok() {
                 app.toast(ui.ctx(), crate::i18n::tr_format!("Several keywords are called “{name}”: pick one from the list", name = e.name));
             } else {
                 app.toast_error(ui.ctx(), several(&e));

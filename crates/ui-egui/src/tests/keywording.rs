@@ -24,7 +24,7 @@ const T: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_secs(120);
 
 /// The Library grid with the Keywords panel open and two photos selected: the first with beach and
-/// Weddings, the second with beach.
+/// Weddings, the second with beach. The window is so tall that every box is in sight.
 fn two_selected() -> (Headless, Vec<u64>) {
     two_selected_in(lightcraft_engine::Session::with_demo())
 }
@@ -32,7 +32,7 @@ fn two_selected() -> (Headless, Vec<u64>) {
 /// [`two_selected`] in `session`'s library.
 fn two_selected_in(session: lightcraft_engine::Session) -> (Headless, Vec<u64>) {
     let app = LightcraftApp::new(session, Services { png: None, ..Default::default() });
-    let mut h = Headless::new(app, [1400.0, 1000.0], 1.0);
+    let mut h = Headless::new(app, [1400.0, 1600.0], 1.0);
     let ids: Vec<u64> = h.app.session.visible_cloned().iter().take(2).map(|p| p.0).collect();
     for (method, params) in [
         ("ui.set", json!({"view": "photoGrid", "right": "keywords"})),

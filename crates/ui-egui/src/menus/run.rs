@@ -1,7 +1,7 @@
 use super::files::{edit_in, open_log_folder, open_original_in, show_in_finder, show_in_folders};
 use super::ui_commands::{UI_COMMANDS, language_from_command};
 use super::{BeforeAfter, Dialog, LightcraftApp, PickRequest, Picked, RightPanel, Value, ViewMode, Zoom, json, thumb_size_view};
-use crate::panels::keywords::boxes;
+use crate::panels::keywords::{boxes, tagging};
 
 /// A picker tool armed from the Edit panel that outlives panel switches (it ends with a pick on the
 /// photo, the White Balance Selector only while Close after a pick is on): closing or switching a panel
@@ -724,47 +724,41 @@ fn ui_commands_1(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
             Ok(json!({"info": app.ui.grid_info}))
         }
         "tool.keywordPainter" => {
-            // {keyword?}: paint that keyword onto photos in the grid by clicking them; no keyword stops
-            let keyword = p.get("keyword").and_then(Value::as_str).map(str::trim).filter(|k| !k.is_empty()).map(str::to_string);
-            // a new keyword ending in `*` is refused before painting starts, so no click fails unseen
+            // {keyword?}: tag photos with that keyword by clicking them in the grid; no keyword stops
+            let keyword = p.get("keyword").and_then(Value::as_str).map(lightcraft_catalog::keywords::clean).filter(|k| !k.is_empty());
+            // a new keyword ending in `*` is refused before tagging starts, so no click fails unseen
             if let Some(Err(e)) = keyword.as_deref().map(|k| app.session.catalog.check_keyword_name(k)) {
-                let e = format!("tool.keywordPainter: {e}");
-                app.toast_error(ctx, e.clone());
-                return Some(Err(e));
+                let said = match e {
+                    lightcraft_catalog::CatalogError::Invalid(said) => said,
+                    e => e.to_string(),
+                };
+                app.toast_error(ctx, said.clone());
+                return Some(Err(format!("tool.keywordPainter: {said}")));
             }
-            app.ui.keyword_painter = keyword;
-            if app.ui.keyword_painter.is_some() && !app.ui.view.is_grid() {
-                app.ui.view = app.ui.grid();
+            match keyword {
+                Some(k) => tagging::start(app, &k),
+                None => app.session.set_tagging(None),
             }
-            if let Some(k) = app.ui.keyword_painter.clone() {
-                app.ui.keyword_painter_text = k.clone();
-                app.toast(ctx, crate::i18n::tr_format!("Painting “{k}”: click photos to add or remove it · Esc stops", k = k));
-            }
-            Ok(json!({"keyword": app.ui.keyword_painter}))
+            Ok(json!({"keyword": app.session.tagging()}))
         }
         "tool.enablePainting" => {
-            let k = app.ui.keyword_painter_text.trim().to_string();
-            if app.ui.keyword_painter.is_some() {
-                app.ui.keyword_painter = None;
+            if tagging::clicking(app).is_some() {
+                app.session.set_tagging(None);
                 Ok(json!({"keyword": null}))
+            } else if let Some(waiting) = app.session.tagging().map(str::to_owned) {
+                // back to the grid, where it goes on
+                tagging::start(app, &waiting);
+                Ok(json!({"keyword": waiting}))
             } else {
-                // the full-screen preview covers both the grid and the Keywords panel
-                if app.ui.fullscreen {
-                    crate::panels::slideshow::end(app);
-                }
-                if k.is_empty() {
-                    app.ui.right = RightPanel::Keywords;
+                let started = tagging::start_typed(app, ctx);
+                if app.session.tagging().is_none() {
+                    // the Keywords panel shows, to type a keyword in
                     if !picker_alive(&app.ui.tool) {
                         app.ui.tool.clear();
                     }
                     app.end_drag();
-                    boxes::open_box(&mut app.ui, boxes::TAGGING);
-                    app.toast(ctx, crate::i18n::tr("Type a keyword to paint in the Keywords panel"));
-                    Ok(json!({"keyword": null}))
-                } else {
-                    crate::panels::keywords::keyword_to_paint(app, ctx)
-                        .and_then(|k| run_ui_command(app, "tool.keywordPainter", &json!({"keyword": k})).unwrap_or(Ok(Value::Null)))
                 }
+                started
             }
         }
         "view.secondWindow" => bool_param(id, p, "show").and_then(|show| crate::panels::second::configure(app, p, show)),
@@ -2741,8 +2735,8 @@ fn view_back_command(app: &mut LightcraftApp, ctx: &egui::Context) -> Result<Val
         app.ui.dialog = None;
     } else if app.ui.lights_out != crate::state::LightsOut::On {
         app.ui.lights_out = crate::state::LightsOut::On;
-    } else if app.ui.keyword_painter.is_some() {
-        app.ui.keyword_painter = None;
+    } else if tagging::clicking(app).is_some() {
+        app.session.set_tagging(None);
     } else if app.ui.fullscreen {
         // Through `slideshow::end`: it also releases the held slide textures. Clearing the
         // two fields directly left every rendered slide in the renderer.

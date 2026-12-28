@@ -11,9 +11,9 @@ use crate::{LightcraftApp, Services};
 const T: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_secs(120);
 
-/// The demo library in the Library grid with the Keywords panel open, two photos selected.
+/// The demo library in the Library grid with the Keywords panel open, two photos selected. All Keywords is in sight.
 fn keywords_panel() -> (Headless, Vec<u64>) {
-    keywords_panel_at([1400.0, 1000.0])
+    keywords_panel_at([1400.0, 1600.0])
 }
 
 /// [`keywords_panel`] in a window of `size` (tall enough, every keyword row is on screen).
@@ -57,7 +57,7 @@ fn keywords_of(h: &Headless, id: u64) -> Vec<String> {
 /// opens a level.
 #[test]
 fn the_keyword_list_shows_every_keyword() {
-    let (mut h, _) = keywords_panel_at([1400.0, 1500.0]);
+    let (mut h, _) = keywords_panel_at([1400.0, 2400.0]);
     run(&mut h, "keyword.create", json!({"name": "Weddings", "parent": "Events"}));
     assert!(has(&h, "keywordRow:Events"), "a keyword with no photos is listed");
     assert!(!has(&h, "keywordRow:Events|Weddings"), "inside a closed level");
@@ -274,8 +274,7 @@ fn keyword_tag_dialogs_refuse_a_name_ending_in_an_asterisk() {
     assert!(h.app.session.catalog.has_keyword("mountains") && !h.app.session.catalog.has_keyword("mountains*"));
 }
 
-/// The keyword painter refuses a new keyword ending in `*` and says why, without starting to paint;
-/// a keyword the library has paints as before.
+/// Tagging refuses a new keyword ending in `*` and says why, without starting; a keyword the library has starts.
 #[test]
 fn the_keyword_painter_refuses_a_name_ending_in_an_asterisk() {
     let (mut h, _) = keywords_panel();
@@ -283,11 +282,11 @@ fn the_keyword_painter_refuses_a_name_ending_in_an_asterisk() {
         let r = h.request("engine.execute", json!({"command": "tool.keywordPainter", "params": {"keyword": typed}}), T);
         h.settle(SETTLE);
         assert!(r["ok"] == false && r["error"].as_str().is_some_and(|e| e.contains("can't end in “*”")), "{typed}: {r}");
-        assert_eq!(h.app.ui.keyword_painter, None, "{typed}: not painting");
+        assert_eq!(h.app.session.tagging(), None, "{typed}: not painting");
         assert!(h.app.ui.toast.as_ref().is_some_and(|t| t.0.contains("can't end in “*”")), "{typed}: {:?}", h.app.ui.toast);
     }
     run(&mut h, "tool.keywordPainter", json!({"keyword": "mountains"}));
-    assert_eq!(h.app.ui.keyword_painter.as_deref(), Some("mountains"));
+    assert_eq!(h.app.session.tagging(), Some("mountains"));
 }
 
 /// A keyword's context menu: create a keyword inside it, edit it, make it where new keywords go

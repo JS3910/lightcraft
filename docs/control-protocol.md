@@ -389,6 +389,20 @@ In Your Keyword Set:
 Without a selected photo the panel shows too: `field:keyword` and the keywords' own widgets are not there, and the
 set's places (`kwSet:<n>`) are, but can't be used.
 
+### Tag Photos by Clicking
+
+`engine.execute {command: "tool.keywordPainter", params: {keyword}}` starts tagging in the grid with the keyword of that
+whole path, and without `keyword` stops it. `tool.enablePainting` is the key: it starts with the keyword in the box's
+field, read as typed, stops while tagging is on in the grid, and goes to the grid while tagging waits elsewhere. Both answer
+`{keyword}`, the path being given or `null`. A click on a photo (`thumb:<id>`) then adds the keyword or takes it off.
+
+| Widget | |
+|---|---|
+| `field:keywordPainter` | The keyword, while tagging is off. Its offers are `kwComplete:<path>` and `kwCompleteCreate`, as under `field:keyword` |
+| `button:keywordPaint` | Start, and Stop while tagging is on |
+| `taggingBar`, `button:taggingStop` | The bar in place of the grid's title (`grid:title` and `grid:count`, or `grid:folderHeader`), and its Stop |
+| `taggingHint` | At the pointer over a photo: what a click does |
+
 ### When the library can't be saved
 
 With a persistent library, every command that changes something is written to the catalog journal (fsynced) before

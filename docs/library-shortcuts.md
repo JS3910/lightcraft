@@ -29,7 +29,7 @@ Select photos in Photo Grid or Square Grid, then use:
 | `Delete` / `Backspace`, on a keyword of the Keywords panel | Take that keyword off the selected photos and go on to the next one; on the panel's other controls the keys do nothing, and they never reach the photo |
 | `Delete` / `Backspace`, with a keyword picked in All Keywords | Ask to delete that keyword from the library, while its highlighted row is on show; a click on a photo or on a face, or a step to a photo, ends the pick, and the keys are the photo's (or the faces') again |
 | ⌘L / Ctrl+L | Enable Filters: switch the filter off and on |
-| ⌘⌥K / Ctrl+Alt+K | Enable Painting: paint the painter box's keyword, or stop painting |
+| ⌘⌥K / Ctrl+Alt+K | Tag Photos by Clicking: start with the keyword in its box, or stop |
 | ⌘⌥⇧C / Ctrl+Alt+Shift+C | Copy Metadata: copy the active photo's metadata |
 | ⌘⌥⇧V / Ctrl+Alt+Shift+V | Paste Metadata: paste the copied metadata on the selected photos |
 
@@ -181,23 +181,32 @@ Survey and Reference, and leave text fields alone, so the search box still types
 commands (`view.thumbSizeUp`, `view.thumbSizeDown`, reachable from the control channel and MCP, which
 return `{"size"}`); the size is saved with the other interface settings.
 
-## Keyword painter
+## Tag Photos by Clicking
 
-`⌘⌥K` (`Ctrl+Alt+K` on Windows and Linux) is Photo ▸ Enable Painting (`tool.enablePainting`). It
-paints the keyword typed in the Keywords panel's Tag Photos by Clicking: LightCraft shows the grid, and a click on a
-photo there adds the keyword or takes it off. Pressed again while painting, the key stops painting, as `Esc` does.
-With no keyword there, the key opens the Keywords panel and that box, and asks for a keyword to paint. The shortcut list
-names the key only; stopping on a second press and opening the panel are LightCraft's choice. The key
-can be reassigned in Help → Keyboard Shortcuts.
+`⌘⌥K` (`Ctrl+Alt+K` on Windows and Linux) is Photo ▸ Tag Photos by Clicking (`tool.enablePainting`). It starts tagging
+with the keyword in the Keywords panel's box of that name: LightCraft shows the grid, and a click on a photo there adds the
+keyword or takes it off, without changing the selection. While it is on, a bar in place of the grid's title names the
+keyword and has Stop, and a hint at the pointer says what a click does. Pressed again, the key stops, as `Esc` does.
+
+Outside the grid (a photo large, People, the Map, full screen, a slideshow) tagging waits: nothing reacts, `Esc` does what
+it does there, and back in the grid tagging goes on. While it waits the key goes to the grid. Lights Out doesn't count as
+leaving the grid. One `Esc`, however long it is held, ends one thing: an open menu, a text edit, a drag and Lights Out go
+before tagging, and tagging goes before the focus on a control. In a text field with nothing changed the first `Esc` leaves
+the field.
+
+With no keyword in the field, the key opens the Keywords panel and that box, with the cursor in the field. The shortcut
+list names the key only; stopping on a second press and opening the panel are LightCraft's choice. The key can be
+reassigned in Help → Keyboard Shortcuts.
 
 ## Typing a keyword
 
-Wherever a keyword is typed (the Add keyword box, Enter Keywords, the painter box, the slots of a keyword set and Set
+Wherever a keyword is typed (the Add keyword box, Enter Keywords, Tag Photos by Clicking, the slots of a keyword set and Set
 Keyword Shortcut), its own name is enough: with `Places|Italy|Rome` in the library, `rome` is that keyword. A whole
 path comes first, then the one keyword with that name, whatever its case. When several keywords have the name, the
-Add keyword box keeps its list open to pick one, and the other fields name the paths and wait for one of them. A name
+Add keyword box and Tag Photos by Clicking keep their list open to pick one, and the other fields name the paths and
+wait for one of them. A name
 no keyword has is a new keyword, inside the keyword new ones go in if there is one. To make a second keyword of a name
-the library has, take the last line of the Add keyword box's list, New keyword “rome”, with a click or `↓` and
+the library has, take the last line of such a list, New keyword “rome”, with a click or `↓` and
 `Return`. Commands take whole paths and do not look for a keyword by its name; the text of `keyword.setShortcut` is
 read as typed, a list of keywords as whole paths.
 
@@ -216,7 +225,7 @@ steps are the Next / Previous Keyword Set commands (`keyword.nextSet`, `keyword.
 `keyword.sets` returns: there No set is still called Recent Keywords. `keyword.useSet` takes both names. Both keys can be
 reassigned in Help → Keyboard Shortcuts.
 
-Public behavior references, checked 2026-10-08 (thumbnail size: 2026-10-13; keyword painter and keyword sets: 2026-10-24):
+Public behavior references, checked 2026-10-08 (thumbnail size: 2026-10-13; tagging by clicking and keyword sets: 2026-10-24):
 
 - [Lightroom Classic keyboard shortcuts](https://helpx.adobe.com/lightroom-classic/help/keyboard-shortcuts.html)
 - [Lightroom Classic flagging, labelling and rating](https://helpx.adobe.com/lightroom-classic/help/flag-label-rate-photos.html)

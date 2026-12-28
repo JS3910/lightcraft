@@ -366,6 +366,8 @@ fn content_text_edit_retains_command_keys_and_typed_text() {
     let mut h = app();
     h.app.run("app.setShortcut", json!({"id":"panel.crop","shortcut":"K"})).unwrap();
     h.app.run("panel.keywords", json!({})).unwrap();
+    // (a box above All Keywords is shut, so the list is in sight)
+    h.app.ui.toggle_folded("keywordSuggestions");
     h.step();
     h.step();
     let result = h.request("ui.clickWidget", json!({"id":"field:keywordFilter"}), std::time::Duration::from_secs(20));
@@ -381,6 +383,8 @@ fn content_text_edit_retains_command_keys_and_typed_text() {
 fn floating_presets_block_keyword_photo_drop_then_uncovered_target_changes_exact_metadata() {
     let mut h = app();
     h.app.run("panel.keywords", json!({})).unwrap();
+    // (a box above All Keywords is shut, so the list is in sight)
+    h.app.ui.toggle_folded("keywordSuggestions");
     h.app.run("keyword.create", json!({"name":"A Dock Keyword"})).unwrap();
     h.step();
     h.step();
@@ -435,6 +439,8 @@ fn covered_folder_rejects_album_move_and_uncovered_folder_nests_exact_album() {
 fn covered_keyword_rejects_hierarchy_move_and_uncovered_target_moves_exact_keyword() {
     let mut h = app();
     h.app.run("panel.keywords", json!({})).unwrap();
+    // (a box above All Keywords is shut, so the list is in sight)
+    h.app.ui.toggle_folded("keywordSuggestions");
     h.app.run("keyword.create", json!({"name":"A Dock Parent"})).unwrap();
     h.app.run("keyword.create", json!({"name":"B Dock Child"})).unwrap();
     h.app.ui.presets = true;

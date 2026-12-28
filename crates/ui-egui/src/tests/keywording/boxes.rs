@@ -13,7 +13,7 @@ const FOLDS: [(&str, &str); 4] = [
     ("keywordList", "field:keywordFilter"),
 ];
 
-fn select(h: &mut Headless, ids: &[u64]) {
+pub(super) fn select(h: &mut Headless, ids: &[u64]) {
     ask(h, "engine.execute", json!({"command": "library.select", "params": {"ids": ids}}));
 }
 
@@ -23,9 +23,11 @@ fn enabled(h: &Headless, id: &str) -> bool {
 }
 
 /// The name of the control with the keyboard focus.
-fn focused(h: &Headless) -> Option<String> {
+pub(super) fn focused(h: &Headless) -> Option<String> {
     let stop = craft::ui::runtime::focus::focused_rec(&h.view.ctx)?.stop.id;
-    h.app.widget_hits.iter().rev().find(|(_, hit)| hit.id == stop).map(|(name, _)| name.clone())
+    // (a text field is registered by its text part)
+    let text = crate::text_field::text_id(stop);
+    h.app.widget_hits.iter().rev().find(|(_, hit)| hit.id == stop || hit.id == text).map(|(name, _)| name.clone())
 }
 
 // Given settings without folds, every box is open. Its title folds a box shut, the others stay, and the fold is kept with

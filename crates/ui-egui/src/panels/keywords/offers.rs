@@ -65,6 +65,68 @@ impl Offers {
     }
 }
 
+/// What a field keeps of its offers from one frame to the next.
+#[derive(Clone)]
+pub(super) struct OfferList {
+    /// The text the highlight was for, and the keyword it was on. It is on a keyword, not a line: it stays with it when
+    /// the library changes under it, and goes when the keyword does.
+    typed: String,
+    at: Option<String>,
+    /// Where the offers were drawn, nowhere when there were none.
+    pub(super) drawn: egui::Rect,
+    pass: u64,
+    /// The field was scrolled out of sight.
+    pub(super) hidden: bool,
+}
+
+impl OfferList {
+    /// What the field that keeps its offers under `key` has of them, with `typed` in it now.
+    pub(super) fn of(ui: &egui::Ui, key: egui::Id, typed: &str) -> OfferList {
+        let kept: Option<OfferList> = ui.data(|d| d.get_temp(key));
+        let mut list = kept.unwrap_or(OfferList { typed: String::new(), at: None, drawn: egui::Rect::NOTHING, pass: 0, hidden: false });
+        if list.typed != typed {
+            list.at = None;
+            list.typed = typed.to_owned();
+        }
+        list
+    }
+
+    /// Forgets the offers kept under `key`.
+    pub(super) fn forget(ui: &egui::Ui, key: egui::Id) {
+        ui.data_mut(|d| d.remove::<OfferList>(key));
+    }
+
+    /// Whether the offers show: while the field has the cursor (`focused`), and for a click on one of them, which takes
+    /// the cursor away. None while the field is scrolled out of the panel: they would float over what is there.
+    pub(super) fn open(&self, ui: &egui::Ui, focused: bool) -> bool {
+        let last_frame = self.pass.checked_add(1) == Some(ui.ctx().cumulative_pass_nr());
+        let clicking =
+            || ui.input(|i| (i.pointer.any_down() || i.pointer.any_released()) && i.pointer.interact_pos().is_some_and(|p| self.drawn.contains(p)));
+        (focused || (last_frame && clicking())) && !(last_frame && self.hidden)
+    }
+
+    /// Reads the keys that move through `offers` ([`Offers::keys`]); the offer Return takes, if it takes one.
+    pub(super) fn keys(&mut self, ui: &mut egui::Ui, offers: Option<&Offers>) -> Option<String> {
+        let (at, taken) = offers.map(|o| o.keys(ui, self.at.take())).unwrap_or_default();
+        self.at = at;
+        self.at.clone().filter(|_| taken)
+    }
+
+    /// Draws `offers` under the field at `field`, unless that is out of sight, and keeps under `key` what the next frame
+    /// needs. `create_tip` says what Return does with the new keyword. The offer clicked, if one was.
+    pub(super) fn show(&mut self, ui: &egui::Ui, key: egui::Id, field: egui::Rect, offers: Option<&Offers>, create_tip: &str) -> Option<String> {
+        self.hidden = !(field.is_positive() && ui.clip_rect().contains(field.center()));
+        let (clicked, drawn) = match offers.filter(|_| !self.hidden) {
+            Some(o) => offers_below(ui, field, o, self.at.as_deref(), create_tip),
+            None => (None, egui::Rect::NOTHING),
+        };
+        self.drawn = drawn;
+        self.pass = ui.ctx().cumulative_pass_nr();
+        ui.data_mut(|d| d.insert_temp(key, self.clone()));
+        clicked
+    }
+}
+
 /// What a field without a list to choose from says about a name several keywords have.
 pub(crate) fn several(e: &SeveralKeywords) -> String {
     crate::i18n::tr_format!("Several keywords are called “{name}”: {paths}. Type the whole path of one.", name = e.name, paths = e.listed())
@@ -94,7 +156,7 @@ pub(super) fn typed_names(catalog: &Catalog, text: &str) -> Result<Vec<String>, 
 /// `typed` with `>` and `<` read as hierarchy marks (see `levels`), cleaned, when that changes it
 /// and no keyword of the library holds the name as written as whole levels of its path (`a > b`,
 /// `Inbox|a > b` or `a > b|c` for `a > b`).
-fn typed_levels(catalog: &Catalog, typed: &str) -> Option<String> {
+pub(super) fn typed_levels(catalog: &Catalog, typed: &str) -> Option<String> {
     typed_levels_among(catalog, typed, || catalog.photos().filter(|p| p.in_library()).flat_map(|p| p.meta.keywords.iter().map(String::as_str)))
 }
 
@@ -191,8 +253,9 @@ fn offer_line(k: &str, offers: &[String], room: f32, measure: impl Fn(&str) -> f
 /// what is typed, each by its own name with the keyword it is inside after it, the one at `at`
 /// highlighted (↑ / ↓); then the new keyword the name can make, with where it would go under it
 /// when one line has no room for both. They go above the box where the window has no room for them
-/// under it. Returns the keyword clicked and where the offers were drawn.
-pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at: Option<&str>) -> (Option<String>, egui::Rect) {
+/// under it. `create_tip` is the new keyword's tooltip while Return makes it. Returns the keyword clicked and where the
+/// offers were drawn.
+fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at: Option<&str>, create_tip: &str) -> (Option<String>, egui::Rect) {
     use egui::emath::GuiRounding as _;
     use egui::{Align2, Sense, vec2};
     use lightcraft_catalog::keywords::SEP;
@@ -308,7 +371,7 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
                 let said = if parent.is_empty() { title.clone() } else { format!("{title}, {}", inside(&parent)) };
                 // (Return gives the highlighted offer, or the keyword called so, while there is one)
                 let tip = if at.is_none() && !offers.known {
-                    Some(crate::i18n::tr("Return creates this keyword and gives it to the selected photos").to_owned())
+                    Some(create_tip.to_owned())
                 } else {
                     // (the whole place, which a narrow panel cuts)
                     (!parent.is_empty()).then(|| said.clone())
@@ -377,7 +440,7 @@ mod tests {
         let mut popup = egui::Rect::NOTHING;
         for _ in 0..2 {
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(window), ..Default::default() }, |ui| {
-                popup = offers_below(ui, field, &offers, None).1;
+                popup = offers_below(ui, field, &offers, None, "").1;
             });
             out.textures_delta.clear();
         }
@@ -398,7 +461,7 @@ mod tests {
             let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, height));
             for _ in 0..2 {
                 let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(window), ..Default::default() }, |ui| {
-                    offers_below(ui, field, &offers, at);
+                    offers_below(ui, field, &offers, at, "");
                 });
                 out.textures_delta.clear();
             }
@@ -444,7 +507,7 @@ mod tests {
             let mut shapes = String::new();
             for _ in 0..3 {
                 let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    offers_below(ui, field, &offers, at);
+                    offers_below(ui, field, &offers, at, "");
                 });
                 out.textures_delta.clear();
                 shapes = format!("{:?}", out.shapes);
