@@ -204,7 +204,8 @@ pub fn follow_boxes(app: &mut LightcraftApp) {
     let was = std::mem::take(&mut app.ui.held_boxes.boxes);
     let (mut boxes, mut gone) = (HashMap::new(), HashSet::new());
     let rejected = [&app.ui.rejected_faces, &app.ui.rejected_unnamed, &app.ui.rejected_confirmed];
-    for key in app.ui.unnamed_selected.iter().copied().chain(rejected.into_iter().flat_map(|set| set.keys())) {
+    let selected = app.ui.unnamed_selected.iter().copied().chain(app.ui.unnamed_anchor);
+    for key in selected.chain(rejected.into_iter().flat_map(|set| set.keys())) {
         let now = box_of(app, key);
         if was.get(&key).is_some_and(|b| Some(*b) != now) {
             gone.insert(key);
@@ -220,8 +221,7 @@ pub fn follow_boxes(app: &mut LightcraftApp) {
     for set in [&mut app.ui.rejected_faces, &mut app.ui.rejected_unnamed, &mut app.ui.rejected_confirmed] {
         set.retain(|k| !gone.contains(&k));
     }
-    // (the tile a Shift-click would select from may have been one of them)
-    app.ui.unnamed_anchor = None;
+    app.ui.unnamed_anchor = app.ui.unnamed_anchor.filter(|k| !gone.contains(k));
 }
 
 /// Drop the selection (in whichever gallery it is).
@@ -263,11 +263,12 @@ pub fn retain_present(app: &mut LightcraftApp, gallery: &Gallery, present: &Hash
 }
 
 /// A click on face number `i` of `order`, a list of `gallery`: select it (or deselect it), or with Shift every face from
-/// the last one clicked.
+/// the last one clicked, wherever that face is in the list by now (without it a Shift-click is a plain one).
 pub fn click(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], i: usize, shift: bool) {
     let Some(f) = order.get(i) else { return };
     claim(app, gallery);
-    match app.ui.unnamed_anchor.filter(|_| shift) {
+    let anchor = app.ui.unnamed_anchor.filter(|_| shift).and_then(|a| order.iter().position(|e| e.key == a || e.members.contains(&a)));
+    match anchor {
         Some(a) => {
             for e in order.get(a.min(i)..=a.max(i)).unwrap_or_default() {
                 app.ui.unnamed_selected.extend(e.keys());
@@ -285,7 +286,9 @@ pub fn click(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], i: usi
                 app.ui.unnamed_selected.extend(keys.iter().copied());
                 hold(app, keys);
             }
-            app.ui.unnamed_anchor = Some(i);
+            // (its box is remembered also when the click deselected it)
+            app.ui.unnamed_anchor = Some(f.key);
+            hold(app, [f.key]);
         }
     }
 }

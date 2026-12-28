@@ -27,6 +27,8 @@
 - A face selected in the People view no longer passes its selection to another face of the photo when an earlier face box is
   removed from the open photo or by automation. Naming or rejecting the selection then reached a face nobody had selected.
   The same goes for a face shown as a question mark after a rejection: one more × could remove another face's box.
+- Shift-click in the People view selects from the face clicked last, also after the list changed. It selected from whichever
+  face had come to its place.
 - Enter in an unchanged name box on a face tile saves the name the box shows. When the scan suggested someone else while
   the box was open, the face got that name instead. On a stack, Enter now names every face of it, not only the first.
 - A photo with many faces opens faster in a large library: a face is compared with everyone named when its name box opens,

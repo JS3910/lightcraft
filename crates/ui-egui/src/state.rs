@@ -680,12 +680,12 @@ pub struct UiState {
     /// How the Confirmed section of the open person's page is laid out this visit (open or not, which faces are new).
     #[serde(skip)]
     pub person_rows: crate::panels::person::ConfirmedRows,
-    /// The unnamed faces selected in the People view (photo, region), the list position last clicked (Shift-click selects a
+    /// The unnamed faces selected in the People view (photo, region), the face last clicked (Shift-click selects a
     /// range from it) and the face the view should scroll to (Tab moved the name box there).
     #[serde(skip)]
     pub unnamed_selected: std::collections::HashSet<(u64, usize)>,
     #[serde(skip)]
-    pub unnamed_anchor: Option<usize>,
+    pub unnamed_anchor: Option<(u64, usize)>,
     /// The boxes of the faces selected or rejected in place, which tell a face from another one that takes its index.
     #[serde(skip)]
     pub held_boxes: crate::panels::face_tile::HeldBoxes,

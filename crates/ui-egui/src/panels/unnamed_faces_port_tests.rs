@@ -186,7 +186,7 @@ fn unnamed_port_sizing_never_registers_or_changes_selection_or_settings() {
                 p.list = Unnamed::default();
             } else {
                 face_tile::select_all(&mut p.app, &Gallery::Unnamed, [(p.list.faces[0].photo, 1)]);
-                p.app.ui.unnamed_anchor = Some(1);
+                p.app.ui.unnamed_anchor = Some((p.list.faces[0].photo, 1));
             }
             p.frame(vec![], Pass::Real);
             p.frame(vec![], Pass::Real);

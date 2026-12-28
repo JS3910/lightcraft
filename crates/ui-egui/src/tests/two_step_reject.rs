@@ -9,6 +9,7 @@ use serde_json::json;
 use super::person_tiles::{self as pt, done, ok};
 use super::unnamed_tiles::{people, picture, region, set_regions, suggest};
 use crate::headless::Headless;
+use crate::panels::face_tile::{self, Gallery};
 
 fn regions(h: &Headless, id: PhotoId) -> usize {
     h.app.session.catalog.photo(id).unwrap().meta.regions.len()
@@ -249,6 +250,57 @@ fn a_selection_does_not_pass_to_the_face_that_takes_its_index() {
     h.app.run("photo.removeRegion", json!({"id": p1.0, "index": 0})).unwrap();
     press(&mut h, "delete");
     assert_eq!(regions(&h, p1), 2, "the face at the index keeps its box");
+}
+
+/// A Shift-click selects from the face clicked last, also after the list was sorted again, and not from a face that took its
+/// index.
+#[test]
+fn a_shift_click_selects_from_the_face_clicked_last_wherever_it_is_in_the_list() {
+    let (mut h, p1, p2) = three_in_a_photo();
+    let list = crate::panels::unnamed::faces(&mut h.app, 0.0);
+    let mut order = crate::panels::unnamed::entries(&list, &h.app.ui.rejected_unnamed);
+    let (first, second) = (order[0].key, order[1].key);
+    face_tile::click(&mut h.app, &Gallery::Unnamed, &order, 0, false);
+    order.reverse();
+    let at = order.iter().position(|e| e.key == second).unwrap();
+    face_tile::click(&mut h.app, &Gallery::Unnamed, &order, at, true);
+    assert_eq!(h.app.ui.unnamed_selected, [first, second].into(), "the two next to each other, and none of the others");
+    // a face clicked last that is no longer selected (a click deselected it) is let go of as well
+    face_tile::clear_selection(&mut h.app);
+    h.step();
+    for id in [picture(p1, 1), picture(p2, 0), picture(p1, 1)] {
+        click(&mut h, id);
+    }
+    assert_eq!((h.app.ui.unnamed_selected.len(), h.app.ui.unnamed_anchor), (1, Some((p1.0, 1))));
+    remove_first_box(&mut h, p1);
+    assert_eq!((h.app.ui.unnamed_selected.len(), h.app.ui.unnamed_anchor), (1, None));
+}
+
+/// Opening a photo in the loupe and coming back keeps the selection, also where the list of unnamed faces is asked for afresh.
+#[test]
+fn a_selection_survives_opening_a_photo_and_coming_back() {
+    let (mut h, p1, p2) = three_in_a_photo();
+    click(&mut h, picture(p1, 1));
+    click(&mut h, picture(p2, 0));
+    let selected = h.app.ui.unnamed_selected.clone();
+    assert_eq!(selected.len(), 2);
+    // the view is left for the loupe: the list is dropped, and sorted afresh on the way back
+    ok(&mut h, "engine.execute", json!({"command": "view.detail"}));
+    h.step();
+    assert!(h.app.ui.view == crate::state::ViewMode::Detail && h.app.caches.unnamed.is_none());
+    ok(&mut h, "engine.execute", json!({"command": "view.people"}));
+    h.step();
+    assert_eq!((&h.app.ui.unnamed_selected, h.app.ui.unnamed_anchor), (&selected, Some((p2.0, 0))));
+    // a photo opened from a tile, and the button back (after a while, so the double click is not one more of the clicks above)
+    for _ in 0..30 {
+        h.step();
+    }
+    ok(&mut h, "ui.clickWidget", json!({"id": picture(p1, 2), "count": 2}));
+    assert_eq!(h.app.ui.view, crate::state::ViewMode::Detail);
+    click(&mut h, "people:return".into());
+    h.step();
+    assert_eq!(h.app.ui.view, crate::state::ViewMode::People);
+    assert!(h.app.ui.unnamed_selected.is_superset(&selected));
 }
 
 /// A face rejected in place shows a question mark, and one more reject removes its box: neither may happen to the face that takes

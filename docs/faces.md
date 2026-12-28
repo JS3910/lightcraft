@@ -449,7 +449,7 @@ untouched suggestions. Point at a tile with a suggestion and a check and an up a
 confirms the face as its suggestion (when the tile is selected, every selected face that has a suggestion, each as its own),
 and the up arrow confirms every suggestion from the first tile through this one, each face as its own suggested name
 (skipping faces without one); each is one undo step, and a tile without a suggestion shows neither. A tile outside the
-selection is acted on alone and the selection stays. Click a picture to select it (Shift-click selects a range, **Select all** takes every one listed;
+selection is acted on alone and the selection stays. Click a picture to select it (Shift-click selects a range from the face clicked last, wherever it is in the list by then, **Select all** takes every one listed;
 Esc with no box open clears the selection), double-click to open the photo. With faces selected, the box on a selected
 tile acts on all of them: type a name and Enter names every selected face, and Enter on an untouched box gives each
 selected face its own suggestion and leaves selected faces without one alone. It gives the names the tiles showed when the
