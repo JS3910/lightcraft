@@ -28,6 +28,9 @@ struct AreaLeaf {
     common: Common,
     #[style_key]
     focus: Color32,
+    /// The focus ring stands around the area, not inside it.
+    #[style_key]
+    ring_outside: bool,
     /// A disclosure: whether what it folds is open.
     expanded: Option<bool>,
     /// What it is to a screen reader when not a plain button.
@@ -48,8 +51,10 @@ impl Component for AreaLeaf {
     type Output = HitAreaOutput;
 
     fn style(_: &StyleCx<'_>, key: AreaLeafStyleKey) -> AreaStyle {
-        // Inside the area, so a narrow panel's clipping never hides the keyboard focus ring.
-        AreaStyle { focus: FocusLook::new(Stroke::new(2.0, key.focus), -2.0), metrics: Metrics::new() }
+        // Inside the area, so a narrow panel's clipping never hides the keyboard focus ring; outside it, 2 points clear
+        // of the area's edge.
+        let offset = if key.ring_outside { 4.0 } else { -2.0 };
+        AreaStyle { focus: FocusLook::new(Stroke::new(2.0, key.focus), offset), metrics: Metrics::new() }
     }
 
     fn flags(&self) -> Flags {
@@ -136,12 +141,24 @@ pub struct HitArea {
     expanded: Option<bool>,
     role: Option<Role>,
     enabled: bool,
+    ring_outside: bool,
 }
 
 impl HitArea {
     /// An area named `label` for a screen reader, under the egui id `id`.
     pub fn new(label: impl Into<String>, id: egui::Id) -> Self {
-        Self { widget: None, label: label.into(), id, selected: None, mixed: false, shortcut: None, expanded: None, role: None, enabled: true }
+        Self {
+            widget: None,
+            label: label.into(),
+            id,
+            selected: None,
+            mixed: false,
+            shortcut: None,
+            expanded: None,
+            role: None,
+            enabled: true,
+            ring_outside: false,
+        }
     }
 
     /// Registered for automation (scripts, tests, `ui.clickWidget`) as `widget`.
@@ -186,14 +203,28 @@ impl HitArea {
         self
     }
 
+    /// Draws the keyboard focus ring around the area, 2 points clear of it, for a face with an edge of its own. The caller
+    /// leaves 4 points free on every side.
+    pub fn ring_outside(mut self) -> Self {
+        self.ring_outside = true;
+        self
+    }
+
     /// Show it in `rect`. A measuring run publishes no automation name.
     pub fn show_at(self, ui: &mut Ui, rect: Rect) -> HitAreaOutput {
         let t = Tokens::get(ui.ctx());
-        let mut leaf =
-            AreaLeaf { common: Common::new(), focus: t.focus, expanded: self.expanded, role: self.role, mixed: self.mixed, shortcut: self.shortcut }
-                .id(self.id)
-                .label(self.label)
-                .enabled(self.enabled && ui.is_enabled());
+        let mut leaf = AreaLeaf {
+            common: Common::new(),
+            focus: t.focus,
+            ring_outside: self.ring_outside,
+            expanded: self.expanded,
+            role: self.role,
+            mixed: self.mixed,
+            shortcut: self.shortcut,
+        }
+        .id(self.id)
+        .label(self.label)
+        .enabled(self.enabled && ui.is_enabled());
         if let Some(selected) = self.selected {
             leaf = leaf.selected(selected);
         }

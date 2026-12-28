@@ -57,7 +57,7 @@ fn keywords_of(h: &Headless, id: u64) -> Vec<String> {
 /// opens a level.
 #[test]
 fn the_keyword_list_shows_every_keyword() {
-    let (mut h, _) = keywords_panel_at([1400.0, 1300.0]);
+    let (mut h, _) = keywords_panel_at([1400.0, 1500.0]);
     run(&mut h, "keyword.create", json!({"name": "Weddings", "parent": "Events"}));
     assert!(has(&h, "keywordRow:Events"), "a keyword with no photos is listed");
     assert!(!has(&h, "keywordRow:Events|Weddings"), "inside a closed level");

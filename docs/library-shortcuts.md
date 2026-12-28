@@ -204,13 +204,17 @@ read as typed, a list of keywords as whole paths.
 ## Keyword sets
 
 `⌥1`–`⌥9` (`Alt+1`–`Alt+9` on Windows and Linux) add or remove the current keyword set's keywords on
-the selected photos. `⌥0` makes the next keyword set current and `⌥⇧0` the previous one (`Alt+0` /
-`Alt+Shift+0`), in the order of the menu in the Keywords panel's Your Keyword Set: Recent Keywords, then the saved
-sets. After the last set comes Recent Keywords again, and before Recent Keywords comes the last set;
-with no saved sets the keys leave Recent Keywords current. The shortcut list does not say what happens
-past either end; wrapping around is LightCraft's choice. The same steps are the Next / Previous
-Keyword Set commands (`keyword.nextSet`, `keyword.previousSet`), which return what `keyword.sets`
-returns, and both keys can be reassigned in Help → Keyboard Shortcuts.
+the selected photos. In the Keywords panel, Your Keyword Set shows the set's nine places, each with its number. While no
+set is chosen, or none is made yet, the keys use the nine keywords added last, which the panel lists under Recently
+added.
+
+`⌥0` makes the next keyword set current and `⌥⇧0` the previous one (`Alt+0` / `Alt+Shift+0`), in the order of the chooser
+at the top of Your Keyword Set: the saved sets, then No set. After No set comes the first set again, and before the first
+set comes No set; with no saved sets the keys do nothing. The chooser also has New Set…, which starts with nine empty
+places. The shortcut list does not say what happens past either end; wrapping around is LightCraft's choice. The same
+steps are the Next / Previous Keyword Set commands (`keyword.nextSet`, `keyword.previousSet`), which return what
+`keyword.sets` returns: there No set is still called Recent Keywords. `keyword.useSet` takes both names. Both keys can be
+reassigned in Help → Keyboard Shortcuts.
 
 Public behavior references, checked 2026-10-08 (thumbnail size: 2026-10-13; keyword painter and keyword sets: 2026-10-24):
 

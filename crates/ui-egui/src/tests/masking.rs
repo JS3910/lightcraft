@@ -1297,9 +1297,11 @@ fn option_digit_toggles_keyword_from_set() {
     let r = h.request("ui.key", json!({"key": "1", "alt": true}), T);
     assert_eq!(r["ok"], true, "{r}");
     assert!(has(&h), "⌥1 adds the first recent keyword");
+    exec(&mut h, "keyword.saveSet", json!({"name": "Coast", "keywords": ["alpha"]}));
+    h.settle(SETTLE);
     let r = h.request("ui.clickWidget", json!({"id": "kwSet:1"}), T);
     assert_eq!(r["ok"], true, "{r}");
-    assert!(!has(&h), "its button removes it again");
+    assert!(!has(&h), "its place in a set removes it again");
     h.settle(SETTLE);
 }
 

@@ -132,6 +132,15 @@ fn same_set(a: &str, b: &str) -> bool {
 /// The set name meaning "the nine most recently added keywords".
 pub const RECENT: &str = "Recent Keywords";
 
+/// What the panel calls choosing no set; `keyword.useSet` takes it too. No new set gets this name, but a set that has it
+/// already is a set like any other.
+const NO_SET: &str = "No set";
+
+/// Whether `name` can't be given to a set.
+pub fn reserved_name(s: &Session, name: &str) -> bool {
+    same_set(name, RECENT) || (same_set(name, NO_SET) && !s.keyword_sets.iter().any(|x| same_set(&x.name, name)))
+}
+
 /// Remember `added` as the most recent keywords (newest first, nine kept).
 pub fn note_recent(s: &mut Session, added: &[String]) {
     for k in added.iter().rev() {
@@ -217,9 +226,14 @@ fn shortcut_keywords(s: &Session, p: &Value) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// The place of the chosen keyword set among the sets.
+fn current_place(s: &Session) -> Option<usize> {
+    s.keyword_set.as_deref().and_then(|n| s.keyword_sets.iter().position(|x| same_set(&x.name, n)))
+}
+
 /// The chosen keyword set: none when none is chosen, or when the stored name has no set.
 pub fn current_set(s: &Session) -> Option<&KeywordSet> {
-    s.keyword_set.as_deref().and_then(|n| s.keyword_sets.iter().find(|x| same_set(&x.name, n)))
+    current_place(s).and_then(|at| s.keyword_sets.get(at))
 }
 
 /// The nine keywords ⌥1–⌥9 apply: the current set's, or the recent ones.
@@ -233,13 +247,13 @@ pub fn current_keywords(s: &Session) -> Vec<String> {
 pub fn keyword_sets_json(s: &Session) -> Value {
     let mut sets = vec![json!({"name": RECENT, "keywords": s.recent_keywords})];
     sets.extend(s.keyword_sets.iter().map(|x| json!({"name": x.name, "keywords": x.keywords})));
-    json!({"sets": sets, "current": s.keyword_set.clone().unwrap_or_else(|| RECENT.into()), "keywords": current_keywords(s)})
+    json!({"sets": sets, "current": current_set(s).map_or(RECENT, |x| x.name.as_str()), "keywords": current_keywords(s)})
 }
 
-/// Make the set `step` places after the current one current, in the Keyword Set menu's order
-/// (Recent Keywords, then the saved sets), wrapping around from the last to the first and back.
+/// Make the set `step` places after the current one current, in the order of the panel's set chooser (the saved sets,
+/// then No set), wrapping around from the last to the first and back.
 fn step_set(s: &mut Session, step: isize) -> Result<Value> {
-    let at = s.keyword_set.as_deref().and_then(|n| s.keyword_sets.iter().position(|x| same_set(&x.name, n))).map_or(0, |i| i + 1);
+    let at = current_place(s).map_or(0, |i| i + 1);
     let next = (at as isize + step).rem_euclid(s.keyword_sets.len() as isize + 1) as usize;
     s.keyword_set = next.checked_sub(1).and_then(|i| s.keyword_sets.get(i)).map(|x| x.name.clone());
     s.save_prefs()?;
@@ -249,29 +263,32 @@ fn step_set(s: &mut Session, step: isize) -> Result<Value> {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(read "keyword.sets", "Keyword Sets", [], None, "{} → {sets: [{name, keywords}], current, keywords: the nine ⌥1–⌥9 apply}", always, |s, _| Ok(keyword_sets_json(s))),
-        cmd!("keyword.useSet", "Use Keyword Set", [], None, "{name} (\"Recent Keywords\" = the recently added ones)", always, |s, p| {
-            let name = str_param(p, "name").map(str::trim).unwrap_or(RECENT);
-            s.keyword_set = if same_set(name, RECENT) || name.is_empty() {
-                None
-            } else {
-                Some(
-                    s.keyword_sets
-                        .iter()
-                        .find(|x| same_set(&x.name, name))
-                        .ok_or_else(|| bad("keyword.useSet", format!("no keyword set `{name}`")))?
-                        .name
-                        .clone(),
-                )
-            };
-            s.save_prefs()?;
-            Ok(keyword_sets_json(s))
-        }),
+        cmd!(
+            "keyword.useSet",
+            "Use Keyword Set",
+            [],
+            None,
+            "{name} (\"No set\" or \"Recent Keywords\": no set, ⌥1–⌥9 apply the keywords added last)",
+            always,
+            |s, p| {
+                let name = str_param(p, "name").map(str::trim).unwrap_or(RECENT);
+                let set = s.keyword_sets.iter().find(|x| same_set(&x.name, name)).map(|x| x.name.clone());
+                s.keyword_set = match set {
+                    _ if same_set(name, RECENT) || name.is_empty() => None,
+                    None if same_set(name, NO_SET) => None,
+                    None => return Err(bad("keyword.useSet", format!("no keyword set `{name}`"))),
+                    set => set,
+                };
+                s.save_prefs()?;
+                Ok(keyword_sets_json(s))
+            }
+        ),
         cmd!(
             "keyword.nextSet",
             "Next Keyword Set",
             [],
             Some("Alt+0"),
-            "{}: the set after the current one (after the last, Recent Keywords)",
+            "{}: the set after the current one (after the last, none: \"Recent Keywords\")",
             always,
             |s, _| step_set(s, 1)
         ),
@@ -280,7 +297,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Previous Keyword Set",
             [],
             Some("Alt+Shift+0"),
-            "{}: the set before the current one (before Recent Keywords, the last)",
+            "{}: the set before the current one (before none, \"Recent Keywords\", the last)",
             always,
             |s, _| step_set(s, -1)
         ),
@@ -294,7 +311,7 @@ pub fn specs() -> Vec<CommandSpec> {
             |s, p| {
                 let name = str_param(p, "name")
                     .map(str::trim)
-                    .filter(|n| !n.is_empty() && !same_set(n, RECENT))
+                    .filter(|n| !n.is_empty() && !reserved_name(s, n))
                     .ok_or_else(|| bad("keyword.saveSet", "missing or reserved `name`"))?
                     .to_string();
                 let same_name = |x: &KeywordSet, n: &str| same_set(&x.name, n);

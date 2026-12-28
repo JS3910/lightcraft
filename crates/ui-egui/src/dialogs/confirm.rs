@@ -145,6 +145,9 @@ fn save_keyword_set(
     if same(name, lightcraft_engine::cmd::keywords::RECENT) {
         return Err(crate::i18n::tr("Recent Keywords is built in: choose another name").to_string());
     }
+    if lightcraft_engine::cmd::keywords::reserved_name(&app.session, name) {
+        return Err(crate::i18n::tr_format!("“{name}” means that no keyword set is chosen: choose another name", name = name));
+    }
     // the set it renames: none when saving as new, or when it was deleted meanwhile (then it is
     // saved anew rather than refused)
     let sets = &app.session.keyword_sets;

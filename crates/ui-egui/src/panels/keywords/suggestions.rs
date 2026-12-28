@@ -218,7 +218,7 @@ impl Row {
 }
 
 /// A keyword's own name: its last level.
-fn own_name(path: &str) -> &str {
+pub(super) fn own_name(path: &str) -> &str {
     path.rsplit(SEP).next().unwrap_or(path)
 }
 
@@ -236,7 +236,7 @@ fn with_parents(path: &str, room: f32, measure: impl Fn(&str) -> f32) -> Option<
 
 /// The own names, in lower case, that more than one of the keywords `paths` has: these show their parents, to be told
 /// apart.
-fn shared_names<'a>(paths: impl Iterator<Item = &'a str>) -> std::collections::HashSet<String> {
+pub(super) fn shared_names<'a>(paths: impl Iterator<Item = &'a str>) -> std::collections::HashSet<String> {
     let mut seen = std::collections::HashSet::new();
     paths.map(|p| own_name(p).to_lowercase()).filter(|name| !seen.insert(name.clone())).collect()
 }

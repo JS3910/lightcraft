@@ -478,9 +478,24 @@ fn set_names_match_whatever_their_case() {
     assert!(set_named(&mut s, "ÉTÉ").is_null(), "deleted");
 }
 
-/// Next / Previous Keyword Set (⌥0 / ⌥⇧0) step through the sets in the Keyword Set menu's order,
-/// Recent Keywords first, and wrap around at either end; with no saved sets they stay on Recent
-/// Keywords.
+/// "No set" chooses none, in any case, and no new set gets that name. A set that has it already is still chosen by it
+/// and can be edited.
+#[test]
+fn no_set_chooses_none_and_names_no_new_set() {
+    let mut s = Session::with_demo();
+    s.execute("keyword.saveSet", &json!({"name": "Travel", "keywords": ["Harbour"]})).unwrap();
+    assert_eq!(s.execute("keyword.useSet", &json!({"name": "no set"})).unwrap()["current"], "Recent Keywords");
+    assert!(s.execute("keyword.saveSet", &json!({"name": "No Set", "keywords": ["dusk"]})).is_err(), "a new set");
+    assert!(s.execute("keyword.saveSet", &json!({"name": "No set", "replace": "Travel"})).is_err(), "a set renamed");
+
+    s.keyword_sets.push(crate::cmd::keywords::KeywordSet { name: "No set".into(), keywords: vec!["waves".into()] });
+    assert_eq!(s.execute("keyword.useSet", &json!({"name": "no set"})).unwrap()["current"], "No set");
+    let r = s.execute("keyword.saveSet", &json!({"name": "No set", "replace": "No set", "keywords": ["dusk"]})).unwrap();
+    assert_eq!((&r["current"], &r["keywords"]), (&json!("No set"), &json!(["dusk"])));
+}
+
+/// Next / Previous Keyword Set (⌥0 / ⌥⇧0) step through the sets and none ("Recent Keywords"), and wrap around at either
+/// end; with no saved sets they stay on none.
 #[test]
 fn next_and_previous_keyword_set_wrap_around_the_sets() {
     let mut s = Session::with_demo();
@@ -496,8 +511,9 @@ fn next_and_previous_keyword_set_wrap_around_the_sets() {
     assert_eq!(back, ["Travel", "Weddings", "Recent Keywords"]);
     let r = s.execute("keyword.nextSet", &json!({})).unwrap();
     assert_eq!(r["keywords"], json!(["ceremony"]), "⌥1–⌥9 now apply the set's keywords");
-    // a current set that is no longer there counts as Recent Keywords
+    // a current set that is no longer there counts as none
     s.keyword_set = Some("Gone".into());
+    assert_eq!(current(s.execute("keyword.sets", &json!({})).unwrap()), "Recent Keywords");
     assert_eq!(current(s.execute("keyword.nextSet", &json!({})).unwrap()), "Weddings");
 }
 

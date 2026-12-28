@@ -373,6 +373,19 @@ In All Keywords, `keywordListHint` is the line over the rows that says what a ti
 has no rows. `keywordList:create` is New Keyword… and `keywordList:delete` is Delete Keyword from Library…, which can't be
 used until a keyword is picked.
 
+In Your Keyword Set:
+
+| Widget | | |
+|---|---|---|
+| `keywordSetCombo` | The set chooser | There only when a set is made |
+| `keywordSetChoice:<set>`, `keywordSetNone` | A set, and No set, in the open chooser | Added. No set is what `keyword.sets` calls Recent Keywords |
+| `keywordSetMenu:new`, `:edit`, `:save`, `:delete` | New Set…, Edit Set…, Save Current Keywords as Set…, Delete, in the open chooser | `:new` added; `:edit` and `:delete` are there only while a set is chosen |
+| `button:keywordSetNew` | New Set… | Added: there before any set is made, instead of the chooser |
+| `button:keywordSetEdit` | Edit Set… | Added: there while the chosen set is empty |
+| `kwSet:<n>` | The keyword on place 1 to 9 | There only while a set is chosen. A click does what `keyword.toggleFromSet` does |
+| `kwSetOn:<n>`, `kwSetSome:<n>` | The same, there only while every, or not every, selected photo has it | |
+| `kwSetEmpty:<n>` | An empty place | Can't be used |
+
 Without a selected photo the panel shows too: `field:keyword` and the keywords' own widgets are not there, and the
 set's places (`kwSet:<n>`) are, but can't be used.
 
