@@ -442,6 +442,7 @@ fn a_keyword_cant_be_dropped_inside_itself() {
     run(&mut h, "photo.setMeta", json!({"ids": [ids[0]], "keywords": ["Portugal|Lisbon"]}));
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordRowToggle:Portugal"}));
     let undo = h.app.session.undo.len();
+    h.app.ui.toast = None;
     drag(&mut h, "keywordRow:Portugal", "keywordRow:Portugal|Lisbon");
     assert_eq!((keywords_of(&h, ids[0]), h.app.session.undo.len()), (vec!["Portugal|Lisbon".to_string()], undo));
     assert_eq!(h.app.ui.dialog, None);
@@ -665,15 +666,15 @@ fn typed_keywords_go_inside_the_default_parent() {
     }
 }
 
-/// Dropping photos on a keyword says how many got it: one that had it already isn't counted.
+/// Dropping photos on a keyword says what every keyword change says, with the photos dropped as the count.
 #[test]
-fn dropping_photos_counts_those_that_get_the_keyword() {
+fn dropping_photos_says_what_every_keyword_change_says() {
     let (mut h, ids) = keywords_panel_at([1400.0, 2400.0]);
     run(&mut h, "keyword.create", json!({"name": "Portugal"}));
     run(&mut h, "photo.setMeta", json!({"ids": [ids[1]], "addKeywords": ["Portugal"]}));
     drag(&mut h, &format!("thumb:{}", ids[0]), "keywordRow:Portugal");
     let toast = h.app.ui.toast.clone().map(|t| t.0).unwrap_or_default();
-    assert!(toast.contains("1 photo") && !toast.contains("2 photos"), "{toast}");
+    assert_eq!(toast, "Added Portugal · 2 photos");
 }
 
 /// Scrolled down a long list, ticking and unticking keywords leaves the tree where it is: the

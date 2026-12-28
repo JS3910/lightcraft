@@ -500,12 +500,65 @@ fn clipboard_id() -> egui::Id {
 /// chord of the framework's own keymap, which LightCraft's keymap never sees. Called last in the app's raw input
 /// hook, after the synthetic events are injected and a prompt's filter ran.
 pub(crate) fn note_clipboard(ctx: &egui::Context, raw: &egui::RawInput) {
+    note_held_keys(ctx, raw);
     let clips: Vec<egui::Event> =
         raw.events.iter().filter(|e| matches!(e, egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_))).cloned().collect();
     if clips.is_empty() {
         return;
     }
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<egui::Event>>(clipboard_id()).extend(clips));
+}
+
+/// Which of the keys that reach the shortcuts without a repeat mark are down: ⌘V, for which the host sends a `Paste` per
+/// repeat and no key press, and ⌥0–⌥9, which the runtime holds back for the app.
+#[derive(Clone, Default)]
+struct HeldKeys {
+    down: Vec<Key>,
+    /// Those that went down since the last shortcut pass.
+    fresh: Vec<Key>,
+}
+
+impl HeldKeys {
+    fn id() -> egui::Id {
+        egui::Id::unique("lightcraft-shortcuts-held-keys")
+    }
+
+    fn press(&mut self, key: Key) {
+        if !self.down.contains(&key) {
+            self.down.push(key);
+            self.fresh.push(key);
+        }
+    }
+
+    /// Whether a press of `key` in this pass is only a repeat.
+    fn repeats(&self, key: Key) -> bool {
+        self.down.contains(&key) && !self.fresh.contains(&key)
+    }
+}
+
+/// Follows the keys of [`HeldKeys`]: each counts as down from its first press until it goes up (for a paste also ⌘) or
+/// the window loses the keyboard.
+fn note_held_keys(ctx: &egui::Context, raw: &egui::RawInput) {
+    let mut keys = ctx.data(|d| d.get_temp::<HeldKeys>(HeldKeys::id())).unwrap_or_default();
+    if !ctx.input(|i| i.modifiers.command) {
+        keys.down.retain(|k| *k != Key::V);
+    }
+    for event in &raw.events {
+        match event {
+            egui::Event::Paste(_) => keys.press(Key::V),
+            egui::Event::Key { key, physical_key, pressed: true, .. } => {
+                let digit = ALT_DIGITS.iter().map(|(digit, _)| *digit).find(|digit| *physical_key == Some(*digit) || key == digit);
+                if let Some(digit) = digit {
+                    keys.press(digit);
+                }
+            }
+            egui::Event::Key { key, physical_key, pressed: false, .. } => keys.down.retain(|k| k != key && Some(*k) != *physical_key),
+            egui::Event::WindowFocused(false) => keys.down.clear(),
+            egui::Event::ModifiersChanged(modifiers) if !modifiers.command => keys.down.retain(|k| *k != Key::V),
+            _ => {}
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(HeldKeys::id(), keys));
 }
 
 /// The clipboard events [`note_clipboard`] kept since the last shortcut pass (taken first in [`handle`]), minus those a focused framework stop
@@ -534,11 +587,16 @@ fn matches(i: &egui::InputState, m: Modifiers, k: Key) -> bool {
 /// [`matches`] over the input's events and `extra`: the clipboard events the runtime routed to the window as edit
 /// commands (it keeps them from the raw input when no framework component takes them).
 fn matches_with(i: &egui::InputState, extra: &[egui::Event], m: Modifiers, k: Key) -> bool {
+    presses(i, extra, m, k, |_| true)
+}
+
+/// [`matches_with`] over the events that `counts`.
+fn presses(i: &egui::InputState, extra: &[egui::Event], m: Modifiers, k: Key, counts: impl Fn(&egui::Event) -> bool) -> bool {
     // the windowing layer turns ⌘C / ⌘X / ⌘V (with any other modifiers held) and the keyboard's
     // Copy / Cut / Paste keys into these on Windows and Linux (macOS's menu bar takes them first);
     // without ⌘/Ctrl held they came from a key that is the plain command (Windows' ⇧Insert pastes)
     let clipboard = if i.modifiers.command { i.modifiers } else { Modifiers::COMMAND };
-    i.events.iter().chain(extra).any(|e| {
+    i.events.iter().chain(extra).filter(|e| counts(e)).any(|e| {
         let (key, physical_key, modifiers) = match e {
             egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } => (key, physical_key, modifiers),
             egui::Event::Copy => (&Key::C, &None, &clipboard),
@@ -891,12 +949,15 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove::<Deferred>(deferred_key()));
     // Alt+digit presses the runtime held back for the app (see `hold_alt_digits`) come back as ordinary key events,
     // so the bindings below read them like any other key.
+    let held_keys = ctx.data(|data| data.get_temp::<HeldKeys>(HeldKeys::id())).unwrap_or_default();
+    ctx.data_mut(|data| data.insert_temp(HeldKeys::id(), HeldKeys { down: held_keys.down.clone(), fresh: Vec::new() }));
     for (key, text) in ALT_DIGITS {
         if let Ok(chord) = craft::keymap::Chord::parse(text)
             && craft::ui::runtime::keys::take_claimed(ctx, alt_digit_owner(), chord)
         {
             let modifiers = Modifiers { alt: true, ..Modifiers::NONE };
-            ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers }));
+            let repeat = held_keys.repeats(key);
+            ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat, modifiers }));
         }
     }
     let branch_bindings: Vec<_> = FOLDER_BRANCH_COMMANDS
@@ -942,6 +1003,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
     // the host's clipboard events of this pass, read now whoever has the keyboard: one a dialog or field had must
     // not fire later
     let mut clips = take_clipboard(ctx);
+    let paste_held = held_keys.repeats(Key::V);
     if ctx.data_mut(|data| data.remove_temp::<bool>(panel_tab_id())).unwrap_or_default() {
         clips.push(egui::Event::Key { key: Key::Tab, physical_key: Some(Key::Tab), pressed: true, repeat: false, modifiers: Modifiers::SHIFT });
     }
@@ -1006,7 +1068,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
     } else {
         ctx.input_mut(|i| i.events.extend(held));
     }
-    let (mut fire, aliased, h_press) = pressed_commands(app, ctx, clips);
+    let (mut fire, aliased, h_press) = pressed_commands(app, ctx, clips, paste_held);
     let in_map = app.ui.view == crate::state::ViewMode::Map && !app.ui.fullscreen;
     for (id, params) in aliased {
         // `+` sizes the grid's thumbnails; in the Map view it zooms the map, as `=` does there
@@ -1069,7 +1131,7 @@ pub(crate) fn finish_deferred(app: &mut LightcraftApp, ctx: &egui::Context) {
     let mut input = ctx.input(|i| i.clone());
     input.events = held;
     let popup_open = popup_open(app, ctx);
-    let scope = KeyScope { box_focus: None, side_buttons_ignored: side_buttons_ignored(app, ctx) };
+    let scope = KeyScope { box_focus: None, side_buttons_ignored: side_buttons_ignored(app, ctx), paste_held: false };
     let (fire, aliased, _) = pressed_in(app, &input, &[], false, popup_open, false, scope);
     let in_map = app.ui.view == crate::state::ViewMode::Map && !app.ui.fullscreen;
     for (id, params) in aliased {
@@ -1090,6 +1152,7 @@ fn pressed_commands(
     app: &LightcraftApp,
     ctx: &egui::Context,
     clips: Vec<egui::Event>,
+    paste_held: bool,
 ) -> (Vec<String>, Vec<(&'static str, serde_json::Value)>, bool) {
     // An Escape no framework component took reaches the app as the window's Cancel (the runtime keeps the raw key):
     // the app's own Escape bindings (View ▸ Back and the like) read it there, last in the pass.
@@ -1125,7 +1188,7 @@ fn pressed_commands(
         }
         !window_edits.is_empty()
     });
-    let scope = KeyScope { box_focus: crate::canvas_keys::box_focus(ctx), side_buttons_ignored: side_buttons_ignored(app, ctx) };
+    let scope = KeyScope { box_focus: crate::canvas_keys::box_focus(ctx), side_buttons_ignored: side_buttons_ignored(app, ctx), paste_held };
     ctx.input(|i| pressed_in(app, i, &window_edits, window_escape, popup_open, escape_spent, scope))
 }
 
@@ -1155,12 +1218,18 @@ fn side_buttons_ignored(app: &LightcraftApp, ctx: &egui::Context) -> bool {
 }
 
 /// What the window shows that changes which keys [`pressed_in`] reads: the face box that has the keyboard (its own keys
-/// are not commands) and whether the mouse's Back / Forward buttons are ignored.
+/// are not commands), whether the mouse's Back / Forward buttons are ignored and whether the pass's pastes come from a
+/// paste key that was down before ([`HeldKeys`]).
 #[derive(Clone, Copy)]
 struct KeyScope {
     box_focus: Option<crate::canvas_keys::BoxFocus>,
     side_buttons_ignored: bool,
+    paste_held: bool,
 }
+
+/// Commands whose key acts once however long it is held: its repeats would undo the first press, make one undo step
+/// after another, or run through the keyword sets.
+const ACTS_ONCE: [&str; 5] = ["keyword.toggleFromSet", "keyword.toggleShortcut", "keyword.nextSet", "keyword.previousSet", "photo.pasteMetadata"];
 
 /// The keys of `i` as commands: the commands to fire, the aliases to run and whether an unmodified H was pressed
 /// (see [`pressed_commands`]). `window_edits` are the clipboard events the window took as edit commands and
@@ -1175,7 +1244,7 @@ fn pressed_in(
     escape_spent: bool,
     scope: KeyScope,
 ) -> (Vec<String>, Vec<(&'static str, serde_json::Value)>, bool) {
-    let KeyScope { box_focus, side_buttons_ignored } = scope;
+    let KeyScope { box_focus, side_buttons_ignored, paste_held } = scope;
     let mut fire: Vec<String> = Vec::new();
     // After removal the overlay keeps only Delete and Backspace.
     let pressed = |m: Modifiers, k: Key| {
@@ -1190,6 +1259,12 @@ fn pressed_in(
         }
         matches_with(i, window_edits, m, k) || (window_escape && k == Key::Escape && m == Modifiers::NONE)
     };
+    let first_press = |e: &egui::Event| match e {
+        egui::Event::Key { repeat, .. } => !repeat,
+        egui::Event::Paste(_) => !paste_held,
+        _ => true,
+    };
+    let pressed_for = |id: &str, m: Modifiers, k: Key| pressed(m, k) && (!ACTS_ONCE.contains(&id) || presses(i, window_edits, m, k, first_press));
     // shortcuts the native menu bar handles (it consumes those key presses itself)
     let native = |sc: &str| app.native_shortcuts.contains(sc);
     let mut aliased: Vec<(&'static str, serde_json::Value)> = Vec::new();
@@ -1219,7 +1294,7 @@ fn pressed_in(
                 && let Some((m, k)) = parse(sc)
                 && !native(sc)
                 && !(k == Key::Escape && (popup_open || escape_spent))
-                && (pressed(m, k) || digit_by_place(i, keymap, b, sc, k))
+                && (pressed_for(b.id, m, k) || digit_by_place(i, keymap, b, sc, k))
                 && let Some(id) = grid_key_command(keymap, grid, app.ui.view == crate::state::ViewMode::Map, app.ui.fullscreen, b.id, (m, k))
             {
                 if id == "view.zoomToggle" && k == Key::Space {
@@ -1238,7 +1313,7 @@ fn pressed_in(
                 && !(k == Key::Escape && (popup_open || escape_spent))
                 && !(k == Key::Space && space_repeat)
                 && !taken.contains(&(m, k))
-                && pressed(m, k)
+                && pressed_for(id, m, k)
             {
                 aliased.push((edit_key_command(app, id, (m, k)), serde_json::from_str(params).unwrap_or_default()));
             }

@@ -63,6 +63,13 @@ many: "Rated ★★★ · 12 photos". The count is the photos the key acted on, 
 A `[` / `]` or backtick step on a mixed selection that leaves the photos different says "Rating changed · 12 photos"
 or "Flag changed · 12 photos". A key that is refused (no photo to act on) shows no toast and changes nothing
 (showing the reason on screen is left to #777).
+Keyword changes and Paste Metadata confirm themselves in the same toast, from a key, a click, a menu or the control
+channel: "Added Museum", "Removed Museum", "Added 3 keywords", "Changed keywords" when one edit does both, and "Pasted
+metadata", each with "· 12 photos" for several. A keyword shows by its own name, without the keywords it is inside.
+One that every photo had already is not counted as added, nor one that none had as removed.
+`Shift+K` names all its keywords, `Alt+0` says "Keyword set: Travel", and the number of an empty slot says "Place 8 of
+Travel is empty". Adding a keyword every selected photo has says "Harbour is already on this photo"; it makes no Undo
+step and leaves Redo as it was. A held `Alt+1`–`9`, `Alt+0`, `Shift+K` or Paste Metadata key acts once.
 Labelled thumbnails have a translucent matching colour on the square-grid surround, photo-grid
 footer (translucent, over the bottom of the photo) and Detail filmstrip surround. The white active-photo outline remains clear.
 The label confirmation uses a pale matching background with dark text; ratings and errors retain

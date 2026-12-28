@@ -84,6 +84,7 @@ mod kept_profile;
 mod keymap;
 mod keyword_files;
 pub(crate) mod keyword_list;
+mod keyword_messages;
 mod keyword_set;
 mod keyword_sidebar;
 mod keywording;
