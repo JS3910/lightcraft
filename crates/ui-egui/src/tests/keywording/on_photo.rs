@@ -131,7 +131,7 @@ fn a_held_key_on_a_keywords_name_only_opens_its_menu() {
 
 /// A chip's menu acts on the selection, never on the whole library: give a keyword only some have
 /// to all of them, take it off them, show its photos, or edit it (Edit Keyword). Deleting a
-/// keyword from every photo of the library is the Keyword List's.
+/// keyword from every photo of the library is All Keywords'.
 #[test]
 fn a_chips_menu_acts_on_the_selection() {
     let (mut h, ids) = two_selected();
@@ -206,7 +206,7 @@ fn chips_wrap_whole_inside_the_panel() {
 }
 
 /// With an active photo and nothing else selected, the box is that photo's, as the commands are:
-/// its chips show (keywords typed go to it), and the Keyword List ticks what it has.
+/// its chips show (keywords typed go to it), and All Keywords ticks what it has.
 #[test]
 fn the_active_photo_alone_is_the_selection() {
     let (mut h, ids) = two_selected();
@@ -255,7 +255,7 @@ fn grouped_keywords_share_a_line_naming_their_parent() {
 // Given sixteen keywords and the grouped box,
 // when the panel is drawn,
 // then eight lines show with "Show N More" for the rest, which shows them all; "Show Fewer" brings the
-// short list back. The Keyword List is nearer the top for it.
+// short list back. All Keywords is nearer the top for it.
 #[test]
 fn a_long_grouped_list_is_shortened_until_asked_for() {
     let (mut h, ids) = two_selected();

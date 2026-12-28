@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(crate::panels::keyword_list::Ticks::of(&c, &[ids[0], ids[0]]).tick("beach"), crate::panels::keyword_list::Tick::All);
     }
 
-    /// A keyword the Keyword List has is spelled as it spells it.
+    /// A keyword All Keywords has is spelled as it spells it.
     #[test]
     fn a_listed_keyword_is_spelled_as_listed() {
         use lightcraft_catalog::keywords::KeywordInfo;

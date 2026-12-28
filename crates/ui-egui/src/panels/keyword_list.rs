@@ -1,11 +1,10 @@
-//! The Keyword List (Lightroom Classic's Keyword List panel), in the right panel's Keywords: every
+//! All Keywords (Lightroom Classic's Keyword List panel), in the right panel's Keywords: every
 //! keyword of the library, those without photos too, as a tree with photo counts. A tick box per
 //! keyword gives it to the selected photos or takes it away; the arrow shows the photos with it.
 
-use craft::ui::buttons::IconButton;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::display::Shade;
 use craft::ui::menu::{Menu, MenuItem};
-use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::access::SetPosition;
 use craft::ui::runtime::focus::focused_rec;
 use craft::ui::text::TextField;
@@ -14,11 +13,12 @@ use lightcraft_catalog::keywords::{KeywordInfo, KeywordNode, same};
 use lightcraft_catalog::{Catalog, PhotoId};
 use serde_json::json;
 
-use super::keywords::boxes;
+use super::keywords::{boxes, note};
 use crate::LightcraftApp;
+use crate::icons::Icon;
 use crate::state::Dialog;
 use crate::theme::Tokens;
-use crate::widgets::{measuring, register};
+use crate::widgets::{icon_button_filled_unless, measuring, register};
 use craft::theme::TypeRole;
 
 mod controls;
@@ -36,22 +36,22 @@ fn face(rect: Rect) -> Rect {
 /// Where the filter's text is kept, from one frame to the next.
 const FILTER: &str = "keyword-list-filter";
 
-/// The widget names of a Keyword List row's controls, each followed by the keyword's path.
+/// The widget names of an All Keywords row's controls, each followed by the keyword's path.
 const ROW_PARTS: [&str; 4] = ["keywordRow:", "keywordRowToggle:", "keywordCheck:", "keywordShow:"];
 
-/// `ui.revealWidget` on a Keyword List row (`keywordRow:<path>` or one of its controls): the levels
+/// `ui.revealWidget` on an All Keywords row (`keywordRow:<path>` or one of its controls): the levels
 /// above the keyword open, and the list scrolls to its row next frame. Only the rows near the view
 /// are built, so a script reveals a far row before it clicks or hovers it. Refused, saying why, when
 /// the list isn't shown, there is no such keyword, or the filter leaves it out.
 pub(crate) fn reveal(app: &mut LightcraftApp, ctx: &egui::Context, id: &str) -> Result<(), String> {
     let Some(path) = ROW_PARTS.iter().find_map(|part| id.strip_prefix(part)) else {
         return Err(format!(
-            "ui.revealWidget: `{id}` is not a Keyword List row ({}<keyword>): only those are revealed",
+            "ui.revealWidget: `{id}` is not an All Keywords row ({}<keyword>): only those are revealed",
             ROW_PARTS.join("<keyword>, ")
         ));
     };
     if app.ui.right != crate::state::RightPanel::Keywords || app.ui.section_folded(boxes::LIST) {
-        return Err("ui.revealWidget: the Keyword List isn't shown (ui.set {\"right\": \"keywords\"}, and its title unfolded)".into());
+        return Err("ui.revealWidget: All Keywords isn't shown (ui.set {\"right\": \"keywords\"}, and its title unfolded)".into());
     }
     let flat = app.caches.keyword_flat(&app.session.catalog);
     let Some(place) = flat.place(path) else { return Err(format!("ui.revealWidget: there is no keyword `{path}`")) };
@@ -68,14 +68,15 @@ pub(crate) fn reveal(app: &mut LightcraftApp, ctx: &egui::Context, id: &str) -> 
     } else {
         let (_, rows) = app.caches.keyword_rows(&app.session.catalog, &filter, &app.ui.keyword_list_open);
         if rows.binary_search_by_key(&place, |s| s.at as usize).is_err() {
-            return Err(format!("ui.revealWidget: `{path}` is not in the Keyword List: its filter `{}` leaves it out", filter.trim()));
+            return Err(format!("ui.revealWidget: `{path}` is not in All Keywords: its filter `{}` leaves it out", filter.trim()));
         }
     }
     app.ui.keyword_list_reveal = Some(path.to_string());
     Ok(())
 }
 
-/// The All Keywords box: a filter field, then the rows.
+/// The All Keywords box: a filter field with the buttons for a new keyword and for deleting the picked one, what a tick
+/// does, then the rows.
 pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     boxes::framed(ui, |ui| list(app, ui));
 }
@@ -108,15 +109,16 @@ fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.add_space(crate::widgets::PANEL_LEFT);
         // The field and its real neighboring actions share the SDK's focus ownership.
-        // Porting the filter alone strands Tab in the SDK before the native +.
+        // Porting the filter alone strands Tab in the SDK before the native buttons.
         let width = ui.available_width() - 82.0;
         live_filter(ui, &mut filter, width);
-        // + creates a keyword (inside the picked one), − deletes the picked one.
-        if header_action(ui, "keywordList:create", "+", "Create Keyword Tag", true) {
+        // a new keyword goes inside the picked one
+        if header_action(ui, "keywordList:create", Icon::Plus, "New Keyword…", None) {
             app.ui.dialog = Some(create_dialog(app));
         }
         let picked = app.ui.keyword_list_selected.clone().filter(|k| app.caches.keyword_flat(&app.session.catalog).has(k));
-        if header_action(ui, "keywordList:delete", "−", "Delete Keyword", picked.is_some())
+        let why_not = picked.is_none().then_some("Click a keyword's name in the list first");
+        if header_action(ui, "keywordList:delete", Icon::Trash, "Delete Keyword from Library…", why_not)
             && let Some(k) = picked
         {
             app.ui.dialog = Some(delete_dialog(app, &k));
@@ -133,6 +135,9 @@ fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         });
     }
     let selection = app.session.selected();
+    if !rows.is_empty() {
+        tick_hint(app, ui, &selection);
+    }
     let ticks = app.caches.keyword_ticks(&app.session.catalog, &selection);
     // Only the rows in view (and one either side) are laid out, drawn and listed; the others keep
     // their room, so the panel scrolls as far as before. A library's vocabulary can run to
@@ -157,7 +162,7 @@ fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     if let Some(i) = reveal.as_deref().and_then(at) {
         let rect = Rect::from_min_size(pos2(ui.max_rect().left(), top + i as f32 * pitch), vec2(ui.available_width(), ROW_H));
         ui.scroll_to_rect_animation(rect, Some(egui::Align::Center), egui::style::ScrollAnimation::none());
-        ui.ctx().request_discard("a script revealed a Keyword List row");
+        ui.ctx().request_discard("a script revealed an All Keywords row");
         built.push(i);
     }
     built.sort_unstable();
@@ -183,7 +188,7 @@ fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     ui.add_space(gap.item);
 }
 
-/// What keeps a Keyword List row built while it is out of view, from one pass to the next: the
+/// What keeps an All Keywords row built while it is out of view, from one pass to the next: the
 /// keyword whose control has keyboard focus (with that control's id), and the keyword whose menu is
 /// open.
 #[derive(Clone, Debug, Default)]
@@ -282,23 +287,27 @@ fn live_filter(ui: &mut egui::Ui, filter: &mut String, width: f32) {
     ui.data_mut(|data| data.insert_temp(key, lifetime));
 }
 
-/// A genuine SDK button: keyboard and pointer activation take the same caller action.
-fn header_action(ui: &mut egui::Ui, widget: &str, face: &'static str, label: &'static str, enabled: bool) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-    // (the glyph is LightCraft's own + or −: a text face does not fit the 24-point button and is cut to dots)
-    let icon = if face == "+" { crate::icons::Icon::Plus } else { crate::icons::Icon::Minus };
-    let glyph = crate::panels::detail::host::IconGlyph(icon);
-    let shown = IconButton::new(IconSpec::glyph(&glyph))
-        .id(egui::Id::unique(widget))
-        .label(crate::i18n::tr(label).to_owned())
-        .enabled(enabled && ui.is_enabled())
-        .show_at(ui, rect);
-    if measuring(ui) {
-        return false;
-    }
-    crate::widgets::register_response(widget, rect, &shown.response);
-    let _ = shown.response.clone().on_hover_text(crate::i18n::tr(label));
-    shown.clicked()
+/// The line over the rows: what a tick does to the photos of `selection`, those in a closed stack too, or that the tick
+/// boxes wait for a photo (`keywordListHint`).
+fn tick_hint(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
+    let said = match app.caches.selected_photos(&app.session.catalog, selection) {
+        0 => crate::i18n::tr("Select photos to use the tick boxes").to_owned(),
+        1 => crate::i18n::tr("Tick to add to this photo").to_owned(),
+        n => crate::i18n::tr_format!("Tick to add to the {n} selected photos", n = n),
+    };
+    let below = craft::ui::runtime::env::Env::of(ui).tokens.space.gap.stack;
+    egui::Frame::NONE.inner_margin(crate::widgets::panel_margin(0.0, below)).show(ui, |ui| {
+        let r = note(ui, said, TypeRole::Caption, Shade::Muted);
+        if !measuring(ui) {
+            crate::widgets::register_response("keywordListHint", r.rect, &r);
+        }
+    });
+}
+
+/// A button beside the filter. With `why_not` it is greyed, and that is its tooltip.
+fn header_action(ui: &mut egui::Ui, widget: &str, icon: Icon, label: &str, why_not: Option<&str>) -> bool {
+    let shown = icon_button_filled_unless(ui, widget, icon, vec2(24.0, 24.0), crate::i18n::tr(label), why_not.map(crate::i18n::tr));
+    !measuring(ui) && shown.clicked()
 }
 
 /// After the keyword `from` became `to` (renamed, moved or merged), the list's pick and open
@@ -403,7 +412,7 @@ fn hover_path(path: &str) -> String {
     spoken_path(path).replace('|', " › ")
 }
 
-/// The Create Keyword Tag dialog's "Put inside …" tick box: the parent keyword on one line, levels joined by ›.
+/// The New Keyword dialog's "Put inside …" tick box: the parent keyword on one line, levels joined by ›.
 pub(crate) fn put_inside_label(parent: &str) -> String {
     crate::i18n::tr_format!("Put inside “{parent}”", parent = hover_path(parent))
 }
@@ -665,7 +674,7 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, path: &str, selection: &[Pho
         }
         !measuring(ui) && shown.ran
     };
-    if item(ui, "create", &crate::i18n::tr_format!("Create Keyword Tag Inside “{name}”…", name = name), true) {
+    if item(ui, "create", &crate::i18n::tr_format!("New Keyword Inside “{name}”…", name = name), true) {
         let mut d = create_dialog(app);
         if let Dialog::KeywordTag { parent, inside, .. } = &mut d {
             *parent = Some(path.to_string());
@@ -673,7 +682,7 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, path: &str, selection: &[Pho
         }
         app.ui.dialog = Some(d);
     }
-    if item(ui, "edit", crate::i18n::tr("Edit Keyword Tag…"), true) {
+    if item(ui, "edit", crate::i18n::tr("Edit Keyword…"), true) {
         app.ui.dialog = Some(edit_dialog(app, path));
     }
     let is_default = app.session.catalog.default_keyword_parent().as_deref().is_some_and(|k| same(k, path));
@@ -706,13 +715,13 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, path: &str, selection: &[Pho
     }
 }
 
-/// Create Keyword Tag: inside the keyword picked in the list, else the default parent.
+/// New Keyword: inside the keyword picked in the list, else the default parent.
 pub(crate) fn create_dialog(app: &LightcraftApp) -> Dialog {
     let picked = app.ui.keyword_list_selected.clone().filter(|k| app.session.catalog.has_keyword(k));
     create_dialog_inside(app, picked)
 }
 
-/// Create Keyword Tag for a keyword inside `parent`, else inside the default parent (Put New
+/// New Keyword for a keyword inside `parent`, else inside the default parent (Put New
 /// Keywords Inside This Keyword), else at the top level.
 pub(crate) fn create_dialog_inside(app: &LightcraftApp, parent: Option<String>) -> Dialog {
     let parent = parent.or_else(|| app.session.catalog.default_keyword_parent());
@@ -732,7 +741,7 @@ pub(crate) fn create_dialog_inside(app: &LightcraftApp, parent: Option<String>) 
     }
 }
 
-/// Edit Keyword Tag for `path`, showing its name and attributes.
+/// Edit Keyword for `path`, showing its name and attributes.
 pub(crate) fn edit_dialog(app: &LightcraftApp, path: &str) -> Dialog {
     let path = app.session.catalog.keyword_path(path).unwrap_or_else(|| path.to_string());
     let info = app.session.catalog.keyword_info(&path).cloned().unwrap_or_default();
@@ -763,7 +772,7 @@ pub(crate) fn delete_dialog(app: &LightcraftApp, path: &str) -> Dialog {
     Dialog::DeleteKeyword { keyword, count }
 }
 
-/// One row of the Keyword List as drawn, borrowing its names from [`Flat`].
+/// One row of All Keywords as drawn, borrowing its names from [`Flat`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Row<'a> {
     pub path: &'a str,
@@ -1008,7 +1017,7 @@ impl Ticks {
     }
 }
 
-/// The labels the Keyword List and its dialogs pass to `tr` through variables, out of reach of a
+/// The labels All Keywords and its dialogs pass to `tr` through variables, out of reach of a
 /// literal search: the translation gaps report (`i18n`) checks them.
 #[cfg(test)]
 pub(crate) const VARIABLE_LABELS: &[&str] = &[
@@ -1021,6 +1030,9 @@ pub(crate) const VARIABLE_LABELS: &[&str] = &[
     "No keywords match",
     "Add to Selected Photos",
     "Remove from Selected Photos",
+    "New Keyword…",
+    "Delete Keyword from Library…",
+    "Click a keyword's name in the list first",
     "Keywords",
     "Your Keyword Set",
     "Suggestions",
@@ -1067,7 +1079,7 @@ mod tests {
         assert!(inside.contains("Rome Centre") && inside.contains("Venice Lido"), "{inside:?}");
     }
 
-    /// The Create Keyword Tag dialog names a parent keyword holding line breaks on one line (CodeRabbit on #2922).
+    /// The New Keyword dialog names a parent keyword holding line breaks on one line (CodeRabbit on #2922).
     #[test]
     fn the_put_inside_box_names_its_parent_on_one_line() {
         let label = put_inside_label("Wedding|Bride\r\nGroom\u{2028}Guests");

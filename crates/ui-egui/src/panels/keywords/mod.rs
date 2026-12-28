@@ -86,6 +86,6 @@ fn on_every_photo(app: &mut LightcraftApp, selection: &[PhotoId]) -> Vec<String>
 }
 
 /// A caption in the framework's text in `shade`; the response is its box.
-fn note(ui: &mut egui::Ui, text: String, role: TypeRole, shade: Shade) -> egui::Response {
+pub(in crate::panels) fn note(ui: &mut egui::Ui, text: String, role: TypeRole, shade: Shade) -> egui::Response {
     Text::new(text).role(role).shade(shade).show(ui)
 }

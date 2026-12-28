@@ -1,4 +1,4 @@
-//! Actual Create/Edit Keyword Tag SDK workflow. Controllers, commands and engine/model are unchanged.
+//! Actual Create/Edit Keyword SDK workflow. Controllers, commands and engine/model are unchanged.
 use crate::LightcraftApp;
 use crate::headless::HeadlessView;
 use crate::state::Dialog;

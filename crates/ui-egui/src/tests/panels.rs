@@ -1080,13 +1080,13 @@ fn the_next_section_takes_over_the_pinned_header() {
     assert_eq!(seen, ["albums", "keywords"]);
 }
 
-/// Given the Keywords header, when its + is clicked, then Create Keyword Tag opens (for a keyword
-/// at the usual place, whatever is picked in the Keyword List) and the section does not fold;
+/// Given the Keywords header, when its + is clicked, then New Keyword opens (for a keyword
+/// at the usual place, whatever is picked in All Keywords) and the section does not fold;
 /// and the keyword made there is listed in the section.
 #[test]
 fn the_keywords_header_creates_a_keyword() {
     let mut h = demo([1400.0, 1400.0], json!({"view": "photoGrid", "leftPanel": true}));
-    // something picked in the Keyword List: not where a keyword made from the sidebar goes
+    // something picked in All Keywords: not where a keyword made from the sidebar goes
     h.app.ui.keyword_list_selected = Some("aurora".into());
     let (button, head) = (widget(&h, "icon:keywordNew"), header(&h, "keywords"));
     assert!(head.contains_rect(button), "the + is in the header: {button:?} in {head:?}");
@@ -1126,7 +1126,7 @@ fn a_header_button_stays_with_a_folded_header() {
 
 /// Given Keywords is folded and new keywords go inside a parent, when a keyword is made with the
 /// header's +, then Keywords opens, and so does the parent, so the new keyword is there to see.
-/// A keyword made elsewhere (the Keyword List) leaves the sidebar as it is.
+/// A keyword made elsewhere (All Keywords) leaves the sidebar as it is.
 #[test]
 fn a_keyword_made_from_the_header_is_shown() {
     let mut h = demo([1400.0, 1400.0], json!({"view": "photoGrid", "leftPanel": true}));
@@ -1142,7 +1142,7 @@ fn a_keyword_made_from_the_header_is_shown() {
         h.step();
         h.step();
     };
-    // from the Keyword List: nothing is revealed
+    // from All Keywords: nothing is revealed
     h.app.ui.dialog = Some(crate::panels::keyword_list::create_dialog(&h.app));
     confirm(&mut h, "harbour");
     assert!(h.app.ui.sidebar_section_collapsed("keywords") && !has(&h, "source:keyword:places|harbour"));
