@@ -14,7 +14,7 @@ use super::add::add_field;
 use super::capsule::{Capsule, Drawn};
 use super::edit_text::{edit_box, is_open, open_button};
 use super::hold::kept_room;
-use super::keys::{keep_focus, saw};
+use super::keys::{Part, keep_focus, saw};
 use super::model::{Chip, Group, Line, is_shown, lines, measured, path_lines};
 use super::{boxes, made_with, note};
 use crate::LightcraftApp;
@@ -133,7 +133,7 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, chip: &Chip) {
 /// would be hidden.
 fn chip_row(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     selection_chips(app, ui, selection);
-    keep_focus(app, ui, selection);
+    keep_focus(app, ui, selection, &[Part::Name, Part::Cross]);
 }
 
 fn selection_chips(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
@@ -299,7 +299,8 @@ fn chip(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &Chip, name: &str, row_w:
 
 /// Gives the parts of a drawn capsule their names for automation.
 fn register(ui: &egui::Ui, c: &Chip, drawn: &Drawn) {
-    saw(ui.ctx(), &c.path);
+    saw(ui.ctx(), Part::Name, &c.path);
+    saw(ui.ctx(), Part::Cross, &c.path);
     crate::widgets::register_response(format!("keywordChip:{}", c.path), drawn.body.rect, &drawn.body);
     if !c.on_all() {
         crate::widgets::register_response(format!("keywordChipPartial:{}", c.path), drawn.body.rect, &drawn.body);

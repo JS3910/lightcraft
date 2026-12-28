@@ -199,7 +199,8 @@ fn delete_does_nothing_on_a_name() {
     }
 }
 
-// The names are one Tab stop with the arrow keys inside, in the order they are shown.
+// The names are one Tab stop with the arrow keys inside: Left and Right go through them in order, Up and Down from line to
+// line.
 #[test]
 fn the_names_are_one_tab_stop() {
     let (mut h, ids) = two_generated();
@@ -212,7 +213,7 @@ fn the_names_are_one_tab_stop() {
         ("ArrowRight", "Embedding|clear"),
         ("ArrowRight", "Embedding|grain"),
         ("ArrowRight", "Embedding|grain"),
-        ("ArrowUp", "Embedding|clear"),
+        ("ArrowUp", "LORA|waves"),
         ("Home", "Model|dusk"),
     ] {
         key(&mut h, press);
@@ -222,6 +223,79 @@ fn the_names_are_one_tab_stop() {
     key(&mut h, "Tab");
     assert_eq!(focused(&h, "madeWith:"), None, "Tab goes on from all of them");
     assert!(focused(&h, "").is_some());
+}
+
+// Given names that stand side by side and go on to a second line, Down leads to the line below and Up to the one above,
+// never to the name beside, and at the last line Down stays.
+#[test]
+fn up_and_down_go_from_line_to_line() {
+    let (mut h, ids) = two_selected();
+    let embeddings = vec!["clear".into(), "grain".into(), "soft-evening-light".into()];
+    generated(&mut h, ids[0], Recipe { model: "dusk".into(), embeddings, ..Recipe::default() });
+    ask(&mut h, "ui.set", json!({"rightWidth": 320}));
+    select(&mut h, &ids[..1]);
+    let top = |h: &Headless, name: &str| rect(h, &format!("madeWith:Embedding|{name}")).top();
+    assert!(top(&h, "clear") == top(&h, "grain") && top(&h, "grain") < top(&h, "soft-evening-light"), "two lines");
+    tab_to(&mut h, "madeWith:");
+    let press = |h: &mut Headless, name: &str| {
+        key(h, name);
+        focused(h, "madeWith:").unwrap_or_default()
+    };
+    press(&mut h, "ArrowRight");
+    for beside in ["clear", "grain"] {
+        assert_eq!(focused(&h, "madeWith:"), Some(format!("madeWith:Embedding|{beside}")));
+        assert_eq!(press(&mut h, "ArrowDown"), "madeWith:Embedding|soft-evening-light", "from {beside}");
+        assert_eq!(press(&mut h, "ArrowDown"), "madeWith:Embedding|soft-evening-light", "the last line");
+        let above = press(&mut h, "ArrowUp");
+        assert_eq!(rect(&h, &above).top(), top(&h, "clear"), "{above}");
+        assert_eq!(press(&mut h, "ArrowUp"), "madeWith:Model|dusk");
+        press(&mut h, "ArrowRight");
+        press(&mut h, "ArrowRight");
+    }
+}
+
+// Given the focus on a name in Made with,
+// when another key takes that keyword off (Undo of adding it, its place in the keyword set, the keyword shortcut),
+// then the focus goes to the next name, with none left to the Add keyword field, and the next Delete is not the photo's.
+#[test]
+fn the_focus_goes_on_when_a_name_goes() {
+    for (press, params) in [
+        ("Undo", json!({"key": "Z", "cmd": true})),
+        ("the set's key", json!({"key": "1", "alt": true})),
+        ("the keyword shortcut", json!({"key": "K", "shift": true})),
+    ] {
+        for alone in [false, true] {
+            let (mut h, ids) = two_generated();
+            h.app.ui.settings.confirm_delete = false;
+            let photos = if alone { &ids[1..] } else { &ids[..] };
+            select(&mut h, photos);
+            for (command, params) in [
+                ("keyword.saveSet", json!({"name": "Travel", "keywords": ["LORA|waves"]})),
+                ("keyword.setShortcut", json!({"keywords": ["LORA|waves"]})),
+                ("photo.setMeta", json!({"ids": photos, "removeKeywords": ["LORA|waves"]})),
+                ("photo.setMeta", json!({"ids": photos, "addKeywords": ["LORA|waves"]})),
+            ] {
+                ask(&mut h, "engine.execute", json!({"command": command, "params": params}));
+            }
+            tab_to(&mut h, "madeWith:");
+            while focused(&h, "madeWith:").as_deref() != Some(WAVES) {
+                let before = focused(&h, "madeWith:");
+                key(&mut h, "ArrowRight");
+                assert_ne!(focused(&h, "madeWith:"), before, "{press}: waves is not reached");
+            }
+            ask(&mut h, "ui.key", params.clone());
+            assert!(!has(&h, WAVES), "{press}");
+            if alone {
+                assert!(crate::panels::keywords::field_focused(&h.view.ctx), "{press}: {:?}", focused(&h, ""));
+            } else {
+                assert_eq!(focused(&h, "madeWith:").as_deref(), Some("madeWith:Embedding|clear"), "{press}");
+            }
+            let before: Vec<_> = ids.iter().map(|id| keywords_of(&h, *id)).collect();
+            key(&mut h, "Delete");
+            assert!(photos_are_safe(&h, &ids), "{press}");
+            assert_eq!(ids.iter().map(|id| keywords_of(&h, *id)).collect::<Vec<_>>(), before, "{press}: Delete takes no name off");
+        }
+    }
 }
 
 // Each name says its kind to a screen reader and is large enough to click; the names are a group called Made with.
@@ -277,6 +351,27 @@ fn a_long_name_is_cut_and_its_strength_is_not() {
     let mut lines = ["a-longer-name", "another-long-name", "fog", "ink"].map(|name| top(&h, &format!("Embedding|{name}")) as i32).to_vec();
     lines.dedup();
     assert!((2..4).contains(&lines.len()), "side by side, on more lines when they don't fit one: {lines:?}");
+}
+
+// Given the panel at its least width and strengths that leave the name no room beside them, or are wider than the line by
+// themselves, all of them and the count are inside the part, under the name, and the next name is below them.
+#[test]
+fn strengths_wider_than_the_line_go_under_the_name() {
+    let (mut h, ids) = two_selected();
+    let mut loras: Vec<_> = [0.35, 0.65, 0.85].map(|strength| lora("harbour", Some(strength))).into();
+    loras.extend([lora("rome", Some(0.700_000_000_000_000_1)), lora("waves", Some(1.0))]);
+    generated(&mut h, ids[0], Recipe { loras, ..Recipe::default() });
+    ask(&mut h, "ui.set", json!({"rightWidth": 250}));
+    let said = h.painted_text();
+    for text in ["harbour", "(0.35, 0.65, 0.85)", "rome", "(0.7000000000000001)", "waves", " (1)"] {
+        assert!(said.iter().any(|s| s == text), "{text}: {said:?}");
+    }
+    let part = rect(&h, "madeWith");
+    let [harbour, rome, waves] = ["harbour", "rome", "waves"].map(|name| rect(&h, &format!("madeWith:LORA|{name}")));
+    for r in [harbour, rome, waves] {
+        assert!(part.expand(0.5).contains_rect(r), "{r:?} is inside {part:?}");
+    }
+    assert!(harbour.height() > waves.height() && harbour.bottom() <= rome.top() + 0.5 && rome.bottom() <= waves.top() + 0.5);
 }
 
 // A name is underlined under the pointer, and only there.

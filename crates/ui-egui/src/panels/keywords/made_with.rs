@@ -7,12 +7,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use craft::behavior::{Metrics, NavShape, Roving};
+use craft::behavior::{Arrows, Metrics, NavMove, NavShape, Roving};
 use craft::theme::TypeRole;
-use craft::ui::contract::{Common, Component, Container, ContainerProps, Cx, MeasureCx, NoValue, Outcome, PaintUi};
-use craft::ui::contract::{Props as _, Role, Show as _, ShowContainer as _};
+use craft::ui::contract::{Common, Component, Container, ContainerProps, Cx, Input, MeasureCx, NoValue, Outcome, PaintUi};
+use craft::ui::contract::{Focus as _, Props as _, Role, Show as _, ShowContainer as _};
 use craft::ui::display::{Divider, Shade};
 use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::runtime::focus::{FocusTarget, KeyUse, request};
 use craft::ui::style::{ComponentStyle, FocusLook, StyleCx};
 use egui::epaint::TextShape;
 use egui::{Color32, Galley, Rect, Response, Shape, Stroke, Ui, Vec2, pos2, vec2};
@@ -20,6 +21,7 @@ use lightcraft_catalog::keywords::{clean, one_line};
 use lightcraft_catalog::recipe::named_keywords;
 use lightcraft_catalog::{Catalog, PhotoId, RecipeKind};
 
+use super::keys::{Part, keep_focus, saw};
 use super::model::{Chip, distinct};
 use super::note;
 use super::on_photo::show_photos;
@@ -93,6 +95,16 @@ impl MadeWith {
         made.sort_by_key(|m| m.kind);
         Self { made, own: Arc::new(own) }
     }
+
+    /// The keywords in Made with, in the order shown.
+    pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.made.iter().map(|made| made.chip.path.as_str())
+    }
+}
+
+/// The id of the name of the keyword `path` in Made with.
+pub(super) fn made_id(path: &str) -> egui::Id {
+    egui::Id::unique(("keyword-made-with", path.to_lowercase()))
 }
 
 /// The strengths a LoRA was used at in each photo, as text: all of them while the photos agree, else the lowest and the
@@ -128,10 +140,10 @@ const PAD: f32 = 4.0;
 /// The room between a name and the number of photos after it.
 const COUNT_GAP: f32 = 6.0;
 
-/// A name laid out: its place in the part, and its texts from left to right.
+/// A name laid out: its place in the part, and its texts from the name on, each this far from its top left corner.
 struct Placed {
     at: Rect,
-    texts: Vec<(f32, Arc<Galley>)>,
+    texts: Vec<(Vec2, Arc<Galley>)>,
     /// From where to where a line goes under the name.
     underline: (f32, f32),
     /// The name, with its strength, did not fit and is cut.
@@ -140,7 +152,8 @@ struct Placed {
 
 impl Placed {
     /// `made` in a line `room` wide, with a comma after it when another of its kind `follows`. Too long, the name is cut,
-    /// and never its strength or its number of photos.
+    /// and never its strength or its number of photos: when these leave the name no room, they stand under it, on as many
+    /// lines as they need.
     fn new(ui: &Ui, made: &Made, room: f32, follows: bool) -> Self {
         let t = Tokens::get(ui.ctx());
         let (body, caption) = (Tokens::role(ui, TypeRole::Body), Tokens::role(ui, TypeRole::Caption));
@@ -153,19 +166,40 @@ impl Placed {
         let counted = count.as_ref().map_or(0.0, |g| COUNT_GAP + g.size().x);
         let fixed = PAD + width(&strength) + counted + width(&comma) + PAD;
         let whole = made.name();
-        let name = elide_end(&whole, |s| text(s.to_owned(), &body, t.text).size().x + fixed <= room);
+        let beside = |s: &str, more: f32| text(s.to_owned(), &body, t.text).size().x + more <= room;
+        let under = made.strength.as_ref().filter(|_| fixed + LINE > room && !beside(&whole, fixed));
+        let name = elide_end(&whole, |s| beside(s, if under.is_some() { PAD * 2.0 } else { fixed }));
         let cut = name != whole;
         let name = text(name, &body, t.text);
         let underline = (PAD, PAD + name.size().x);
-        let mut texts = vec![(PAD, name)];
-        let mut x = underline.1;
+        let level = |galley: &Galley| (LINE - galley.size().y) / 2.0;
+        let mut texts = vec![(vec2(PAD, level(&name)), name)];
+        // (where the next text goes: this far from the left, on the line that starts at `top`)
+        let (mut x, mut top, mut right) = (underline.1, 0.0, underline.1);
+        let strength = if let Some(s) = under {
+            let galley = ui.painter().layout(format!("({s})"), body.clone(), t.text, room - PAD * 2.0);
+            let row = |row: Option<&egui::epaint::text::PlacedRow>| row.map_or(Rect::ZERO, |row| row.rect());
+            let (first, last) = (row(galley.rows.first()), row(galley.rows.last()));
+            let at = LINE + (LINE - first.height()) / 2.0;
+            right = right.max(PAD + galley.size().x);
+            (x, top) = (PAD + last.right(), at + last.center().y - LINE / 2.0);
+            texts.push((vec2(PAD, at), galley));
+            if x + counted + PAD > room {
+                (x, top) = (PAD - COUNT_GAP, top + LINE);
+            }
+            None
+        } else {
+            strength
+        };
         for (gap, galley) in [(0.0, strength), (COUNT_GAP, count), (0.0, comma)] {
             if let Some(galley) = galley {
-                texts.push((x + gap, Arc::clone(&galley)));
-                x += gap + galley.size().x;
+                x += gap;
+                texts.push((vec2(x, top + level(&galley)), Arc::clone(&galley)));
+                x += galley.size().x;
             }
         }
-        Self { at: Rect::from_min_size(egui::Pos2::ZERO, vec2((x + PAD).max(LINE), LINE)), texts, underline, cut }
+        let size = vec2((right.max(x) + PAD).max(LINE), top + LINE);
+        Self { at: Rect::from_min_size(egui::Pos2::ZERO, size), texts, underline, cut }
     }
 }
 
@@ -192,29 +226,45 @@ impl Plan {
             let kind_at = (LINE - line) / 2.0;
             let kind_height = kind_at * 2.0 + kind.size().y;
             plan.kinds.push((top + kind_at, kind));
-            let (mut x, mut y) = (0.0, top);
+            // (`bottom` is the lower edge of the line at `y`: a name with its strength under it makes it higher)
+            let (mut x, mut y, mut bottom) = (0.0, top, top);
             for (i, made) in group.iter().enumerate() {
                 let alone = made.kind == RecipeKind::Lora;
                 let mut name = Placed::new(ui, made, room, !alone && i + 1 < group.len());
                 if i > 0 && (alone || x + name.at.width() > room) {
-                    (x, y) = (0.0, y + LINE);
+                    (x, y) = (0.0, bottom);
                 }
                 name.at = name.at.translate(vec2(left + x, y));
                 x += name.at.width();
+                bottom = bottom.max(name.at.bottom());
                 plan.names.push(name);
             }
-            plan.height = (y + LINE).max(top + kind_height);
+            plan.height = bottom.max(top + kind_height);
         }
         plan
+    }
+
+    /// The name that Up or Down (`arrow`) leads to from the one at `from`: the nearest on the next line. None at the edge.
+    fn next_line(&self, from: usize, arrow: NavMove) -> Option<usize> {
+        let from = self.names.get(from)?.at;
+        let ahead = |r: &Rect| if arrow == NavMove::Up { from.top() - r.top() } else { r.top() - from.top() };
+        let across = |r: &Rect| (r.center().x - from.center().x).abs();
+        let others = self.names.iter().map(|name| name.at).enumerate().filter(|(_, r)| ahead(r) > 0.0);
+        others.min_by(|(_, a), (_, b)| ahead(a).total_cmp(&ahead(b)).then(across(a).total_cmp(&across(b)))).map(|(i, _)| i)
     }
 }
 
 /// Made with, for the selected photos: nothing without a name to show.
 pub(super) fn show(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId]) {
     let with = app.caches.made_with(&app.session.catalog, selection);
-    if with.made.is_empty() {
-        return;
+    if !with.made.is_empty() {
+        names(app, ui, &with);
     }
+    keep_focus(app, ui, selection, &[Part::MadeWith]);
+}
+
+/// The part's title, and its names under it.
+fn names(app: &mut LightcraftApp, ui: &mut Ui, with: &MadeWith) {
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
     ui.add_space(gap.item);
     Divider::horizontal().show(ui);
@@ -235,7 +285,13 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId]) 
         return;
     }
     crate::widgets::register_response("madeWith", area, &shown.output);
-    for (made, name) in with.made.iter().zip(shown.inner.unwrap_or_default()) {
+    for (at, (made, name)) in with.made.iter().zip(shown.inner.unwrap_or_default()).enumerate() {
+        saw(ui.ctx(), Part::MadeWith, &made.chip.path);
+        let to = name.arrow.and_then(|arrow| with.made.get(plan.next_line(at, arrow)?));
+        if let Some(to) = to {
+            request(ui.ctx(), FocusTarget::Id(made_id(&to.chip.path)));
+            ui.ctx().request_repaint();
+        }
         act(app, ui, &made.chip.path, &name);
     }
 }
@@ -259,8 +315,9 @@ fn name(ui: &mut Ui, made: &Made, placed: &Placed, area: Rect) -> NameOutput {
         texts: placed.texts.clone(),
         underline: placed.underline,
         opacity: ui.opacity(),
+        arrow: None,
     }
-    .id(egui::Id::unique(("keyword-made-with", made.chip.path.to_lowercase())))
+    .id(made_id(&made.chip.path))
     .label(format!("{whole}, {}", kind_name(made.kind)))
     .tooltip(tip);
     if !said.is_empty() {
@@ -302,7 +359,8 @@ struct NamesStyle {
     metrics: Metrics,
 }
 
-/// The names together: one Tab stop, and the arrow keys go from name to name.
+/// The names together: one Tab stop. Left, Right, Home and End go through them in order. The framework doesn't know where
+/// they stand, so Up and Down come from the name that has the focus ([`Name::arrow`]) and [`Plan::next_line`] has the way.
 #[derive(Component)]
 #[component(container)]
 struct Names {
@@ -314,7 +372,8 @@ struct Names {
 
 impl Names {
     fn new(label: &str) -> Self {
-        Self { common: Common::new(), props: ContainerProps::new().roving(Roving::new(NavShape::Flat)) }.label(label.to_owned())
+        let roving = Roving::new(NavShape::Flat).arrows(Arrows::Horizontal);
+        Self { common: Common::new(), props: ContainerProps::new().roving(roving) }.label(label.to_owned())
     }
 }
 
@@ -355,15 +414,18 @@ struct Name {
     #[style_key]
     focus: Color32,
     ink: Color32,
-    texts: Vec<(f32, Arc<Galley>)>,
+    texts: Vec<(Vec2, Arc<Galley>)>,
     underline: (f32, f32),
     opacity: f32,
+    /// Up or Down, pressed on it in this pass.
+    arrow: Option<NavMove>,
 }
 
 impl Component for Name {
     const ROLE: Role = Role::BUTTON;
     const OVERLAYS: bool = false;
     const PARTS: bool = false;
+    const KEYS: KeyUse = KeyUse::of(Input::Pointer).with_moves();
     type Style = NameStyle;
     type Output = NameOutput;
 
@@ -378,20 +440,18 @@ impl Component for Name {
 
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
         cx.join_roving();
+        while let Some((arrow, _)) = cx.intents().take_move_where(|mv, _| matches!(mv, NavMove::Up | NavMove::Down)) {
+            self.arrow = Some(arrow);
+        }
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
         let r = cx.rect;
         let mut shapes: Vec<Shape> = Vec::new();
-        let mut bottom = r.bottom();
-        for (i, (x, galley)) in self.texts.iter().enumerate() {
-            let top = r.center().y - galley.size().y / 2.0;
-            if i == 0 {
-                bottom = top + galley.size().y;
-            }
-            let text = TextShape::new(pos2(r.left() + x, top), Arc::clone(galley), self.ink).with_opacity_factor(self.opacity);
-            shapes.push(text.into());
+        for (at, galley) in &self.texts {
+            shapes.push(TextShape::new(r.min + *at, Arc::clone(galley), self.ink).with_opacity_factor(self.opacity).into());
         }
+        let bottom = self.texts.first().map_or(r.bottom(), |(at, name)| r.top() + at.y + name.size().y);
         if cx.response.hovered() {
             let (from, to) = self.underline;
             let line = [pos2(r.left() + from, bottom - 1.0), pos2(r.left() + to, bottom - 1.0)];
@@ -401,12 +461,13 @@ impl Component for Name {
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> NameOutput {
-        NameOutput { response: cx.response.clone() }
+        NameOutput { response: cx.response.clone(), arrow: self.arrow }
     }
 }
 
 struct NameOutput {
     response: Response,
+    arrow: Option<NavMove>,
 }
 
 impl Outcome for NameOutput {
