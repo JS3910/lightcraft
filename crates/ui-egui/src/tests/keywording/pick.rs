@@ -6,6 +6,7 @@ use super::keys::{deleted, focused, hold, key, photos_are_safe, tab_to};
 use super::{SETTLE, ask, has, keywords_of, rect, two_selected, typed};
 use crate::headless::Headless;
 use crate::state::Dialog;
+use crate::tests::unnamed_tiles::{people, picture, region, set_regions};
 
 fn run(h: &mut Headless, command: &str, params: serde_json::Value) {
     ask(h, "engine.execute", json!({"command": command, "params": params}));
@@ -255,4 +256,92 @@ fn the_picked_row_is_in_sight_when_delete_asks() {
     assert_eq!(asked(&h), Some("zz30"));
     assert!(has(&h, row) && panel.contains_rect(rect(&h, row)), "{panel:?}");
     assert!(ids.iter().all(|id| !deleted(&h, &[*id])));
+}
+
+/// The loupe on the first of two photos, which has one named face in its middle, with "Places|Lisbon" picked, and the
+/// place of the face's box.
+fn lisbon_picked_beside_a_face() -> (Headless, Vec<u64>, String) {
+    let (mut h, ids) = tall();
+    let photo = h.app.session.active().unwrap();
+    set_regions(&mut h, photo, vec![region(0.4, Some("Ann Lee"))]);
+    run(&mut h, "view.detail", json!({}));
+    click(&mut h, "keywordRow:Places|Lisbon");
+    assert_eq!(picked(&h), Some("Places|Lisbon"));
+    (h, ids, format!("face:{}:0", photo.0))
+}
+
+fn faces(h: &Headless) -> usize {
+    h.app.session.catalog.photo(h.app.session.active().unwrap()).unwrap().meta.regions.len()
+}
+
+// A click on a face in the loupe, on its name or on its × is a click on the photo: it ends the pick too, though the
+// face's box takes it and the photo itself sees none.
+#[test]
+fn a_click_on_a_face_in_the_loupe_ends_the_pick() {
+    for part in ["box", "regionLabel:0", "regionRemove:0"] {
+        let (mut h, _, face) = lisbon_picked_beside_a_face();
+        let middle = rect(&h, &format!("canvasHandle:{face}")).center();
+        ask(&mut h, "ui.move", json!({"x": middle.x, "y": middle.y}));
+        assert_eq!(picked(&h), Some("Places|Lisbon"), "{part}: the pointer alone does nothing");
+        let at = if part == "box" { middle } else { rect(&h, part).center() };
+        ask(&mut h, "ui.click", json!({"x": at.x, "y": at.y}));
+        assert_eq!(picked(&h), None, "{part}");
+    }
+}
+
+// Given a picked keyword,
+// when the keyboard focus goes to a face's box in the loupe,
+// then Delete is the box's: it removes the box, and pressed again it does nothing. A keyword picked by mouse after that
+// has the key again.
+#[test]
+fn a_focused_face_box_keeps_its_delete_with_a_keyword_picked() {
+    let (mut h, ids, face) = lisbon_picked_beside_a_face();
+    h.view.ctx.memory_mut(|m| m.request_focus(crate::canvas_keys::id(&face)));
+    h.settle(SETTLE);
+    h.step();
+    key(&mut h, "Delete");
+    assert_eq!((asked(&h), faces(&h)), (None, 0));
+    key(&mut h, "Delete");
+    assert!(photos_are_safe(&h, &ids));
+    click(&mut h, "keywordRow:Places|Lisbon");
+    key(&mut h, "Delete");
+    assert_eq!(asked(&h), Some("Places|Lisbon"));
+}
+
+// Given a picked keyword in the People view,
+// when faces are selected there, by a click or with Select All,
+// then no keyword is picked any more and Delete is the faces'.
+#[test]
+fn selecting_faces_in_the_people_view_ends_the_pick() {
+    for by in ["a click", "Select All"] {
+        let (mut h, photos) = people();
+        ask(&mut h, "ui.resize", json!({"width": 1400, "height": 2400}));
+        run(&mut h, "keyword.create", json!({"name": "Harbour"}));
+        ask(&mut h, "ui.set", json!({"right": "keywords"}));
+        click(&mut h, "keywordRow:Harbour");
+        assert_eq!(picked(&h), Some("Harbour"), "{by}");
+        let faces = if by == "a click" { picture(photos[2], 0) } else { "unnamed:selectAll".to_owned() };
+        click(&mut h, &faces);
+        assert_eq!(picked(&h), None, "{by}");
+        key(&mut h, "Delete");
+        assert_eq!(asked(&h), None, "{by}");
+        assert!(h.app.session.catalog.photo(photos[2]).unwrap().meta.regions.is_empty(), "{by}: the face is rejected");
+    }
+}
+
+// In Compare a Ctrl- or Shift-click on a photo of the filmstrip can leave the selection as it was, for the two photos
+// shown stay in it. It ends the pick all the same.
+#[test]
+fn a_filmstrip_click_in_compare_that_changes_no_selection_ends_the_pick() {
+    for modifier in ["cmd", "shift"] {
+        let (mut h, _) = tall();
+        run(&mut h, "view.compare", json!({}));
+        click(&mut h, "keywordRow:Places|Lisbon");
+        assert_eq!(picked(&h), Some("Places|Lisbon"), "{modifier}");
+        let selection = h.app.session.selection.clone();
+        let photo = if modifier == "cmd" { *selection.ids.last().unwrap() } else { selection.active.unwrap() };
+        ask(&mut h, "ui.clickWidget", json!({"id": format!("film:{}", photo.0), modifier: true}));
+        assert_eq!(h.app.session.selection, selection, "{modifier}");
+        assert_eq!(picked(&h), None, "{modifier}");
+    }
 }

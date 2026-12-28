@@ -71,7 +71,8 @@ fn turns_to_a_photo(id: &str) -> bool {
 }
 
 impl LightcraftApp {
-    /// A photo was clicked: no keyword is picked in the list any more, and Delete is the photo's again.
+    /// A photo was clicked, or a face on it, or faces were selected in the People view: no keyword is picked in the list
+    /// any more, and Delete is theirs again.
     pub(crate) fn end_keyword_pick(&mut self) {
         self.ui.keyword_list_selected = None;
     }

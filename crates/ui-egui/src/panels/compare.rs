@@ -151,6 +151,8 @@ pub fn select_with_modifier(app: &mut LightcraftApp, id: PhotoId, range: bool) -
     }
     let active = app.session.selection.active.filter(|a| next.contains(*a)).unwrap_or(cand);
     let ids: Vec<u64> = next.ids.iter().map(|p| p.0).collect();
+    // (the click may leave the selection as it was)
+    app.end_keyword_pick();
     app.session.execute("library.select", &json!({"ids": ids, "active": active.0})).map_err(|e| e.to_string())
 }
 

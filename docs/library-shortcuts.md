@@ -26,7 +26,7 @@ Select photos in Photo Grid or Square Grid, then use:
 | `\` (backslash) | Show / hide the Filter Bar |
 | ⌘K / Ctrl+K | Add Keywords: show the Keywords panel with the cursor in its Add keyword box |
 | `Delete` / `Backspace`, on a keyword of the Keywords panel | Take that keyword off the selected photos and go on to the next one; on the panel's other controls the keys do nothing, and they never reach the photo |
-| `Delete` / `Backspace`, with a keyword picked in All Keywords | Ask to delete that keyword from the library, while its highlighted row is on show; a click on a photo or a step to one ends the pick, and the keys are the photo's again |
+| `Delete` / `Backspace`, with a keyword picked in All Keywords | Ask to delete that keyword from the library, while its highlighted row is on show; a click on a photo or on a face, or a step to a photo, ends the pick, and the keys are the photo's (or the faces') again |
 | ⌘L / Ctrl+L | Enable Filters: switch the filter off and on |
 | ⌘⌥K / Ctrl+Alt+K | Enable Painting: paint the painter box's keyword, or stop painting |
 | ⌘⌥⇧C / Ctrl+Alt+Shift+C | Copy Metadata: copy the active photo's metadata |

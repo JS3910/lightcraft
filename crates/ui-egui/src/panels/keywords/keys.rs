@@ -51,6 +51,11 @@ pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context, cl
     if crate::text_field::typing(ctx) {
         return;
     }
+    // a face box with the focus has Delete itself (it reads the key as it is drawn): the user has turned to the photo
+    if crate::canvas_keys::box_focus(ctx).is_some() {
+        app.end_keyword_pick();
+        return;
+    }
     let in_panel = panel_has_focus(ctx);
     let focused = if in_panel { Place::note(app, ctx) } else { None };
     let picked = pick::on_show(app, ctx).filter(|path| !in_panel || pick::row_has_focus(ctx, path));
