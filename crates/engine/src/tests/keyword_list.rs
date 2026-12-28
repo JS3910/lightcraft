@@ -1,7 +1,7 @@
 //! The keyword list's commands (Lightroom Classic's Keyword List): create, edit, move and purge
 //! keywords, their attributes, and the default parent for new keywords.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::Session;
 
@@ -672,6 +672,23 @@ fn a_keyword_edit_names_the_photos_it_changed() {
     s.execute("keyword.setShortcut", &json!({"keywords": ["Harbour"]})).unwrap();
     let r = s.execute("keyword.toggleShortcut", &json!({"ids": ids})).unwrap();
     assert_eq!((&r["added"], &r["changedIds"]), (&json!(true), &json!([ids[0], ids[2]])));
+}
+
+/// The answer names the keywords some photo gained or lost, not those given that made no difference.
+#[test]
+fn a_keyword_edit_names_the_keywords_that_changed() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible_cloned().iter().take(2).map(|p| p.0).collect();
+    s.execute("photo.setMeta", &json!({"ids": ids, "keywords": ["dusk"]})).unwrap();
+    s.execute("photo.setMeta", &json!({"ids": [ids[1]], "addKeywords": ["Harbour"]})).unwrap();
+    let mut changed = |params: Value| {
+        let r = s.execute("photo.setMeta", &params).unwrap();
+        (r["keywordsAdded"].clone(), r["keywordsRemoved"].clone())
+    };
+    assert_eq!(changed(json!({"ids": ids, "addKeywords": ["waves", "Dusk"]})), (json!(["waves"]), json!([])));
+    assert_eq!(changed(json!({"ids": ids, "addKeywords": ["dusk"], "removeKeywords": ["harbour", "Rome"]})), (json!([]), json!(["Harbour"])));
+    assert_eq!(changed(json!({"ids": ids, "keywords": ["dusk", "Rome"]})), (json!(["Rome"]), json!(["waves"])));
+    assert_eq!(changed(json!({"ids": ids, "addKeywords": ["Rome"]})), (json!([]), json!([])));
 }
 
 /// A paste is one undo step, also when it is of keywords alone that the photo already has.

@@ -190,6 +190,19 @@ fn gives_only_keywords(p: &Value) -> bool {
     })
 }
 
+/// Puts in `into` the keywords of `has` that `lacks` doesn't hold, whatever their case; `seen` (lower-cased) keeps each to once
+/// over all the photos.
+fn note_difference(has: &[String], lacks: &[String], seen: &mut std::collections::HashSet<String>, into: &mut Vec<String>) {
+    let fold = |k: &String| lightcraft_catalog::keywords::clean(k).to_lowercase();
+    let lacks: std::collections::HashSet<String> = lacks.iter().map(fold).collect();
+    for k in has {
+        let folded = fold(k);
+        if !lacks.contains(&folded) && seen.insert(folded) {
+            into.push(k.clone());
+        }
+    }
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         // ---- view source / filter / sort
@@ -1083,7 +1096,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "Edit Info",
                 [],
                 None,
-                "{ids?, title?, caption?, altText?, extendedDescription?, copyright?, copyrightStatus?: unknown|copyrighted|publicDomain, usageTerms?, copyrightUrl?, creator?, filmStock?, filmCamera?, filmLens?, location?, city?, state?, country?, countryCode?: two letters (ISO 3166-1, e.g. FR; \"\" clears), gps?: \"lat, lon\" | [lat, lon] | null, keywords?: [..], addKeywords?: [..], removeKeywords?: [..], keepActive?: bool} → {changed, changedIds?, note?} (a call that gives only keywords skips the photos whose keywords stay the same, names those that changed in changedIds, and makes no undo step when there are none; note: countryCode is kept in the library only) — when this takes the active photo out of the view, the selection moves on unless `keepActive` is true",
+                "{ids?, title?, caption?, altText?, extendedDescription?, copyright?, copyrightStatus?: unknown|copyrighted|publicDomain, usageTerms?, copyrightUrl?, creator?, filmStock?, filmCamera?, filmLens?, location?, city?, state?, country?, countryCode?: two letters (ISO 3166-1, e.g. FR; \"\" clears), gps?: \"lat, lon\" | [lat, lon] | null, keywords?: [..], addKeywords?: [..], removeKeywords?: [..], keepActive?: bool} → {changed, changedIds?, keywordsAdded?, keywordsRemoved?, note?} (a call that gives only keywords skips the photos whose keywords stay the same, names those that changed in changedIds and the keywords any of them gained or lost in keywordsAdded and keywordsRemoved, and makes no undo step when there are none; note: countryCode is kept in the library only) — when this takes the active photo out of the view, the selection moves on unless `keepActive` is true",
                 has_selection,
                 |s, p| {
                     let strs = |k: &str| {
@@ -1141,6 +1154,8 @@ pub fn specs() -> Vec<CommandSpec> {
                         && p.as_object().is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "ids" | "id" | "countryCode" | "paste")));
                     let mut ops = Vec::new();
                     let mut changed_ids = Vec::new();
+                    let (mut gained, mut gained_seen) = (Vec::new(), std::collections::HashSet::new());
+                    let (mut lost, mut lost_seen) = (Vec::new(), std::collections::HashSet::new());
                     let mut owned = Vec::new();
                     let mut gives_code = false;
                     for id in targets {
@@ -1212,6 +1227,10 @@ pub fn specs() -> Vec<CommandSpec> {
                             continue;
                         }
                         changed_ids.push(id.0);
+                        if keywords_only {
+                            note_difference(&m.keywords, &ph.meta.keywords, &mut gained_seen, &mut gained);
+                            note_difference(&ph.meta.keywords, &m.keywords, &mut lost_seen, &mut lost);
+                        }
                         gives_code |= !m.country_code.is_empty() && m.country_code != ph.meta.country_code;
                         // (a position given is written to the sidecar even when the library already holds it)
                         if gps.is_none() && country_code.as_ref().is_some_and(|cc| *cc != ph.meta.country_code) {
@@ -1224,6 +1243,8 @@ pub fn specs() -> Vec<CommandSpec> {
                     let mut out = json!({"changed": n});
                     if keywords_only {
                         out["changedIds"] = json!(changed_ids);
+                        out["keywordsAdded"] = json!(gained);
+                        out["keywordsRemoved"] = json!(lost);
                     }
                     if n == 0 {
                         return Ok(out);

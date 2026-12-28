@@ -64,7 +64,7 @@ pub(super) fn targets(app: &LightcraftApp, id: &str, params: &Value) -> Option<V
 /// The toast text, and the label color it is tinted with, for `id` having just succeeded on `targets` with `result`.
 pub(super) fn feedback(app: &LightcraftApp, id: &str, params: &Value, result: &Value, targets: &[PhotoId]) -> Option<(String, Option<ColorLabel>)> {
     if chooses_set(id) {
-        let name = set_name(result.get("current")?.as_str()?, "No set");
+        let name = set_name(result.get("current")?.as_str()?, i18n::tr("No set"));
         return Some((i18n::tr_format!("Keyword set: {name}", name = name), None));
     }
     // nothing was targeted (`ids: []`): nothing changed, so nothing is confirmed
@@ -88,22 +88,22 @@ pub(super) fn feedback(app: &LightcraftApp, id: &str, params: &Value, result: &V
 }
 
 /// A keyword set's name as it is shown; `none` stands for the name the engine gives the recently added keywords.
-fn set_name<'a>(name: &'a str, none: &'static str) -> &'a str {
-    if name == lightcraft_engine::cmd::keywords::RECENT { i18n::tr(none) } else { name }
+fn set_name<'a>(name: &'a str, none: &'a str) -> &'a str {
+    if name == lightcraft_engine::cmd::keywords::RECENT { none } else { name }
 }
 
 /// ⌥N on a place of the set that holds no keyword.
 fn empty_place_text(result: &Value) -> Option<String> {
-    let set = set_name(result.get("set")?.as_str()?, "Recently added");
+    let set = set_name(result.get("set")?.as_str()?, i18n::tr("Recently added"));
     Some(i18n::tr_format!("Place {n} of {set} is empty", n = result.get("index")?.as_u64()?, set = set))
 }
 
-/// The keywords in `list`, each once whatever its case, by their own names (the last level).
+/// The keywords in `list`, each once whatever its case, by their own names (the last level) on one line.
 fn names(list: Option<&Value>) -> Vec<String> {
-    use lightcraft_catalog::keywords::{SEP, clean};
+    use lightcraft_catalog::keywords::{SEP, clean, one_line};
     let mut seen = std::collections::HashSet::new();
     let paths = list.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(clean);
-    paths.filter(|k| !k.is_empty() && seen.insert(k.to_lowercase())).map(|k| k.rsplit(SEP).next().unwrap_or(&k).to_owned()).collect()
+    paths.filter(|k| !k.is_empty() && seen.insert(k.to_lowercase())).map(|k| one_line(k.rsplit(SEP).next().unwrap_or(&k)).into_owned()).collect()
 }
 
 /// Whether a `photo.setMeta` that gave only keywords left every photo's as they were.
@@ -142,7 +142,8 @@ fn keywords_text(id: &str, params: &Value, result: &Value) -> Option<String> {
         "photo.setMeta" => {
             // (named only for a call that gives keywords and nothing else)
             result.get("changedIds")?;
-            let (add, remove) = (names(params.get("addKeywords")), names(params.get("removeKeywords")));
+            // what changed, not what was given: a keyword every photo had already wasn't added
+            let (add, remove) = (names(result.get("keywordsAdded")), names(result.get("keywordsRemoved")));
             Some(match (add.as_slice(), remove.as_slice()) {
                 _ if params.get("keywords").is_some() => i18n::tr("Changed keywords").into(),
                 ([name], []) => added(true, name),

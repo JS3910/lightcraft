@@ -117,6 +117,26 @@ fn a_keyword_already_there_is_said_and_changes_nothing() {
     assert_eq!(steps(&h), before);
 }
 
+/// The message counts the keywords that made a difference, not those the call gave.
+#[test]
+fn a_keyword_every_photo_has_is_not_counted_as_added() {
+    let (mut h, ids) = selected(2);
+    run(&mut h, "photo.setMeta", json!({"addKeywords": ["dusk"]}));
+    run(&mut h, "photo.setMeta", json!({"ids": [ids[0]], "addKeywords": ["Harbour"]}));
+    run(&mut h, "photo.setMeta", json!({"addKeywords": ["waves", "dusk"]}));
+    says(&mut h, "Added waves · 2 photos");
+    run(&mut h, "photo.setMeta", json!({"addKeywords": ["dusk"], "removeKeywords": ["Harbour"]}));
+    says(&mut h, "Removed Harbour · 2 photos");
+}
+
+/// An imported keyword can hold line breaks; the message stays on one line.
+#[test]
+fn a_keyword_with_line_breaks_is_said_on_one_line() {
+    let (mut h, _) = selected(1);
+    run(&mut h, "photo.setMeta", json!({"addKeywords": ["Wedding|Bride\r\nGroom\u{2028}Guests"]}));
+    says(&mut h, "Added Bride Groom Guests");
+}
+
 #[test]
 fn pasting_metadata_is_said() {
     let (mut h, ids) = selected(3);

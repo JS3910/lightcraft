@@ -333,9 +333,10 @@ the photo they rate or tag. A slider drag that takes the photo out of the view m
 
 `photo.setMeta` with only keywords (`addKeywords`, `removeKeywords`, `keywords`, beside `ids`, `id` and `keepActive`)
 skips the photos whose keywords stay the same. Its answer names the others in `changedIds`, and `changed` counts them.
+`keywordsAdded` and `keywordsRemoved` hold the keywords at least one photo gained or lost, not those that made no difference.
 When no photo changes there is no undo step, Redo stays and the recent keywords keep their order. A call that also gives
-other fields works as before and has no `changedIds`. `keyword.toggleFromSet` and `keyword.toggleShortcut` answer with
-`changedIds` too; for an empty slot `keyword.toggleFromSet` answers `{changed: 0, index, set}`.
+other fields works as before and has none of these three. `keyword.toggleFromSet` and `keyword.toggleShortcut` answer with
+all three too; for an empty slot `keyword.toggleFromSet` answers `{changed: 0, index, set}`.
 
 ### When the library can't be saved
 

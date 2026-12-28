@@ -361,7 +361,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Toggle Keyword from Set",
             [],
             None,
-            "{index: 1..9, ids?} — the set's keyword N: added to the target photos, or removed when they all have it → {changed, changedIds, keyword, added}; an empty slot changes nothing → {changed: 0, index, set}",
+            "{index: 1..9, ids?} — the set's keyword N: added to the target photos, or removed when they all have it → {changed, changedIds, keywordsAdded, keywordsRemoved, keyword, added}; an empty slot changes nothing → {changed: 0, index, set}",
             super::has_selection,
             |s, p| {
                 let i = p
@@ -417,7 +417,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Add or Remove Keyword Shortcut",
             [],
             Some("Shift+K"),
-            "{ids?}: removes the keyword shortcut's keywords from the target photos when they all have every one, else adds them → {changed, changedIds, keywords, added}",
+            "{ids?}: removes the keyword shortcut's keywords from the target photos when they all have every one, else adds them → {changed, changedIds, keywordsAdded, keywordsRemoved, keywords, added}",
             super::has_selection,
             |s, p| {
                 let keywords = s.catalog.keyword_shortcut();
