@@ -1039,3 +1039,60 @@ fn suggestions_count_a_photo_once_in_whatever_spellings() {
     let s = c.keyword_suggestions(&["solo".into()], "", 2);
     assert_eq!(s.first().map(String::as_str), Some("beach"), "{s:?}: one photo carrying two spellings counts its group once");
 }
+
+/// A library of photos made with the models of `made`, each photo tagged as an import does, with its other keywords.
+fn generated(made: &[(&str, &[&str])]) -> (Catalog, Vec<PhotoId>) {
+    let own: Vec<&[&str]> = made.iter().map(|(_, own)| *own).collect();
+    let (mut c, ids) = lib(&own);
+    let recipe = |model: &str| Box::new(lightcraft_meta::Recipe { model: model.into(), ..Default::default() });
+    let read = ids.iter().zip(made).filter(|(_, (model, _))| !model.is_empty()).map(|(id, (model, _))| (*id, recipe(model))).collect();
+    let ops = c.recipe_ops(read);
+    c.apply(Op::Batch { ops }).unwrap();
+    (c, ids)
+}
+
+/// What an image generator's recipe names is not suggested, nor the keyword that only holds such names; a keyword
+/// beside them that no recipe names is.
+#[test]
+fn suggestions_leave_out_what_recipes_name() {
+    let (c, _) = generated(&[("dusk", &["sea"]), ("dusk", &["sea"]), ("Noon", &["boat"])]);
+    assert!(c.has_keyword("Model|dusk"));
+    assert_eq!(c.keyword_suggestions(&[], "", 2), ["sea", "boat"], "the list fills to its length with others");
+    assert_eq!(c.keyword_suggestions(&[], "", 9), ["sea", "boat"], "nor is Model, which holds only names of theirs");
+    assert_eq!(c.keyword_suggestions(&[], "dus", 9), ["Model|dusk"], "typing finds them");
+    // a hand-made keyword in there, on a photo without a recipe
+    let (mut c, _) = generated(&[("dusk", &["sea"]), ("", &["Model|Anna"])]);
+    c.apply(Op::SetKeyword { path: "Model".into(), info: Some(KeywordInfo::default()) }).unwrap();
+    assert_eq!(c.keyword_suggestions(&[], "", 9), ["Model|Anna", "sea", "Model"]);
+}
+
+/// The names are told from others whatever the case they are written in, on every photo that has them.
+#[test]
+fn a_recipes_name_is_left_out_in_any_spelling() {
+    let (c, _) = generated(&[("ÅNGström", &["sea"]), ("", &["model|ångSTRÖM"])]);
+    assert_eq!(c.keyword_suggestions(&[], "", 9), ["sea"]);
+}
+
+/// The names still tell what goes with a photo.
+#[test]
+fn a_recipes_names_count_for_what_goes_with_a_photo() {
+    let (c, _) = generated(&[("dusk", &["harbour"]), ("noon", &["sea"]), ("noon", &["sea"]), ("dusk", &[])]);
+    assert_eq!(c.keyword_suggestions(&["Model|dusk".into()], "", 9), ["harbour", "sea"]);
+}
+
+/// Another name in a photo's recipe, its keywords unchanged, changes what is left out, also for what is kept from
+/// one ask to the next.
+#[test]
+fn suggestions_follow_a_change_of_a_recipe_alone() {
+    let (mut c, ids) = generated(&[("dusk", &["Model|noon"])]);
+    assert_eq!(c.keyword_suggestions(&[], "dusk", 9), ["Model|dusk"]);
+    assert_eq!(c.keyword_suggestions(&[], "", 1), ["Model|noon"]);
+    let mut meta = c.photo(ids[0]).unwrap().meta.clone();
+    meta.recipe.as_mut().unwrap().model = "noon".into();
+    let before = c.revision;
+    let undo = c.apply(Op::SetMeta { id: ids[0], meta: Box::new(meta) }).unwrap();
+    assert!(c.aspects_since(before).is_some_and(|a| a.any_of(crate::Aspects::KEYWORDS)), "who keeps suggestions hears of it");
+    assert_eq!(c.keyword_suggestions(&[], "", 1), ["Model|dusk"]);
+    c.apply(undo).unwrap();
+    assert_eq!(c.keyword_suggestions(&[], "", 1), ["Model|noon"]);
+}

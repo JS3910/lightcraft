@@ -83,6 +83,7 @@ mod info_reveal;
 mod kept_profile;
 mod keymap;
 mod keyword_files;
+mod keyword_generator_names;
 pub(crate) mod keyword_list;
 mod keyword_set;
 mod keyword_sidebar;

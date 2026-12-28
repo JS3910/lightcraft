@@ -441,7 +441,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Keyword Suggestions",
             [],
             None,
-            "{prefix?: typed text, ids?, limit?: 12} → keywords to suggest for the photos (co-occurring / most used, or matching the prefix)",
+            "{prefix?: typed text, ids?, limit?: 12} → keywords to suggest for the photos (co-occurring / most used, without the names an image generator's recipe gives; or matching the prefix, those names included)",
             always,
             |s, p| {
                 let mut current: Vec<String> = Vec::new();

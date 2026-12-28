@@ -1060,7 +1060,8 @@ impl Catalog {
     /// library's keywords containing it (those starting with it first); otherwise keywords that
     /// appear together with `current` on other photos, then the most used ones. Most frequent
     /// first, at most `n`, never one of `current`; spellings that differ only in case are one
-    /// suggestion, the one the library writes most.
+    /// suggestion, the one the library writes most. What photos' recipes name ([`crate::recipe`]) is left out unless
+    /// a prefix asks for it, but still tells what goes with a photo.
     pub fn keyword_suggestions(&self, current: &[String], prefix: &str, n: usize) -> Vec<String> {
         let index = self.keyword_index();
         // asked on every selection change: the only strings copied in here are a keyword that
@@ -1135,7 +1136,7 @@ impl Catalog {
                 .filter_map(|(i, e)| {
                     // a row carries the count its whole spelling group collected
                     let co_count = co.get(e.group).copied().unwrap_or(0);
-                    (!excluded[e.group]).then_some((co_count, index.total_of(e.group), e.count, i))
+                    (!excluded[e.group] && !e.generated).then_some((co_count, index.total_of(e.group), e.count, i))
                 })
                 .collect()
         };

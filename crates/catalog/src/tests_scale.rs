@@ -132,3 +132,60 @@ fn copy_cost() {
         );
     }
 }
+
+/// `n` photos an image generator made, tagged with their recipes' names and a keyword of the user's own: 120 models,
+/// 1500 LoRAs (one to four a photo) and 60 embeddings, 400 keywords of the user's.
+fn generated(n: u64) -> Catalog {
+    use lightcraft_meta::{Lora, Recipe};
+    let ops = (0..n)
+        .map(|i| {
+            let mut p = Photo::new(
+                PhotoId(i + 1),
+                Source::Demo { scene: (i % 20) as u32 },
+                &format!("g{i:06}.png"),
+                "PNG",
+                1024,
+                1024,
+                "2026-01-01T00:00:00",
+            );
+            let r = mix64(i);
+            let loras = (0..1 + r % 4)
+                .map(|k| Lora { name: format!("lora{}", (r >> (8 * k)) % 1500), strength: Some(0.1 * (1 + r % 10) as f64), ..Lora::default() })
+                .collect();
+            let recipe = Recipe { model: format!("model{}", r % 120), loras, embeddings: vec![format!("emb{}", r % 60)], ..Recipe::default() };
+            p.meta.keywords = crate::recipe::recipe_keywords(&recipe);
+            p.meta.keywords.push(format!("own{}", (r >> 40) % 400));
+            p.meta.recipe = Some(Box::new(recipe));
+            Op::AddPhoto { photo: Box::new(p) }
+        })
+        .collect();
+    let mut c = Catalog::new();
+    c.apply(Op::Batch { ops }).unwrap();
+    c
+}
+
+/// What keyword suggestions cost in a library of generated pictures: after an edit of the keywords (cold), and for
+/// another selection (warm)
+/// (`cargo test --release -p lightcraft-catalog --lib scale_generated_suggestions -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn scale_generated_suggestions() {
+    let mut c = generated(170_000);
+    let (mut cold, mut warm) = (Vec::new(), Vec::new());
+    let mut offered = Vec::new();
+    for round in 0..9u64 {
+        let info = Some(crate::keywords::KeywordInfo { include_on_export: round % 2 == 0, ..Default::default() });
+        c.apply(Op::SetKeyword { path: "own0".into(), info }).unwrap();
+        for (times, id) in [(&mut cold, 1 + round), (&mut warm, 50_001 + round)] {
+            let current = c.photo(PhotoId(id)).unwrap().meta.keywords.clone();
+            let t = Instant::now();
+            offered = c.keyword_suggestions(&current, "", 12);
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+    for (what, mut times) in [("cold", cold), ("warm", warm)] {
+        times.sort_by(f64::total_cmp);
+        eprintln!("suggestions, {what}: best {:.1} ms, median {:.1} ms, worst {:.1} ms", times[0], times[4], times[8]);
+    }
+    eprintln!("  = {offered:?}");
+}
