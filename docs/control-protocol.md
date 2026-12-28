@@ -338,6 +338,23 @@ When no photo changes there is no undo step, Redo stays and the recent keywords 
 other fields works as before and has none of these three. `keyword.toggleFromSet` and `keyword.toggleShortcut` answer with
 all three too; for an empty slot `keyword.toggleFromSet` answers `{changed: 0, index, set}`.
 
+### The Keywords panel's boxes
+
+The titles that fold a box, for `ui.clickWidget` (the folds are `foldedSections` in the UI state, by the name after
+`section:`):
+
+| Widget | Title | |
+|---|---|---|
+| `section:keywording` | Keywords | The panel's own title: folds the first four boxes together |
+| `keywordScope` | On This Photo, On N Selected Photos | New meaning: the first box's title, always there, also without a photo. It does not fold. Before, it was a line shown only with several photos selected |
+| `section:keywordSet` | Your Keyword Set | Added |
+| `section:keywordSuggestions` | Suggestions | Added; not there without a photo |
+| `section:keywordTagging` | Tag Photos by Clicking | Added |
+| `section:keywordList` | All Keywords | |
+
+Without a selected photo the panel shows too: `field:keyword` and the keywords' own widgets are not there, and the
+set's places (`kwSet:<n>`) are, but can't be used.
+
 ### When the library can't be saved
 
 With a persistent library, every command that changes something is written to the catalog journal (fsynced) before

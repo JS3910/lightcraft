@@ -72,7 +72,7 @@ fn boxes_and_list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // folded, the panel applies the Enter Keywords edit it held, as leaving the box does
         leave_enter_keywords(app, ui, &selection);
     }
-    hold_list_in_place(ui, top, photo);
+    hold_list_in_place(ui, top, photo, app.session.library_generation());
     crate::panels::keyword_list::show(app, ui);
     mouse::leaves_the_keys_with_the_photos(app, ui);
 }

@@ -121,8 +121,63 @@ fn all_keywords_stays_in_place_when_the_selection_goes_and_comes_back() {
     }
 }
 
+// Given the empty room kept for a deselected photo, or a photo still selected,
+// when a library without photos opens,
+// then its first box is as tall as when the panel is opened there.
+#[test]
+fn another_library_does_not_get_the_room_kept_in_the_one_before() {
+    // from the first box's title to the next box
+    let first_box = |h: &Headless| rect(h, "section:keywordSet").top() - rect(h, "keywordScope").bottom();
+    for deselected in [true, false] {
+        let (mut h, _) = two_selected();
+        if deselected {
+            select(&mut h, &[]);
+        }
+        let before = first_box(&h);
+        let stores = lightcraft_engine::library::LibraryStores {
+            dir: "keywords-empty-library".into(),
+            catalog: Box::new(lightcraft_catalog::MemStore::new()),
+            files: Box::new(lightcraft_catalog::MemStore::new()),
+            on_disk: false,
+        };
+        h.app.session.open_library_in(stores, false).unwrap();
+        h.settle(super::SETTLE);
+        assert!(h.app.session.selected().is_empty() && has(&h, "section:keywordSet"), "the panel shows, without a photo");
+        let opened = first_box(&h);
+        ask(&mut h, "ui.set", json!({"right": "none"}));
+        ask(&mut h, "ui.set", json!({"right": "keywords"}));
+        let fresh = first_box(&h);
+        assert!(fresh < before, "there was more in the box: {before}, now {fresh}");
+        assert!((opened - fresh).abs() < 1.0, "deselected first: {deselected}: {opened} tall, {fresh} when opened anew");
+    }
+}
+
+/// Presses the mouse on the widget `id` and lets go over the photos.
+fn press_and_slide_off(h: &mut Headless, id: &str) {
+    let from = rect(h, id).center();
+    let to = egui::pos2(500.0, 600.0);
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.events.extend([egui::Event::PointerMoved(from), button(from, true)]);
+    h.step();
+    for i in 1..=8 {
+        h.events.push(egui::Event::PointerMoved(from + (to - from) * (i as f32 / 8.0)));
+        h.step();
+    }
+    h.events.push(button(to, false));
+    h.settle(super::SETTLE);
+}
+
+/// Presses Tab twice in the dialog that is open.
+fn tab_in_the_dialog(h: &mut Headless) {
+    assert!(h.app.ui.dialog.is_some(), "the dialog is open");
+    for _ in 0..2 {
+        ask(h, "ui.key", json!({"key": "Tab"}));
+    }
+}
+
 // Given a keyword reached with Tab, which has the arrow keys,
-// when any control of the panel is clicked with the mouse, or a menu is opened and left with it,
+// when any control of the panel is clicked with the mouse, or pressed and let go elsewhere, or a menu or a dialog is
+// opened with it and left with the mouse or the keyboard, also after Tab in the dialog,
 // then the arrow keys move between photos.
 #[test]
 fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
@@ -130,7 +185,7 @@ fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
     fn click(h: &mut Headless, id: &str) {
         ask(h, "ui.clickWidget", json!({"id": id}));
     }
-    let acts: [(&str, Act); 9] = [
+    let acts: [(&str, Act); 14] = [
         ("a suggestion", |h| click(h, "kwSuggest:Weddings")),
         ("a keyword's ×", |h| click(h, "keywordChipRemove:Weddings")),
         ("a keyword's name", |h| click(h, "keywordChip:beach")),
@@ -147,6 +202,28 @@ fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
             assert!(has(h, "keywordSetMenu:edit"), "the menu is open");
             ask(h, "ui.key", json!({"key": "Escape"}));
         }),
+        ("the + dialog, Tab, Escape", |h| {
+            click(h, "keywordList:create");
+            tab_in_the_dialog(h);
+            ask(h, "ui.key", json!({"key": "Escape"}));
+            assert!(h.app.ui.dialog.is_none(), "the dialog is gone");
+        }),
+        ("a keyword's dialog, Tab, saved", |h| {
+            ask(h, "ui.clickWidget", json!({"id": "keywordChip:beach", "button": "right"}));
+            click(h, "keywordChipMenu:edit");
+            tab_in_the_dialog(h);
+            ask(h, "ui.dialog.confirm", json!({}));
+            assert!(h.app.ui.dialog.is_none(), "the dialog is gone");
+        }),
+        ("the set's dialog, Tab, Cancel", |h| {
+            click(h, "keywordSetCombo");
+            click(h, "keywordSetMenu:edit");
+            tab_in_the_dialog(h);
+            click(h, "button:dialogCancel");
+            assert!(h.app.ui.dialog.is_none(), "the dialog is gone");
+        }),
+        ("a keyword, let go over the photos", |h| press_and_slide_off(h, "keywordChip:Weddings")),
+        ("a row, dropped on the photos", |h| press_and_slide_off(h, "keywordRow:beach")),
     ];
     for (what, act) in acts {
         let (mut h, _) = two_selected();
@@ -171,6 +248,25 @@ fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
         ask(&mut h, "ui.key", json!({"key": "ArrowRight"}));
         assert_ne!(h.app.session.active(), first, "{what}: the arrows move between photos");
     }
+}
+
+// Tab right after a mouse click keeps the control it reached.
+#[test]
+fn tab_right_after_a_click_keeps_its_place() {
+    let (mut h, _) = two_selected();
+    let at = rect(&h, "section:keywordSet").center();
+    for pressed in [true, false] {
+        h.events.extend([
+            egui::Event::PointerMoved(at),
+            egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE },
+        ]);
+        h.step();
+    }
+    h.events.push(egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
+    for _ in 0..30 {
+        h.step();
+    }
+    assert!(focused(&h).is_some(), "the focus Tab moved stays");
 }
 
 // Given the only keyword reached with Tab,
@@ -216,27 +312,52 @@ fn a_menu_from_the_keyboard_gives_the_keys_back_to_its_keyword() {
     assert_eq!(focused(&h).as_deref(), Some("keywordChip:beach"));
 }
 
+/// What screen readers hear of the window.
+fn tree(h: &mut Headless) -> Vec<egui::accesskit::Node> {
+    h.view.ctx.enable_accesskit();
+    for _ in 0..3 {
+        h.step();
+    }
+    h.view.accesskit.as_ref().expect("AccessKit is on").nodes.iter().map(|(_, n)| n.clone()).collect()
+}
+
+/// The first box's title in `tree`.
+fn heading(tree: &[egui::accesskit::Node]) -> &egui::accesskit::Node {
+    tree.iter().find(|n| n.role() == egui::accesskit::Role::Heading && n.label().is_some_and(|l| l.starts_with("On "))).expect("the heading")
+}
+
 // Screen readers hear the first box's title as a heading and the others as titles that fold, open or shut.
 #[test]
 fn the_boxes_titles_say_what_they_are() {
     let (mut h, _) = two_selected();
     ask(&mut h, "ui.clickWidget", json!({"id": "section:keywordTagging"}));
-    h.view.ctx.enable_accesskit();
-    for _ in 0..3 {
-        h.step();
-    }
-    let tree = h.view.accesskit.as_ref().expect("AccessKit is on");
-    let node = |label: &str| {
-        tree.nodes
-            .iter()
-            .map(|(_, n)| n)
-            .find(|n| n.label() == Some(label) && n.role() != egui::accesskit::Role::Label)
-            .unwrap_or_else(|| panic!("no {label}"))
-    };
-    assert_eq!(node("On 2 Selected Photos").role(), egui::accesskit::Role::Heading);
+    let tree = tree(&mut h);
+    let title = heading(&tree);
+    assert_eq!((title.label(), title.description()), (Some("On 2 Selected Photos"), None));
     for (title, open) in [("Your Keyword Set", true), ("Suggestions", true), ("Tag Photos by Clicking", false), ("All Keywords", true)] {
-        assert_eq!(node(title).is_expanded(), Some(open), "{title}");
+        let node = tree.iter().find(|n| n.label() == Some(title) && n.role() != egui::accesskit::Role::Label);
+        assert_eq!(node.unwrap_or_else(|| panic!("no {title}")).is_expanded(), Some(open), "{title}");
     }
+}
+
+// Screen readers hear that a closed stack's photos count, and without a photo the hint, and that the set's places can't be
+// used.
+#[test]
+fn screen_readers_hear_the_closed_stack_and_that_no_photo_is_selected() {
+    let (mut h, ids) = two_selected();
+    ask(&mut h, "engine.execute", json!({"command": "stack.group", "params": {"ids": ids, "collapsed": true}}));
+    select(&mut h, &ids[..1]);
+    let stacked = tree(&mut h);
+    assert!(heading(&stacked).description().is_some_and(|d| d.contains("closed stack")), "{:?}", heading(&stacked));
+    let place = |tree: &[egui::accesskit::Node]| {
+        tree.iter().find(|n| n.label().is_some_and(|l| l.starts_with("beach — "))).expect("a place of the set").is_disabled()
+    };
+    assert!(!place(&stacked));
+    select(&mut h, &[]);
+    let none = tree(&mut h);
+    let hint = "Select photos to give them keywords.";
+    assert!(none.iter().any(|n| n.label() == Some(hint) || n.value() == Some(hint)), "the hint is read");
+    assert!(place(&none), "a place waits for a photo");
 }
 
 // Given the Keywords panel,

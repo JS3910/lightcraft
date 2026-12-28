@@ -34,6 +34,8 @@ fn offset(ctx: &egui::Context) -> Option<f32> {
 struct Above {
     height: f32,
     pass: u64,
+    /// The library they are of ([`lightcraft_engine::Session::library_generation`]).
+    library: u64,
     /// A photo was selected.
     photo: bool,
     /// Without a photo: the room the first box keeps, because the panel could not slide back far enough to hold
@@ -49,11 +51,11 @@ impl Above {
     }
 }
 
-/// How much taller than its contents the first box is while no photo is selected.
-pub(super) fn kept_room(ctx: &egui::Context) -> f32 {
+/// How much taller than its contents the first box is while no photo of `library` is selected.
+pub(super) fn kept_room(ctx: &egui::Context, library: u64) -> f32 {
     let pass = ctx.cumulative_pass_nr();
     // (a measuring run may come after the real draw of the same pass)
-    let fresh = |a: &Above| !a.photo && (a.pass == pass || a.pass.checked_add(1) == Some(pass));
+    let fresh = |a: &Above| !a.photo && a.library == library && (a.pass == pass || a.pass.checked_add(1) == Some(pass));
     ctx.data(|d| d.get_temp::<Above>(Above::key())).filter(fresh).map_or(0.0, |a| a.room)
 }
 
@@ -64,12 +66,14 @@ pub(super) fn kept_room(ctx: &egui::Context) -> f32 {
 /// Coming back it slides forward again, except at the very top of a panel that never slid, where the boxes grow in
 /// sight.
 ///
+/// Another `library` than on the pass before has another list, with no place to hold.
+///
 /// Otherwise (a keyword ticked or unticked in the list, another selection) it holds only while the boxes' top is scrolled
 /// out of sight (at the top of the panel they are watched growing) and while the change does not come from the boxes
 /// themselves (the pointer on them, typing in a field, or a key that took the focused keyword off: the panel then follows
 /// the focus). Without it a long tree slides away from under the pointer by a
 /// row of keywords each time.
-pub(super) fn hold_list_in_place(ui: &mut egui::Ui, top: f32, photo: bool) {
+pub(super) fn hold_list_in_place(ui: &mut egui::Ui, top: f32, photo: bool, library: u64) {
     // A sizing or measuring run draws the boxes at another width and height than the real pass: its numbers are not
     // the boxes', and would make the real pass look like they had grown.
     if measuring(ui) {
@@ -77,10 +81,10 @@ pub(super) fn hold_list_in_place(ui: &mut egui::Ui, top: f32, photo: bool) {
     }
     let pass = ui.ctx().cumulative_pass_nr();
     // (as drawn on the pass before: a height from an earlier visit to the panel says nothing)
-    let before = ui.data(|d| d.get_temp::<Above>(Above::key())).filter(|a| a.pass.checked_add(1) == Some(pass));
+    let before = ui.data(|d| d.get_temp::<Above>(Above::key())).filter(|a| a.library == library && a.pass.checked_add(1) == Some(pass));
     let height = ui.cursor().top() - top;
     let (room, slid) = before.filter(|_| !photo).map_or((0.0, false), |a| (a.room, a.slid));
-    let mut now = Above { height, pass, photo, room, slid };
+    let mut now = Above { height, pass, library, photo, room, slid };
     if let Some(before) = before {
         let grew = height - before.height;
         if !grew.is_finite() || grew.abs() < 0.5 {

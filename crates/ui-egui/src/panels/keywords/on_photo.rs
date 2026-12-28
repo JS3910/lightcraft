@@ -29,7 +29,7 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[Phot
         boxes::contents(ui, |ui| {
             if selection.is_empty() {
                 note(ui, crate::i18n::tr("Select photos to give them keywords.").to_owned(), TypeRole::Body, Shade::Muted);
-                ui.add_space(kept_room(ui.ctx()));
+                ui.add_space(kept_room(ui.ctx(), app.session.library_generation()));
                 return;
             }
             let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
