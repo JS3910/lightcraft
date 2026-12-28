@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{SETTLE, T, all_have, ask, count, give, has, keywords_of, none_has, others, rect, sixteen, toast, two_selected, typed};
+use super::{SETTLE, T, all_have, ask, count, give, has, keywords_of, none_has, on_screen, others, rect, sixteen, toast, two_selected, typed};
 
 /// The chips are the keywords of every selected photo, not only the active one's; a keyword only
 /// some of them have is marked.
@@ -199,15 +199,15 @@ fn a_selection_without_keywords_says_so() {
     assert!(has(&h, "keywordChipsEmpty"));
 }
 
-// Given several photos selected, the box says how many its keywords are of; with one photo there
-// is nothing to say.
+// The box's title says how many photos its keywords are of, and is above them.
 #[test]
 fn the_box_says_how_many_photos_it_is_for() {
     let (mut h, ids) = two_selected();
-    assert!(has(&h, "keywordScope"), "two photos are selected");
+    assert!(on_screen(&h).contains("On 2 Selected Photos"));
     assert!(rect(&h, "keywordScope").bottom() <= rect(&h, "keywordChip:beach").top(), "above the chips it is about");
     ask(&mut h, "engine.execute", json!({"command": "library.select", "params": {"ids": [ids[0]]}}));
-    assert!(!has(&h, "keywordScope"), "one photo");
+    let said = on_screen(&h);
+    assert!(said.contains("On This Photo") && !said.contains("Selected Photos"), "one photo");
 }
 
 // The × is a target as tall as its chip and as wide as that, apart from the name next to it.

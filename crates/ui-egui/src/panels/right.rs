@@ -6,7 +6,7 @@ use egui::{Align2, Rect, Sense, pos2, vec2};
 use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
-use super::keywords::{AREA, ENDED, OFFSET, held_offset, keywords, without_photo};
+use super::keywords::{AREA, ENDED, OFFSET, held_offset, keywords};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::state::RightPanel;
@@ -48,17 +48,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // (taken on every pass the panel is drawn; one from earlier than the pass before is forgotten)
         // (a sizing or measuring run in the pass leaves it for the real draw, which would else find it gone)
         let held = if measuring(ui) { None } else { held_offset(ui.ctx()) };
-        let Some(id) = app.session.active() else {
-            // the Keyword List is the library's, not a photo's: it is there without a selection
-            if app.ui.right == RightPanel::Keywords {
-                // (without a selection there is no Add keyword box for Add Keywords to put the cursor in)
-                app.ui.focus_keywords = None;
-                egui::ScrollArea::vertical().id_salt(scroll_salt(RightPanel::Keywords)).auto_shrink([false, false]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    without_photo(app, ui);
-                });
-                return;
-            }
+        let id = app.session.active();
+        // (the Keywords panel has the library's keywords, so it is there without a photo too)
+        if id.is_none() && app.ui.right != RightPanel::Keywords {
             if app.ui.right == RightPanel::Info && !super::empty_library::shown(&app.session) {
                 header(ui, "Info");
                 let any_gps = info::info_data(app, None).any_gps;
@@ -76,16 +68,16 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 super::empty_message(ui, r, "No photo selected", "Select a photo to edit");
             }
             return;
-        };
+        }
         // the Edit panel's histogram stays above its sliders as they scroll (#2679)
         let top = ui.cursor().top();
-        if app.ui.right == RightPanel::Edit && app.ui.histogram {
+        if let Some(id) = id.filter(|_| app.ui.right == RightPanel::Edit && app.ui.histogram) {
             ui.spacing_mut().item_spacing.y = 0.0;
             super::edit::histogram(app, ui, id);
         }
         // under it, also above the scrolling sliders: the values of the pixel under the pointer
         // (Window ▸ Pixel Values) and the scope chosen in Window ▸ Vectorscope
-        if app.ui.right == RightPanel::Edit {
+        if let Some(id) = id.filter(|_| app.ui.right == RightPanel::Edit) {
             ui.spacing_mut().item_spacing.y = 0.0;
             super::scopes::request_frame(app, ui, id);
             if app.ui.pixel_values {
@@ -117,19 +109,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
         let scrolled = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            match app.ui.right {
-                RightPanel::Edit => super::edit::show(app, ui, id),
-                RightPanel::Profiles => super::profiles::show(app, ui, id),
-                RightPanel::Crop => crop(app, ui, id),
-                RightPanel::Remove => remove(app, ui, id),
-                RightPanel::Masking => super::masking::show(app, ui, id),
-                RightPanel::RedEye => red_eye(app, ui, id),
-                RightPanel::Negative => super::negative::show(app, ui, id),
-                RightPanel::Info => info(app, ui, id),
-                RightPanel::Keywords => keywords(app, ui, id),
-                RightPanel::Versions => versions(app, ui, id),
-                RightPanel::Activity => activity(app, ui, id),
-                RightPanel::Bursts | RightPanel::None => {}
+            if app.ui.right == RightPanel::Keywords {
+                keywords(app, ui);
+            } else if let Some(id) = id {
+                photo_panel(app, ui, id);
             }
             // Tab and focus requests keep the focused control in view
             super::scroll_focus::reveal_focus(ui, egui::Id::unique("right-scroll-focus"));
@@ -141,6 +124,23 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             ui.data_mut(|d| d.insert_temp(egui::Id::unique(ENDED), scrolled.state.clamped_offset().y));
         }
     });
+}
+
+/// The open panel, when it is one that shows the photo `id`.
+fn photo_panel(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
+    match app.ui.right {
+        RightPanel::Edit => super::edit::show(app, ui, id),
+        RightPanel::Profiles => super::profiles::show(app, ui, id),
+        RightPanel::Crop => crop(app, ui, id),
+        RightPanel::Remove => remove(app, ui, id),
+        RightPanel::Masking => super::masking::show(app, ui, id),
+        RightPanel::RedEye => red_eye(app, ui, id),
+        RightPanel::Negative => super::negative::show(app, ui, id),
+        RightPanel::Info => info(app, ui, id),
+        RightPanel::Versions => versions(app, ui, id),
+        RightPanel::Activity => activity(app, ui, id),
+        RightPanel::Keywords | RightPanel::Bursts | RightPanel::None => {}
+    }
 }
 
 pub fn header(ui: &mut egui::Ui, title: &str) {
@@ -176,14 +176,9 @@ pub fn fold_header(app: &mut LightcraftApp, ui: &mut egui::Ui, id: &str, title: 
     let (_, r) = ui.allocate_space(vec2(ui.available_width(), 46.0));
     let title = crate::i18n::tr(title);
     let resp = crate::panels::detail::host::target(ui, ("fold-header", id), r, crate::panels::detail::host::Target::new(title));
-    fold_title(app, ui, id, r, &resp, title)
-}
-
-/// [`fold_header`] for a title whose room is already taken (`r`, answering as `resp`).
-pub fn fold_title(app: &mut LightcraftApp, ui: &egui::Ui, id: &str, r: Rect, resp: &egui::Response, title: &str) -> bool {
     let t = Tokens::get(ui.ctx());
     let open = !app.ui.section_folded(id);
-    crate::widgets::announce_disclosure(resp, true, open, title);
+    crate::widgets::announce_disclosure(&resp, true, open, title);
     register(ui, format!("section:{id}"), r);
     let p = ui.painter();
     if resp.hovered() {
@@ -195,7 +190,7 @@ pub fn fold_title(app: &mut LightcraftApp, ui: &egui::Ui, id: &str, r: Rect, res
     p.text(pos2(r.left() + 24.0, r.center().y + 2.0), Align2::LEFT_CENTER, title, Tokens::role(ui, craft::theme::TypeRole::Heading), t.text);
     let chevron = Rect::from_center_size(pos2(r.right() - 30.0, r.center().y + 2.0), vec2(14.0, 14.0));
     paint(p, chevron, if open { Icon::ChevronDown } else { Icon::ChevronRight }, t.icon);
-    if craft::ui::contract::clicked(resp) {
+    if craft::ui::contract::clicked(&resp) {
         app.ui.toggle_folded(id);
     }
     open

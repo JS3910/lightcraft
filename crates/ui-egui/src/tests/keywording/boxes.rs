@@ -2,11 +2,223 @@
 
 use serde_json::json;
 
-use super::{ask, has, rect, two_selected};
+use super::{ask, has, none_has, on_screen, rect, two_selected};
+use crate::headless::Headless;
+
+/// The four boxes that fold and something inside each.
+const FOLDS: [(&str, &str); 4] = [
+    ("keywordSet", "keywordSetCombo"),
+    ("keywordSuggestions", "kwSuggest:Weddings"),
+    ("keywordTagging", "field:keywordPainter"),
+    ("keywordList", "field:keywordFilter"),
+];
+
+fn select(h: &mut Headless, ids: &[u64]) {
+    ask(h, "engine.execute", json!({"command": "library.select", "params": {"ids": ids}}));
+}
+
+/// Whether the widget `id` can be used.
+fn enabled(h: &Headless, id: &str) -> bool {
+    h.app.widget_hits.iter().find(|(name, _)| name == id).unwrap_or_else(|| panic!("no widget {id}")).1.enabled
+}
+
+/// The name of the control with the keyboard focus.
+fn focused(h: &Headless) -> Option<String> {
+    let stop = craft::ui::runtime::focus::focused_rec(&h.view.ctx)?.stop.id;
+    h.app.widget_hits.iter().rev().find(|(_, hit)| hit.id == stop).map(|(name, _)| name.clone())
+}
+
+// Given settings without folds, every box is open. Its title folds a box shut, the others stay, and the fold is kept with
+// the interface's settings.
+#[test]
+fn each_box_folds_by_its_title_and_the_fold_is_kept() {
+    let (mut h, _) = two_selected();
+    for (fold, inside) in FOLDS {
+        assert!(has(&h, inside), "{fold} is open the first time");
+    }
+    for (fold, inside) in FOLDS {
+        ask(&mut h, "ui.clickWidget", json!({"id": format!("section:{fold}")}));
+        assert!(!has(&h, inside), "{fold} is shut");
+        for (other, inside) in FOLDS.iter().filter(|(other, _)| *other != fold) {
+            assert!(has(&h, inside), "{other} stays open");
+        }
+        let kept: crate::UiState = serde_json::from_str(&serde_json::to_string(&h.app.ui).unwrap()).unwrap();
+        assert!(kept.sanitized().section_folded(fold), "{fold} is kept");
+        ask(&mut h, "ui.clickWidget", json!({"id": format!("section:{fold}")}));
+        assert!(has(&h, inside), "{fold} opens again");
+    }
+}
+
+// Given a closed stack selected as the one photo it shows, the first box counts the photos inside it too, because a click
+// changes them all, and its tooltip says so. Without a closed stack there is no such tooltip.
+#[test]
+fn the_title_counts_the_photos_of_a_closed_stack() {
+    const TIP: &str = "closed stack";
+    let (mut h, ids) = two_selected();
+    let hovered = |h: &mut Headless| {
+        ask(h, "ui.hoverWidget", json!({"id": "keywordScope"}));
+        for _ in 0..90 {
+            h.step();
+        }
+        on_screen(h)
+    };
+    assert!(!hovered(&mut h).contains(TIP));
+    ask(&mut h, "engine.execute", json!({"command": "stack.group", "params": {"ids": ids, "collapsed": true}}));
+    select(&mut h, &ids[..1]);
+    assert_eq!(h.app.session.selected_shown().len(), 1, "one photo shows");
+    let said = hovered(&mut h);
+    assert!(said.contains("On 2 Selected Photos") && said.contains(TIP), "{said}");
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipRemove:beach"}));
+    assert!(none_has(&h, &ids, "beach"), "and a click changes both");
+}
+
+// Given no photo selected, the tool strip's button opens the panel: the first box says what to do, the set shows its places
+// greyed, tagging can be used, and All Keywords is there.
+#[test]
+fn without_a_photo_the_strip_opens_the_panel_with_a_hint() {
+    let (mut h, _) = two_selected();
+    ask(&mut h, "ui.set", json!({"right": "none"}));
+    select(&mut h, &[]);
+    ask(&mut h, "ui.clickWidget", json!({"id": "icon:keywords"}));
+    assert_eq!(h.app.ui.right, crate::state::RightPanel::Keywords);
+    assert!(on_screen(&h).contains("Select photos to give them keywords."));
+    assert!(!has(&h, "field:keyword") && !has(&h, "section:keywordSuggestions"));
+    assert!(has(&h, "kwSet:1") && !enabled(&h, "kwSet:1"), "a place waits for a photo");
+    assert!(enabled(&h, "keywordSetCombo") && enabled(&h, "field:keywordPainter") && enabled(&h, "field:keywordFilter"));
+}
+
+// Given the panel at its top, scrolled a little, or scrolled down to the list,
+// when the selection goes to nothing and comes back,
+// then All Keywords is at the same place all along.
+#[test]
+fn all_keywords_stays_in_place_when_the_selection_goes_and_comes_back() {
+    for scrolled in [0.0, 60.0, 400.0] {
+        let (mut h, ids) = two_selected();
+        for i in 0..60 {
+            h.app.session.execute("keyword.create", &json!({"name": format!("zz{i:02}")})).unwrap();
+        }
+        ask(&mut h, "ui.resize", json!({"width": 1400, "height": 760}));
+        let from = rect(&h, "field:keywordFilter").top();
+        ask(&mut h, "ui.hoverWidget", json!({"id": "section:keywordSet"}));
+        if scrolled > 0.0 {
+            ask(&mut h, "ui.scroll", json!({"dx": 0, "dy": -scrolled}));
+            // (the wheel glides over a few frames)
+            for _ in 0..60 {
+                h.step();
+            }
+        }
+        let at = rect(&h, "field:keywordFilter").top();
+        assert!((from - at - scrolled).abs() < 1.0, "the panel scrolled by {scrolled}: {from} to {at}");
+        for round in 0..2 {
+            select(&mut h, &[]);
+            assert!(!has(&h, "keywordChip:beach"));
+            let gone = rect(&h, "field:keywordFilter").top();
+            assert!((gone - at).abs() < 1.0, "scrolled {scrolled}, round {round}: without a photo at {gone}, was {at}");
+            select(&mut h, &ids);
+            let back = rect(&h, "field:keywordFilter").top();
+            assert!((back - at).abs() < 1.0, "scrolled {scrolled}, round {round}: back at {back}, was {at}");
+        }
+    }
+}
+
+// Given a keyword reached with Tab, which has the arrow keys,
+// when any control of the panel is clicked with the mouse, or a menu is opened and left with it,
+// then the arrow keys move between photos.
+#[test]
+fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
+    type Act = fn(&mut Headless);
+    fn click(h: &mut Headless, id: &str) {
+        ask(h, "ui.clickWidget", json!({"id": id}));
+    }
+    let acts: [(&str, Act); 9] = [
+        ("a suggestion", |h| click(h, "kwSuggest:Weddings")),
+        ("a keyword's ×", |h| click(h, "keywordChipRemove:Weddings")),
+        ("a keyword's name", |h| click(h, "keywordChip:beach")),
+        ("a set place", |h| click(h, "kwSet:1")),
+        ("a box's title", |h| click(h, "section:keywordTagging")),
+        ("a tick", |h| click(h, "keywordCheck:beach")),
+        ("a row", |h| click(h, "keywordRow:beach")),
+        ("a menu from the mouse", |h| {
+            ask(h, "ui.clickWidget", json!({"id": "keywordChip:Weddings", "button": "right"}));
+            click(h, "keywordChipMenu:add");
+        }),
+        ("the set's menu, given up", |h| {
+            click(h, "keywordSetCombo");
+            assert!(has(h, "keywordSetMenu:edit"), "the menu is open");
+            ask(h, "ui.key", json!({"key": "Escape"}));
+        }),
+    ];
+    for (what, act) in acts {
+        let (mut h, _) = two_selected();
+        ask(&mut h, "ui.resize", json!({"width": 1400, "height": 1600}));
+        ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
+        for _ in 0..12 {
+            ask(&mut h, "ui.key", json!({"key": "Tab"}));
+            if focused(&h).as_deref() == Some("keywordChip:beach") {
+                break;
+            }
+        }
+        assert_eq!(focused(&h).as_deref(), Some("keywordChip:beach"), "Tab reaches the keyword");
+        let first = h.app.session.active();
+        ask(&mut h, "ui.key", json!({"key": "ArrowRight"}));
+        assert_eq!(h.app.session.active(), first, "the keyword has the arrows");
+        act(&mut h);
+        for _ in 0..30 {
+            h.step();
+        }
+        assert_eq!(focused(&h), None, "{what}: nothing in the panel keeps the keys");
+        let first = h.app.session.active();
+        ask(&mut h, "ui.key", json!({"key": "ArrowRight"}));
+        assert_ne!(h.app.session.active(), first, "{what}: the arrows move between photos");
+    }
+}
+
+// A keyword's menu opened from the keyboard gives the keys back to the keyword.
+#[test]
+fn a_menu_from_the_keyboard_gives_the_keys_back_to_its_keyword() {
+    let (mut h, _) = two_selected();
+    ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
+    for _ in 0..12 {
+        ask(&mut h, "ui.key", json!({"key": "Tab"}));
+        if focused(&h).as_deref() == Some("keywordChip:beach") {
+            break;
+        }
+    }
+    ask(&mut h, "ui.key", json!({"key": "F10", "shift": true}));
+    assert!(has(&h, "keywordChipMenu:show"), "the menu is open");
+    ask(&mut h, "ui.key", json!({"key": "Escape"}));
+    for _ in 0..30 {
+        h.step();
+    }
+    assert_eq!(focused(&h).as_deref(), Some("keywordChip:beach"));
+}
+
+// Screen readers hear the first box's title as a heading and the others as titles that fold, open or shut.
+#[test]
+fn the_boxes_titles_say_what_they_are() {
+    let (mut h, _) = two_selected();
+    ask(&mut h, "ui.clickWidget", json!({"id": "section:keywordTagging"}));
+    h.view.ctx.enable_accesskit();
+    for _ in 0..3 {
+        h.step();
+    }
+    let tree = h.view.accesskit.as_ref().expect("AccessKit is on");
+    let node = |label: &str| {
+        tree.nodes
+            .iter()
+            .map(|(_, n)| n)
+            .find(|n| n.label() == Some(label) && n.role() != egui::accesskit::Role::Label)
+            .unwrap_or_else(|| panic!("no {label}"))
+    };
+    assert_eq!(node("On 2 Selected Photos").role(), egui::accesskit::Role::Heading);
+    for (title, open) in [("Your Keyword Set", true), ("Suggestions", true), ("Tag Photos by Clicking", false), ("All Keywords", true)] {
+        assert_eq!(node(title).is_expanded(), Some(open), "{title}");
+    }
+}
 
 // Given the Keywords panel,
-// when the title of Keywording or of the Keyword List is clicked,
-// then that section folds shut and the other stays; a second click opens it, and what is folded is
+// when the title of the panel or of All Keywords is clicked,
+// then that part folds shut and the other stays; a second click opens it, and what is folded is
 // kept with the interface's settings.
 #[test]
 fn the_sections_fold_by_their_titles() {
@@ -14,8 +226,8 @@ fn the_sections_fold_by_their_titles() {
     assert!(has(&h, "field:keyword") && has(&h, "field:keywordFilter"));
     let list_before = rect(&h, "field:keywordFilter").top();
     ask(&mut h, "ui.clickWidget", json!({"id": "section:keywording"}));
-    assert!(!has(&h, "field:keyword") && !has(&h, "keywordChip:beach") && !has(&h, "kwSet:1"), "Keywording is shut");
-    assert!(has(&h, "field:keywordFilter"), "the Keyword List stays");
+    assert!(!has(&h, "field:keyword") && !has(&h, "keywordChip:beach") && !has(&h, "kwSet:1"), "the boxes are shut");
+    assert!(has(&h, "field:keywordFilter"), "All Keywords stays");
     assert!(rect(&h, "field:keywordFilter").top() < list_before - 100.0);
     let saved = serde_json::to_string(&h.app.ui).unwrap();
     let back = serde_json::from_str::<crate::UiState>(&saved).unwrap().sanitized();
@@ -23,7 +235,7 @@ fn the_sections_fold_by_their_titles() {
     assert!(!serde_json::from_str::<crate::UiState>("{}").unwrap().section_folded("keywording"), "settings from before: open");
 
     ask(&mut h, "ui.clickWidget", json!({"id": "section:keywordList"}));
-    assert!(!has(&h, "field:keywordFilter") && !has(&h, "keywordCheck:beach"), "the Keyword List is shut");
+    assert!(!has(&h, "field:keywordFilter") && !has(&h, "keywordCheck:beach"), "All Keywords is shut");
     ask(&mut h, "ui.clickWidget", json!({"id": "section:keywording"}));
     ask(&mut h, "ui.clickWidget", json!({"id": "section:keywordList"}));
     assert!(has(&h, "field:keyword") && has(&h, "field:keywordFilter") && has(&h, "keywordChip:beach"));

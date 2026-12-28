@@ -174,9 +174,9 @@ return `{"size"}`); the size is saved with the other interface settings.
 ## Keyword painter
 
 `⌘⌥K` (`Ctrl+Alt+K` on Windows and Linux) is Photo ▸ Enable Painting (`tool.enablePainting`). It
-paints the keyword typed in the Keywords panel's painter box: LightCraft shows the grid, and a click on a
+paints the keyword typed in the Keywords panel's Tag Photos by Clicking: LightCraft shows the grid, and a click on a
 photo there adds the keyword or takes it off. Pressed again while painting, the key stops painting, as `Esc` does.
-With the box empty, the key opens the Keywords panel and asks for a keyword to paint. The shortcut list
+With no keyword there, the key opens the Keywords panel and that box, and asks for a keyword to paint. The shortcut list
 names the key only; stopping on a second press and opening the panel are LightCraft's choice. The key
 can be reassigned in Help → Keyboard Shortcuts.
 
@@ -184,7 +184,7 @@ can be reassigned in Help → Keyboard Shortcuts.
 
 `⌥1`–`⌥9` (`Alt+1`–`Alt+9` on Windows and Linux) add or remove the current keyword set's keywords on
 the selected photos. `⌥0` makes the next keyword set current and `⌥⇧0` the previous one (`Alt+0` /
-`Alt+Shift+0`), in the order of the Keywords panel's Keyword Set menu: Recent Keywords, then the saved
+`Alt+Shift+0`), in the order of the menu in the Keywords panel's Your Keyword Set: Recent Keywords, then the saved
 sets. After the last set comes Recent Keywords again, and before Recent Keywords comes the last set;
 with no saved sets the keys leave Recent Keywords current. The shortcut list does not say what happens
 past either end; wrapping around is LightCraft's choice. The same steps are the Next / Previous

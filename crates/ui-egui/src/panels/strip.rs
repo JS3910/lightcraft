@@ -208,15 +208,7 @@ fn bottom_group(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, has_phot
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = GAP;
         let sz = vec2(t.strip_w, BUTTON_H);
-        let response = icon_button(
-            ui,
-            "keywords",
-            Icon::Tag,
-            sz,
-            app.ui.right == RightPanel::Keywords,
-            has_photo || app.ui.right == RightPanel::Keywords,
-            "Keywords (K)",
-        );
+        let response = icon_button(ui, "keywords", Icon::Tag, sz, app.ui.right == RightPanel::Keywords, true, "Keywords (K)");
         panel_menu(app, ui, &response, Panel::Tools);
         if response.clicked() {
             run_panel(app, ui, "panel.keywords");

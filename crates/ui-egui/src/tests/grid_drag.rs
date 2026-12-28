@@ -113,6 +113,8 @@ fn a_right_button_release_over_an_album_row_neither_drops_nor_ends_the_photo_dra
 #[test]
 fn a_right_button_release_over_a_keyword_row_does_not_tag_the_dragged_photos() {
     let mut h = app();
+    // (the list alone: the boxes above it are shut)
+    h.app.ui.toggle_folded("keywording");
     let r = h.request("ui.set", json!({"right": "keywords"}), T);
     assert_eq!(r["ok"], true, "{r}");
     for _ in 0..6 {

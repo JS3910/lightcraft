@@ -1,31 +1,35 @@
-//! The keyword set: nine keywords on ⌥1–⌥9.
+//! Your Keyword Set: nine keywords on ⌥1–⌥9.
 
-use craft::theme::TypeRole;
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Props as _, Show as _};
 use egui::vec2;
+use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
+use super::boxes;
 use crate::LightcraftApp;
 use crate::theme::Tokens;
 use crate::widgets::measuring;
 
-/// The keyword set: pick a set, then nine buttons (⌥1–⌥9) that toggle its keywords on the
-/// selected photos; "Save as Set…" keeps the current nine under a name.
-pub(super) fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+/// Your Keyword Set: pick a set, then nine buttons (⌥1–⌥9) that toggle its keywords on the photos of
+/// `selection`, greyed without one; "Save as Set…" keeps the current nine under a name.
+pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
+    boxes::fold_box(app, ui, boxes::SET, "Your Keyword Set", |app, ui| keyword_set(app, ui, selection));
+}
+
+fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     // on: every selected photo has it (⌥1–⌥9 then take it off them); partly on: only some do
-    let selection = app.session.selected();
-    let chips = app.caches.keyword_chips(&app.session.catalog, &selection);
+    let chips = app.caches.keyword_chips(&app.session.catalog, selection);
+    let usable = ui.is_enabled() && !selection.is_empty();
     let t = Tokens::get(ui.ctx());
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
     let sets = lightcraft_engine::cmd::keywords::keyword_sets_json(&app.session);
     let current = sets["current"].as_str().unwrap_or_default().to_string();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap.inline;
-        ui.label(egui::RichText::new(crate::i18n::tr("Keyword Set")).font(Tokens::role(ui, TypeRole::Body)).color(t.text_dim));
         let recent = lightcraft_engine::cmd::keywords::RECENT;
         let face = crate::i18n::builtin_label(&current, current == recent).to_owned();
-        // (the dropdown takes the rest of the line, so a long set name is not cut and the chevron stays)
+        // (the dropdown takes the whole line, so a long set name is not cut and the chevron stays)
         let room = ui.available_width();
         crate::widgets::dropdown_menu_sized(
             ui,
@@ -90,6 +94,7 @@ pub(super) fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             },
         );
     });
+    ui.add_space(gap.item);
     let kws: Vec<String> = sets["keywords"].as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_string)).collect();
     if kws.is_empty() {
         let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
@@ -131,6 +136,7 @@ pub(super) fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 .size(craft::theme::ControlSize::Sm)
                 .variant(craft::theme::Variant::GHOST)
                 .selected(on)
+                .enabled(usable)
                 .tooltip(name)
                 .show_at(ui, rect);
             if !measuring(ui) {

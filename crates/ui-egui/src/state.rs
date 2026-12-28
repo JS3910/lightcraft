@@ -911,8 +911,8 @@ pub struct UiState {
     /// many lines that takes ("+N more" was clicked). Another selection's list is short again.
     #[serde(skip)]
     pub keyword_chips_all: Option<u64>,
-    /// Sections of the right panel folded shut by a click on their title (`keywording`,
-    /// `keywordList`); the others are open.
+    /// Sections of the right panel folded shut by a click on their title (the Keywords panel's are named in
+    /// `panels/keywords/boxes.rs`); the others are open.
     #[serde(deserialize_with = "lenient_ids")]
     pub folded_sections: Vec<String>,
     /// The Crop panel's Manual Adjustments (the seven Geometry sliders) are open. Saved with the other panel state
