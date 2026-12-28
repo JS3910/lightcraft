@@ -159,6 +159,16 @@ pub struct Tokens {
     pub photo_error: Color32,
     /// Text and marks on the accent: 4.5:1 or more on it.
     pub on_accent: Color32,
+    /// The fill of a keyword capsule: a keyword the selected photos have. Its edge is the accent.
+    pub capsule: Color32,
+    /// Text and marks on [`Tokens::capsule`]: 4.5:1 or more on it.
+    pub capsule_text: Color32,
+    /// The amber fill of the bar and the box that say tagging is on.
+    pub tagging: Color32,
+    /// The border of [`Tokens::tagging`]: 3:1 or more on it and on the chrome, canvas and grid around it.
+    pub tagging_border: Color32,
+    /// Text and marks on [`Tokens::tagging`]: 4.5:1 or more on it.
+    pub tagging_text: Color32,
     // Graphs drawn on the panel: the curve graph on the canvas, the histogram on the field, the channel
     // rings on the chrome.
     /// A neutral line: 3:1 or more on the canvas, field and chrome.
@@ -324,6 +334,11 @@ impl Default for Tokens {
             photo_reject: Color32::from_rgb(0xe0, 0x4a, 0x4a),
             photo_error: Color32::from_rgb(170, 60, 50),
             on_accent: Color32::WHITE,
+            capsule: Color32::from_rgb(0x13, 0x36, 0x60),
+            capsule_text: Color32::from_rgb(0xf0, 0xf0, 0xf0),
+            tagging: Color32::from_rgb(0x29, 0x1d, 0x06),
+            tagging_border: Color32::from_rgb(0x8a, 0x64, 0x10),
+            tagging_text: Color32::from_rgb(0xff, 0xd0, 0x7e),
             plot_line: Color32::from_rgb(0xe1, 0xe1, 0xe1),
             plot_mark: Color32::from_rgb(0x96, 0x96, 0x96),
             plot_fill: Color32::from_rgb(0x78, 0x78, 0x78),
@@ -379,6 +394,7 @@ impl Tokens {
                 pressed: rgb(0x404040),
                 tool_active: rgb(0x0f325c),
                 text_dim: rgb(0x9e9e9e),
+                capsule: rgb(0x0f325c),
                 ..base
             },
             ThemeKind::Silver => Tokens {
@@ -415,6 +431,10 @@ impl Tokens {
                 reject: rgb(0xc83434),
                 caution: rgb(0x7a4f08),
                 error: rgb(0xa42424),
+                capsule: rgb(0xb6c9e1),
+                capsule_text: rgb(0x1c1c1c),
+                tagging: rgb(0xfdecd0),
+                tagging_text: rgb(0x6b4b00),
                 plot_line: rgb(0x262626),
                 plot_mark: rgb(0x5a5a5a),
                 plot_grid: rgb(0xb4b4b4),
@@ -457,6 +477,10 @@ impl Tokens {
                 reject: rgb(0xc83434),
                 caution: rgb(0x7a4f08),
                 error: rgb(0xa42424),
+                capsule: rgb(0xc5d9f1),
+                capsule_text: rgb(0x161616),
+                tagging: rgb(0xfdecd0),
+                tagging_text: rgb(0x6b4b00),
                 plot_line: rgb(0x262626),
                 plot_mark: rgb(0x5a5a5a),
                 plot_grid: rgb(0xb4b4b4),
@@ -1042,8 +1066,8 @@ mod tests {
         }
     }
 
-    /// #5666: caution and error notices read as text on the chrome, canvas and field, and white on the
-    /// accent reads, in every theme.
+    /// #5666: caution and error notices read as text on the chrome, canvas and field, white on the accent
+    /// reads, and so does the text of a keyword capsule and of the tagging bar, whose edges show, in every theme.
     #[test]
     fn status_text_and_text_on_accent_are_legible_in_every_theme() {
         for kind in ThemeKind::ALL {
@@ -1056,6 +1080,25 @@ mod tests {
             }
             let ratio = contrast(t.on_accent, t.accent);
             assert!(ratio >= 4.5, "{kind:?}: on_accent on accent: {ratio:.2}");
+            for (name, ink, what, surface) in [
+                ("capsule_text", t.capsule_text, "capsule", t.capsule),
+                ("text_label", t.text_label, "capsule", t.capsule),
+                ("tagging_text", t.tagging_text, "tagging", t.tagging),
+            ] {
+                let ratio = contrast(ink, surface);
+                assert!(ratio >= 4.5, "{kind:?}: {name} on {what}: {ratio:.2}");
+            }
+            // (a capsule only some photos have is its edge alone, on the panel)
+            for (name, edge, what, surface) in [
+                ("capsule edge", t.accent, "chrome", t.chrome),
+                ("tagging_border", t.tagging_border, "tagging", t.tagging),
+                ("tagging_border", t.tagging_border, "chrome", t.chrome),
+                ("tagging_border", t.tagging_border, "canvas", t.canvas),
+                ("tagging_border", t.tagging_border, "grid_bg", t.grid_bg),
+            ] {
+                let ratio = contrast(edge, surface);
+                assert!(ratio >= 3.0, "{kind:?}: {name} on {what}: {ratio:.2}");
+            }
         }
     }
 

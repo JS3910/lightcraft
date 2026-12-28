@@ -11,7 +11,7 @@ use craft::theme::TypeRole;
 
 /// Whether this run draws nothing the user can reach: a sizing or measuring run registers no automation name and
 /// takes no pick.
-fn measuring(ui: &Ui) -> bool {
+pub(crate) fn measuring(ui: &Ui) -> bool {
     ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx())
 }
 
