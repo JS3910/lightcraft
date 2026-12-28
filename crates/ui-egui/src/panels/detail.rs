@@ -234,6 +234,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     // tool's overlays need the frame's own geometry.
     let display_aspect = visible_texture_aspect.filter(|a| !crop_tool && (a / aspect - 1.0).abs() > 0.02).unwrap_or(aspect);
     let resp = ui.interact(canvas, egui::Id::unique("loupe"), Sense::click_and_drag());
+    end_keyword_pick_on_click(app, ui, canvas);
     announce_photo(app, &resp, &photo);
     let mut target_rect = fit_rect(main_area, display_aspect, app.ui.zoom, native, ppp, app.ui.pan);
     let mut img_rect = animated_rect(ui.ctx(), &mut app.ui.zoom_anim, target_rect);
@@ -2054,6 +2055,15 @@ fn general_interaction(
     }
     click_zoom_and_pan(app, resp, img, canvas);
     let _ = (native, aspect);
+}
+
+/// A click in `canvas`, on the photo or on what is drawn over it, ends the pick in All Keywords: a face's box, its name
+/// and its × take the click, so the canvas's own response sees none. Not a click on a popup or a menu above it.
+fn end_keyword_pick_on_click(app: &mut LightcraftApp, ui: &egui::Ui, canvas: Rect) {
+    let at = ui.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.primary_clicked()));
+    if at.is_some_and(|at| canvas.contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id())) {
+        app.end_keyword_pick();
+    }
 }
 
 /// The photo `img` reaches past its pane `canvas`: a drag pans it.

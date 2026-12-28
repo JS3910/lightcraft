@@ -327,9 +327,13 @@ fn the_buttons_beside_the_filter_keep_the_focus_when_the_boxes_above_change() {
             ask(&mut h, "ui.key", json!({"key": "Tab"}));
         }
         assert_eq!(focused(&h).as_deref(), Some(button), "Tab reaches it");
-        select(&mut h, &[]);
-        assert!(!has(&h, "section:keywordSuggestions"), "a box above is gone");
-        assert_eq!(focused(&h).as_deref(), Some(button), "without a photo");
+        // (another selection ends the pick, which greys Delete: only the button for a new keyword is there for both)
+        if button == "keywordList:create" {
+            select(&mut h, &[]);
+            assert!(!has(&h, "section:keywordSuggestions"), "a box above is gone");
+            assert_eq!(focused(&h).as_deref(), Some(button), "without a photo");
+        }
+        assert!(has(&h, "keywordSetCombo"), "a box above is open");
         h.app.ui.toggle_folded("keywordSet");
         h.settle(super::SETTLE);
         assert!(!has(&h, "keywordSetCombo"), "a box above is shut");

@@ -6,17 +6,17 @@ use super::{SETTLE, T, all_have, ask, give, has, keywords_of, none_has, rect, si
 use crate::headless::Headless;
 
 /// The control with the keyboard focus, by the first name it is registered under that starts with `widget`.
-fn focused(h: &Headless, widget: &str) -> Option<String> {
+pub(super) fn focused(h: &Headless, widget: &str) -> Option<String> {
     let stop = craft::ui::runtime::focus::focused_rec(&h.view.ctx)?.stop.id;
     h.app.widget_hits.iter().find(|(name, hit)| hit.id == stop && name.starts_with(widget)).map(|(name, _)| name.clone())
 }
 
-fn key(h: &mut Headless, name: &str) {
+pub(super) fn key(h: &mut Headless, name: &str) {
     ask(h, "ui.key", json!({"key": name}));
 }
 
 /// Tab, from the Add keyword field on, until a control whose name starts with `widget` has the focus.
-fn tab_to(h: &mut Headless, widget: &str) -> String {
+pub(super) fn tab_to(h: &mut Headless, widget: &str) -> String {
     ask(h, "ui.clickWidget", json!({"id": "field:keyword"}));
     for _ in 0..120 {
         key(h, "Tab");
@@ -28,12 +28,12 @@ fn tab_to(h: &mut Headless, widget: &str) -> String {
 }
 
 /// Whether the photos `ids` are in Recently Deleted.
-fn deleted(h: &Headless, ids: &[u64]) -> bool {
+pub(super) fn deleted(h: &Headless, ids: &[u64]) -> bool {
     ids.iter().all(|id| h.app.session.catalog.photo(lightcraft_catalog::PhotoId(*id)).unwrap().deleted)
 }
 
 /// None of the photos `ids` went, and nothing asks to delete one.
-fn photos_are_safe(h: &Headless, ids: &[u64]) -> bool {
+pub(super) fn photos_are_safe(h: &Headless, ids: &[u64]) -> bool {
     h.app.ui.dialog.is_none() && ids.iter().all(|id| !deleted(h, &[*id]))
 }
 
@@ -131,7 +131,7 @@ fn a_held_delete_takes_one_keyword_off() {
 
 /// Holds `key` for a few frames as a host sends it, a press for each repeat with none marked as one, and lets it go.
 /// `typed` is the text each press types.
-fn hold(h: &mut Headless, key: egui::Key, typed: Option<&str>) {
+pub(super) fn hold(h: &mut Headless, key: egui::Key, typed: Option<&str>) {
     let event = |pressed: bool| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
     for _ in 0..5 {
         h.events.push(event(true));

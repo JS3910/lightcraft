@@ -1117,6 +1117,10 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
         });
     }
     crate::panels::keywords::handle_delete_key(app, ctx, &mut clips, &held_keys);
+    // (the question it may have opened owns the other keys of the pass)
+    if app.ui.dialog.is_some() {
+        return;
+    }
     if app.recording_shortcut.is_none()
         && app.ui.name_edit.is_none()
         && app.ui.card_name.is_none()
@@ -1691,13 +1695,14 @@ pub(crate) enum Press {
 }
 
 /// Takes Delete and Backspace, and the key the user gave Delete Photo, from this pass's input and from `clips`, its
-/// clipboard events, for a control that keeps them from the photo. `held` are the keys that were down before the pass. The
+/// clipboard events, for a control, or a picked keyword, that keeps them from the photo. `held` are the keys that were down before the pass. The
 /// keys of a focused control (Enter, Space, Tab, the arrows) stay: they never reach the photo from there
 /// ([`keyboard_owned`]).
 pub(crate) fn take_delete(app: &LightcraftApp, ctx: &egui::Context, clips: &mut Vec<egui::Event>, held: &HeldKeys) -> Option<Press> {
-    let bound = shortcut_of(&app.ui.settings.keymap, "photo.delete")
-        .and_then(parse)
-        .filter(|(_, k)| !matches!(k, Key::Enter | Key::Space | Key::Tab | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown));
+    let in_control = craft::ui::runtime::focus::focused_rec(ctx).is_some();
+    let bound = shortcut_of(&app.ui.settings.keymap, "photo.delete").and_then(parse).filter(|(_, k)| {
+        !in_control || !matches!(k, Key::Enter | Key::Space | Key::Tab | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown)
+    });
     let mut taken = None;
     ctx.input_mut(|i| {
         let mods = i.modifiers;

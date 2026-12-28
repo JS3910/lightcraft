@@ -7,6 +7,7 @@ use lightcraft_catalog::PhotoId;
 use super::model::Chip;
 use super::on_photo::{chip_id, cross_id, remove};
 use crate::LightcraftApp;
+use crate::panels::keyword_list::pick;
 use crate::widgets::measuring;
 
 /// The pass that last drew the panel with the focus on one of its controls.
@@ -40,20 +41,34 @@ fn panel_has_focus(ctx: &egui::Context) -> bool {
 }
 
 /// Delete and Backspace, and the key the user gave Delete Photo, while a control of the panel has the focus: on a keyword
-/// of the selected photos they take it off them, on any other control they do nothing. They never reach the photo. A
+/// of the selected photos they take it off them, on the row picked in All Keywords they ask to delete that keyword, on
+/// any other control they do nothing. With the focus nowhere in the panel they ask about the picked keyword too, while its
+/// row is on show ([`pick::on_show`]). They never reach the photo in any of these. A
 /// held key acts once, and a text field keeps its keys. `clips` are the clipboard events of the pass and `held` the keys
 /// that were down before it. Called before any other key of the pass acts, so it also notes the keyword the focus is on
 /// ([`Place`]).
 pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context, clips: &mut Vec<egui::Event>, held: &crate::shortcuts::HeldKeys) {
-    if !panel_has_focus(ctx) || crate::text_field::typing(ctx) {
+    if crate::text_field::typing(ctx) {
         return;
     }
-    let focused = Place::note(app, ctx);
+    // a face box with the focus has Delete itself (it reads the key as it is drawn): the user has turned to the photo
+    if crate::canvas_keys::box_focus(ctx).is_some() {
+        app.end_keyword_pick();
+        return;
+    }
+    let in_panel = panel_has_focus(ctx);
+    let focused = if in_panel { Place::note(app, ctx) } else { None };
+    let picked = pick::on_show(app, ctx).filter(|path| !in_panel || pick::row_has_focus(ctx, path));
+    if !in_panel && picked.is_none() {
+        return;
+    }
     if crate::shortcuts::take_delete(app, ctx, clips, held) != Some(crate::shortcuts::Press::First) {
         return;
     }
     if let Some(chip) = focused {
         remove(app, ctx, &chip);
+    } else if let Some(path) = picked {
+        pick::ask_to_delete(app, ctx, path);
     }
 }
 

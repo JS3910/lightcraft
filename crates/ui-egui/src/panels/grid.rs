@@ -1338,6 +1338,9 @@ fn cell_interaction(
     photo: &lightcraft_catalog::Photo,
     badge: Option<egui::Response>,
 ) {
+    if resp.clicked() {
+        app.end_keyword_pick();
+    }
     if let Some(k) = app.ui.keyword_painter.clone() {
         // painting: a click toggles the keyword on this photo (a collapsed stack: on all of it)
         if resp.hovered() {

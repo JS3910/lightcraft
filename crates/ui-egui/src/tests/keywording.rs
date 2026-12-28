@@ -7,6 +7,7 @@ mod edit_text;
 mod keys;
 mod list;
 mod on_photo;
+mod pick;
 mod set;
 mod suggestions;
 mod tagging;

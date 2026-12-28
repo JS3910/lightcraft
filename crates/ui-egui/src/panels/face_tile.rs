@@ -247,8 +247,9 @@ pub fn forget_positions(app: &mut LightcraftApp) {
     app.ui.person_rows.rebase();
 }
 
-/// Select exactly `keys` in `gallery`.
+/// Select exactly `keys` in `gallery`. Delete is the faces' from now on, as after a [`click`].
 pub fn select_all(app: &mut LightcraftApp, gallery: &Gallery, keys: impl IntoIterator<Item = FaceKey>) {
+    app.end_keyword_pick();
     claim(app, gallery);
     let keys: HashSet<FaceKey> = keys.into_iter().collect();
     hold(app, keys.iter().copied());
@@ -266,6 +267,7 @@ pub fn retain_present(app: &mut LightcraftApp, gallery: &Gallery, present: &Hash
 /// the last one clicked, wherever that face is in the list by now (without it a Shift-click is a plain one).
 pub fn click(app: &mut LightcraftApp, gallery: &Gallery, order: &[Entry], i: usize, shift: bool) {
     let Some(f) = order.get(i) else { return };
+    app.end_keyword_pick();
     claim(app, gallery);
     let anchor = app.ui.unnamed_anchor.filter(|_| shift).and_then(|a| order.iter().position(|e| e.key == a || e.members.contains(&a)));
     match anchor {

@@ -151,6 +151,8 @@ pub fn select_with_modifier(app: &mut LightcraftApp, id: PhotoId, range: bool) -
     }
     let active = app.session.selection.active.filter(|a| next.contains(*a)).unwrap_or(cand);
     let ids: Vec<u64> = next.ids.iter().map(|p| p.0).collect();
+    // (the click may leave the selection as it was)
+    app.end_keyword_pick();
     app.session.execute("library.select", &json!({"ids": ids, "active": active.0})).map_err(|e| e.to_string())
 }
 
@@ -339,6 +341,9 @@ fn photo_tile(
         area,
         super::detail::host::Target::new(app.session.catalog.photo(id).map(|p| p.file_name.clone()).unwrap_or_default()).drag(),
     );
+    if resp.clicked() {
+        app.end_keyword_pick();
+    }
     let Some(photo) = app.session.catalog.photo(id).cloned() else { return (area, area, resp) };
     let caption_h = 26.0;
     let img_area = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - caption_h));
