@@ -283,6 +283,7 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect, vie
                     hot: false,
                     caption: None,
                     people: None,
+                    tagged: None,
                     failure,
                     surround: true,
                 };

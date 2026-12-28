@@ -947,6 +947,16 @@ impl Catalog {
         Some(if self.changes.keyword_list > revision { photos.with(Aspects::KEYWORD_LIST) } else { photos })
     }
 
+    /// Whether an op since `revision` changed the keywords of a photo in the library, or the keyword list. A photo that
+    /// comes, goes or is read again does not count, unlike for [`Self::aspects_since`]. Keyword changes too many to be
+    /// remembered do.
+    pub fn keywords_edited_since(&self, revision: u64) -> bool {
+        let edits = |a: Aspects| a.any_of(Aspects::KEYWORDS) && !a.any_of(Aspects::PRESENCE);
+        self.changes.keyword_list > revision
+            || Aspects::KEYWORDS.bits().any(|bit| self.changes.dropped[bit] > revision)
+            || self.changes.touched.iter().rev().take_while(|(r, _, _)| *r > revision).any(|(_, _, a)| edits(*a))
+    }
+
     /// Whether every change since the catalog was at `revision` is remembered photo by photo.
     fn remembers(&self, revision: u64) -> bool {
         self.remembers_photos(revision, Aspects::ALL) && self.changes.broad <= revision

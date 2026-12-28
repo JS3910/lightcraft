@@ -3014,6 +3014,10 @@ fn keyword_painter_toggles_on_click() {
     click(&mut h);
     assert!(has(&h), "painted");
     assert_eq!(h.app.session.selection, sel, "painting doesn't select");
+    // (so late that it is no second press of a double-click, which does nothing)
+    for _ in 0..30 {
+        h.step();
+    }
     click(&mut h);
     assert!(!has(&h), "a second click takes it away");
     h.request("ui.key", json!({"key": "escape"}), T);

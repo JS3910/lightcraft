@@ -1096,7 +1096,7 @@ pub fn specs() -> Vec<CommandSpec> {
                 "Edit Info",
                 [],
                 None,
-                "{ids?, title?, caption?, altText?, extendedDescription?, copyright?, copyrightStatus?: unknown|copyrighted|publicDomain, usageTerms?, copyrightUrl?, creator?, filmStock?, filmCamera?, filmLens?, location?, city?, state?, country?, countryCode?: two letters (ISO 3166-1, e.g. FR; \"\" clears), gps?: \"lat, lon\" | [lat, lon] | null, keywords?: [..], addKeywords?: [..], removeKeywords?: [..], keepActive?: bool} → {changed, changedIds?, keywordsAdded?, keywordsRemoved?, note?} (a call that gives only keywords skips the photos whose keywords stay the same, names those that changed in changedIds and the keywords any of them gained or lost in keywordsAdded and keywordsRemoved, and makes no undo step when there are none; note: countryCode is kept in the library only) — when this takes the active photo out of the view, the selection moves on unless `keepActive` is true",
+                "{ids?, title?, caption?, altText?, extendedDescription?, copyright?, copyrightStatus?: unknown|copyrighted|publicDomain, usageTerms?, copyrightUrl?, creator?, filmStock?, filmCamera?, filmLens?, location?, city?, state?, country?, countryCode?: two letters (ISO 3166-1, e.g. FR; \"\" clears), gps?: \"lat, lon\" | [lat, lon] | null, keywords?: [..], addKeywords?: [..], removeKeywords?: [..], keepActive?: bool, holdRecent?: bool (as a click in the Suggestions box: the keywords added join the recent ones the number keys apply only when the selection, the keyword set or the keywords change some other way)} → {changed, changedIds?, keywordsAdded?, keywordsRemoved?, note?} (a call that gives only keywords skips the photos whose keywords stay the same, names those that changed in changedIds and the keywords any of them gained or lost in keywordsAdded and keywordsRemoved, and makes no undo step when there are none; note: countryCode is kept in the library only) — when this takes the active photo out of the view, the selection moves on unless `keepActive` is true",
                 has_selection,
                 |s, p| {
                     let strs = |k: &str| {
@@ -1107,6 +1107,10 @@ pub fn specs() -> Vec<CommandSpec> {
                         has_selection(s).map_err(|why| crate::EngineError::Disabled("photo.setMeta".into(), why))?;
                     }
                     let keywords_only = gives_only_keywords(p);
+                    let hold = bool_or(p, "holdRecent", false);
+                    if hold {
+                        s.hold_keyword_rows(crate::cmd::keywords::Hold::Rows);
+                    }
                     if keywords_only {
                         // (a photo named twice is one photo that changed)
                         let mut seen = std::collections::HashSet::with_capacity(targets.len());
@@ -1260,7 +1264,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     let added: Vec<String> =
                         strs("addKeywords").unwrap_or_default().into_iter().chain(strs("keywords").unwrap_or_default()).collect();
                     if !added.is_empty() {
-                        crate::cmd::keywords::note_recent(s, &added);
+                        crate::cmd::keywords::note_recent(s, &added, hold);
                     }
                     if country_code.is_some_and(|cc| !cc.is_empty())
                         && let Some(note) = lightcraft_catalog::Meta::COUNTRY_CODE_LIBRARY_ONLY

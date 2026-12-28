@@ -34,6 +34,7 @@ pub(crate) use offers::{Offers, offers, several};
 pub use on_photo::JustAdded;
 pub(crate) use on_photo::{before_adding, note_added};
 pub(crate) use set::typed_slots;
+pub(crate) use suggestions::HeldSuggestions;
 pub(crate) use views::{will_export, with_containing};
 
 use craft::ui::contract::Show as _;
@@ -67,7 +68,7 @@ fn boxes_and_list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         on_photo::show(app, ui, &selection, &have);
         set::show(app, ui, &selection);
         if photo {
-            suggestions::show(app, ui, &selection, &have);
+            suggestions::show(app, ui, &selection);
         }
         tagging::show(app, ui);
     } else if ui.data(|d| d.get_temp::<EnterEdit>(enter_id())).is_some_and(|e| !e.refused) {

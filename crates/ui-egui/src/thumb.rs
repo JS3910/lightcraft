@@ -1,7 +1,8 @@
 //! The overlay a thumbnail wears, drawn the same way in the justified grid, the square grid and the
 //! filmstrip: the stack badge (top left), the virtual-copy tag (top right), the failure mark, the
-//! preview-only pill and the marks row along the photo's lower edge (rating, flag, edited, colour
-//! label, and in the grid who is in the photo). Where the cell has no surround to write the
+//! preview-only pill, the check of a photo that has the keyword being given by clicking (top right)
+//! and the marks row along the photo's lower edge (rating, flag, edited, colour label, and in the
+//! grid who is in the photo). Where the cell has no surround to write the
 //! photo's caption in (the justified grid), the caption is a line of the overlay too, on top of the
 //! marks row.
 //!
@@ -545,6 +546,13 @@ pub(crate) struct People {
     pub count: usize,
 }
 
+/// While photos are tagged by clicking: whether a photo has the keyword, a closed stack all its photos or only some.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tagged {
+    All,
+    Some,
+}
+
 /// The band under the marks row, and the darker one under text (a caption line, the people
 /// mark's names): text needs 4.5:1 on a white photo too, the marks 3:1.
 const BAND: u8 = 120;
@@ -571,6 +579,8 @@ pub(crate) struct Thumb<'a> {
     /// Who is in the photo, where the marks row says it: `None` for a photo without face boxes,
     /// and while it is not shown.
     pub people: Option<People>,
+    /// The check, or the dash, of a photo with the keyword being given by clicking.
+    pub tagged: Option<Tagged>,
     /// Why the thumbnail could not be drawn, when it could not.
     pub failure: Option<String>,
     /// Whether the surface tints the cell around the photo with its colour label (the square grid
@@ -634,8 +644,11 @@ pub(crate) fn overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, th: &Thumb) ->
     {
         hard.extend(offline_mark(ui, th, &t, smart, copy, stack_rect));
     }
+    let soft: Vec<Rect> = bar.into_iter().chain(caption).collect();
+    if let Some(tagged) = th.tagged {
+        hard.push(tagged_mark(ui, th, &t, tagged, &hard, &soft));
+    }
     if let Some(why) = &photo.preview_only {
-        let soft: Vec<Rect> = bar.into_iter().chain(caption).collect();
         preview_pill(ui, th, &t, why, stack_rect, &hard, &soft);
     }
     stack.map(|(_, r)| r)
@@ -659,6 +672,7 @@ pub(crate) fn second_failure(app: &LightcraftApp, ui: &mut egui::Ui, photo: &Pho
         hot: false,
         caption: None,
         people: None,
+        tagged: None,
         failure: None,
         surround: false,
         marks_scale: 1.0,
@@ -731,6 +745,42 @@ fn offline_mark(ui: &mut egui::Ui, th: &Thumb, t: &Tokens, smart: bool, copy: Op
         .on_hover_text(&tip)
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, tip.replace('\n', ": ")));
     Some(br)
+}
+
+/// Where the check goes on a tile: the top right corner, else left of what is there, else in the rows below. It keeps
+/// clear of `hard` (the badges) and of `soft` (the marks row and the caption), then of `hard` alone. As it says what is
+/// left to do it always has a place: on a tile too small for one, the corner.
+fn tagged_mark_rect(tile: Rect, m: &Metrics, hard: &[Rect], soft: &[Rect]) -> Rect {
+    const GAP: f32 = 3.0;
+    let side = m.badge;
+    let corner = tile.right() - m.inset;
+    let at = |right: f32, row: u8| Rect::from_min_size(pos2(right - side, tile.top() + m.inset + f32::from(row) * (side + GAP)), vec2(side, side));
+    let mut rights: Vec<f32> = std::iter::once(corner).chain(hard.iter().map(|r| r.left() - GAP)).collect();
+    rights.sort_by(|a, b| b.total_cmp(a));
+    let spots: Vec<Rect> = (0..3).flat_map(|row| rights.iter().map(move |right| at(*right, row))).filter(|r| tile.contains_rect(*r)).collect();
+    let clear = |r: &Rect, of: &[Rect]| !of.iter().any(|o| o.expand(GAP - 1.0).intersects(*r));
+    let found = spots.iter().find(|r| clear(r, hard) && clear(r, soft)).or_else(|| spots.iter().find(|r| clear(r, hard)));
+    found.copied().unwrap_or_else(|| at(corner, 0))
+}
+
+/// The check on a photo with the keyword being given by clicking, or the dash on a closed stack only some of whose photos
+/// have it. The cell's spoken name says the same.
+fn tagged_mark(ui: &egui::Ui, th: &Thumb, t: &Tokens, tagged: Tagged, hard: &[Rect], soft: &[Rect]) -> Rect {
+    let m = th.surface.metrics();
+    let at = tagged_mark_rect(th.rect, &m, hard, soft);
+    let p = clipped(ui, th);
+    // (the light ring sets the disc off from a dark or blue photo)
+    let ring = 1.5;
+    p.circle(at.center(), (m.badge - ring) / 2.0, t.photo_accent_fill, Stroke::new(ring, t.photo_mark));
+    let (icon, name) = match tagged {
+        Tagged::All => (Icon::Check, "tagged"),
+        Tagged::Some => (Icon::Minus, "taggedSome"),
+    };
+    let side = m.badge * 0.6;
+    paint(&p, Rect::from_center_size(at.center(), vec2(side, side)), icon, t.photo_mark);
+    // painted only, so the photo under it takes the click: geometry, not a widget
+    crate::widgets::register_geometry(ui.ctx(), format!("badge:{name}:{}", th.photo.id.0), at);
+    at
 }
 
 /// The marks the row is asked to draw: the label alone, or all of them, the stars and the edited
@@ -1122,6 +1172,25 @@ mod tests {
         assert_eq!(r.right(), tile.right() - m.inset);
         // a tile too small for anything
         assert_eq!(offline_mark_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(8.0, 8.0)), &m, None, None), None);
+    }
+
+    /// The check keeps clear of the badges and the marks row on a wide tile and on a narrow one, and has a place on any.
+    #[test]
+    fn the_tagging_check_keeps_clear_of_the_other_marks() {
+        let m = Surface::Grid.metrics();
+        for (width, height) in [(240.0, 160.0), (124.0, 124.0), (70.0, 110.0), (60.0, 90.0)] {
+            let tile = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height));
+            let row = |x0: f32, x1: f32| Rect::from_min_max(pos2(x0, m.inset), pos2(x1, m.inset + m.badge));
+            let (stack, copy) = (row(5.0, 30.0), row(width - 25.0, width - 5.0));
+            let bar = marks_bar(tile, &m);
+            for hard in [vec![], vec![stack], vec![copy], vec![stack, copy]] {
+                let r = tagged_mark_rect(tile, &m, &hard, &[bar]);
+                assert!(tile.contains_rect(r) && !r.intersects(bar), "{width}x{height}, {hard:?}: {r:?}");
+                assert!(!hard.iter().any(|h| h.intersects(r)), "{width}x{height}, {hard:?}: {r:?}");
+            }
+        }
+        let tiny = Rect::from_min_size(pos2(0.0, 0.0), vec2(12.0, 12.0));
+        assert!(tagged_mark_rect(tiny, &m, &[], &[]).intersects(tiny), "in sight on a tile too small for it");
     }
 
     #[test]

@@ -1287,6 +1287,16 @@ pub(crate) fn one_line(painter: &egui::Painter, text: &str, font: egui::FontId, 
     painter.layout_job(job)
 }
 
+/// `text`, or as much of its start as `fits`, with … after it.
+pub(crate) fn elide_end(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(text) {
+        return text.to_owned();
+    }
+    let starts: Vec<String> = text.char_indices().filter_map(|(at, _)| text.get(..at)).map(|start| format!("{start}…")).collect();
+    let fitting = starts.partition_point(|start| fits(start));
+    starts.into_iter().nth(fitting.saturating_sub(1)).unwrap_or_default()
+}
+
 /// `text` shortened to fit `max` (as `width` measures it): leading folders drop first
 /// (`Users/me/Pictures/Lightroom` → `…/Pictures/Lightroom`) so the end of a path, which says the
 /// most, stays; a single name still too long loses its end (`2024-06-12 Tri…`: folders tend to

@@ -372,6 +372,22 @@ pub struct UndoEntry {
     /// The step brought in what a photo's file says beside a sidecar that was never read (Locate Missing File):
     /// undoing or redoing it writes no sidecar either ([`Session::skip_auto_write`]).
     pub(crate) leave_sidecars: bool,
+    /// Tells the step from every other of this session; undoing and redoing it keeps the number.
+    number: u64,
+}
+
+impl UndoEntry {
+    /// The step's number: no other step of the session has it, and it stays the same through undo and redo.
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// The photos the step changed, in the order of their ids.
+    pub fn photos(&self) -> Vec<PhotoId> {
+        let mut ids: Vec<PhotoId> = changed_photos(&self.op).into_iter().collect();
+        ids.sort_unstable();
+        ids
+    }
 }
 
 /// An undo or redo step's label, with what could not be done about its files.
@@ -787,6 +803,8 @@ pub struct Session {
     /// Undo steps committed in this session, ever (the history drops its oldest past 1000, so
     /// its length can't tell how many steps a command just made; see [`Session::commits`]).
     commits: u64,
+    /// The number of the undo step made last ([`UndoEntry::number`]). Unlike [`Self::commits`] it never goes back.
+    step_number: u64,
     pub redo: Vec<UndoEntry>,
     /// Exact filesystem repairs from discarded history; catalog inverses stay discarded.
     pub(crate) pending_sidecar_repairs: Vec<rename::SidecarMove>,
@@ -987,6 +1005,8 @@ pub struct Session {
     pub keyword_sets: Vec<cmd::keywords::KeywordSet>,
     pub keyword_set: Option<String>,
     pub recent_keywords: Vec<String>,
+    /// The order the number keys read, which holds while suggestions are clicked ([`cmd::keywords::recently_added`]).
+    pub(crate) keyword_rows: cmd::keywords::KeywordRows,
     /// Before/After: the "before" settings chosen per photo (this session; default: the photo's
     /// import state). See `cmd/before.rs`.
     pub before: HashMap<PhotoId, Arc<DevelopSettings>>,
@@ -1154,6 +1174,7 @@ impl Session {
             total: None,
             undo: Vec::new(),
             commits: 0,
+            step_number: 0,
             redo: Vec::new(),
             pending_sidecar_repairs: Vec::new(),
             pending_trash_restores: Arc::default(),
@@ -1239,6 +1260,7 @@ impl Session {
             keyword_sets: Vec::new(),
             keyword_set: None,
             recent_keywords: Vec::new(),
+            keyword_rows: Default::default(),
             before: Default::default(),
             import_probes: Default::default(),
             import_claims: Default::default(),
@@ -1521,6 +1543,7 @@ impl Session {
         if self.depth == 0 {
             // whatever the command changed, and however it ended: the view points at what is there
             self.reconcile_view();
+            self.renew_keyword_rows();
         }
         let in_result = self.depth == 0 && std::mem::take(&mut self.not_saved_in_result);
         if self.depth == 0 && self.library.is_some() {
@@ -1637,6 +1660,7 @@ impl Session {
         self.follow_edit_in_interaction(if failure.is_some() { &inv } else { &fwd });
         let album_selection = if failure.is_none() { self.follow_album_change(album_order, None) } else { None };
         self.pending_log.push(fwd);
+        let number = self.next_step_number();
         self.undo.push(UndoEntry {
             label: label.to_string(),
             op: inv,
@@ -1649,6 +1673,7 @@ impl Session {
             sort: None,
             preserve_faces,
             leave_sidecars: false,
+            number,
         });
         self.commits = self.commits.wrapping_add(1);
         if self.undo.len() > UNDO_LIMIT {
@@ -2052,6 +2077,11 @@ impl Session {
         }
     }
 
+    fn next_step_number(&mut self) -> u64 {
+        self.step_number = self.step_number.wrapping_add(1);
+        self.step_number
+    }
+
     /// How many undo steps were committed in this session so far: what a command that commits
     /// several steps compares before and after to merge them ([`Session::merge_undo`]).
     pub fn commits(&self) -> u64 {
@@ -2126,6 +2156,7 @@ impl Session {
             sort: None,
             preserve_faces: None,
             leave_sidecars,
+            number: self.next_step_number(),
         };
         if below {
             self.undo.extend(kept);
@@ -2390,7 +2421,9 @@ impl Session {
 
     pub(crate) fn undo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         self.refuse_step_while_trashing("edit.undo", self.undo.last())?;
+        self.hold_keyword_rows(cmd::keywords::Hold::Rows);
         let mut e = self.undo.pop().ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
+        let selects = !self.tagged_by_click(&e.op);
         let album_order = self.album_removal_order(&e.op);
         let redo = match self.apply_with_files(&mut e, fs) {
             Ok(r) => r,
@@ -2407,7 +2440,7 @@ impl Session {
         let (trash, note) = self.trash_step(e.trash.as_ref(), false, undo_label_text(&e.label));
         let album_selection = self.follow_album_change(album_order, e.album_selection);
         let sort = self.put_back_sort(e.sort);
-        self.show_undone(&e.op);
+        self.show_undone(&e.op, selects);
         self.reconcile_view();
         self.forget_stale_subject_requests();
         // (consumed when the command ends: a call outside one must not hold back a later command's write)
@@ -2425,6 +2458,7 @@ impl Session {
             sort,
             preserve_faces: e.preserve_faces.clone(),
             leave_sidecars: e.leave_sidecars,
+            number: e.number,
         });
         Ok(noted(undo_label_text(&e.label).to_string(), note))
     }
@@ -2460,6 +2494,7 @@ impl Session {
             sort: None,
             preserve_faces: e.preserve_faces.clone(),
             leave_sidecars: e.leave_sidecars,
+            number: self.next_step_number(),
         })
     }
 
@@ -2518,12 +2553,14 @@ impl Session {
     }
 
     fn redo_checked_step(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
+        self.hold_keyword_rows(cmd::keywords::Hold::Rows);
         let mut e = self.redo.pop().ok_or_else(|| EngineError::Other("nothing to redo".into()))?;
         match e.label.as_str() {
             cmd::missing::RELINK_LABEL => e.op = cmd::missing::redo_relink(&self.catalog, e.op),
             cmd::missing::FIND_LABEL => cmd::missing::redo_find(&self.catalog, &mut e.op),
             _ => {}
         }
+        let selects = !self.tagged_by_click(&e.op);
         let album_order = self.album_removal_order(&e.op);
         // Finish the drag with its original Auto Sync selection. A new edit
         // clears redo, so hold this entry out of the stack until it commits.
@@ -2549,7 +2586,7 @@ impl Session {
         // (a drag still open takes the redone edit as its start, as a committed one: its end must not put the
         // white balance from before the redo back)
         self.follow_edit_in_interaction(&e.op);
-        self.show_undone(&e.op);
+        self.show_undone(&e.op, selects);
         self.reconcile_view();
         self.forget_stale_subject_requests();
         // (consumed when the command ends: a call outside one must not hold back a later command's write)
@@ -2567,6 +2604,7 @@ impl Session {
             sort,
             preserve_faces: e.preserve_faces.clone(),
             leave_sidecars: e.leave_sidecars,
+            number: e.number,
         });
         Ok(noted(undo_label_text(&e.label).to_string(), note))
     }
@@ -2583,9 +2621,10 @@ impl Session {
     /// versions), that photo becomes the active one, as in Lightroom Classic, so the change is on
     /// screen (issue #293). It joins the selection if it isn't in it; nothing changes for steps
     /// that touch several photos or files, or for a photo not in the current view. Album
-    /// membership changes handle their own selection in `follow_album_change`.
-    fn show_undone(&mut self, op: &Op) {
-        let Some(id) = single_photo(op, 0) else { return };
+    /// membership changes handle their own selection in `follow_album_change`. `selects` is off for a
+    /// click of Tag Photos by Clicking (`tagged_by_click`).
+    fn show_undone(&mut self, op: &Op, selects: bool) {
+        let Some(id) = single_photo(op, 0).filter(|_| selects) else { return };
         if self.selection.active == Some(id) || !self.visible().contains(&id) {
             return;
         }
