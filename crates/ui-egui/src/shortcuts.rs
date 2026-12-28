@@ -985,6 +985,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
             data.get_temp_mut_or_default::<Vec<&'static str>>(deferred_branch_key()).extend(claimed_branch.into_iter().map(|(_, (id, _, _))| id));
         });
     }
+    crate::panels::keywords::handle_delete_key(app, ctx);
     if app.recording_shortcut.is_none()
         && app.ui.name_edit.is_none()
         && app.ui.card_name.is_none()
@@ -1536,6 +1537,39 @@ fn tool_takes_delete(app: &LightcraftApp) -> bool {
 /// on Delete Permanently only then.
 pub(crate) fn delete_key_deletes_permanently(app: &LightcraftApp) -> bool {
     !tool_takes_delete(app) && trashed_selection(app).is_some()
+}
+
+/// A key press taken from the input: the first of a held key, or only its repeats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Press {
+    First,
+    Repeat,
+}
+
+/// Takes Delete and Backspace, and the key the user gave Delete Photo, from this pass's input, for a control that keeps
+/// them from the photo. The keys of a focused control (Enter, Space, Tab, the arrows) stay: they never reach the photo
+/// from there ([`keyboard_owned`]).
+pub(crate) fn take_delete(app: &LightcraftApp, ctx: &egui::Context) -> Option<Press> {
+    let bound = shortcut_of(&app.ui.settings.keymap, "photo.delete")
+        .and_then(parse)
+        .filter(|(_, k)| !matches!(k, Key::Enter | Key::Space | Key::Tab | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown));
+    let mut taken = None;
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            let egui::Event::Key { key, physical_key, pressed: true, repeat, modifiers } = e else { return true };
+            let plain = modifiers.is_none() && matches!(key, Key::Delete | Key::Backspace);
+            if !plain && !bound.is_some_and(|(m, k)| key_matches(*key, *physical_key, *modifiers, m, k)) {
+                return true;
+            }
+            if !repeat {
+                taken = Some(Press::First);
+            } else if taken.is_none() {
+                taken = Some(Press::Repeat);
+            }
+            false
+        });
+    });
+    taken
 }
 
 /// Delete acts on what's being edited: the active mask in the Masking panel; never the photo while retouching (spots

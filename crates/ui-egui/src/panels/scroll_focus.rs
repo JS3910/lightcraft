@@ -50,6 +50,13 @@ fn navigation_key() -> egui::Id {
     egui::Id::unique("lc-focus-walk-key")
 }
 
+/// The panel being drawn moved the focus on itself, as when the control that had it went: [`reveal_focus`] follows it, as it
+/// does a key that walks the focus.
+pub(crate) fn follow_focus(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(navigation_key(), pass));
+}
+
 /// A shortcut can move to a particular control from outside its panel, even from no focus at all.
 pub(crate) fn reveal_requested(ctx: &egui::Context, target: egui::Id) {
     let pass = ctx.cumulative_pass_nr();
