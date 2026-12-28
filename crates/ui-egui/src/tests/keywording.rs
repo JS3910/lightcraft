@@ -4,6 +4,7 @@ mod add;
 mod boxes;
 mod dialogs;
 mod edit_text;
+mod keys;
 mod list;
 mod on_photo;
 mod set;

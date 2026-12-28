@@ -29,7 +29,8 @@ pub(in crate::panels) fn held_offset(ctx: &egui::Context) -> Option<f32> {
 /// `top`) grows or shrinks: a keyword ticked or unticked in the list, another selection. Without it
 /// a long tree slides away from under the pointer by a row of chips each time. It holds only while
 /// the box's top is scrolled out of sight (at the top of the panel the box is watched growing) and
-/// while the change does not come from the box itself (the pointer on it, or typing in its field).
+/// while the change does not come from the box itself (the pointer on it, typing in its field, or a key that took the
+/// focused keyword off: the panel then follows the focus).
 pub(super) fn hold_list_in_place(ui: &mut egui::Ui, top: f32) {
     // A sizing or measuring run draws the box at another width and height than the real pass: its numbers are not
     // the box's, and would make the real pass look like it had grown.
@@ -51,7 +52,7 @@ pub(super) fn hold_list_in_place(ui: &mut egui::Ui, top: f32) {
     let old_box = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + before).intersect(ui.clip_rect());
     let on_box = ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| old_box.contains(p));
     let typing = field_focused(ui.ctx()) || crate::text_field::focused(ui.ctx(), ENTER_FIELD);
-    if on_box || typing {
+    if on_box || typing || super::keys::focus_moved(ui.ctx()) {
         return;
     }
     ui.data_mut(|d| d.insert_temp(egui::Id::unique(HOLD), (grew, pass)));

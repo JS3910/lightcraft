@@ -46,6 +46,13 @@ pub(crate) fn field_focused(ctx: &egui::Context) -> bool {
     owner.is_some_and(|owner| focused(ctx, owner.field()))
 }
 
+/// Moves the focus to the Add keyword field, once it is drawn in this pass.
+pub(super) fn focus_field(ctx: &egui::Context) {
+    if let Some(owner) = ctx.data(|d| d.get_temp::<Owner>(egui::Id::unique("kw-input").with("owner"))) {
+        craft::ui::runtime::focus::request(ctx, FocusTarget::Id(owner.field()));
+    }
+}
+
 fn focused(ctx: &egui::Context, field: egui::Id) -> bool {
     craft::ui::runtime::focus::focused_rec(ctx).is_some_and(|rec| rec.stop.id == field)
 }
