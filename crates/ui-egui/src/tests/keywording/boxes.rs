@@ -185,10 +185,18 @@ fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
     fn click(h: &mut Headless, id: &str) {
         ask(h, "ui.clickWidget", json!({"id": id}));
     }
-    let acts: [(&str, Act); 14] = [
+    let acts: [(&str, Act); 15] = [
         ("a suggestion", |h| click(h, "kwSuggest:Weddings")),
         ("a keyword's ×", |h| click(h, "keywordChipRemove:Weddings")),
-        ("a keyword's name", |h| click(h, "keywordChip:beach")),
+        ("a keyword's name, its menu given up", |h| {
+            click(h, "keywordChip:beach");
+            assert!(has(h, "keywordChipMenu:show"), "the menu is open");
+            ask(h, "ui.key", json!({"key": "Escape"}));
+        }),
+        ("a keyword's name and a row of its menu", |h| {
+            click(h, "keywordChip:Weddings");
+            click(h, "keywordChipMenu:remove");
+        }),
         ("a set place", |h| click(h, "kwSet:1")),
         ("a box's title", |h| click(h, "section:keywordTagging")),
         ("a tick", |h| click(h, "keywordCheck:beach")),
@@ -222,7 +230,7 @@ fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
             click(h, "button:dialogCancel");
             assert!(h.app.ui.dialog.is_none(), "the dialog is gone");
         }),
-        ("a keyword, let go over the photos", |h| press_and_slide_off(h, "keywordChip:Weddings")),
+        ("a keyword's ×, let go over the photos", |h| press_and_slide_off(h, "keywordChipRemove:Weddings")),
         ("a row, dropped on the photos", |h| press_and_slide_off(h, "keywordRow:beach")),
     ];
     for (what, act) in acts {
