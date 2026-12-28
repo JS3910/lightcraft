@@ -281,28 +281,22 @@ fn tab_between_add_and_painter_preserves_distinct_drafts_and_native_caret_edits(
     let before: Vec<_> = photos.iter().map(|id| keywords(&h, *id)).collect();
     let undo = h.app.session.undo.len();
     type_keywords(&mut h, "kept add draft");
-    // The four view choices are real keyboard stops between the two text fields.
-    // Follow their displayed order and assert the actual focused owner at every step.
-    let through_views = |h: &mut Headless, reverse: bool| {
-        let names = if reverse { ["willExport", "containing", "keywords", "enter"] } else { ["enter", "keywords", "containing", "willExport"] };
-        for name in names {
-            let key = format!("keywordView:{name}");
-            let expected = h.app.widget_hits.iter().find(|(k, _)| k == &key).expect("real view choice").1.id;
-            // (the keyword chips, the set and the suggestions are real stops too, between the last view choice and the
-            // painter's field)
-            for _ in 0..40 {
-                ask(h, "ui.key", json!({"key": "Tab", "shift": reverse}));
-                if craft::ui::runtime::focus::focused_rec(&h.view.ctx).map(|r| r.stop.id) == Some(expected) {
-                    break;
-                }
+    // Edit as Text is a real keyboard stop between the two text fields (the keyword chips, the set and the suggestions are
+    // too), and the focus alone does not open it.
+    let through_button = |h: &mut Headless, reverse: bool| {
+        let expected = h.app.widget_hits.iter().find(|(k, _)| k == "button:keywordEditText").expect("the button").1.id;
+        for _ in 0..120 {
+            ask(h, "ui.key", json!({"key": "Tab", "shift": reverse}));
+            if craft::ui::runtime::focus::focused_rec(&h.view.ctx).map(|r| r.stop.id) == Some(expected) {
+                break;
             }
-            assert_eq!(craft::ui::runtime::focus::focused_rec(&h.view.ctx).map(|r| r.stop.id), Some(expected), "Tab at {name}");
-            assert_eq!(h.app.ui.keywording_view, crate::state::KeywordingView::Keywords, "focus alone does not select a view");
         }
+        assert_eq!(craft::ui::runtime::focus::focused_rec(&h.view.ctx).map(|r| r.stop.id), Some(expected));
+        assert!(!h.app.widgets.iter().any(|(id, _)| id == "field:enterKeywords"));
     };
-    through_views(&mut h, false);
+    through_button(&mut h, false);
     let painter = crate::text_field::id("field:keywordPainter");
-    for _ in 0..40 {
+    for _ in 0..120 {
         ask(&mut h, "ui.key", json!({"key": "Tab"}));
         if craft::ui::runtime::focus::focused_rec(&h.view.ctx).map(|rec| rec.stop.id) == Some(painter) {
             break;
@@ -310,8 +304,13 @@ fn tab_between_add_and_painter_preserves_distinct_drafts_and_native_caret_edits(
     }
     assert_eq!(craft::ui::runtime::focus::focused_rec(&h.view.ctx).map(|rec| rec.stop.id), Some(painter));
     ask(&mut h, "ui.text", json!({"text": "Weddings"}));
-    through_views(&mut h, true);
-    ask(&mut h, "ui.key", json!({"key": "Tab", "shift": true}));
+    through_button(&mut h, true);
+    for _ in 0..120 {
+        ask(&mut h, "ui.key", json!({"key": "Tab", "shift": true}));
+        if crate::panels::keywords::field_focused(&h.view.ctx) {
+            break;
+        }
+    }
     assert!(crate::panels::keywords::field_focused(&h.view.ctx), "Shift+Tab returns to the real add field");
     assert_eq!(h.app.ui.keyword_painter_text, "Weddings");
     let draft = h.view.ctx.data(|d| d.get_temp::<String>(egui::Id::unique("kw-input"))).unwrap_or_default();
@@ -330,21 +329,4 @@ fn tab_between_add_and_painter_preserves_distinct_drafts_and_native_caret_edits(
     assert!(!h.app.widgets.iter().any(|(id, _)| id == "field:keywordPainter"), "the keyword is fixed while tagging is on");
     assert_eq!(h.app.session.undo.len(), undo, "drafts and enabling the painter do not edit photos");
     assert_eq!(photos.iter().map(|id| keywords(&h, *id)).collect::<Vec<_>>(), before);
-}
-
-#[test]
-fn keyword_view_changes_are_read_only_for_mixed_photo_selection() {
-    let (mut h, photos) = setup();
-    ask(&mut h, "engine.execute", json!({"command":"photo.setMeta", "params":{"ids":[photos[0]], "addKeywords":["Trips|Coast"]}}));
-    let before = photos.iter().map(|id| keywords(&h, *id)).collect::<Vec<_>>();
-    let selection = h.app.session.selection.clone();
-    let undo = h.app.session.undo.len();
-    for (id, visible) in [("containing", "keywordContaining:Trips"), ("willExport", "keywordExport:existing"), ("keywords", "keywordChip:existing")] {
-        ask(&mut h, "ui.clickWidget", json!({"id": format!("keywordView:{id}")}));
-        assert!(h.app.widgets.iter().any(|(name, _)| name == visible), "{visible}");
-        assert_eq!(h.app.session.selection.ids, selection.ids);
-        assert_eq!(h.app.session.selection.active, selection.active);
-        assert_eq!(h.app.session.undo.len(), undo);
-        assert_eq!(photos.iter().map(|id| keywords(&h, *id)).collect::<Vec<_>>(), before);
-    }
 }

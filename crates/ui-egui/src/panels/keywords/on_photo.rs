@@ -1,4 +1,5 @@
-//! On This Photo: the field that adds keywords, the selection's keywords as capsules, and what a capsule does.
+//! On This Photo: the field that adds keywords, the selection's keywords as capsules, and what a capsule does. The
+//! button under them opens the keywords as text in their place (`edit_text.rs`).
 
 use craft::ui::contract::{Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::display::{Divider, Elide, Shade, Text};
@@ -10,14 +11,12 @@ use serde_json::json;
 
 use super::add::add_field;
 use super::capsule::{Capsule, Drawn};
-use super::edit_text::{enter_keywords, leave_enter_keywords};
+use super::edit_text::{edit_box, is_open, open_button};
 use super::hold::kept_room;
 use super::keys::{keep_focus, saw};
 use super::model::{Chip, Group, Line, is_shown, lines, measured, path_lines};
-use super::views::{names_row, view_switch};
 use super::{boxes, note};
 use crate::LightcraftApp;
-use crate::state::KeywordingView;
 use crate::widgets::{measuring, text_button};
 
 /// On This Photo: the field that adds keywords and the keywords of `selection`, which all have the keywords `have`.
@@ -34,16 +33,12 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[Phot
             let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
             add_field(app, ui, selection, have);
             ui.add_space(gap.item);
-            let view = app.ui.keywording_view;
-            view_switch(app, ui);
-            if view == KeywordingView::Enter && app.ui.keywording_view != view {
-                leave_enter_keywords(app, ui, selection);
-            }
-            ui.add_space(gap.item);
-            match app.ui.keywording_view {
-                KeywordingView::Enter => enter_keywords(app, ui, selection),
-                KeywordingView::Keywords => chip_row(app, ui, selection),
-                _ => names_row(app, ui),
+            if is_open(ui.ctx()) {
+                edit_box(app, ui, selection);
+            } else {
+                chip_row(app, ui, selection);
+                ui.add_space(gap.item);
+                open_button(app, ui, selection);
             }
         });
     });

@@ -1257,13 +1257,14 @@ fn pressed_commands(
     // one runs Back; after a click on the control it still runs its command too.
     // Tagging photos by clicking ends before that, so the control keeps the focus then (after Lights Out, which also goes
     // first). One press ends one thing: the repeats of an Escape still held run nothing (the runtime routes none of
-    // them, but they are in the raw keys).
+    // them, but they are in the raw keys). A refused Edit as Text goes before all of these, wherever the focus is.
     let tagging = crate::panels::keywords::tagging::clicking(app).is_some();
     let mut escape_spent = escape_repeats(ctx);
-    if window_escape
+    let free = window_escape && !popup_open && !crate::text_field::typing(ctx);
+    if free && crate::panels::keywords::give_up_refused_text(ctx) {
+        escape_spent = true;
+    } else if free
         && !tagging
-        && !popup_open
-        && !crate::text_field::typing(ctx)
         && let Some(rec) = craft::ui::runtime::focus::focused_rec(ctx)
     {
         ctx.memory_mut(|m| m.surrender_focus(rec.stop.root));

@@ -108,7 +108,7 @@ fn the_key_starts_and_stops() {
     assert_eq!(h.app.session.tagging(), None);
     assert_eq!(focused(&h).as_deref(), Some("field:keywordPainter"));
     ask(&mut h, "ui.text", json!({"text": "Weddings"}));
-    click(&mut h, "keywordView:keywords");
+    click(&mut h, "keywordScope");
     tagging_key(&mut h);
     assert_eq!(h.app.session.tagging(), Some("Weddings"));
     tagging_key(&mut h);
