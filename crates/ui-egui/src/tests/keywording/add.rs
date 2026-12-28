@@ -229,6 +229,41 @@ fn a_new_keyword_can_be_made_beside_one_called_the_same() {
     }
 }
 
+// Given a narrow panel and a default parent with a long name,
+// when a name two keywords have is typed,
+// then what is painted tells the two apart, and says where the new keyword would go.
+#[test]
+fn a_narrow_list_says_where_each_keyword_is() {
+    // the letters painted in a widget (a line cut by its button lacks the ones cut)
+    fn letters(h: &Headless, id: &str) -> String {
+        let r = rect(h, id);
+        let mut out = String::new();
+        for shape in h.view.painted_shapes() {
+            if let egui::Shape::Text(text) = shape
+                && r.contains(text.pos + text.galley.rect.center().to_vec2())
+            {
+                out.extend(text.galley.rows.iter().flat_map(|row| &row.glyphs).map(|g| g.chr));
+                out.push('\n');
+            }
+        }
+        out
+    }
+    let (mut h, _) = two_selected();
+    let next = others(&mut h);
+    let two = ["Travel|Europe|2024 Summer|Rome", "Travel|Europe|2024 Winter|Rome"];
+    ask(&mut h, "engine.execute", json!({"command": "photo.setMeta", "params": {"ids": [next[1]], "keywords": two}}));
+    ask(&mut h, "engine.execute", json!({"command": "keyword.create", "params": {"name": "Everything new|Inbox of new keywords"}}));
+    ask(&mut h, "engine.execute", json!({"command": "keyword.setDefaultParent", "params": {"keyword": "Everything new|Inbox of new keywords"}}));
+    ask(&mut h, "ui.set", json!({"rightWidth": 250}));
+    typed(&mut h, "rome");
+    for (k, tell) in two.iter().zip(["Summer", "Winter"]) {
+        let line = letters(&h, &format!("kwComplete:{k}"));
+        assert!(line.contains("Rome") && line.contains(tell), "{line:?} for {k}");
+    }
+    let line = letters(&h, "kwCompleteCreate");
+    assert!(line.contains("“rome”") && line.contains("inside") && line.contains("new keywords"), "{line:?}");
+}
+
 // Given the offers under the box, a click on one gives that keyword to the selected photos; a
 // click on the "create" line gives what was typed. Keywords typed before a comma go along.
 #[test]

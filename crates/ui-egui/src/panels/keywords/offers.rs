@@ -150,16 +150,55 @@ pub(crate) fn offers(catalog: &Catalog, current: &[String], typed: &str) -> Offe
     Offers { keywords, create, known }
 }
 
+/// Between a keyword's own name and where it is, on one line.
+const DOT: &str = "   ·   ";
+
+/// The line of the offer `k` within `room` (as `measure` measures text): its own name, then the keywords it is
+/// inside. The place is cut from the front, so the level nearest the keyword stays. Among `offers` of the same name
+/// the place is what tells them apart: it keeps at least half the room, and where the ends left are the same too, the
+/// levels they share are cut from the end.
+fn offer_line(k: &str, offers: &[String], room: f32, measure: impl Fn(&str) -> f32) -> String {
+    use lightcraft_catalog::keywords::SEP;
+    let split = |k: &str| k.rsplit_once(SEP).map_or((String::new(), k.to_owned()), |(place, name)| (place.to_owned(), name.to_owned()));
+    let (place, name) = split(k);
+    if place.is_empty() {
+        return chip_label(&name, false, room, &measure);
+    }
+    let rivals: Vec<String> = offers.iter().filter(|o| !same(o, k)).map(|o| split(o)).filter(|(_, n)| same(n, &name)).map(|(p, _)| p).collect();
+    let after = |place: &str| measure(&format!("{DOT}{place}"));
+    let kept = if rivals.is_empty() { 0.0 } else { after(&place.replace(SEP, " › ")).min(room / 2.0) };
+    let name = chip_label(&name, false, room - kept, &measure);
+    let left = room - measure(&name);
+    let mut shown = chip_label(&place, false, left, after);
+    if let Some(end) = shown.strip_prefix('…').map(str::to_lowercase) {
+        // how many levels it shares at the end with the ones whose end reads the same
+        let alike = rivals.iter().filter(|r| r.replace(SEP, " › ").to_lowercase().ends_with(&end));
+        let shared = alike.map(|r| place.rsplit(SEP).zip(r.rsplit(SEP)).take_while(|(a, b)| same(a, b)).count()).max().unwrap_or(0);
+        let differs: Vec<&str> = place.split(SEP).collect();
+        let differs = differs.get(..differs.len().saturating_sub(shared)).unwrap_or_default().join("|");
+        if shared > 0 && !differs.is_empty() {
+            let head = chip_label(&differs, false, left, |s| after(&format!("{s} › …")));
+            if head != "…" {
+                shown = format!("{head} › …");
+            }
+        }
+    }
+    // (no room for any of it: the name alone)
+    if shown == "…" { name } else { format!("{name}{DOT}{shown}") }
+}
+
 /// The offers under the Add keyword box (`below` is the box): the library's keywords matching
 /// what is typed, each by its own name with the keyword it is inside after it, the one at `at`
-/// highlighted (↑ / ↓); then the new keyword the name can make. They go above the box where the
-/// window has no room for them under it. Returns the keyword clicked and where the offers were
-/// drawn.
+/// highlighted (↑ / ↓); then the new keyword the name can make, with where it would go under it
+/// when one line has no room for both. They go above the box where the window has no room for them
+/// under it. Returns the keyword clicked and where the offers were drawn.
 pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at: Option<&str>) -> (Option<String>, egui::Rect) {
     use egui::emath::GuiRounding as _;
     use egui::{Align2, Sense, vec2};
     use lightcraft_catalog::keywords::SEP;
     const ROW_HEIGHT: f32 = 24.0;
+    // a line with a second, smaller one under it
+    const TWO_LINES: f32 = 42.0;
     // what a line's button keeps free beside its text
     const ROW_SIDES: f32 = 32.0;
     let t = Tokens::get(ui.ctx());
@@ -174,10 +213,28 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
     let window = ui.ctx().content_rect();
     let create = usize::from(offers.create.is_some());
     let wanted = offers.keywords.len() + create;
+    let wide = |s: &str, role| ui.painter().layout_no_wrap(s.to_string(), Tokens::role(ui, role), t.text).size().x;
+    // (a point less than there is: rounding must not have the button cut the line again)
+    let room = width - ROW_SIDES - 1.0;
+    let titled = |name: &str| crate::i18n::tr_format!("New keyword “{name}”", name = name);
+    let inside = |parent: &str| crate::i18n::tr_format!("inside {parent}", parent = parent);
+    // the new keyword's title, where it goes, and whether that takes a line of its own
+    let (title, parent) = offers.create.as_deref().map_or_else(Default::default, |new| {
+        let (parent, name) = new.rsplit_once(SEP).unwrap_or(("", new));
+        (titled(name), parent.replace(SEP, " › "))
+    });
+    let one_line = if parent.is_empty() { title.clone() } else { format!("{title}{DOT}{}", inside(&parent)) };
+    let two_lines = !parent.is_empty() && wide(&one_line, TypeRole::Label) > room;
+    let new_height = if two_lines { TWO_LINES } else { ROW_HEIGHT };
+    // one row alone is what Return gives: the highlighted keyword, else the one it creates or the one called so
+    let new_lit = at.is_some() && at == offers.create.as_deref();
+    let lit = at.and_then(|k| offers.keywords.iter().position(|x| x == k));
+    let new_alone = new_lit || (lit.is_none() && !offers.known);
     let height = |rows: usize| {
         // Create shares a divider with the matching keywords only when both are shown.
         let separator = if create == 1 && rows > 1 { divider_height + 2.0 * divider_gap } else { 0.0 };
-        frame_margin.y + rows as f32 * ROW_HEIGHT + separator
+        let taller = if create == 1 && (rows > 1 || new_alone) { new_height - ROW_HEIGHT } else { 0.0 };
+        frame_margin.y + rows as f32 * ROW_HEIGHT + taller + separator
     };
     let fits = |room: f32| (1..=wanted).rev().find(|&rows| height(rows) + field_gap <= room).unwrap_or(0);
     if wanted == 0 {
@@ -187,10 +244,7 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
     let (under, above) = (fits(room_under), fits(room_above));
     // where no side fits a row, one row goes on the side with more room
     let (over, rows) = if above == 0 && under == 0 { (room_above > room_under, 1) } else { (above > under, above.max(under)) };
-    let lit = at.and_then(|k| offers.keywords.iter().position(|x| x == k));
-    // one row alone is what Return gives: the highlighted keyword, else the one it creates or the one called so
-    let new_lit = at.is_some() && at == offers.create.as_deref();
-    let new = offers.create.as_ref().filter(|_| rows > 1 || new_lit || (lit.is_none() && !offers.known));
+    let new = offers.create.as_ref().filter(|_| rows > 1 || new_alone);
     // the keywords shown: those up to the highlighted one when not all fit
     let count = rows - usize::from(new.is_some());
     let first = lit.map_or(0, |a| a.saturating_add(1).saturating_sub(count)).min(offers.keywords.len().saturating_sub(count));
@@ -208,31 +262,32 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
         frame.show(ui, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
-            let wide = |ui: &egui::Ui, s: &str| ui.painter().layout_no_wrap(s.to_string(), Tokens::role(ui, TypeRole::Body), t.text).size().x;
-            // a line: the keyword's own name, then where it is; the framework's push button, as wide
+            // a line, with `under` in smaller letters under it; the framework's push button, as wide
             // as the offers, whose text starts at its edge
-            let line = |ui: &mut egui::Ui, id: egui::Id, name: String, place: &str, said: &str, lit: bool, tip: Option<String>| {
-                let (r, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
+            let line = |ui: &mut egui::Ui, id: egui::Id, text: String, under: Option<String>, said: &str, lit: bool, tip: Option<String>| {
+                let high = if under.is_some() { TWO_LINES } else { ROW_HEIGHT };
+                let (r, _) = ui.allocate_exact_size(vec2(width, high), Sense::hover());
                 if lit {
                     // (a ghost button looks the same selected or not)
                     ui.painter().rect(r, 4.0, t.hover, egui::Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
                 }
-                let text = if place.is_empty() { name } else { format!("{name}   ·   {place}") };
                 let mut button =
                     Button::new(said.to_owned()).painted(text).id(id).variant(craft::theme::Variant::GHOST).align(HAlign::Start).selected(lit);
+                if let Some(under) = under {
+                    button = button.detail(under);
+                }
                 if let Some(tip) = tip {
                     button = button.tooltip(tip);
                 }
-                let shown = button.show_at(ui, r);
-                (r, shown)
+                button.show_at(ui, r)
             };
             for k in listed {
-                let (place, name) = k.rsplit_once(SEP).unwrap_or(("", k));
                 let whole = k.replace(SEP, " › ");
                 let lit = at == Some(k.as_str());
-                let name = chip_label(name, false, width - ROW_SIDES, |s| wide(ui, s));
-                let place = place.replace(SEP, " › ");
-                let (_, shown) = line(ui, egui::Id::unique(("keyword-offer", k.to_lowercase())), name, &place, &whole, lit, None);
+                let text = offer_line(k, &offers.keywords, room, |s| wide(s, TypeRole::Label));
+                // (the whole path, where the line cuts it)
+                let tip = text.contains('…').then(|| whole.clone());
+                let shown = line(ui, egui::Id::unique(("keyword-offer", k.to_lowercase())), text, None, &whole, lit, tip);
                 if !measuring(ui) {
                     crate::widgets::register_response(format!("kwComplete:{k}"), shown.response.rect, &shown.response);
                     if lit {
@@ -250,19 +305,20 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
                     Divider::horizontal().show_at(ui, divider);
                     ui.add_space(divider_gap);
                 }
-                let (place, name) = new.rsplit_once(SEP).unwrap_or(("", new));
-                let titled = |name: &str| crate::i18n::tr_format!("New keyword “{name}”", name = name);
-                let place =
-                    if place.is_empty() { String::new() } else { crate::i18n::tr_format!("inside {parent}", parent = place.replace(SEP, " › ")) };
-                let said = if place.is_empty() { titled(name) } else { format!("{}, {place}", titled(name)) };
+                let said = if parent.is_empty() { title.clone() } else { format!("{title}, {}", inside(&parent)) };
                 // (Return gives the highlighted offer, or the keyword called so, while there is one)
                 let tip = if at.is_none() && !offers.known {
                     Some(crate::i18n::tr("Return creates this keyword and gives it to the selected photos").to_owned())
                 } else {
-                    // (where it goes, which a narrow panel cuts)
-                    (!place.is_empty()).then(|| said.clone())
+                    // (the whole place, which a narrow panel cuts)
+                    (!parent.is_empty()).then(|| said.clone())
                 };
-                let (_, shown) = line(ui, egui::Id::unique("keyword-offer-create"), titled(name), &place, &said, new_lit, tip);
+                let (text, under) = if two_lines {
+                    (title, Some(inside(&chip_label(&parent, false, room, |s| wide(&inside(s), TypeRole::Caption)))))
+                } else {
+                    (one_line, None)
+                };
+                let shown = line(ui, egui::Id::unique("keyword-offer-create"), text, under, &said, new_lit, tip);
                 if !measuring(ui) {
                     crate::widgets::register_response("kwCompleteCreate", shown.response.rect, &shown.response);
                     if new_lit {
@@ -356,6 +412,26 @@ mod tests {
         assert!(heights().any(|h| !drawn(h, Some("Old harbour")).1), "no height had room for one row only");
         assert_eq!(drawn(200.0, Some("Old harbour")), (true, true), "both where there is room");
         assert!(heights().all(|h| drawn(h, None).1), "without a highlight Return creates the new one: it shows");
+    }
+
+    /// Keywords of one name read differently however little room there is for where they are: the levels that differ
+    /// stay, the ones they share go.
+    #[test]
+    fn offers_of_one_name_read_differently_when_cut() {
+        let chars = |s: &str| s.chars().count() as f32;
+        for (paths, tells) in [
+            (["Travel|Europe|2024 Summer|Rome", "Travel|Europe|2024 Winter|Rome"], ["Summer", "Winter"]),
+            (["Trip 1|Southern Europe|Italy|Rome", "Trip 2|Southern Europe|Italy|Rome"], ["Trip 1", "Trip 2"]),
+            (["Summer|A place of a very long name", "Winter|A place of a very long name"], ["Summer", "Winter"]),
+        ] {
+            let paths = paths.map(str::to_owned);
+            for (k, tell) in paths.iter().zip(tells) {
+                let line = offer_line(k, &paths, 26.0, chars);
+                assert!(line.contains(tell) && chars(&line) <= 26.0, "{line:?} for {k}");
+            }
+        }
+        let alone = ["Places|Italy|Rome".to_owned()];
+        assert_eq!(offer_line(&alone[0], &alone, 40.0, chars), "Rome   ·   Places › Italy", "whole where it fits");
     }
 
     /// The offer Return takes looks different from the others.

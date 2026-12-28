@@ -80,7 +80,15 @@ fn confirm_text_prompt(
         .to_string());
     }
     p[key] = json!(value.trim());
-    app.run(command, p)
+    let done = app.run(command, p);
+    // a name several keywords have is refused in the words of the other keyword fields, not the command's own
+    if command == "keyword.setShortcut"
+        && done.is_err()
+        && let Some(e) = value.split(',').find_map(|k| app.session.catalog.resolve_typed(k).one().err())
+    {
+        return Err(crate::panels::keywords::several(&e));
+    }
+    done
 }
 
 /// Keep the saved conditions the editor still shows when replacing the editable rule group.
