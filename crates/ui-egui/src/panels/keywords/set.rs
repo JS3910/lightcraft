@@ -1,18 +1,26 @@
 //! Your Keyword Set: nine keywords on ⌥1–⌥9.
 
-use craft::ui::buttons::Button;
-use craft::ui::contract::{Props as _, Show as _};
+use craft::behavior::Mixed;
+use craft::ui::buttons::{Button, ToggleButton};
+use craft::ui::contract::{Bind, Props as _, Show as _};
+use craft::ui::primitives::IconSpec;
 use egui::vec2;
 use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
 use super::boxes;
 use crate::LightcraftApp;
+use crate::icons::Icon;
+use crate::panels::detail::host::IconGlyph;
 use crate::theme::Tokens;
 use crate::widgets::measuring;
 
+/// The columns the set's places stand in.
+const COLUMNS: usize = 2;
+
 /// Your Keyword Set: pick a set, then nine buttons (⌥1–⌥9) that toggle its keywords on the photos of
-/// `selection`, greyed without one; "Save as Set…" keeps the current nine under a name.
+/// `selection`, greyed without one; "Save as Set…" keeps the current nine under a name. A check marks a keyword
+/// every selected photo has, a dash one that only some have.
 pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     boxes::fold_box(app, ui, boxes::SET, "Your Keyword Set", |app, ui| keyword_set(app, ui, selection));
 }
@@ -103,8 +111,9 @@ fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
         ui.label(egui::RichText::new(hint).color(t.text_dim));
         return;
     }
-    let bw = ((ui.available_width() - 8.0) / 3.0).floor().max(40.0);
-    egui::Grid::new("kw-set-grid").num_columns(3).spacing([4.0, 4.0]).show(ui, |ui| {
+    // (three columns would leave a marked keyword no room for its name)
+    let bw = ((ui.available_width() - 4.0) / COLUMNS as f32).floor().max(40.0);
+    egui::Grid::new("kw-set-grid").num_columns(COLUMNS).spacing([4.0, 4.0]).show(ui, |ui| {
         for (i, k) in kws.iter().enumerate() {
             // an empty slot: an idle button, so the others keep their ⌥ keys
             if k.is_empty() {
@@ -118,7 +127,7 @@ fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
                 if !measuring(ui) {
                     crate::widgets::register_response(format!("kwSetEmpty:{}", i + 1), rect, &shown.response);
                 }
-                if i % 3 == 2 {
+                if i % COLUMNS == COLUMNS - 1 {
                     ui.end_row();
                 }
                 continue;
@@ -126,19 +135,22 @@ fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
             let chip = chips.iter().find(|c| lightcraft_catalog::keywords::same(&c.path, &lightcraft_catalog::keywords::clean(k)));
             let on = chip.is_some_and(|c| c.on_all());
             let some = chip.is_some() && !on;
-            let short = format!("{}{}", k.rsplit('|').next().unwrap_or(k), if some { " *" } else { "" });
+            let mark = if some { Some(IconGlyph(Icon::Minus)) } else { on.then_some(IconGlyph(Icon::Check)) };
             let (rect, _) = ui.allocate_exact_size(vec2(bw, 22.0), egui::Sense::hover());
             let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
             let name = format!("{} — {}", k.replace('|', " › "), crate::shortcuts::keyword_set_key(i + 1, mac));
-            let shown = Button::new(name.clone())
-                .painted(short)
+            let state = if some { Mixed::Mixed } else { Mixed::Same(on) };
+            let mut button = ToggleButton::new(name.clone(), Bind::given(state))
+                .painted(k.rsplit('|').next().unwrap_or(k).to_owned())
                 .id_salt(("kw-set-slot", i))
                 .size(craft::theme::ControlSize::Sm)
                 .variant(craft::theme::Variant::GHOST)
-                .selected(on)
                 .enabled(usable)
-                .tooltip(name)
-                .show_at(ui, rect);
+                .tooltip(name);
+            if let Some(mark) = &mark {
+                button = button.trailing_icon(IconSpec::glyph(mark));
+            }
+            let shown = button.show_at(ui, rect);
             if !measuring(ui) {
                 let r = &shown.response;
                 crate::widgets::register_response(format!("kwSet:{}", i + 1), rect, r);
@@ -147,11 +159,11 @@ fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
                 } else if some {
                     crate::widgets::register_response(format!("kwSetSome:{}", i + 1), rect, r);
                 }
-                if shown.clicked() {
+                if shown.events.committed().is_some() {
                     let _ = app.run("keyword.toggleFromSet", json!({"index": i + 1}));
                 }
             }
-            if i % 3 == 2 {
+            if i % COLUMNS == COLUMNS - 1 {
                 ui.end_row();
             }
         }
