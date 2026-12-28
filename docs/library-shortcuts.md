@@ -188,8 +188,9 @@ keyword and has Stop, and a hint at the pointer says what a click does. Pressed 
 
 Outside the grid (a photo large, People, the Map, full screen, a slideshow) tagging waits: nothing reacts, `Esc` does what
 it does there, and back in the grid tagging goes on. While it waits the key goes to the grid. Lights Out doesn't count as
-leaving the grid. One `Esc` ends one thing: an open menu, a text edit, a drag and Lights Out go before tagging, and
-tagging goes before the focus on a control.
+leaving the grid. One `Esc`, however long it is held, ends one thing: an open menu, a text edit, a drag and Lights Out go
+before tagging, and tagging goes before the focus on a control. In a text field with nothing changed the first `Esc` leaves
+the field.
 
 With no keyword in the field, the key opens the Keywords panel and that box, with the cursor in the field. The shortcut
 list names the key only; stopping on a second press and opening the panel are LightCraft's choice. The key can be

@@ -582,7 +582,7 @@ pub fn specs() -> Vec<CommandSpec> {
             always,
             |s, _| {
                 let op = s.catalog.purge_unused_keywords_ops();
-                let r = commit_keywords(s, "Purge Unused Keywords", op, |k| Some(k.to_string()))?;
+                let r = s.purging_tagging(|s| commit_keywords(s, crate::tagging::PURGE, op, |k| Some(k.to_string())))?;
                 Ok(json!({"purged": r["listed"]}))
             }
         ),

@@ -1179,6 +1179,7 @@ pub(crate) fn finish_deferred(app: &mut LightcraftApp, ctx: &egui::Context) {
     if ctx.will_discard() {
         return;
     }
+    leave_unchanged_field(app, ctx);
     crate::panels::edit::guard_value_nudge(app, ctx);
     crate::widgets::drop_value_nudge(ctx);
     let branches = ctx.data_mut(|data| data.remove_temp::<Vec<&'static str>>(deferred_branch_key())).unwrap_or_default();
@@ -1215,6 +1216,21 @@ pub(crate) fn finish_deferred(app: &mut LightcraftApp, ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
+/// While photos are tagged by clicking, an Escape that the text field with the cursor had no use for, with nothing changed
+/// in it to give back, leaves the field: the next one ends tagging. The field has read its keys by now.
+fn leave_unchanged_field(app: &LightcraftApp, ctx: &egui::Context) {
+    use craft::ui::runtime::keys::{Intent, intents_of};
+    if crate::panels::keywords::tagging::clicking(app).is_none() || app.ui.dialog.is_some() || menu_open(ctx) {
+        return;
+    }
+    if let Some(rec) = craft::ui::runtime::focus::focused_rec(ctx).filter(|rec| rec.stop.text)
+        && intents_of(ctx, Some(rec.stop.id), false).untaken(&Intent::Cancel)
+    {
+        crate::text_field::blur_id(ctx, rec.stop.id);
+        ctx.request_repaint();
+    }
+}
+
 /// The keys pressed this frame: the commands to fire, the aliases (command and params) to run, and
 /// whether an unmodified H that no keymap assignment has claimed was pressed (the Masking panel's
 /// pin toggle, see `handle`).
@@ -1236,9 +1252,10 @@ fn pressed_commands(
     // the photos (#5656). When the keyboard put the control in charge (Tab), that is all the Escape does and the next
     // one runs Back; after a click on the control it still runs its command too.
     // Tagging photos by clicking ends before that, so the control keeps the focus then (after Lights Out, which also goes
-    // first); an Escape still held from whatever it ended before is not a new one.
+    // first). One press ends one thing: the repeats of an Escape still held run nothing (the runtime routes none of
+    // them, but they are in the raw keys).
     let tagging = crate::panels::keywords::tagging::clicking(app).is_some();
-    let mut escape_spent = tagging && window_escape && escape_repeats(ctx);
+    let mut escape_spent = escape_repeats(ctx);
     if window_escape
         && !tagging
         && !popup_open
@@ -1317,7 +1334,7 @@ const ACTS_ONCE: [&str; 6] =
 /// The keys of `i` as commands: the commands to fire, the aliases to run and whether an unmodified H was pressed
 /// (see [`pressed_commands`]). `window_edits` are the clipboard events the window took as edit commands and
 /// `window_escape` an Escape it took as Cancel, and `escape_spent` an Escape that only let go of a control the keyboard
-/// had focused: no Escape binding runs for it.
+/// had focused, or the repeat of one held down: no Escape binding runs for it.
 fn pressed_in(
     app: &LightcraftApp,
     i: &egui::InputState,

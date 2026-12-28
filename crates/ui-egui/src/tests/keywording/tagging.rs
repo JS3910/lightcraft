@@ -32,6 +32,18 @@ fn type_in_field(h: &mut Headless, text: &str) {
     ask(h, "ui.text", json!({"text": text}));
 }
 
+/// Presses Esc and keeps it down past the key's repeat delay, for `frames` frames, then lets go.
+fn hold_escape(h: &mut Headless, frames: usize) {
+    let esc = |pressed| egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+    for _ in 0..frames {
+        // (egui marks every press after the first as a repeat)
+        h.events.push(esc(true));
+        h.step();
+    }
+    h.events.push(esc(false));
+    h.settle(SETTLE);
+}
+
 /// Presses Tab until the control `id` has the focus.
 fn tab_to(h: &mut Headless, id: &str) {
     for _ in 0..200 {
@@ -140,6 +152,57 @@ fn the_field_takes_one_keyword() {
     assert_eq!(h.app.session.tagging(), Some("salt, pepper"));
 }
 
+/// The comma of a keyword the new one goes inside doesn't count as a second keyword: the default parent's, or one typed
+/// before the new name. A comma in the new name does.
+#[test]
+fn a_new_keyword_goes_inside_one_with_a_comma() {
+    let (mut h, _) = two_selected();
+    ask(&mut h, "engine.execute", json!({"command": "keyword.create", "params": {"name": "salt, pepper"}}));
+    ask(&mut h, "engine.execute", json!({"command": "keyword.setDefaultParent", "params": {"keyword": "salt, pepper"}}));
+    for typed in ["dusk", "Salt, Pepper|dusk"] {
+        type_in_field(&mut h, typed);
+        assert!(has(&h, "kwCompleteCreate"), "{typed}: offered");
+        key(&mut h, "Enter");
+        assert_eq!(h.app.session.tagging(), Some("salt, pepper|dusk"), "{typed}: {}", toast(&h));
+        click(&mut h, "button:keywordPaint");
+    }
+    for typed in ["beach, dusk", "salt, pepper|beach, dusk"] {
+        type_in_field(&mut h, typed);
+        assert!(!has(&h, "kwCompleteCreate"), "{typed}: not offered");
+        key(&mut h, "Enter");
+        assert_eq!((h.app.session.tagging(), toast(&h).as_str()), (None, "One keyword at a time"), "{typed}");
+    }
+}
+
+/// A new name that no keyword can have is refused in words for people, without the command's id.
+#[test]
+fn a_name_that_cannot_be_is_refused_in_plain_words() {
+    let (mut h, _) = two_selected();
+    type_in_field(&mut h, "dusk*");
+    key(&mut h, "Enter");
+    assert_eq!(h.app.session.tagging(), None);
+    assert!(toast(&h).starts_with("keyword names can't end in “*”"), "{}", toast(&h));
+}
+
+/// Spaces around the levels of a path make no other keyword, in the command and on a photo that was given it elsewhere: a
+/// click takes off what the photo has.
+#[test]
+fn spaces_around_levels_make_no_other_keyword() {
+    let (mut h, ids) = with_places();
+    ask(&mut h, "engine.execute", json!({"command": "tool.keywordPainter", "params": {"keyword": "Places | dusk"}}));
+    assert_eq!(h.app.session.tagging(), Some("Places|dusk"));
+    let id = lightcraft_catalog::PhotoId(ids[1]);
+    let mut meta = h.app.session.catalog.photo(id).unwrap().meta.clone();
+    meta.keywords.push("Places | dusk".into());
+    h.app.session.commit("setup", lightcraft_catalog::Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    h.settle(SETTLE);
+    let photo = format!("thumb:{}", ids[1]);
+    ask(&mut h, "ui.hoverWidget", json!({"id": photo}));
+    assert!(on_screen(&h).contains("Remove “dusk”") && !on_screen(&h).contains("(new keyword)"));
+    click(&mut h, &photo);
+    assert_eq!(keywords_of(&h, ids[1]), ["beach"]);
+}
+
 /// A keyword the library lacks is called new, and the first photo clicked makes it. The hint at the pointer says what a
 /// click does; a click never changes the selection.
 #[test]
@@ -226,6 +289,24 @@ fn tagging_waits_outside_the_grid() {
     assert!(h.app.ui.view == ViewMode::PhotoGrid && has(&h, "taggingBar"), "Start goes to the grid");
 }
 
+/// A slideshow is outside the grid too: a click gives nothing, and Esc ends the slideshow and leaves tagging on.
+#[test]
+fn tagging_waits_in_a_slideshow() {
+    let (mut h, ids) = two_selected();
+    start(&mut h, "dusk");
+    let at = rect(&h, &format!("thumb:{}", ids[1])).center();
+    let play = json!({"command": "view.slideshow", "params": {"interval": 60, "fadeDuration": 0, "preparePreviews": false}});
+    ask(&mut h, "engine.execute", play);
+    assert!(h.app.ui.slideshow.is_some() && !has(&h, "taggingBar"));
+    ask(&mut h, "ui.click", json!({"x": at.x, "y": at.y}));
+    assert!(!h.app.session.catalog.has_keyword("dusk"), "no photo got it");
+    assert_eq!(h.app.session.tagging(), Some("dusk"));
+    assert!(h.app.ui.slideshow.is_some());
+    key(&mut h, "Escape");
+    assert!(h.app.ui.slideshow.is_none() && !h.app.ui.fullscreen, "Esc ends the slideshow");
+    assert!(h.app.session.tagging().is_some() && has(&h, "taggingBar"), "and tagging goes on");
+}
+
 /// In the full-screen preview, the key leaves the preview first: with an empty field the Keywords panel shows, and with
 /// a keyword in it the grid.
 #[test]
@@ -282,6 +363,65 @@ fn one_escape_ends_one_thing() {
     assert_eq!(focused(&h).as_deref(), Some("keywordSetCombo"), "the control keeps the focus");
     key(&mut h, "Escape");
     assert_eq!(focused(&h), None);
+}
+
+/// A drag goes before tagging: Esc gives up the drag alone.
+#[test]
+fn escape_gives_up_a_drag_before_tagging() {
+    let (mut h, _) = two_selected();
+    ask(&mut h, "ui.resize", json!({"width": 1400, "height": 2400}));
+    start(&mut h, "Weddings");
+    let from = rect(&h, "keywordRow:mountains").center();
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.events.extend([egui::Event::PointerMoved(from), button(from, true)]);
+    h.step();
+    let mut at = from;
+    for _ in 0..8 {
+        at.y += 6.0;
+        h.events.push(egui::Event::PointerMoved(at));
+        h.step();
+    }
+    assert_eq!(h.app.ui.dragging_keyword.as_deref(), Some("mountains"));
+    hold_escape(&mut h, 40);
+    assert_eq!((h.app.ui.dragging_keyword.as_deref(), h.app.session.tagging()), (None, Some("Weddings")));
+    h.events.push(button(at, false));
+    h.settle(SETTLE);
+    key(&mut h, "Escape");
+    assert_eq!(h.app.session.tagging(), None);
+}
+
+/// However long Esc is held it ends one thing: a menu and not tagging, full screen and not tagging, tagging and not the
+/// focus Start then has.
+#[test]
+fn a_held_escape_ends_one_thing() {
+    let (mut h, _) = two_selected();
+    start(&mut h, "Weddings");
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:beach", "button": "right"}));
+    assert!(has(&h, "keywordChipMenu:show"));
+    hold_escape(&mut h, 60);
+    assert!(!has(&h, "keywordChipMenu:show") && h.app.session.tagging().is_some(), "the menu");
+    h.app.run("view.fullScreenPreview", json!({})).unwrap();
+    h.settle(SETTLE);
+    hold_escape(&mut h, 60);
+    assert!(!h.app.ui.fullscreen && h.app.session.tagging().is_some(), "full screen");
+    tab_to(&mut h, "button:keywordPaint");
+    hold_escape(&mut h, 60);
+    assert_eq!((h.app.session.tagging(), focused(&h).as_deref()), (None, Some("button:keywordPaint")), "tagging");
+}
+
+/// With the cursor in a field where nothing was typed, the first Esc leaves the field and the next ends tagging.
+#[test]
+fn escape_leaves_an_unchanged_field_and_then_ends_tagging() {
+    for field in ["field:keyword", "field:keywordFilter"] {
+        let (mut h, _) = two_selected();
+        start(&mut h, "Weddings");
+        click(&mut h, field);
+        assert_eq!(focused(&h).as_deref(), Some(field));
+        key(&mut h, "Escape");
+        assert_eq!((focused(&h), h.app.session.tagging()), (None, Some("Weddings")), "{field}");
+        key(&mut h, "Escape");
+        assert_eq!(h.app.session.tagging(), None, "{field}");
+    }
 }
 
 /// Another folder, filter, sort order or selection, closing the panel, folding the box and other settings leave tagging
@@ -362,6 +502,23 @@ fn stop_gives_the_focus_to_start_only_from_the_keyboard() {
         }
         assert_eq!((h.app.session.tagging(), focused(&h)), (None, None), "{at}");
     }
+}
+
+/// A screen reader finds the field and Start by name while tagging is off. While it is on it finds the bar's whole
+/// sentence and both Stops, which start with the word they show and say what they stop.
+#[test]
+fn a_screen_reader_finds_the_box_and_the_bar() {
+    use egui::accesskit::Role;
+    let (mut h, _) = two_selected();
+    let named = |h: &mut Headless, role: Role, name: &str| tree(h).iter().filter(|n| n.role() == role && n.label() == Some(name)).count();
+    assert_eq!(named(&mut h, Role::Button, "Start"), 1);
+    assert_eq!(named(&mut h, Role::TextInput, "Keyword"), 1);
+    start(&mut h, "dusk");
+    let bar = "Tagging with “dusk” (new keyword). Click photos to add or remove it.";
+    let said = |n: &egui::accesskit::Node| n.live().is_none() && [n.label(), n.value()].contains(&Some(bar));
+    assert_eq!(tree(&mut h).iter().filter(|n| said(n)).count(), 1);
+    assert_eq!(named(&mut h, Role::Button, "Stop tagging photos"), 2);
+    assert_eq!(named(&mut h, Role::Button, "Start") + named(&mut h, Role::TextInput, "Keyword"), 0);
 }
 
 /// Starting and stopping are read out, each time, and no message shows.

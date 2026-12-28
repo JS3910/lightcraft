@@ -17,7 +17,7 @@ use craft::ui::style::TypeRole;
 use craft::ui::text::TextField;
 use egui::{Rect, RichText, Stroke, pos2, vec2};
 use lightcraft_catalog::Catalog;
-use lightcraft_catalog::keywords::{SeveralKeywords, Typed, same};
+use lightcraft_catalog::keywords::{SEP, SeveralKeywords, Typed, same};
 use serde_json::{Value, json};
 
 use super::offers::{OfferList, Offers, several, typed_levels};
@@ -69,7 +69,7 @@ fn keep_in_field(app: &mut LightcraftApp) {
 /// Why the text of the field names no keyword to start with.
 enum Refused {
     Empty,
-    /// More than one keyword: a comma, in no keyword's name.
+    /// More than one keyword: a comma that is in no name the library has.
     Comma,
     Several(SeveralKeywords),
 }
@@ -83,9 +83,22 @@ fn typed_keyword(catalog: &Catalog, text: &str, started: &str) -> Result<String,
     }
     match catalog.resolve_typed(&typed_levels(catalog, text).unwrap_or_else(|| text.to_owned())) {
         Typed::New(k) if k.is_empty() => Err(Refused::Empty),
-        Typed::New(k) if k.contains(',') => Err(Refused::Comma),
+        Typed::New(k) if new_comma(catalog, &k) => Err(Refused::Comma),
         typed => typed.one().map_err(Refused::Several),
     }
+}
+
+/// Whether the library has the keyword of the whole path `keyword`.
+fn known(catalog: &Catalog, keyword: &str) -> bool {
+    matches!(catalog.resolve_typed(keyword), Typed::Known(k) if same(&k, keyword))
+}
+
+/// Whether the keyword `path` would bring a name with a comma into the library, which means that several were typed. The
+/// name of a keyword it goes inside can have one.
+fn new_comma(catalog: &Catalog, path: &str) -> bool {
+    let levels: Vec<&str> = path.split(SEP).collect();
+    let made = |i: usize| levels.get(..=i).is_some_and(|l| !known(catalog, &l.join("|")));
+    levels.iter().enumerate().any(|(i, level)| level.contains(',') && made(i))
 }
 
 /// Starts tagging with the keyword in the box's field. When it names none, says why, opens the box and puts the cursor in
@@ -119,11 +132,7 @@ pub(crate) fn start_typed(app: &mut LightcraftApp, ctx: &egui::Context) -> Resul
 /// `keyword` as people read it: its whole path in quotes, and that it is new when the library lacks it.
 fn quoted(catalog: &Catalog, keyword: &str) -> String {
     let path = keyword.replace('|', " › ");
-    if matches!(catalog.resolve_typed(keyword), Typed::Known(k) if same(&k, keyword)) {
-        format!("“{path}”")
-    } else {
-        crate::i18n::tr_format!("“{path}” (new keyword)", path = path)
-    }
+    if known(catalog, keyword) { format!("“{path}”") } else { crate::i18n::tr_format!("“{path}” (new keyword)", path = path) }
 }
 
 /// Tag Photos by Clicking, which needs no selected photo.
@@ -264,7 +273,8 @@ fn keyword_field(app: &mut LightcraftApp, ui: &mut egui::Ui, rect: Rect, row: Re
         .then(|| {
             let offers = app.caches.completions(&app.session.catalog, &[], &typed);
             // (one keyword at a time: a comma makes no new one)
-            if typed.contains(',') { std::sync::Arc::new(Offers { create: None, ..(*offers).clone() }) } else { offers }
+            let several = offers.create.as_deref().is_some_and(|new| new_comma(&app.session.catalog, new));
+            if several { std::sync::Arc::new(Offers { create: None, ..(*offers).clone() }) } else { offers }
         })
         .filter(|o| !o.keywords.is_empty() || o.create.is_some());
     let taken = list.keys(ui, offers.as_deref());

@@ -275,8 +275,7 @@ fn keyword_tag_dialogs_refuse_a_name_ending_in_an_asterisk() {
     assert!(h.app.session.catalog.has_keyword("mountains") && !h.app.session.catalog.has_keyword("mountains*"));
 }
 
-/// The keyword painter refuses a new keyword ending in `*` and says why, without starting to paint;
-/// a keyword the library has paints as before.
+/// Tagging refuses a new keyword ending in `*` and says why, without starting; a keyword the library has starts.
 #[test]
 fn the_keyword_painter_refuses_a_name_ending_in_an_asterisk() {
     let (mut h, _) = keywords_panel();

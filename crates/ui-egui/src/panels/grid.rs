@@ -1366,7 +1366,7 @@ fn cell_interaction(
 ) {
     if let Some(k) = tagging::clicking(app).map(str::to_owned) {
         // tagging: a click toggles the keyword on this photo (a collapsed stack: on all of it)
-        let has = || photo.meta.keywords.iter().any(|x| lightcraft_catalog::keywords::same(x, &k));
+        let has = || photo.meta.keywords.iter().any(|x| lightcraft_catalog::keywords::same(&lightcraft_catalog::keywords::clean(x), &k));
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             tagging::pointer_hint(app, ui, &k, has());

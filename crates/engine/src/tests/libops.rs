@@ -224,6 +224,48 @@ fn tagging_follows_its_keyword_through_undo_and_redo() {
     assert_eq!(s.tagging(), None, "deleted again");
 }
 
+/// A keyword still to be made by its first photo follows a rename of the keyword it is inside, and the rename's undo and
+/// redo, also after a click made it and was undone.
+#[test]
+fn tagging_with_a_new_keyword_follows_its_parent_through_undo_and_redo() {
+    let mut s = Session::with_demo();
+    let id = s.visible_cloned()[0].0;
+    s.execute("keyword.create", &json!({"name": "Places"})).unwrap();
+    s.set_tagging(Some("Places|dusk".into()));
+    s.execute("keyword.rename", &json!({"from": "Places", "to": "Harbour|Sites"})).unwrap();
+    assert_eq!(s.tagging(), Some("Harbour|Sites|dusk"));
+    for clicked in [false, true] {
+        if clicked {
+            s.execute("photo.setMeta", &json!({"ids": [id], "addKeywords": ["Harbour|Sites|dusk"]})).unwrap();
+            s.execute("edit.undo", &json!({})).unwrap();
+            assert_eq!(s.tagging(), Some("Harbour|Sites|dusk"), "undoing the click");
+        }
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(s.tagging(), Some("Places|dusk"), "clicked {clicked}");
+        s.execute("edit.redo", &json!({})).unwrap();
+        assert_eq!(s.tagging(), Some("Harbour|Sites|dusk"), "clicked {clicked}");
+    }
+}
+
+/// Purge Unused Keywords ends tagging with a keyword it takes out of the library, done again too, and leaves tagging with
+/// one the library doesn't have yet.
+#[test]
+fn purging_the_keyword_being_given_ends_tagging() {
+    let mut s = Session::with_demo();
+    s.execute("keyword.create", &json!({"name": "dusk"})).unwrap();
+    s.set_tagging(Some("dusk".into()));
+    s.execute("keyword.purgeUnused", &json!({})).unwrap();
+    assert_eq!(s.tagging(), None);
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.set_tagging(Some("dusk".into()));
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert_eq!(s.tagging(), None, "purged again");
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.set_tagging(Some("evening".into()));
+    s.execute("keyword.purgeUnused", &json!({})).unwrap();
+    assert_eq!(s.tagging(), Some("evening"), "still to be made");
+}
+
 fn write_png(path: &std::path::Path, seed: u8) {
     let (w, h) = (24usize, 16usize);
     let data: Vec<[u8; 4]> = (0..w * h).map(|i| [(i % w * 9) as u8, (i / w * 11) as u8, seed, 255]).collect();

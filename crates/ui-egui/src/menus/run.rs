@@ -725,12 +725,15 @@ fn ui_commands_1(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
         }
         "tool.keywordPainter" => {
             // {keyword?}: tag photos with that keyword by clicking them in the grid; no keyword stops
-            let keyword = p.get("keyword").and_then(Value::as_str).map(str::trim).filter(|k| !k.is_empty()).map(str::to_string);
+            let keyword = p.get("keyword").and_then(Value::as_str).map(lightcraft_catalog::keywords::clean).filter(|k| !k.is_empty());
             // a new keyword ending in `*` is refused before tagging starts, so no click fails unseen
             if let Some(Err(e)) = keyword.as_deref().map(|k| app.session.catalog.check_keyword_name(k)) {
-                let e = format!("tool.keywordPainter: {e}");
-                app.toast_error(ctx, e.clone());
-                return Some(Err(e));
+                let said = match e {
+                    lightcraft_catalog::CatalogError::Invalid(said) => said,
+                    e => e.to_string(),
+                };
+                app.toast_error(ctx, said.clone());
+                return Some(Err(format!("tool.keywordPainter: {said}")));
             }
             match keyword {
                 Some(k) => tagging::start(app, &k),
