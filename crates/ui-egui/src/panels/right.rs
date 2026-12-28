@@ -6,16 +6,16 @@ use egui::{Align2, Rect, Sense, pos2, vec2};
 use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
+use super::keywords::{AREA, ENDED, OFFSET, held_offset, keywords, without_photo};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::state::RightPanel;
 use crate::theme::Tokens;
-use crate::widgets::{divider, register, slider, text_button, text_button_quiet};
+use crate::widgets::{divider, measuring, register, slider, text_button, text_button_quiet};
 
 mod crop;
 mod history;
 mod info;
-mod keywords;
 
 #[cfg(test)]
 pub(crate) use crop::aspect_label;
@@ -28,8 +28,6 @@ pub(crate) use info::InfoData;
 use info::info;
 #[cfg(test)]
 pub(crate) use info::mixed_meta;
-pub(crate) use keywords::forget_stale_enter_keywords;
-use keywords::keywords;
 
 /// The right column's scroll area for `panel`: one per panel, the same with or without a selected photo (the
 /// Keywords panel shows its list either way).
@@ -49,7 +47,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
         // (taken on every pass the panel is drawn; one from earlier than the pass before is forgotten)
         // (a sizing or measuring run in the pass leaves it for the real draw, which would else find it gone)
-        let held = if ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx()) { None } else { held_offset(ui.ctx()) };
+        let held = if measuring(ui) { None } else { held_offset(ui.ctx()) };
         let Some(id) = app.session.active() else {
             // the Keyword List is the library's, not a photo's: it is there without a selection
             if app.ui.right == RightPanel::Keywords {
@@ -57,12 +55,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 app.ui.focus_keywords = None;
                 egui::ScrollArea::vertical().id_salt(scroll_salt(RightPanel::Keywords)).auto_shrink([false, false]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    if fold_header(app, ui, "keywording", "Keywords") {
-                        padded(ui, |ui| {
-                            ui.label(egui::RichText::new(crate::i18n::tr("Select photos to give them keywords.")).color(t.text_dim));
-                        });
-                    }
-                    super::keyword_list::show(app, ui);
+                    without_photo(app, ui);
                 });
                 return;
             }
@@ -114,7 +107,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // (only a real pass says where it started: a sizing or measuring run in the next pass would write the offset
         // the last pass ended at, which egui has already pulled back as the content shrank, and the hold would count that
         // change twice)
-        if !(ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx())) {
+        if !measuring(ui) {
             ui.data_mut(|d| match start {
                 Some(o) => {
                     d.insert_temp(egui::Id::unique(OFFSET), o);
@@ -144,29 +137,10 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         ui.data_mut(|d| d.insert_temp(egui::Id::unique(AREA), scrolled.id));
         // (the offset this real pass ended at: the next pass holds from it, not from the state a sizing or
         // measuring run in between may already have pulled back as the content shrank)
-        if !(ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx())) {
+        if !measuring(ui) {
             ui.data_mut(|d| d.insert_temp(egui::Id::unique(ENDED), scrolled.state.clamped_offset().y));
         }
     });
-}
-
-/// The panel's scroll area, its offset as the last pass started, and how far
-/// [`hold_list_in_place`] asks it to move.
-const AREA: &str = "right-scroll-id";
-const OFFSET: &str = "right-scroll-offset";
-const HOLD: &str = "right-scroll-hold";
-const ENDED: &str = "right-scroll-ended";
-
-/// Where [`hold_list_in_place`] holds the panel: its offset as the pass before started, moved by as much as
-/// the Keywords box grew. Set on the scroll area as it starts, so the pass drawn again shows the list
-/// in place (a scroll asked for during a pass only lands a frame later).
-fn held_offset(ctx: &egui::Context) -> Option<f32> {
-    let (grew, asked) = ctx.data_mut(|d| d.remove_temp::<(f32, u64)>(egui::Id::unique(HOLD)))?;
-    if asked.checked_add(1) != Some(ctx.cumulative_pass_nr()) {
-        return None;
-    }
-    let offset = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique(OFFSET)))?;
-    Some((offset + grew).max(0.0)).filter(|o| o.is_finite())
 }
 
 pub fn header(ui: &mut egui::Ui, title: &str) {
@@ -234,7 +208,7 @@ pub fn label_row(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.painter().text(pos2(r.left() + 110.0, r.center().y), Align2::LEFT_CENTER, value, Tokens::role(ui, TypeRole::Body), t.text_label);
 }
 
-fn padded(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn padded(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
     egui::Frame::NONE.inner_margin(crate::widgets::panel_margin(gap.stack, gap.stack)).show(ui, add);
 }

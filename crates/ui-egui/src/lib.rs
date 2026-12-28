@@ -811,16 +811,16 @@ pub struct Caches {
     burst_index: Option<(u64, panels::bursts::All)>,
     /// The Keywording box's read-only names (with containing keywords, or Will Export), by library
     /// revision, selection and view.
-    keyword_names: Option<(u64, u64, std::sync::Arc<Vec<panels::keywording::Chip>>)>,
+    keyword_names: Option<(u64, u64, std::sync::Arc<Vec<panels::keywords::Chip>>)>,
     /// The Keywording box's chips, by library revision and selection.
-    keyword_chips: Option<(u64, u64, std::sync::Arc<Vec<panels::keywording::Chip>>)>,
+    keyword_chips: Option<(u64, u64, std::sync::Arc<Vec<panels::keywords::Chip>>)>,
     /// The Info panel's shown metadata and edit targets.
     info: Option<std::sync::Arc<panels::right::InfoData>>,
     /// How many photos of the library the selection is, by library revision and selection.
     selected_photos: Option<(u64, u64, usize)>,
     /// The Keywording box's chips grouped by the keyword they are inside, by library revision and
     /// selection.
-    keyword_groups: Option<(u64, u64, std::sync::Arc<Vec<panels::keywording::Group>>)>,
+    keyword_groups: Option<(u64, u64, std::sync::Arc<Vec<panels::keywords::Group>>)>,
     /// The Keyword List's tick boxes, by library revision and selection.
     keyword_ticks: Option<(u64, u64, std::sync::Arc<panels::keyword_list::Ticks>)>,
     /// The Keyword List's keywords in order, by the keyword tree they come from.
@@ -834,7 +834,7 @@ pub struct Caches {
     suggestions: Option<(u64, u64, std::sync::Arc<Vec<String>>)>,
     /// What the Add keyword box offers for the text typed in it, by library revision, the
     /// selection's keywords and that text.
-    completions: Option<(u64, u64, std::sync::Arc<panels::keywording::Offers>)>,
+    completions: Option<(u64, u64, std::sync::Arc<panels::keywords::Offers>)>,
     counts: Option<(u64, LibraryCounts)>,
     date_groups: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::DateGroup>>)>,
     /// When every library photo's file was last handed to the background checks for the Missing

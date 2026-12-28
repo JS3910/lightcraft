@@ -17,7 +17,7 @@ pub mod filterbar;
 pub mod grid;
 pub mod histogram;
 pub mod keyword_list;
-pub mod keywording;
+pub mod keywords;
 pub mod layout_overlay;
 pub mod left;
 pub mod library_problem;

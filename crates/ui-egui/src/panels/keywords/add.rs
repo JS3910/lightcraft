@@ -7,6 +7,7 @@ use egui::Rect;
 use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
+use super::offers::{Picked, offers_below, typed_before, typed_names, typing};
 use crate::LightcraftApp;
 
 #[derive(Clone, Default)]
@@ -49,32 +50,8 @@ fn focused(ctx: &egui::Context, field: egui::Id) -> bool {
     craft::ui::runtime::focus::focused_rec(ctx).is_some_and(|rec| rec.stop.id == field)
 }
 
-/// The painter is a real sibling SDK stop, so Tab can leave the add field's typing run.
-/// Its text remains an app preference; only Enter asks the existing Paint command to run.
-pub(crate) fn painter_field(ui: &mut egui::Ui, text: &mut String) -> bool {
-    let id = crate::text_field::id("field:keywordPainter");
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(130.0, 24.0), egui::Sense::hover());
-    let (shown, record) = craft::ui::runtime::inspect::record(ui, id.with("inspect"), |ui| {
-        TextField::new(crate::i18n::tr("Keyword to paint"), Bind::bound(text))
-            .id(id)
-            .placeholder(crate::i18n::tr("Keyword to paint"))
-            .limit(None)
-            .select_on_focus()
-            .submits()
-            .show_at(ui, rect)
-    });
-    crate::text_field::register_field(ui, "field:keywordPainter", &shown.response, record.as_deref());
-    if (shown.submitted || shown.escaped)
-        && let Some(stop) = craft::ui::runtime::focus::focused_rec(ui.ctx()).filter(|rec| rec.stop.id == id)
-    {
-        ui.memory_mut(|m| m.surrender_focus(stop.stop.root));
-    }
-    shown.submitted
-}
-
-/// Returns the selection's common keywords, also used by the unchanged suggestions below.
-pub(crate) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) -> Vec<String> {
-    let have: Vec<String> = app.caches.keyword_chips(&app.session.catalog, selection).iter().filter(|c| c.on_all()).map(|c| c.path.clone()).collect();
+/// The Add keyword field, for the photos of `selection`, which all have the keywords `have`.
+pub(super) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], have: &[String]) {
     if craft::ui::runtime::measure::active(ui.ctx()) {
         // A sizing run paints only the SDK field; it must not consume focus requests or drafts.
         let text: String = ui.data(|d| d.get_temp(egui::Id::unique("kw-input"))).unwrap_or_default();
@@ -84,7 +61,7 @@ pub(crate) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
             .submits()
             .sizing(Sizing::FillWidth)
             .show(ui);
-        return have;
+        return;
     }
     let kid = egui::Id::unique("kw-input");
     let mut text = ui.data_mut(|d| d.get_temp::<String>(kid).unwrap_or_default());
@@ -115,10 +92,10 @@ pub(crate) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
     let last_frame = drawn_pass.checked_add(1) == Some(pass);
     let clicking =
         last_frame && ui.input(|i| (i.pointer.any_down() || i.pointer.any_released()) && i.pointer.interact_pos().is_some_and(|p| drawn.contains(p)));
-    let typed = crate::panels::keywording::typing(&text).to_string();
+    let typed = typing(&text).to_string();
     // (none while the box is scrolled out of the panel: they would float over what is there)
     let offers = ((focused(ui.ctx(), field) || clicking) && !(last_frame && hidden))
-        .then(|| app.caches.completions(&app.session.catalog, &have, &typed))
+        .then(|| app.caches.completions(&app.session.catalog, have, &typed))
         .filter(|o| !o.keywords.is_empty() || o.create.is_some());
     // ↓ / ↑ move through the offers (none is highlighted at first, and ↑ from the first goes
     // back to none: Return then gives what was typed, as without offers); Return gives the
@@ -147,7 +124,7 @@ pub(crate) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
         if let Some(k) = &at
             && pressed(ui, egui::Key::Enter)
         {
-            picked = Some(crate::panels::keywording::Picked::Keyword(k.clone()));
+            picked = Some(Picked::Keyword(k.clone()));
         }
     }
     // (after an offer was taken the box starts a new edit, empty: Esc has nothing to bring back)
@@ -187,7 +164,7 @@ pub(crate) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
         r.response.clone().on_hover_text(crate::i18n::tr("Separate several keywords with commas. Return gives them to the selected photos."));
     }
     if let Some(o) = offers.as_ref().filter(|_| in_sight) {
-        let (clicked, rect) = crate::panels::keywording::offers_below(ui, field_rect, o, at.as_deref());
+        let (clicked, rect) = offers_below(ui, field_rect, o, at.as_deref());
         drawn = rect;
         picked = picked.or(clicked);
     }
@@ -197,15 +174,15 @@ pub(crate) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
     let returned = r.submitted && !text.trim().is_empty();
     // a new name goes inside the default parent (Put New Keywords Inside This Keyword)
     // (`>` and `<` mark a hierarchy as `|` does)
-    let as_typed = |app: &LightcraftApp, text: &str| -> Vec<String> { crate::panels::keywording::typed_names(&app.session.catalog, text) };
+    let as_typed = |app: &LightcraftApp, text: &str| -> Vec<String> { typed_names(&app.session.catalog, text) };
     let adding: Option<Vec<String>> = match picked {
         // an offer: it, and the keywords typed before the last comma
-        Some(crate::panels::keywording::Picked::Keyword(k)) => {
-            let mut kws = crate::panels::keywording::typed_before(&app.session.catalog, &text);
+        Some(Picked::Keyword(k)) => {
+            let mut kws = typed_before(&app.session.catalog, &text);
             kws.push(k);
             Some(kws)
         }
-        Some(crate::panels::keywording::Picked::Typed) => Some(as_typed(app, &text)),
+        Some(Picked::Typed) => Some(as_typed(app, &text)),
         None if returned => Some(as_typed(app, &text)),
         None => None,
     };
@@ -228,7 +205,6 @@ pub(crate) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
         ui.memory_mut(|m| m.surrender_focus(stop.stop.root));
     }
     ui.data_mut(|d| d.insert_temp(kid, text));
-    have
 }
 
 #[cfg(test)]
