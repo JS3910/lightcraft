@@ -49,6 +49,26 @@ fn a_place_shows_whether_the_photos_have_its_keyword() {
     assert!(painted(&h, 3) == idle, "a place whose keyword did not change looks the same");
 }
 
+/// The bounds of the lines painted after the name on place `n` of the set, none without a mark.
+fn mark(h: &Headless, n: usize) -> Option<egui::Rect> {
+    let (place, shapes) = (rect(h, &format!("kwSet:{n}")), h.view.painted_shapes());
+    let inside = |s: &egui::Shape| Some(s.visual_bounding_rect()).filter(|r| r.is_positive() && place.contains_rect(*r));
+    let name = shapes.iter().filter(|s| matches!(s, egui::Shape::Text(_))).find_map(inside).expect("the place shows its name");
+    let lines = shapes.iter().filter(|s| matches!(s, egui::Shape::Path(_) | egui::Shape::LineSegment { .. }));
+    lines.filter_map(inside).filter(|r| r.left() >= name.right()).reduce(|a, b| a.union(b))
+}
+
+/// The state is not told by colour alone: a check follows a keyword all selected photos have, a flat
+/// dash one that only some have, and nothing one that none has.
+#[test]
+fn a_place_marks_its_keyword_with_a_check_or_a_dash() {
+    let (h, _) = with_a_set();
+    let check = mark(&h, 1).expect("a check on a keyword all photos have");
+    let dash = mark(&h, 2).expect("a dash on a keyword only some have");
+    assert!(check.height() > dash.height() * 2.0, "the check {check:?} looks like the dash {dash:?}");
+    assert_eq!(mark(&h, 3), None, "no mark on a keyword no photo has");
+}
+
 /// A screen reader hears a place as on, partly on or off.
 #[test]
 fn a_place_says_its_state() {
