@@ -2,12 +2,12 @@
 
 use serde_json::json;
 
-use super::{ask, give, has, none_has, on_screen, rect, two_selected};
+use super::{ask, choose_a_set, give, has, none_has, on_screen, rect, two_selected};
 use crate::headless::Headless;
 
 /// The four boxes that fold and something inside each.
 const FOLDS: [(&str, &str); 4] = [
-    ("keywordSet", "keywordSetCombo"),
+    ("keywordSet", "button:keywordSetNew"),
     ("keywordSuggestions", "kwSuggest:Weddings"),
     ("keywordTagging", "field:keywordPainter"),
     ("keywordList", "field:keywordFilter"),
@@ -79,6 +79,7 @@ fn the_title_counts_the_photos_of_a_closed_stack() {
 #[test]
 fn without_a_photo_the_strip_opens_the_panel_with_a_hint() {
     let (mut h, _) = two_selected();
+    choose_a_set(&mut h, &["beach"]);
     ask(&mut h, "ui.set", json!({"right": "none"}));
     select(&mut h, &[]);
     ask(&mut h, "ui.clickWidget", json!({"id": "icon:keywords"}));
@@ -199,7 +200,10 @@ fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
             click(h, "keywordChip:Weddings");
             click(h, "keywordChipMenu:remove");
         }),
-        ("a set place", |h| click(h, "kwSet:1")),
+        ("a set place", |h| {
+            choose_a_set(h, &["dusk"]);
+            click(h, "kwSet:1");
+        }),
         ("a box's title", |h| click(h, "section:keywordTagging")),
         ("a tick", |h| click(h, "keywordCheck:beach")),
         ("a row", |h| click(h, "keywordRow:beach")),
@@ -208,6 +212,7 @@ fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
             click(h, "keywordChipMenu:add");
         }),
         ("the set's menu, given up", |h| {
+            choose_a_set(h, &["dusk"]);
             click(h, "keywordSetCombo");
             assert!(has(h, "keywordSetMenu:edit"), "the menu is open");
             ask(h, "ui.key", json!({"key": "Escape"}));
@@ -226,8 +231,7 @@ fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
             assert!(h.app.ui.dialog.is_none(), "the dialog is gone");
         }),
         ("the set's dialog, Tab, Cancel", |h| {
-            click(h, "keywordSetCombo");
-            click(h, "keywordSetMenu:edit");
+            click(h, "button:keywordSetNew");
             tab_in_the_dialog(h);
             click(h, "button:dialogCancel");
             assert!(h.app.ui.dialog.is_none(), "the dialog is gone");
@@ -343,10 +347,10 @@ fn the_buttons_beside_the_filter_keep_the_focus_when_the_boxes_above_change() {
             assert!(!has(&h, "section:keywordSuggestions"), "a box above is gone");
             assert_eq!(focused(&h).as_deref(), Some(button), "without a photo");
         }
-        assert!(has(&h, "keywordSetCombo"), "a box above is open");
+        assert!(has(&h, "button:keywordSetNew"), "a box above is open");
         h.app.ui.toggle_folded("keywordSet");
         h.settle(super::SETTLE);
-        assert!(!has(&h, "keywordSetCombo"), "a box above is shut");
+        assert!(!has(&h, "button:keywordSetNew"), "a box above is shut");
         assert_eq!(focused(&h).as_deref(), Some(button), "with a box folded");
         ask(&mut h, "ui.key", json!({"key": "Enter"}));
         assert!(h.app.ui.dialog.is_some(), "Enter presses {button}");
@@ -386,12 +390,14 @@ fn the_boxes_titles_say_what_they_are() {
 #[test]
 fn screen_readers_hear_the_closed_stack_and_that_no_photo_is_selected() {
     let (mut h, ids) = two_selected();
+    choose_a_set(&mut h, &["beach"]);
     ask(&mut h, "engine.execute", json!({"command": "stack.group", "params": {"ids": ids, "collapsed": true}}));
     select(&mut h, &ids[..1]);
     let stacked = tree(&mut h);
     assert!(heading(&stacked).description().is_some_and(|d| d.contains("closed stack")), "{:?}", heading(&stacked));
     let place = |tree: &[egui::accesskit::Node]| {
-        tree.iter().find(|n| n.label().is_some_and(|l| l.starts_with("beach — "))).expect("a place of the set").is_disabled()
+        // (only a place names its key)
+        tree.iter().find(|n| n.label() == Some("beach") && n.keyboard_shortcut().is_some()).expect("a place of the set").is_disabled()
     };
     assert!(!place(&stacked));
     select(&mut h, &[]);
@@ -411,7 +417,7 @@ fn the_sections_fold_by_their_titles() {
     assert!(has(&h, "field:keyword") && has(&h, "field:keywordFilter"));
     let list_before = rect(&h, "field:keywordFilter").top();
     ask(&mut h, "ui.clickWidget", json!({"id": "section:keywording"}));
-    assert!(!has(&h, "field:keyword") && !has(&h, "keywordChip:beach") && !has(&h, "kwSet:1"), "the boxes are shut");
+    assert!(!has(&h, "field:keyword") && !has(&h, "keywordChip:beach") && !has(&h, "section:keywordSet"), "the boxes are shut");
     assert!(has(&h, "field:keywordFilter"), "All Keywords stays");
     assert!(rect(&h, "field:keywordFilter").top() < list_before - 100.0);
     let saved = serde_json::to_string(&h.app.ui).unwrap();

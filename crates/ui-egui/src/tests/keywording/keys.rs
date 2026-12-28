@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{SETTLE, T, all_have, ask, give, has, keywords_of, none_has, rect, sixteen, two_selected};
+use super::{SETTLE, T, all_have, ask, choose_a_set, give, has, keywords_of, none_has, rect, sixteen, two_selected};
 use crate::headless::Headless;
 
 /// The control with the keyboard focus, by the first name it is registered under that starts with `widget`.
@@ -102,6 +102,7 @@ fn the_focus_goes_on_from_a_keywords_name_and_after_return_on_its_cross() {
 #[test]
 fn delete_does_nothing_on_the_panels_other_controls() {
     let (mut h, ids) = three_keywords();
+    choose_a_set(&mut h, &["dusk", "Rome"]);
     for control in ["kwSet:", "kwSuggest:", "keywordRow:", "keywordCheck:", "button:keywordEditText"] {
         let name = tab_to(&mut h, control);
         let (undo, listed) = (h.app.session.undo.len(), h.app.session.catalog.keywords().len());

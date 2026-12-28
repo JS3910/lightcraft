@@ -145,6 +145,9 @@ fn save_keyword_set(
     if same(name, lightcraft_engine::cmd::keywords::RECENT) {
         return Err(crate::i18n::tr("Recent Keywords is built in: choose another name").to_string());
     }
+    if lightcraft_engine::cmd::keywords::reserved_name(&app.session, name) {
+        return Err(crate::i18n::tr_format!("“{name}” means that no keyword set is chosen: choose another name", name = name));
+    }
     // the set it renames: none when saving as new, or when it was deleted meanwhile (then it is
     // saved anew rather than refused)
     let sets = &app.session.keyword_sets;
@@ -152,10 +155,8 @@ fn save_keyword_set(
     if sets.iter().any(|x| same(&x.name, name) && !renames.is_some_and(|old| same(&x.name, old))) {
         return Err(crate::i18n::tr_format!("There is a keyword set “{name}” already", name = name));
     }
-    let held = match replaces {
-        Some(old) => sets.iter().find(|x| same(&x.name, old)).map(|x| x.keywords.as_slice()).unwrap_or_default(),
-        None => lightcraft_engine::cmd::keywords::recently_added(&app.session),
-    };
+    // (a new set holds none: every name in it was typed)
+    let held = replaces.and_then(|old| sets.iter().find(|x| same(&x.name, old))).map(|x| x.keywords.as_slice()).unwrap_or_default();
     let slots = crate::panels::keywords::typed_slots(&app.session.catalog, slots, held).map_err(|e| crate::panels::keywords::several(&e))?;
     let mut params = json!({"name": name, "keywords": slots});
     match renames {

@@ -899,7 +899,7 @@ impl Flat {
     }
 
     /// The library has the keyword `path` (any case).
-    fn has(&self, path: &str) -> bool {
+    pub(crate) fn has(&self, path: &str) -> bool {
         self.place(path).is_some()
     }
 
@@ -1059,7 +1059,6 @@ pub(crate) const VARIABLE_LABELS: &[&str] = &[
     "Edit Set…",
     "Edit Keyword Set",
     "A keyword set needs a name",
-    "Recent Keywords",
     "Save as a new set",
     "Import Keywords…",
     "Export Keywords…",

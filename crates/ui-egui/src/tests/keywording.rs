@@ -52,6 +52,11 @@ fn ask(h: &mut Headless, method: &str, params: serde_json::Value) {
     h.settle(SETTLE);
 }
 
+/// Makes the keyword set Coast of `keywords` and chooses it.
+fn choose_a_set(h: &mut Headless, keywords: &[&str]) {
+    ask(h, "engine.execute", json!({"command": "keyword.saveSet", "params": {"name": "Coast", "keywords": keywords}}));
+}
+
 fn has(h: &Headless, id: &str) -> bool {
     h.app.widgets.iter().any(|(w, _)| w == id)
 }

@@ -528,10 +528,10 @@ fn one_escape_ends_one_thing() {
     assert!(has(&h, "taggingBar"), "Lights Out is still the grid");
     key(&mut h, "Escape");
     assert_eq!((h.app.ui.lights_out, h.app.session.tagging()), (LightsOut::On, Some("Weddings")));
-    tab_to(&mut h, "keywordSetCombo");
+    tab_to(&mut h, "button:keywordSetNew");
     key(&mut h, "Escape");
     assert_eq!(h.app.session.tagging(), None);
-    assert_eq!(focused(&h).as_deref(), Some("keywordSetCombo"), "the control keeps the focus");
+    assert_eq!(focused(&h).as_deref(), Some("button:keywordSetNew"), "the control keeps the focus");
     key(&mut h, "Escape");
     assert_eq!(focused(&h), None);
 }
