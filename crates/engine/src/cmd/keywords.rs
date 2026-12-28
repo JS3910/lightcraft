@@ -184,8 +184,10 @@ pub fn slots(typed: &[String]) -> Vec<String> {
     out
 }
 
-/// The keyword shortcut's keywords: a list, or one text with commas between them. Each is
-/// cleaned, a new name goes inside the default parent as the Keywording box puts it, and each is
+/// The keyword shortcut's keywords: a list of whole paths, or one text a person typed with commas
+/// between the names. A typed name is the keyword called so, as in every field that takes keywords
+/// ([`lightcraft_catalog::Catalog::resolve_typed`]); one that several keywords have is refused,
+/// naming them. In both a new name goes inside the default parent, and each keyword is
 /// kept once whatever its case; empty ones are dropped. The text Set Keyword Shortcut… shows (the
 /// keyword shortcut's keywords joined with ", ") keeps them as they are, commas in a name included.
 /// Any other value, or parameters that are not an object, is an error, and the keyword shortcut is
@@ -196,16 +198,17 @@ fn shortcut_keywords(s: &Session, p: &Value) -> Result<Vec<String>> {
     }
     let now = s.catalog.keyword_shortcut();
     let invalid = || bad("keyword.setShortcut", "`keywords` must be a string or an array of strings");
-    let typed: Vec<String> = match p.get("keywords") {
+    let named: Vec<String> = match p.get("keywords") {
         Some(Value::String(text)) if !now.is_empty() && text.trim() == now.join(", ") => return Ok(now),
-        Some(Value::String(text)) => text.split(',').map(str::to_string).collect(),
-        Some(Value::Array(a)) => a.iter().map(|k| k.as_str().map(str::to_string).ok_or_else(invalid)).collect::<Result<_>>()?,
+        Some(Value::String(text)) => {
+            text.split(',').map(|k| s.catalog.resolve_typed(k).one().map_err(|e| bad("keyword.setShortcut", e.to_string()))).collect::<Result<_>>()?
+        }
+        Some(Value::Array(a)) => a.iter().map(|k| k.as_str().map(|k| s.catalog.typed_keyword(k)).ok_or_else(invalid)).collect::<Result<_>>()?,
         None | Some(Value::Null) => Vec::new(),
         Some(_) => return Err(invalid()),
     };
     let mut out: Vec<String> = Vec::new();
-    for k in typed {
-        let k = s.catalog.typed_keyword(&k);
+    for k in named {
         s.catalog.check_keyword_name(&k).map_err(|e| bad("keyword.setShortcut", e.to_string()))?;
         if !k.is_empty() && !out.iter().any(|x| lightcraft_catalog::keywords::same(x, &k)) {
             out.push(k);
@@ -399,7 +402,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Keyword Shortcut",
             [],
             None,
-            "{keywords: [..] or \"a, b\" (none clears it)}: sets the keyword shortcut, a mark on its keywords in the keyword list (a new name is listed; one undo step) → {keywords}",
+            "{keywords: [whole paths] or \"a, b\" as typed, where a name finds the keyword called so (none clears it)}: sets the keyword shortcut, a mark on its keywords in the keyword list (a new name is listed; one undo step) → {keywords}",
             always,
             |s, p| {
                 let op = s.catalog.set_keyword_shortcut_ops(&shortcut_keywords(s, p)?);

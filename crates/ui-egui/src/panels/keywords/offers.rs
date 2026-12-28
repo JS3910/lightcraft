@@ -6,6 +6,7 @@ use craft::ui::display::Divider;
 use craft::ui::primitives::HAlign;
 use craft::ui::style::TypeRole;
 use lightcraft_catalog::Catalog;
+use lightcraft_catalog::keywords::{SeveralKeywords, Typed, same};
 
 use super::edit_text::levels;
 use super::model::chip_label;
@@ -18,12 +19,55 @@ const OFFERS: usize = 8;
 /// What the Add keyword box offers under itself for the text typed in it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Offers {
-    /// The library's keywords matching the text (those starting with it first, then the most
-    /// used), without the ones every selected photo has.
+    /// The library's keywords matching the text: the ones called so first, then those starting with
+    /// it, then the most used, without the ones every selected photo has.
     pub keywords: Vec<String>,
-    /// The keyword Return would create, when the library has none of that name: where it would go
-    /// (inside the default parent, if there is one).
+    /// The new keyword the text can make: where it would go (inside the default parent, if there is
+    /// one). `None` when the library has that very keyword.
     pub create: Option<String>,
+    /// The library has a keyword called so: Return alone doesn't make the new one, and ↓ reaches it.
+    pub known: bool,
+}
+
+impl Offers {
+    /// What ↓ and ↑ move through: the library's keywords, and the new one when Return alone doesn't make it.
+    fn lines(&self) -> Vec<&String> {
+        self.keywords.iter().chain(self.create.as_ref().filter(|_| self.known)).collect()
+    }
+
+    /// ↓ / ↑ from the offer `at` (none is highlighted at first, and ↑ from the first goes back to none: Return then
+    /// gives what was typed, as without offers), and whether Return takes the highlighted one. With Shift or Alt the
+    /// keys are the text's own.
+    pub(super) fn keys(&self, ui: &mut egui::Ui, at: Option<String>) -> (Option<String>, bool) {
+        let lines = self.lines();
+        let mut at = at.filter(|k| lines.contains(&k));
+        if lines.is_empty() {
+            return (None, false);
+        }
+        let pressed = |key: egui::Key| {
+            ui.input_mut(|i| {
+                let plain =
+                    |e: &egui::Event| matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.is_none());
+                let found = i.events.iter().any(plain);
+                i.events.retain(|e| !plain(e));
+                found
+            })
+        };
+        let line = at.as_ref().and_then(|k| lines.iter().position(|x| *x == k));
+        if pressed(egui::Key::ArrowDown) {
+            let next = line.map_or(0, |a| a.saturating_add(1)).min(lines.len().saturating_sub(1));
+            at = lines.get(next).map(|k| k.to_string());
+        } else if pressed(egui::Key::ArrowUp) {
+            at = line.and_then(|a| a.checked_sub(1)).and_then(|a| lines.get(a)).map(|k| k.to_string());
+        }
+        let taken = at.is_some() && pressed(egui::Key::Enter);
+        (at, taken)
+    }
+}
+
+/// What a field without a list to choose from says about a name several keywords have.
+pub(crate) fn several(e: &SeveralKeywords) -> String {
+    crate::i18n::tr_format!("Several keywords are called “{name}”: {paths}. Type the whole path of one.", name = e.name, paths = e.listed())
 }
 
 /// The text being typed in the Add keyword box: what follows its last comma.
@@ -31,16 +75,20 @@ pub(super) fn typing(text: &str) -> &str {
     text.rsplit(',').next().unwrap_or("").trim()
 }
 
-/// The keywords typed before the last comma, each where the library would put it.
-pub(super) fn typed_before(catalog: &Catalog, text: &str) -> Vec<String> {
-    let Some((before, _)) = text.rsplit_once(',') else { return Vec::new() };
+/// The keywords typed before the last comma, read as [`typed_names`] reads them.
+pub(super) fn typed_before(catalog: &Catalog, text: &str) -> Result<Vec<String>, SeveralKeywords> {
+    let Some((before, _)) = text.rsplit_once(',') else { return Ok(Vec::new()) };
     typed_names(catalog, before)
 }
 
-/// The keywords typed in the Add keyword box's `text`, split at commas, each where the library
-/// would put it. `>` and `<` mark a hierarchy as `|` does (see `typed_levels`).
-pub(super) fn typed_names(catalog: &Catalog, text: &str) -> Vec<String> {
-    text.split(',').map(|s| catalog.typed_keyword(&typed_levels(catalog, s).unwrap_or_else(|| s.to_string()))).filter(|s| !s.is_empty()).collect()
+/// The keywords typed in the Add keyword box's `text`, split at commas, each the keyword the library
+/// has of that name or a new one ([`Catalog::resolve_typed`]). `>` and `<` mark a hierarchy as `|`
+/// does (see `typed_levels`). The error is the first name that several keywords have.
+pub(super) fn typed_names(catalog: &Catalog, text: &str) -> Result<Vec<String>, SeveralKeywords> {
+    text.split(',')
+        .map(|s| catalog.resolve_typed(&typed_levels(catalog, s).unwrap_or_else(|| s.to_string())).one())
+        .filter(|k| !k.as_ref().is_ok_and(String::is_empty))
+        .collect()
 }
 
 /// `typed` with `>` and `<` read as hierarchy marks (see `levels`), cleaned, when that changes it
@@ -68,7 +116,7 @@ fn typed_levels_among<'a, I: Iterator<Item = &'a str>>(catalog: &'a Catalog, typ
 
 /// What the box offers for `typed`, for photos that all have the `current` keywords.
 pub(crate) fn offers(catalog: &Catalog, current: &[String], typed: &str) -> Offers {
-    use lightcraft_catalog::keywords::{SEP, clean};
+    use lightcraft_catalog::keywords::clean;
     // the photos' keywords, gathered from the library once for the hierarchy check and the offers
     let on_photos = std::cell::OnceCell::new();
     // `>` and `<` read as hierarchy marks, as Return reads them (see `typed_names`)
@@ -79,38 +127,35 @@ pub(crate) fn offers(catalog: &Catalog, current: &[String], typed: &str) -> Offe
         return Offers::default();
     }
     let on_photos = on_photos.into_inner().unwrap_or_else(|| catalog.keywords());
+    let create = catalog.new_keyword(&name);
+    // the keywords called so come first, whatever their number. One every photo has is there too when Return can't
+    // say which is meant, or when the new keyword would else stand alone as if there were none
+    let everywhere = |k: &String| current.iter().any(|c| same(c, k));
+    let (mut keywords, known) = match catalog.resolve_typed(&name) {
+        Typed::Several(several) => (several.paths, true),
+        Typed::Known(k) => (Some(k).filter(|k| create.is_some() || !everywhere(k)).into_iter().collect(), true),
+        Typed::New(_) => (Vec::new(), false),
+    };
+    let most = OFFERS.max(keywords.len());
     // (a keyword two photos spell differently is one offer, the first spelling)
     let mut seen = std::collections::HashSet::new();
     // with `>` or `<` read as levels, the keywords for that first, then those for the text as
     // written (a keyword whose own name holds `>` or `<`)
-    let mut keywords = leveled.as_deref().map(|l| catalog.keyword_suggestions_among(on_photos.clone(), current, l, OFFERS)).unwrap_or_default();
+    if let Some(l) = leveled.as_deref() {
+        keywords.extend(catalog.keyword_suggestions_among(on_photos.clone(), current, l, OFFERS));
+    }
     keywords.extend(catalog.keyword_suggestions_among(on_photos, current, typed, OFFERS));
     keywords.retain(|k| seen.insert(k.to_lowercase()));
-    keywords.truncate(OFFERS);
-    // where Return would put a name the library lacks, as `Catalog::typed_keyword` does, without
-    // looking through the library a second time
-    let create = (!catalog.has_keyword(&name)).then(|| match catalog.default_keyword_parent() {
-        Some(parent) if !name.contains(SEP) => format!("{parent}{SEP}{name}"),
-        _ => name,
-    });
-    Offers { keywords, create }
-}
-
-/// What was chosen from the offers under the Add keyword box.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Picked {
-    /// One of the library's keywords.
-    Keyword(String),
-    /// The new keyword, as typed.
-    Typed,
+    keywords.truncate(most);
+    Offers { keywords, create, known }
 }
 
 /// The offers under the Add keyword box (`below` is the box): the library's keywords matching
 /// what is typed, each by its own name with the keyword it is inside after it, the one at `at`
-/// highlighted (↑ / ↓); then, for a name the library doesn't have, the keyword Return creates.
-/// They go above the box where the window has no room for them under it. Returns the offer
-/// clicked and where the offers were drawn.
-pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at: Option<&str>) -> (Option<Picked>, egui::Rect) {
+/// highlighted (↑ / ↓); then the new keyword the name can make. They go above the box where the
+/// window has no room for them under it. Returns the keyword clicked and where the offers were
+/// drawn.
+pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at: Option<&str>) -> (Option<String>, egui::Rect) {
     use egui::emath::GuiRounding as _;
     use egui::{Align2, Sense, vec2};
     use lightcraft_catalog::keywords::SEP;
@@ -141,8 +186,9 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
     // where no side fits a row, one row goes on the side with more room
     let (over, rows) = if above == 0 && under == 0 { (room_above > room_under, 1) } else { (above > under, above.max(under)) };
     let lit = at.and_then(|k| offers.keywords.iter().position(|x| x == k));
-    // one row alone is what Return gives: the highlighted keyword, else the one it creates
-    let new = offers.create.as_ref().filter(|_| rows > 1 || lit.is_none());
+    // one row alone is what Return gives: the highlighted keyword, else the one it creates or the one called so
+    let new_lit = at.is_some() && at == offers.create.as_deref();
+    let new = offers.create.as_ref().filter(|_| rows > 1 || new_lit || (lit.is_none() && !offers.known));
     // the keywords shown: those up to the highlighted one when not all fit
     let count = rows - usize::from(new.is_some());
     let first = lit.map_or(0, |a| a.saturating_add(1).saturating_sub(count)).min(offers.keywords.len().saturating_sub(count));
@@ -160,14 +206,12 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
         frame.show(ui, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
-            // a line: the keyword's own name, then (dimmer, cut from the front) where it is; the framework's
-            // push button, as wide as the offers, whose text starts at its edge
-            let line = |ui: &mut egui::Ui, id: egui::Id, name: &str, place: &str, said: &str, lit: bool, tip: Option<String>| {
+            let wide = |ui: &egui::Ui, s: &str| ui.painter().layout_no_wrap(s.to_string(), Tokens::role(ui, TypeRole::Body), t.text).size().x;
+            // a line: the keyword's own name, then where it is; the framework's push button, as wide
+            // as the offers, whose text starts at its edge
+            let line = |ui: &mut egui::Ui, id: egui::Id, name: String, place: &str, said: &str, lit: bool, tip: Option<String>| {
                 let (r, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
-                let shown_name = chip_label(name, false, width - 16.0, |s| {
-                    ui.painter().layout_no_wrap(s.to_string(), Tokens::role(ui, TypeRole::Body), t.text).size().x
-                });
-                let text = if place.is_empty() { shown_name } else { format!("{shown_name}   ·   {}", place.replace(SEP, " › ")) };
+                let text = if place.is_empty() { name } else { format!("{name}   ·   {place}") };
                 let mut button =
                     Button::new(said.to_owned()).painted(text).id(id).variant(craft::theme::Variant::GHOST).align(HAlign::Start).selected(lit);
                 if let Some(tip) = tip {
@@ -180,14 +224,16 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
                 let (place, name) = k.rsplit_once(SEP).unwrap_or(("", k));
                 let whole = k.replace(SEP, " › ");
                 let lit = at == Some(k.as_str());
-                let (_, shown) = line(ui, egui::Id::unique(("keyword-offer", k.to_lowercase())), name, place, &whole, lit, None);
+                let name = chip_label(name, false, width - 16.0, |s| wide(ui, s));
+                let place = place.replace(SEP, " › ");
+                let (_, shown) = line(ui, egui::Id::unique(("keyword-offer", k.to_lowercase())), name, &place, &whole, lit, None);
                 if !measuring(ui) {
                     crate::widgets::register_response(format!("kwComplete:{k}"), shown.response.rect, &shown.response);
                     if lit {
                         crate::widgets::register_response(format!("kwCompleteAt:{k}"), shown.response.rect, &shown.response);
                     }
                     if shown.clicked() {
-                        picked = Some(Picked::Keyword(k.clone()));
+                        picked = Some(k.clone());
                     }
                 }
             }
@@ -199,24 +245,23 @@ pub(super) fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at
                     ui.add_space(divider_gap);
                 }
                 let (place, name) = new.rsplit_once(SEP).unwrap_or(("", new));
-                let whole = new.replace(SEP, " › ");
-                // (its place is said in words: not a path to cut from the front)
-                let (place, said) = if place.is_empty() {
-                    (crate::i18n::tr("new keyword").to_string(), crate::i18n::tr_format!("Create the keyword “{name}”", name = whole))
-                } else {
-                    let inside = place.replace(SEP, " › ");
-                    (
-                        crate::i18n::tr_format!("new, inside {parent}", parent = inside),
-                        crate::i18n::tr_format!("Create the keyword “{name}”", name = whole),
-                    )
-                };
-                // (Return gives the highlighted offer instead, while there is one)
-                let tip = at.is_none().then(|| crate::i18n::tr("Return creates this keyword and gives it to the selected photos").to_owned());
-                let (_, shown) = line(ui, egui::Id::unique("keyword-offer-create"), name, &place, &said, false, tip);
+                let titled = |name: &str| crate::i18n::tr_format!("New keyword “{name}”", name = name);
+                // (the name is cut, never the words around it)
+                let shown_name = titled(&chip_label(name, false, width - 16.0 - wide(ui, &titled("")), |s| wide(ui, s)));
+                let place =
+                    if place.is_empty() { String::new() } else { crate::i18n::tr_format!("inside {parent}", parent = place.replace(SEP, " › ")) };
+                let said = if place.is_empty() { titled(name) } else { format!("{}, {place}", titled(name)) };
+                // (Return gives the highlighted offer, or the keyword called so, while there is one)
+                let tip = (at.is_none() && !offers.known)
+                    .then(|| crate::i18n::tr("Return creates this keyword and gives it to the selected photos").to_owned());
+                let (_, shown) = line(ui, egui::Id::unique("keyword-offer-create"), shown_name, &place, &said, new_lit, tip);
                 if !measuring(ui) {
                     crate::widgets::register_response("kwCompleteCreate", shown.response.rect, &shown.response);
+                    if new_lit {
+                        crate::widgets::register_response(format!("kwCompleteAt:{new}"), shown.response.rect, &shown.response);
+                    }
                     if shown.clicked() {
-                        picked = Some(Picked::Typed);
+                        picked = Some(new.clone());
                     }
                 }
             }
@@ -264,7 +309,7 @@ mod tests {
         ctx.global_style_mut(|style| style.visuals.window_stroke.width = 12.0);
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 132.0 + below));
         let field = egui::Rect::from_min_size(egui::pos2(24.0, 120.0), egui::vec2(160.0, 12.0));
-        let offers = Offers { keywords, create: Some("Harbour".to_owned()) };
+        let offers = Offers { keywords, create: Some("Harbour".to_owned()), known: false };
         let mut popup = egui::Rect::NOTHING;
         for _ in 0..2 {
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(window), ..Default::default() }, |ui| {
@@ -280,7 +325,8 @@ mod tests {
     /// and not the keyword Return would create without a highlight (issue #6456).
     #[test]
     fn the_highlighted_offer_shows_at_every_height() {
-        let offers = Offers { keywords: vec!["Harbour lights".to_owned(), "Old harbour".to_owned()], create: Some("Harbour".to_owned()) };
+        let offers =
+            Offers { keywords: vec!["Harbour lights".to_owned(), "Old harbour".to_owned()], create: Some("Harbour".to_owned()), known: false };
         let field = egui::Rect::from_min_size(egui::pos2(24.0, 0.0), egui::vec2(160.0, 12.0));
         // whether the highlighted keyword and the new one are drawn in a window this high
         let drawn = |height: f32, at: Option<&str>| {
@@ -313,6 +359,23 @@ mod tests {
         assert!(got.iter().any(|k| k.eq_ignore_ascii_case("lisbon")) && got.contains(&"Lisboa".to_string()));
     }
 
+    /// The keywords called what is typed come first and are all there, one every photo has included, and the new
+    /// keyword is offered beside them unless the library has that very one.
+    #[test]
+    fn the_keywords_called_so_come_first_and_the_new_one_last() {
+        let (c, _) = library(&[&["Places|Italy|Rome", "Romeo", "Romeo and more"], &["Romeo", "Romeo and more"]]);
+        let got = offers(&c, &[], "rome");
+        assert_eq!((got.keywords[0].as_str(), got.create.as_deref(), got.known), ("Places|Italy|Rome", Some("rome"), true));
+        let got = offers(&c, &["Places|Italy|Rome".into()], "rome");
+        assert_eq!(got.keywords[0], "Places|Italy|Rome", "the new one does not stand alone as if there were none");
+        assert!(offers(&c, &[], "italy").keywords.contains(&"Places|Italy".to_string()), "a level above other keywords");
+        let many: Vec<String> = (0..OFFERS + 3).map(|i| format!("Trip {i:02}|Rome")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let (c, _) = library(&[&many]);
+        assert_eq!(offers(&c, &[], "rome").keywords, many, "each can be chosen");
+        assert!(typed_names(&c, "sea, rome").is_err());
+    }
+
     /// What is typed is what follows the last comma; what came before it goes along when an offer
     /// is taken.
     #[test]
@@ -322,8 +385,8 @@ mod tests {
         assert_eq!(typing("lis"), "lis");
         assert_eq!(typing("sea,"), "");
         assert_eq!(typing(""), "");
-        assert_eq!(typed_before(&c, "sea, , beach ,lis"), ["sea", "beach"]);
-        assert!(typed_before(&c, "lis").is_empty());
+        assert_eq!(typed_before(&c, "sea, , beach ,lis").unwrap(), ["sea", "beach"]);
+        assert!(typed_before(&c, "lis").unwrap().is_empty());
     }
 
     /// In the Add keyword box, `>` and `<` mark a hierarchy as `|` does, unless the name as written
@@ -331,9 +394,9 @@ mod tests {
     #[test]
     fn the_add_keyword_box_reads_greater_and_less_than_as_levels() {
         let (c, _) = library(&[&["sea", "a > b"]]);
-        assert_eq!(typed_names(&c, "animal > dog, cat < animal, x|y"), ["animal|dog", "animal|cat", "x|y"]);
-        assert_eq!(typed_names(&c, "a > b, sea"), ["a > b", "sea"], "a keyword the library has is read as written");
-        assert_eq!(typed_before(&c, "animal > dog, lis"), ["animal|dog"]);
+        assert_eq!(typed_names(&c, "animal > dog, cat < animal, x|y").unwrap(), ["animal|dog", "animal|cat", "x|y"]);
+        assert_eq!(typed_names(&c, "a > b, sea").unwrap(), ["a > b", "sea"], "a keyword the library has is read as written");
+        assert_eq!(typed_before(&c, "animal > dog, lis").unwrap(), ["animal|dog"]);
         // the offers say what Return gives
         assert_eq!(offers(&c, &[], "animal > dog").create.as_deref(), Some("animal|dog"));
         assert_eq!(offers(&c, &[], "a > b").create, None, "the library has `a > b`");
@@ -342,7 +405,7 @@ mod tests {
         assert_eq!((got.keywords, got.create), (vec!["animal|dog".to_string()], None), "the library has animal|dog");
         // a keyword inside another whose own name holds `>` is read as written too
         let (c, _) = library(&[&["Inbox|a > b"]]);
-        assert_eq!(typed_names(&c, "a > b, x > y"), ["a > b", "x|y"]);
+        assert_eq!(typed_names(&c, "a > b, x > y").unwrap(), ["Inbox|a > b", "x|y"]);
         assert_eq!(offers(&c, &[], "a > b").keywords, ["Inbox|a > b"]);
         // a part of such a name still offers it, after the keywords for the levels
         let (c, _) = library(&[&["a > boat", "a|bow"]]);

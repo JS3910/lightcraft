@@ -31,6 +31,46 @@ pub fn valid_name(k: &str) -> bool {
     !k.split(SEP).any(|level| level.trim().ends_with('*'))
 }
 
+/// What a name typed by a person means ([`Catalog::resolve_typed`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Typed {
+    /// This keyword of the library, as the library spells it.
+    Known(String),
+    /// One of several keywords called so.
+    Several(SeveralKeywords),
+    /// A keyword the library doesn't have, where it would go.
+    New(String),
+}
+
+impl Typed {
+    /// The keyword, for a field that can't offer several to choose from.
+    pub fn one(self) -> std::result::Result<String, SeveralKeywords> {
+        match self {
+            Typed::Known(k) | Typed::New(k) => Ok(k),
+            Typed::Several(several) => Err(several),
+        }
+    }
+}
+
+/// A typed name that several keywords have.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("several keywords are called “{name}”: {}; type the whole path of one", self.listed())]
+pub struct SeveralKeywords {
+    /// The name as typed (cleaned).
+    pub name: String,
+    /// The whole path of each keyword called so.
+    pub paths: Vec<String>,
+}
+
+impl SeveralKeywords {
+    /// The paths for a message: the first ones, with `…` for the rest of a long list.
+    pub fn listed(&self) -> String {
+        const NAMED: usize = 6;
+        let more = if self.paths.len() > NAMED { ", …" } else { "" };
+        format!("{}{more}", self.paths.iter().take(NAMED).map(String::as_str).collect::<Vec<_>>().join(", "))
+    }
+}
+
 /// The same name, whatever the case of any of its letters (not only ASCII ones).
 pub fn same(a: &str, b: &str) -> bool {
     a == b || a.to_lowercase() == b.to_lowercase()
@@ -860,15 +900,51 @@ impl Catalog {
         Ok(())
     }
 
-    /// Where a keyword typed for a photo goes: inside the default parent when it is a new name (Put
-    /// New Keywords Inside This Keyword); a keyword the library has, or a path typed whole, as
-    /// typed (cleaned).
+    /// The keyword a command names by its whole path: as given (cleaned) when the library has it or
+    /// it has levels, else a new one inside the default parent (Put New Keywords Inside This
+    /// Keyword). A name a person types is read by [`Catalog::resolve_typed`].
     pub fn typed_keyword(&self, typed: &str) -> String {
         let k = clean(typed);
+        if self.has_keyword(&k) { k } else { self.placed(k) }
+    }
+
+    /// Which keyword a name typed by a person means, the one rule of every field that takes
+    /// keywords: the keyword with that whole path; else, for a name without levels, the one keyword
+    /// called so, wherever it is and whatever its case (several are given back to choose from);
+    /// else a new keyword, inside the default parent if there is one. An empty name is an empty new
+    /// one.
+    pub fn resolve_typed(&self, typed: &str) -> Typed {
+        let k = clean(typed);
+        if let Some(path) = self.known(&k) {
+            return Typed::Known(path);
+        }
+        match self.keyword_names().named(&k) {
+            [] => Typed::New(self.spelled(&self.placed(k))),
+            [one] => Typed::Known(one.clone()),
+            several => Typed::Several(SeveralKeywords { name: k, paths: several.to_vec() }),
+        }
+    }
+
+    /// The keyword `typed` makes when it is meant as a new one, whatever other keywords are called
+    /// so: inside the default parent if there is one, a path with levels where it says. `None` when
+    /// the library has that keyword, or nothing is typed.
+    pub fn new_keyword(&self, typed: &str) -> Option<String> {
+        let path = self.placed(clean(typed));
+        (!path.is_empty() && self.known(&path).is_none()).then(|| self.spelled(&path))
+    }
+
+    /// Where a new keyword goes: a name without levels inside the default parent, if there is one.
+    fn placed(&self, k: String) -> String {
         match self.default_keyword_parent() {
-            Some(parent) if !k.is_empty() && !k.contains(SEP) && !self.has_keyword(&k) => format!("{parent}{SEP}{k}"),
+            Some(parent) if !k.is_empty() && !k.contains(SEP) => format!("{parent}{SEP}{k}"),
             _ => k,
         }
+    }
+
+    /// [`Catalog::keyword_path`] of a cleaned `path`, by the index.
+    fn known(&self, path: &str) -> Option<String> {
+        // (the index holds MAX_LEVELS levels; a photo's keyword can have more)
+        if path.split(SEP).count() > MAX_LEVELS { self.keyword_path(path) } else { self.keyword_names().path(path).map(str::to_string) }
     }
 
     /// `path` with each level the library has spelled as the library spells it (`TRAVEL|Rome` next
@@ -878,7 +954,7 @@ impl Catalog {
         let mut out = String::new();
         for (i, level) in levels.iter().enumerate() {
             let prefix = levels.get(..=i).map(|l| l.join("|")).unwrap_or_default();
-            let name = self.keyword_path(&prefix).and_then(|p| p.rsplit(SEP).next().map(str::to_string)).unwrap_or_else(|| level.to_string());
+            let name = self.known(&prefix).and_then(|p| p.rsplit(SEP).next().map(str::to_string)).unwrap_or_else(|| level.to_string());
             if !out.is_empty() {
                 out.push(SEP);
             }

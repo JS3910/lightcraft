@@ -340,3 +340,22 @@ fn enter_keywords_gives_up_a_hidden_edit_when_the_selection_round_trips_between_
     assert!(none_has(&h, &ids, "harbor"), "the edit was not applied when the box came back");
     assert_eq!(enter_text(&mut h), "beach, Weddings*", "the box shows the photos' keywords");
 }
+
+/// A name typed in Enter Keywords is the keyword called so; one that two keywords have is refused with their paths,
+/// and the text stays.
+#[test]
+fn enter_keywords_finds_a_keyword_by_its_name() {
+    let (mut h, ids) = super::with_places();
+    enter(&mut h, "beach, Weddings*, lisbon");
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    assert!(all_have(&h, &ids, "Places|Portugal|Lisbon") && none_has(&h, &ids, "lisbon"), "{:?}", keywords_of(&h, ids[0]));
+    let next = super::others(&mut h);
+    ask(&mut h, "engine.execute", json!({"command": "photo.setMeta", "params": {"ids": [next[1]], "keywords": ["Food|Porto"]}}));
+    let undo = h.app.session.undo.len();
+    enter(&mut h, "beach, porto");
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    let said = super::toast(&h);
+    assert!(said.contains("Food|Porto") && said.contains("Places|Portugal|Porto"), "{said}");
+    assert_eq!(h.app.session.undo.len(), undo, "nothing changed");
+    assert!(h.painted_text().iter().any(|t| t.contains("beach, porto")), "the text stays to be put right");
+}

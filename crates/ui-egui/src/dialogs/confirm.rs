@@ -262,6 +262,11 @@ fn confirm_here(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Val
             if sets.iter().any(|x| same(&x.name, name) && !renames.is_some_and(|old| same(&x.name, old))) {
                 return Err(crate::i18n::tr_format!("There is a keyword set “{name}” already", name = name));
             }
+            let held = match replaces {
+                Some(old) => sets.iter().find(|x| same(&x.name, old)).map(|x| x.keywords.as_slice()).unwrap_or_default(),
+                None => &app.session.recent_keywords,
+            };
+            let slots = crate::panels::keywords::typed_slots(&app.session.catalog, slots, held).map_err(|e| crate::panels::keywords::several(&e))?;
             let mut params = json!({"name": name, "keywords": slots});
             match renames {
                 Some(old) => params["replace"] = json!(old),

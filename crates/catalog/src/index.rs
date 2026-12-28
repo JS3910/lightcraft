@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
+use crate::keywords::{MAX_LEVELS, SEP};
 use crate::{AlbumId, Catalog, Photo, PhotoId, Source, StackId};
 
 #[derive(Default)]
@@ -42,6 +43,8 @@ pub(crate) struct Indexes {
     names: OnceLock<HashMap<String, HashSet<PhotoId>>>,
     /// The library's keywords, and the photos that have them.
     keywords: OnceLock<KeywordIndex>,
+    /// The library's keywords by path and by their own name, for a name being typed.
+    keyword_names: OnceLock<KeywordNames>,
     /// Deepest listed keyword with synonyms. Zero avoids any work per photo
     /// on the common path where the library has no aliases.
     synonym_depth: OnceLock<usize>,
@@ -183,6 +186,7 @@ impl Indexes {
     /// The library's keywords changed: the index is forgotten and the next ask builds it anew.
     pub(crate) fn keywords_changed(&mut self) {
         self.keywords.take();
+        self.keyword_names.take();
         self.synonym_depth.take();
     }
 
@@ -497,6 +501,63 @@ impl KeywordIndex {
     }
 }
 
+/// Every keyword of the library, the levels above a keyword included, by its path and by its own name (its last
+/// level): what a typed name is looked up in. Walking the photos for a name none of them has takes too long to do
+/// for each letter typed in a big library.
+pub(crate) struct KeywordNames {
+    /// Lower-case path → the path as the library spells it ([`Catalog::keyword_path`]).
+    paths: BTreeMap<String, String>,
+    /// Lower-case own name → the paths of the keywords called so, as the library spells them, in the order of `paths`.
+    named: HashMap<String, Vec<String>>,
+}
+
+impl KeywordNames {
+    fn of(c: &Catalog) -> Self {
+        // the keyword list spells a keyword, else the first photo that has it or one below it
+        let mut on_photos: Vec<(PhotoId, usize, &str)> = c
+            .keyword_index()
+            .photos
+            .iter()
+            .filter_map(|(lower, ids)| {
+                let id = *ids.first()?;
+                let (at, k) = c.photo(id)?.meta.keywords.iter().enumerate().find(|(_, k)| k.to_lowercase() == *lower)?;
+                Some((id, at, k.as_str()))
+            })
+            .collect();
+        on_photos.sort_unstable();
+        let mut paths: BTreeMap<String, String> = BTreeMap::new();
+        for k in c.keyword_list.values().map(|l| l.path.as_str()).chain(on_photos.into_iter().map(|(_, _, k)| k)) {
+            let (mut path, mut lower) = (String::new(), String::new());
+            for level in k.split(SEP).map(str::trim).filter(|s| !s.is_empty()).take(MAX_LEVELS) {
+                if !path.is_empty() {
+                    path.push(SEP);
+                    lower.push(SEP);
+                }
+                path.push_str(level);
+                lower.push_str(&level.to_lowercase());
+                if !paths.contains_key(&lower) {
+                    paths.insert(lower.clone(), path.clone());
+                }
+            }
+        }
+        let mut named: HashMap<String, Vec<String>> = HashMap::new();
+        for (lower, path) in &paths {
+            named.entry(lower.rsplit(SEP).next().unwrap_or(lower).to_string()).or_default().push(path.clone());
+        }
+        KeywordNames { paths, named }
+    }
+
+    /// The keyword with this path, whatever its case, as the library spells it.
+    pub(crate) fn path(&self, path: &str) -> Option<&str> {
+        self.paths.get(&path.to_lowercase()).map(String::as_str)
+    }
+
+    /// The keywords whose own name is `name`, whatever its case.
+    pub(crate) fn named(&self, name: &str) -> &[String] {
+        self.named.get(&name.to_lowercase()).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// The content photo `p` stands for in the library: its file's hash, without the `:dup<id>` a Duplicate's carries.
 /// `None` for a photo with no hash, a virtual copy (the same photo as its master, not another one), a photo in
 /// Recently Deleted and one only browsed in Local.
@@ -669,5 +730,10 @@ impl Catalog {
     /// The library's keywords, by the index (built on first use).
     pub(crate) fn keyword_index(&self) -> &KeywordIndex {
         self.index.keywords.get_or_init(|| KeywordIndex::of(self))
+    }
+
+    /// The library's keywords by path and by their own name, by the index (built on first use).
+    pub(crate) fn keyword_names(&self) -> &KeywordNames {
+        self.index.keyword_names.get_or_init(|| KeywordNames::of(self))
     }
 }

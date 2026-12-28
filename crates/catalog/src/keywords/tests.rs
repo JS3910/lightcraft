@@ -659,6 +659,70 @@ fn typed_new_keywords_go_inside_the_default_parent() {
     assert_eq!(c.typed_keyword("Places|Lisbon"), "Places|Lisbon");
 }
 
+/// A typed name is the keyword with that whole path; else the one keyword called so, whatever its case, a level
+/// above other keywords included; several are given back; else it is a new keyword.
+#[test]
+fn a_typed_name_finds_the_keyword_called_so() {
+    let known = |k: &str| Typed::Known(k.to_string());
+    let new = |k: &str| Typed::New(k.to_string());
+    let (mut c, _) = lib(&[&["Places|Italy|Rome", "Årstider|Höst"], &["Places|France|Paris", "People|Paris", "sea"], &["Trips|Sea"]]);
+    assert_eq!(c.resolve_typed(" rome "), known("Places|Italy|Rome"));
+    assert_eq!(c.resolve_typed("ITALY"), known("Places|Italy"), "a level above other keywords");
+    assert_eq!(c.resolve_typed("hÖST"), known("Årstider|Höst"));
+    assert_eq!(c.resolve_typed("places|italy"), known("Places|Italy"));
+    assert_eq!(c.resolve_typed("SEA"), known("sea"), "a whole path comes before a keyword called so elsewhere");
+    let paths = vec!["People|Paris".to_string(), "Places|France|Paris".to_string()];
+    assert_eq!(c.resolve_typed("paris"), Typed::Several(SeveralKeywords { name: "paris".into(), paths }));
+    assert_eq!(c.resolve_typed("rom"), new("rom"), "the start of a name is no match");
+    assert_eq!(c.resolve_typed("italy|rome"), new("italy|rome"), "part of a path is a path of its own");
+    assert_eq!(c.resolve_typed("PLACES | italy | Milan"), new("Places|Italy|Milan"), "the levels there are keep their spelling");
+    assert_eq!(c.resolve_typed(" | "), new(""));
+
+    // with a default parent only what is new goes inside it
+    c.apply(Op::SetKeyword { path: "Inbox".into(), info: Some(KeywordInfo::default()) }).unwrap();
+    let op = c.set_default_parent_ops(Some("inbox")).unwrap();
+    c.apply(op).unwrap();
+    assert_eq!(c.resolve_typed("rome"), known("Places|Italy|Rome"));
+    assert_eq!(c.resolve_typed("harbour"), new("Inbox|harbour"));
+    assert_eq!(c.resolve_typed("a|b"), new("a|b"));
+
+    // the answer follows the library: listed, moved and gone
+    let op = c.create_keyword_ops("Food|Rome", KeywordInfo::default(), &[]).unwrap();
+    c.apply(op).unwrap();
+    assert!(matches!(c.resolve_typed("rome"), Typed::Several(_)));
+    let op = c.move_keyword_ops("Places|Italy|Rome", Some("Trips"), false).unwrap();
+    c.apply(op).unwrap();
+    c.apply(Op::SetKeyword { path: "Food|Rome".into(), info: None }).unwrap();
+    assert_eq!(c.resolve_typed("rome"), known("Trips|Rome"));
+}
+
+/// Meant as a new keyword, a typed name skips the keywords called so, unless the very keyword it would make exists.
+#[test]
+fn a_new_keyword_is_made_beside_one_called_the_same() {
+    let (mut c, _) = lib(&[&["Places|Italy|Rome", "beach"]]);
+    assert_eq!(c.new_keyword("rome").as_deref(), Some("rome"));
+    assert_eq!(c.new_keyword("BEACH"), None);
+    assert_eq!(c.new_keyword("places|Oslo").as_deref(), Some("Places|Oslo"));
+    assert_eq!(c.new_keyword(" "), None);
+    let op = c.set_default_parent_ops(Some("Places")).unwrap();
+    c.apply(op).unwrap();
+    assert_eq!(c.new_keyword("rome").as_deref(), Some("Places|rome"));
+    assert_eq!(c.new_keyword("italy"), None, "Places|Italy is there");
+}
+
+/// A typed name is spelled as the library's other lookups spell it: as the keyword list does, else as the first
+/// photo does.
+#[test]
+fn a_typed_name_is_spelled_as_the_library_spells_it() {
+    let (mut c, _) = lib(&[&["zoo", "travel|Italy"], &["Travel|italy", "Zoo"]]);
+    for typed in ["ZOO", "TRAVEL", "travel|ITALY"] {
+        assert_eq!(c.resolve_typed(typed), Typed::Known(c.keyword_path(typed).unwrap()));
+    }
+    assert_eq!(c.resolve_typed("italy"), Typed::Known("travel|Italy".into()));
+    c.apply(Op::SetKeyword { path: "TRAVEL|ITALY".into(), info: Some(KeywordInfo::default()) }).unwrap();
+    assert_eq!(c.resolve_typed("italy"), Typed::Known("TRAVEL|ITALY".into()));
+}
+
 /// The keyword list as a text file, as Lightroom Classic writes one: a keyword a line, the
 /// keywords inside it indented one tab more, a synonym in braces on a line of its own under its
 /// keyword, a keyword left out of export in square brackets; by name.

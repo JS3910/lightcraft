@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{ask, has, two_selected};
+use super::{T, ask, has, toast, two_selected, with_places};
 
 /// The painter's keyword field is a shared text field: right-click ▸ Paste fills it, and Return
 /// starts painting as the Paint button does.
@@ -38,6 +38,33 @@ fn cmd_alt_k_paints_the_painters_keyword_and_stops() {
     ask(&mut h, "ui.key", key);
     assert!(h.app.ui.keyword_painter.is_none(), "pressed again: painting stops");
     assert_eq!(h.app.ui.keyword_painter_text, "Weddings", "the box keeps the keyword");
+}
+
+/// The painter's field takes a keyword by its own name, from the field and with ⌘⌥K; a name two keywords have is
+/// refused with their paths. The command names whole paths.
+#[test]
+fn the_painters_field_finds_a_keyword_by_its_name() {
+    let (mut h, ids) = with_places();
+    ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordPainter"}));
+    ask(&mut h, "ui.text", json!({"text": "lisbon"}));
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    assert_eq!(h.app.ui.keyword_painter.as_deref(), Some("Places|Portugal|Lisbon"));
+    h.app.run("tool.keywordPainter", json!({})).unwrap();
+    h.app.ui.keyword_painter_text = "PORTO".into();
+    ask(&mut h, "ui.key", json!({"key": "K", "cmd": true, "alt": true}));
+    assert_eq!(h.app.ui.keyword_painter.as_deref(), Some("Places|Portugal|Porto"));
+    h.app.run("tool.keywordPainter", json!({})).unwrap();
+
+    ask(&mut h, "engine.execute", json!({"command": "photo.setMeta", "params": {"ids": [ids[0]], "addKeywords": ["Food|Porto"]}}));
+    h.app.ui.keyword_painter_text = "porto".into();
+    h.app.ui.toast = None;
+    let r = h.request("ui.clickWidget", json!({"id": "button:keywordPaint"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.settle(super::SETTLE);
+    assert_eq!(h.app.ui.keyword_painter, None);
+    assert!(toast(&h).contains("Food|Porto") && toast(&h).contains("Places|Portugal|Porto"), "{}", toast(&h));
+    h.app.run("tool.keywordPainter", json!({"keyword": "lisbon"})).unwrap();
+    assert_eq!(h.app.ui.keyword_painter.as_deref(), Some("lisbon"), "the command takes a whole path");
 }
 
 /// In the full-screen preview, ⌘⌥K leaves the preview first: with an empty box the Keywords panel

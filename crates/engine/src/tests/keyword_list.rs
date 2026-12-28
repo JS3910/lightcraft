@@ -302,6 +302,25 @@ fn the_keyword_shortcut_keeps_a_name_with_a_comma() {
     assert_eq!(r["keywords"], json!(["France", "Paris"]), "changed text is split at its commas");
 }
 
+/// In the text typed for Set Keyword Shortcut a name is the keyword called so, wherever it is; a name several
+/// keywords have is refused with their paths, and the keyword shortcut stays. A list names whole paths, and so does
+/// `photo.setMeta`: neither looks for a keyword called so elsewhere.
+#[test]
+fn a_name_typed_for_the_keyword_shortcut_finds_its_keyword() {
+    let mut s = Session::with_demo();
+    let id = s.visible_cloned()[0].0;
+    s.execute("photo.setMeta", &json!({"ids": [id], "keywords": ["Regions|Italy|Tivoli", "Trips|Ostia", "Regions|Ostia"]})).unwrap();
+    let r = s.execute("keyword.setShortcut", &json!({"keywords": "tivoli, dusk walk"})).unwrap();
+    assert_eq!(r["keywords"], json!(["dusk walk", "Regions|Italy|Tivoli"]));
+    let e = s.execute("keyword.setShortcut", &json!({"keywords": "tivoli, ostia"})).unwrap_err().to_string();
+    assert!(e.contains("Trips|Ostia") && e.contains("Regions|Ostia"), "{e}");
+    assert_eq!(s.catalog.keyword_shortcut(), ["dusk walk", "Regions|Italy|Tivoli"], "refused: as it was");
+    let r = s.execute("keyword.setShortcut", &json!({"keywords": ["tivoli"]})).unwrap();
+    assert_eq!(r["keywords"], json!(["tivoli"]), "a list names whole paths");
+    s.execute("photo.setMeta", &json!({"ids": [id], "keywords": ["ostia"]})).unwrap();
+    assert_eq!(keywords_of(&s, id), ["ostia"]);
+}
+
 /// A `keywords` value that is neither text nor a list of text is an error, and the keyword
 /// shortcut keeps its keywords.
 #[test]

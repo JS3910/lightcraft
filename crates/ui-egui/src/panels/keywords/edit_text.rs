@@ -1,5 +1,6 @@
 //! The selection's keywords as text (Enter Keywords): the box, and how its text is read.
 
+use lightcraft_catalog::keywords::SeveralKeywords;
 use lightcraft_catalog::{Catalog, PhotoId};
 use serde_json::json;
 
@@ -71,8 +72,12 @@ fn apply_enter(app: &mut LightcraftApp, ctx: &egui::Context, edit: &EnterEdit) -
                 applied
             }
         },
-        Err(name) => {
-            app.toast_error(ctx, crate::i18n::tr_format!("A keyword name can't end with an asterisk: “{name}”", name = name));
+        Err(refused) => {
+            let why = match refused {
+                Refused::Asterisk(name) => crate::i18n::tr_format!("A keyword name can't end with an asterisk: “{name}”", name = name),
+                Refused::Several(e) => super::several(&e),
+            };
+            app.toast_error(ctx, why);
             false
         }
     }
@@ -259,6 +264,15 @@ impl Entered {
     }
 }
 
+/// Why an Enter Keywords text is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Refused {
+    /// An asterisk after a name that is no keyword only some of the photos have: the name as typed.
+    Asterisk(String),
+    /// A name several keywords have.
+    Several(SeveralKeywords),
+}
+
 /// The names in the Enter Keywords `text`, trimmed: the text split at commas and new lines, except
 /// where a name opened with a double quote closes with one (the next piece holding a double quote
 /// not written twice ends with it, or with it and an asterisk), only commas lie between or the
@@ -354,16 +368,16 @@ pub(super) fn levels(name: &str) -> String {
 /// lines, when it is a keyword of `start`), and a keyword of `start` whose name holds a comma
 /// written without its quotes, are each read as one name (see `entered_names`). A keyword of
 /// `start` left out of the text is taken off every selected photo. A name without an asterisk goes
-/// to every selected photo (a keyword of `start` keeps its spelling, and a new name goes where
-/// `Catalog::typed_keyword` puts it). A keyword only some photos have, still marked with its
+/// to every selected photo (a keyword of `start` keeps its spelling, and any other name is the
+/// keyword `Catalog::resolve_typed` finds or makes; one several keywords have is refused). A keyword only some photos have, still marked with its
 /// asterisk, stays on those photos only, the name in double quotes before the asterisk included. A
 /// name in double quotes is read as written, an asterisk at its end included, and a double quote
 /// written twice inside it is one double quote. A keyword every photo has whose own name ends in an
 /// asterisk is also kept when written without its quotes, unless a keyword only some photos have
-/// reads the same. An asterisk after any other name is refused: the error is the name as typed.
+/// reads the same. An asterisk after any other name is refused.
 /// Outside double quotes, `>` and `<` mark a hierarchy as `|` does (see `levels`), unless the name
 /// as written is a keyword of `start`.
-fn entered(catalog: &Catalog, start: &[Chip], text: &str) -> Result<Entered, String> {
+fn entered(catalog: &Catalog, start: &[Chip], text: &str) -> Result<Entered, Refused> {
     use lightcraft_catalog::keywords::{clean, same};
     let mut kept: Vec<String> = Vec::new();
     let mut add: Vec<String> = Vec::new();
@@ -388,7 +402,7 @@ fn entered(catalog: &Catalog, start: &[Chip], text: &str) -> Result<Entered, Str
                 .or_else(|| leveled.as_deref().and_then(|n| start.iter().find(|c| fresh(c) && partial(c, n))))
                 .or_else(|| start.iter().find(|c| fresh(c) && on_all(c)))
                 .or_else(|| start.iter().find(|c| either(c) || on_all(c)))
-                .ok_or_else(|| token.to_string())?;
+                .ok_or_else(|| Refused::Asterisk(token.to_string()))?;
             kept.push(found.path.clone());
             continue;
         }
@@ -399,8 +413,12 @@ fn entered(catalog: &Catalog, start: &[Chip], text: &str) -> Result<Entered, Str
         let leveled = clean(&path);
         let (name, on_all) = match start.iter().find(|c| same(&c.path, &typed)).or_else(|| start.iter().find(|c| same(&c.path, &leveled))) {
             Some(c) => (c.path.clone(), c.on_all()),
-            None if typed.ends_with('*') => return Err(token.to_string()),
-            None => (catalog.typed_keyword(&path), false),
+            None if typed.ends_with('*') => return Err(Refused::Asterisk(token.to_string())),
+            None => {
+                let k = catalog.resolve_typed(&path).one().map_err(Refused::Several)?;
+                // (it can be one the photos have, typed by its own name)
+                start.iter().find(|c| same(&c.path, &k)).map_or((k, false), |c| (c.path.clone(), c.on_all()))
+            }
         };
         if name.is_empty() {
             continue;
@@ -476,9 +494,9 @@ mod tests {
     fn an_asterisk_after_another_name_is_refused() {
         let (c, ids) = library(&[&["beach", "sea"], &["beach"]]);
         let start = chips(&c, &ids);
-        assert_eq!(entered(&c, &start, "beach*, sea*"), Err("beach*".to_string()), "every photo has beach");
-        assert_eq!(entered(&c, &start, "beach, sea*, harbor*"), Err("harbor*".to_string()), "a new name");
-        assert_eq!(entered(&c, &start, "beach, *"), Err("*".to_string()));
+        assert_eq!(entered(&c, &start, "beach*, sea*"), Err(Refused::Asterisk("beach*".to_string())), "every photo has beach");
+        assert_eq!(entered(&c, &start, "beach, sea*, harbor*"), Err(Refused::Asterisk("harbor*".to_string())), "a new name");
+        assert_eq!(entered(&c, &start, "beach, *"), Err(Refused::Asterisk("*".to_string())));
     }
 
     /// A keyword whose name holds a comma is one name in the text: left as it is, it changes
@@ -554,7 +572,7 @@ mod tests {
         assert_eq!(entered(&c, &start, &text), Ok(Entered::default()));
         assert_eq!(entered(&c, &start, "beach, star*"), Ok(edit(&[], &["sea*"])), "without its quotes");
         assert_eq!(entered(&c, &start, "beach, \"sea*\", \"star*\""), Ok(edit(&["sea*"], &[])), "a quoted partial goes to all");
-        assert_eq!(entered(&c, &start, "beach, \"harbor*\""), Err("\"harbor*\"".to_string()), "a new name with an asterisk");
+        assert_eq!(entered(&c, &start, "beach, \"harbor*\""), Err(Refused::Asterisk("\"harbor*\"".to_string())), "a new name with an asterisk");
         // a partial `star` beside a common `star*`: each reads differently, and either can go
         let (c, ids) = library(&[&["star*", "star"], &["star*"]]);
         let start = chips(&c, &ids);
@@ -596,6 +614,19 @@ mod tests {
         assert_eq!(entered_text(&start), "a, \"a\"\", b\", \"b\"\"\"");
         assert_eq!(entered(&c, &start, "a, \"b\"\"\""), Ok(edit(&[], &["a\", b"])), "its entry deleted");
         assert_eq!(entered(&c, &start, "a, b\""), Ok(edit(&[], &["a\", b"])), "written without its quotes");
+    }
+
+    /// A name typed alone is the keyword called so, one the photos have included; a name several keywords have is
+    /// refused, with their paths.
+    #[test]
+    fn a_name_typed_alone_is_the_keyword_called_so() {
+        let (c, ids) = library(&[&["Places|Italy|Rome", "beach"], &["beach"], &["Trips|Oslo", "Food|Ostia", "Trips|Ostia"]]);
+        let start = chips(&c, &ids[..2]);
+        assert_eq!(entered(&c, &start, "beach, Places|Italy|Rome*, OSLO"), Ok(edit(&["Trips|Oslo"], &[])));
+        assert_eq!(entered(&c, &start, "beach, rome"), Ok(edit(&["Places|Italy|Rome"], &[])), "made common");
+        assert_eq!(entered(&c, &chips(&c, &ids[..1]), "beach, rome"), Ok(Entered::default()), "neither taken off nor given again");
+        let Err(Refused::Several(e)) = entered(&c, &start, "beach, ostia") else { panic!("refused") };
+        assert_eq!(e.paths, ["Food|Ostia", "Trips|Ostia"]);
     }
 
     /// A new name goes inside the default parent, as one typed in the Add keyword box does.
