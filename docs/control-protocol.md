@@ -355,6 +355,20 @@ The titles that fold a box, for `ui.clickWidget` (the folds are `foldedSections`
 | `section:keywordTagging` | Tag Photos by Clicking | Added |
 | `section:keywordList` | All Keywords | |
 
+The keywords on the selected photos, in the first box:
+
+| Widget | | |
+|---|---|---|
+| `keywordChip:<keyword>` | The keyword's name | New meaning: a click opens the keyword's menu (`keywordChipMenu:add`, `:remove`, `:show`, `:edit`), as a right-click does. Before, a click did nothing |
+| `keywordChipPartial:<keyword>` | The same, there only while some of the selected photos lack the keyword | |
+| `keywordChipRemove:<keyword>` | × | Takes the keyword off every selected photo |
+| `button:keywordChipsAll` | Show N More, Show Fewer | Added: the one button under a long list, whichever of the two it says |
+| `keywordChipsMore`, `keywordChipsFewer` | Show N More, Show Fewer | The same button, by what it says now |
+
+A long list opens by itself when a command gives the selected photos a keyword it would hide: `photo.setMeta` with
+`addKeywords`, `photo.pasteMetadata`, `metadata.applyPreset`, `keyword.create`, `keyword.toggleFromSet` or
+`keyword.toggleShortcut`. A `photo.setMeta` that gives the whole list (`keywords`) leaves it short.
+
 In All Keywords, `keywordListHint` is the line over the rows that says what a tick does; it is not there when the list
 has no rows. `keywordList:create` is New Keyword… and `keywordList:delete` is Delete Keyword from Library…, which can't be
 used until a keyword is picked.

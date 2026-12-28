@@ -5,6 +5,7 @@
 
 mod add;
 pub(crate) mod boxes;
+mod capsule;
 mod edit_text;
 mod hold;
 mod keys;
@@ -30,6 +31,8 @@ pub(in crate::panels) use hold::{AREA, ENDED, OFFSET, held_offset};
 pub(crate) use keys::handle_delete_key;
 pub(crate) use model::{Chip, Group, chips, distinct, grouped};
 pub(crate) use offers::{Offers, offers, several};
+pub use on_photo::JustAdded;
+pub(crate) use on_photo::{before_adding, note_added};
 pub(crate) use set::typed_slots;
 pub(crate) use tagging::keyword_to_paint;
 pub(crate) use views::{will_export, with_containing};

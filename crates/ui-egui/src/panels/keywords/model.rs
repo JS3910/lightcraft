@@ -2,7 +2,7 @@
 
 use lightcraft_catalog::{Catalog, PhotoId};
 
-use super::on_photo::chip_edges;
+use super::capsule::EDGES;
 
 /// A keyword of the selection, as a chip shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,18 +125,50 @@ pub(super) fn chip_label(path: &str, partial: bool, room: f32, measure: impl Fn(
     best
 }
 
+/// What a capsule shows of the keyword path `name` within `room` (as `measure` measures text): the levels above, each
+/// followed by " › ", and the keyword's own name. Too long, it loses its upper levels first ("… › Italy › Rome", then
+/// "… › Rome", then "Rome"); only a name that is too long by itself is cut, at its end.
+pub(super) fn capsule_name(name: &str, room: f32, measure: impl Fn(&str) -> f32) -> (String, String) {
+    let name = lightcraft_catalog::keywords::one_line(name);
+    let (above, own) = name.rsplit_once('|').map_or((None, &*name), |(above, own)| (Some(above), own));
+    if let Some(above) = above {
+        let levels: Vec<&str> = above.split('|').collect();
+        for cut in 0..=levels.len() {
+            let left = levels.iter().skip(cut).copied();
+            let shown: String = (cut > 0).then_some("…").into_iter().chain(left).flat_map(|level| [level, " › "]).collect();
+            if measure(&format!("{shown}{own}")) <= room {
+                return (shown, own.to_owned());
+            }
+        }
+    }
+    if measure(own) <= room {
+        return (String::new(), own.to_owned());
+    }
+    let mut best = "…".to_owned();
+    let mut start = String::new();
+    for c in own.chars() {
+        start.push(c);
+        let cut = format!("{}…", start.trim_end());
+        if measure(&cut) > room {
+            break;
+        }
+        best = cut;
+    }
+    (String::new(), best)
+}
+
 /// When a list is shortened, only this many chips are measured for it: more than the lines it
 /// can show hold in rows `avail` wide, however short their names are. The others are planned a
 /// line each, past the lines shown.
 pub(super) fn measured(avail: f32) -> usize {
     // the narrowest chip: its edges and a letter
-    let narrowest = chip_edges(true) + 4.0;
+    let narrowest = EDGES + 4.0;
     let row = if avail.is_finite() && avail > narrowest { ((avail / narrowest) as usize).min(4096) } else { 1 };
     row.saturating_add(1).saturating_mul(LINES + SLACK + 1)
 }
 
 /// The lines of the whole-name box, planned from the `widths` of its first chips (all of them when
-/// `all` is asked for), of `total` chips in all. "+N more" counts every chip not shown, planned or
+/// `all` is asked for), of `total` chips in all. "Show N More" counts every chip not shown, planned or
 /// not. A shortened list is given at least [`measured`] chips, more than its lines can hold.
 pub(super) fn path_lines(widths: Vec<f32>, total: usize, avail: f32, gap: f32, all: bool) -> Vec<Line> {
     let mut out = lines(&[(false, widths)], avail, gap, all);
@@ -170,23 +202,28 @@ fn rows_of(widths: &[f32], avail: f32, gap: f32) -> Vec<std::ops::Range<usize>> 
     rows
 }
 
-/// A line of the Keywording box (the whole-name box has no headings).
+/// A line of the box (the whole-name box has no headings).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Line {
     /// The name of a group's parent.
     Heading(usize),
     /// Chips of a group (by their place in it).
     Chips(usize, std::ops::Range<usize>),
-    /// "+N more": this many chips are not shown.
+    /// "Show N More": this many chips are not shown.
     More(usize),
-    /// "Show fewer", under a list shown whole that would otherwise be shortened.
+    /// "Show Fewer", under a list shown whole that would otherwise be shortened.
     Fewer,
 }
 
-/// The Keywording box shows this many lines of a long list (then "+N more")…
+/// The box shows this many lines of a long list (then "Show N More")…
 const LINES: usize = 8;
-/// …but a list only this many lines longer is shown whole: "+1 more" saves nothing.
+/// …but a list only this many lines longer is shown whole: "Show 1 More" saves nothing.
 const SLACK: usize = 2;
+
+/// Whether the chip at `at` of group `group` is on one of `lines`.
+pub(super) fn is_shown(lines: &[Line], group: usize, at: usize) -> bool {
+    lines.iter().any(|line| matches!(line, Line::Chips(g, row) if *g == group && row.contains(&at)))
+}
 
 /// The lines of the grouped box: for each group whether it has a heading and how wide its chips
 /// are, in rows `avail` wide with chips `gap` apart. A list longer than [`LINES`] + [`SLACK`]
@@ -258,6 +295,25 @@ mod tests {
         assert_eq!(cut, "…Lisbon › Belém tower *");
         assert!(chars(&cut) <= 24.0);
         assert!(chip_label("Places|Lisbon", false, 4.0, chars).starts_with('…'), "even with hardly any room");
+    }
+
+    /// A keyword too long for its row loses its upper levels first; its own name is cut only when it is too long by itself.
+    #[test]
+    fn a_long_path_loses_its_upper_levels_before_its_own_name() {
+        let chars = |s: &str| s.chars().count() as f32;
+        let shown = |room: f32| {
+            let (above, own) = capsule_name("Places|Portugal|Lisbon|Belém tower", room, chars);
+            assert!(chars(&above) + chars(&own) <= room, "{above}{own}");
+            (above, own)
+        };
+        let whole = |above: &str| (above.to_owned(), "Belém tower".to_owned());
+        assert_eq!(shown(40.0), whole("Places › Portugal › Lisbon › "));
+        assert_eq!(shown(36.0), whole("… › Portugal › Lisbon › "));
+        assert_eq!(shown(24.0), whole("… › Lisbon › "));
+        assert_eq!(shown(16.0), whole("… › "));
+        assert_eq!(shown(12.0), whole(""));
+        assert_eq!(shown(6.0), (String::new(), "Belém…".to_owned()));
+        assert_eq!(capsule_name("sea", 40.0, chars), (String::new(), "sea".to_owned()));
     }
 
     /// A photo listed twice in the selection counts once, and one that isn't in the library not at
@@ -347,7 +403,7 @@ mod tests {
     }
 
     /// Given a whole-name list of 15,000 chips planned from only the first ones it can show, when
-    /// it is shortened, then "+N more" counts every chip not shown, planned or not; and a plan
+    /// it is shortened, then "Show N More" counts every chip not shown, planned or not; and a plan
     /// that fits its lines still says what was left out of it.
     #[test]
     fn a_shortened_whole_name_list_counts_the_chips_it_did_not_plan() {
@@ -368,7 +424,7 @@ mod tests {
 
     /// Given a list of more than LINES + SLACK lines, when it isn't asked for whole, then LINES
     /// lines show and the rest is counted; a heading is never the last line shown. Asked for
-    /// whole, it ends in "Show fewer". A shorter list is shown as it is.
+    /// whole, it ends in "Show Fewer". A shorter list is shown as it is.
     #[test]
     fn a_long_list_is_shortened_and_says_how_much_is_left() {
         // a heading and 3 chips, a heading and 9 (one chip a row): 14 lines
@@ -411,7 +467,7 @@ mod tests {
             assert!(limit > LINES + SLACK, "{avail}: {limit}");
             if avail.is_finite() && avail > 0.0 {
                 // the narrowest chips there can be, a gap apart: those of the lines shown
-                let narrowest = chip_edges(true) + 4.0;
+                let narrowest = EDGES + 4.0;
                 let fit = (LINES + SLACK + 1) * ((avail / (narrowest + GAP)) as usize + 1);
                 assert!(limit >= fit, "{avail}: {limit} < {fit}");
             }
