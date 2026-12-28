@@ -392,6 +392,16 @@ Removed, with the views they were of: `keywordView:enter`, `keywordView:keywords
 UI state, which is ignored where a settings file or `ui.set` still has it. `keyword.info` says what contains a keyword,
 and what exported files carry has not changed.
 
+What an image generator made the selected photos with stands under them, also while the text is open:
+
+| Widget | | |
+|---|---|---|
+| `madeWith` | Made with | Added; only there while a selected photo's recipe names a keyword that photo has |
+| `madeWith:<keyword>` | A name, by the keyword's whole path (`madeWith:LORA|waves`), without the strength shown after it | Added, in place of `keywordChip:<keyword>` and `keywordChipRemove:<keyword>` for these keywords. A click shows All Photos filtered on the keyword; a right-click opens a menu with `madeWithMenu:show`, which does the same |
+
+These keywords are not in the text of Edit as Text, and applying it leaves them on the photos. `photo.setMeta` with
+`removeKeywords` still takes one off.
+
 In All Keywords, `keywordListHint` is the line over the rows that says what a tick does; it is not there when the list
 has no rows. `keywordList:create` is New Keyword… and `keywordList:delete` is Delete Keyword from Library…, which can't be
 used until a keyword is picked.
