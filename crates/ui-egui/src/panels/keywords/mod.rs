@@ -26,7 +26,9 @@ pub(crate) use add::field_focused;
 pub(crate) use edit_text::forget_stale_enter_keywords;
 pub(in crate::panels) use hold::{AREA, ENDED, OFFSET, held_offset};
 pub(crate) use model::{Chip, Group, chips, distinct, grouped};
-pub(crate) use offers::{Offers, offers};
+pub(crate) use offers::{Offers, offers, several};
+pub(crate) use set::typed_slots;
+pub(crate) use tagging::keyword_to_paint;
 pub(crate) use views::{will_export, with_containing};
 
 use craft::ui::contract::Show as _;

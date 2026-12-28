@@ -80,7 +80,15 @@ fn confirm_text_prompt(
         .to_string());
     }
     p[key] = json!(value.trim());
-    app.run(command, p)
+    let done = app.run(command, p);
+    // a name several keywords have is refused in the words of the other keyword fields, not the command's own
+    if command == "keyword.setShortcut"
+        && done.is_err()
+        && let Some(e) = value.split(',').find_map(|k| app.session.catalog.resolve_typed(k).one().err())
+    {
+        return Err(crate::panels::keywords::several(&e));
+    }
+    done
 }
 
 /// Keep the saved conditions the editor still shows when replacing the editable rule group.
@@ -119,6 +127,42 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
         "Another library was opened while the dialog was up: nothing was done"
     })
     .to_string())
+}
+
+/// Saves the keyword set of the dialog: `replaces` is the set it was opened on, kept beside the new one with `as_new`.
+fn save_keyword_set(
+    app: &mut LightcraftApp,
+    replaces: Option<&str>,
+    name: &str,
+    slots: &[String],
+    as_new: bool,
+) -> Result<serde_json::Value, String> {
+    use lightcraft_catalog::keywords::same;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(crate::i18n::tr("A keyword set needs a name").to_string());
+    }
+    if same(name, lightcraft_engine::cmd::keywords::RECENT) {
+        return Err(crate::i18n::tr("Recent Keywords is built in: choose another name").to_string());
+    }
+    // the set it renames: none when saving as new, or when it was deleted meanwhile (then it is
+    // saved anew rather than refused)
+    let sets = &app.session.keyword_sets;
+    let renames = replaces.filter(|_| !as_new).filter(|old| sets.iter().any(|x| same(&x.name, old)));
+    if sets.iter().any(|x| same(&x.name, name) && !renames.is_some_and(|old| same(&x.name, old))) {
+        return Err(crate::i18n::tr_format!("There is a keyword set “{name}” already", name = name));
+    }
+    let held = match replaces {
+        Some(old) => sets.iter().find(|x| same(&x.name, old)).map(|x| x.keywords.as_slice()).unwrap_or_default(),
+        None => &app.session.recent_keywords,
+    };
+    let slots = crate::panels::keywords::typed_slots(&app.session.catalog, slots, held).map_err(|e| crate::panels::keywords::several(&e))?;
+    let mut params = json!({"name": name, "keywords": slots});
+    match renames {
+        Some(old) => params["replace"] = json!(old),
+        None => params["new"] = json!(true),
+    }
+    app.run("keyword.saveSet", params)
 }
 
 /// [`confirm_dialog`] in the library `dlg` was opened in.
@@ -246,29 +290,7 @@ fn confirm_here(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Val
             }
         }
         Dialog::DeleteKeyword { keyword, .. } => app.run("keyword.delete", json!({"keyword": keyword})),
-        Dialog::KeywordSet { replaces, name, slots, as_new } => {
-            use lightcraft_catalog::keywords::same;
-            let name = name.trim();
-            if name.is_empty() {
-                return Err(crate::i18n::tr("A keyword set needs a name").to_string());
-            }
-            if same(name, lightcraft_engine::cmd::keywords::RECENT) {
-                return Err(crate::i18n::tr("Recent Keywords is built in: choose another name").to_string());
-            }
-            // the set it renames: none when saving as new, or when it was deleted meanwhile (then it is
-            // saved anew rather than refused)
-            let sets = &app.session.keyword_sets;
-            let renames = replaces.as_deref().filter(|_| !as_new).filter(|old| sets.iter().any(|x| same(&x.name, old)));
-            if sets.iter().any(|x| same(&x.name, name) && !renames.is_some_and(|old| same(&x.name, old))) {
-                return Err(crate::i18n::tr_format!("There is a keyword set “{name}” already", name = name));
-            }
-            let mut params = json!({"name": name, "keywords": slots});
-            match renames {
-                Some(old) => params["replace"] = json!(old),
-                None => params["new"] = json!(true),
-            }
-            app.run("keyword.saveSet", params)
-        }
+        Dialog::KeywordSet { replaces, name, slots, as_new } => save_keyword_set(app, replaces.as_deref(), name, slots, *as_new),
         Dialog::MoveKeyword { keyword, parent } => {
             let r = app.run("keyword.move", json!({"keyword": keyword, "parent": parent, "merge": true}));
             if r.is_ok() {

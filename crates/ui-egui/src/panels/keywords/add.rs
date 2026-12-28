@@ -7,7 +7,7 @@ use egui::Rect;
 use lightcraft_catalog::PhotoId;
 use serde_json::json;
 
-use super::offers::{Picked, offers_below, typed_before, typed_names, typing};
+use super::offers::{offers_below, several, typed_before, typed_names, typing};
 use crate::LightcraftApp;
 
 #[derive(Clone, Default)]
@@ -97,36 +97,11 @@ pub(super) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
     let offers = ((focused(ui.ctx(), field) || clicking) && !(last_frame && hidden))
         .then(|| app.caches.completions(&app.session.catalog, have, &typed))
         .filter(|o| !o.keywords.is_empty() || o.create.is_some());
-    // ↓ / ↑ move through the offers (none is highlighted at first, and ↑ from the first goes
-    // back to none: Return then gives what was typed, as without offers); Return gives the
-    // highlighted one. The highlight is on a keyword, not a line: it stays with it when the
-    // library changes under it, and goes when the keyword does. With Shift or Alt the keys
-    // are the text's own.
-    let mut at = at_then.filter(|k| typed_then == typed && offers.as_ref().is_some_and(|o| o.keywords.contains(k)));
-    let mut picked = None;
-    if let Some(o) = offers.as_ref().filter(|o| !o.keywords.is_empty()) {
-        let pressed = |ui: &mut egui::Ui, key: egui::Key| {
-            ui.input_mut(|i| {
-                let plain =
-                    |e: &egui::Event| matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.is_none());
-                let found = i.events.iter().any(plain);
-                i.events.retain(|e| !plain(e));
-                found
-            })
-        };
-        let line = at.as_ref().and_then(|k| o.keywords.iter().position(|x| x == k));
-        if pressed(ui, egui::Key::ArrowDown) {
-            let next = line.map_or(0, |a| a.saturating_add(1)).min(o.keywords.len().saturating_sub(1));
-            at = o.keywords.get(next).cloned();
-        } else if pressed(ui, egui::Key::ArrowUp) {
-            at = line.and_then(|a| a.checked_sub(1)).and_then(|a| o.keywords.get(a).cloned());
-        }
-        if let Some(k) = &at
-            && pressed(ui, egui::Key::Enter)
-        {
-            picked = Some(Picked::Keyword(k.clone()));
-        }
-    }
+    // ↓ / ↑ move through the offers and Return gives the highlighted one. The highlight is on a
+    // keyword, not a line: it stays with it when the library changes under it, and goes when the
+    // keyword does.
+    let (at, taken) = offers.as_ref().map(|o| o.keys(ui, at_then.filter(|_| typed_then == typed))).unwrap_or_default();
+    let mut picked = at.clone().filter(|_| taken);
     // (after an offer was taken the box starts a new edit, empty: Esc has nothing to bring back)
     // (asked for on the frame before this one only: a box that wasn't drawn then, its panel
     // switched away, doesn't claim the cursor whenever it is next drawn)
@@ -172,34 +147,39 @@ pub(super) fn add_field(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &
     // Return gives the keywords to the selected photos; Esc gives back what was there before
     // this edit (the shared field does)
     let returned = r.submitted && !text.trim().is_empty();
-    // a new name goes inside the default parent (Put New Keywords Inside This Keyword)
-    // (`>` and `<` mark a hierarchy as `|` does)
-    let as_typed = |app: &LightcraftApp, text: &str| -> Vec<String> { typed_names(&app.session.catalog, text) };
-    let adding: Option<Vec<String>> = match picked {
+    let catalog = &app.session.catalog;
+    let adding = match picked {
         // an offer: it, and the keywords typed before the last comma
-        Some(Picked::Keyword(k)) => {
-            let mut kws = typed_before(&app.session.catalog, &text);
-            kws.push(k);
-            Some(kws)
-        }
-        Some(Picked::Typed) => Some(as_typed(app, &text)),
-        None if returned => Some(as_typed(app, &text)),
+        Some(k) => Some(typed_before(catalog, &text).map(|before| before.into_iter().chain([k]).collect::<Vec<_>>())),
+        None if returned => Some(typed_names(catalog, &text)),
         None => None,
     };
-    if let Some(kws) = adding {
+    // whether the box keeps the cursor for the next keyword, or to say which one is meant
+    let mut stay = false;
+    match adding {
         // (refused, the text stays to be put right, and the refusal is said)
-        match app.run("photo.setMeta", json!({"ids": selection, "addKeywords": kws})) {
+        Some(Ok(kws)) => match app.run("photo.setMeta", json!({"ids": selection, "addKeywords": kws})) {
             Ok(_) => {
                 text.clear();
-                // an offer taken leaves the cursor in the box, for the next keyword
-                if !returned {
-                    ui.data_mut(|d| d.insert_temp(bid, pass));
-                }
+                stay = !returned;
             }
             Err(e) => app.toast_error(ui.ctx(), e),
+        },
+        Some(Err(e)) => {
+            stay = true;
+            // (the name being typed, after the last comma, is the one several keywords have, and they are listed)
+            if returned && drawn.is_positive() && typed_before(&app.session.catalog, &text).is_ok() {
+                app.toast(ui.ctx(), crate::i18n::tr_format!("Several keywords are called “{name}”: pick one from the list", name = e.name));
+            } else {
+                app.toast_error(ui.ctx(), several(&e));
+            }
         }
+        None => {}
     }
-    if (r.submitted || r.escaped)
+    if stay {
+        ui.data_mut(|d| d.insert_temp(bid, pass));
+    }
+    if ((r.submitted && !stay) || r.escaped)
         && let Some(stop) = craft::ui::runtime::focus::focused_rec(ui.ctx()).filter(|rec| rec.stop.id == field)
     {
         ui.memory_mut(|m| m.surrender_focus(stop.stop.root));

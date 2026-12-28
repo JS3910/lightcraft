@@ -762,7 +762,8 @@ fn ui_commands_1(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
                     app.toast(ctx, crate::i18n::tr("Type a keyword to paint in the Keywords panel"));
                     Ok(json!({"keyword": null}))
                 } else {
-                    run_ui_command(app, "tool.keywordPainter", &json!({"keyword": k})).unwrap_or(Ok(Value::Null))
+                    crate::panels::keywords::keyword_to_paint(app, ctx)
+                        .and_then(|k| run_ui_command(app, "tool.keywordPainter", &json!({"keyword": k})).unwrap_or(Ok(Value::Null)))
                 }
             }
         }

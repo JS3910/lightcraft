@@ -1229,7 +1229,6 @@ fn confirmed(app: &mut LightcraftApp, ctx: &egui::Context, dlg: &mut Dialog) -> 
                     | Dialog::NewSmartAlbum { .. }
                     | Dialog::SmartRules { .. }
                     | Dialog::KeywordTag { .. }
-                    | Dialog::KeywordSet { .. }
                     | Dialog::SynchronizeFolder { .. }
                     | Dialog::SaveEffect { .. }
                     | Dialog::CaptureTime { .. }
@@ -1256,7 +1255,8 @@ fn confirmed(app: &mut LightcraftApp, ctx: &egui::Context, dlg: &mut Dialog) -> 
             }
         }
         // a one-line prompt that is refused stays open with its text, so the name can be fixed
-        Err(e) if matches!(dlg, Dialog::TextPrompt { .. }) => app.toast_error(ctx, e),
+        // (and so does a keyword set, whose refusal can name several keywords to read)
+        Err(e) if matches!(dlg, Dialog::TextPrompt { .. } | Dialog::KeywordSet { .. }) => app.toast_error(ctx, e),
         // a folder made on disk says so (the new folder holds no photos yet)
         Ok(r) if matches!(&dlg, Dialog::TextPrompt { command, .. } if command == "folder.create") => {
             toast_created_folder(app, ctx, dlg, &r);
