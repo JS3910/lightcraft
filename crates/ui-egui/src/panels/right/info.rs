@@ -453,6 +453,11 @@ fn generation_card(ui: &mut egui::Ui, r: &lightcraft_meta::Recipe) {
     register(ui, "info:generation", top.union(ui.min_rect()));
 }
 
+/// The strength of a LoRA as text, here and in the Keywords panel's Made with.
+pub(crate) fn lora_strength(strength: f64) -> String {
+    strength.to_string()
+}
+
 /// The rows of [`generation_card`]: (label, value), a LoRA and an embedding on a row each.
 fn generation_rows(r: &lightcraft_meta::Recipe) -> Vec<(&'static str, String)> {
     let number = |n: Option<f64>| n.map(|n| n.to_string()).unwrap_or_default();
@@ -462,7 +467,7 @@ fn generation_rows(r: &lightcraft_meta::Recipe) -> Vec<(&'static str, String)> {
         ("Refiner share", r.refiner_control.map(|c| format!("{:.0}%", c * 100.0)).unwrap_or_default()),
         ("Refiner upscale", r.refiner_upscale.map(|u| format!("{u}×")).unwrap_or_default()),
     ];
-    rows.extend(r.loras.iter().map(|l| ("LoRA", l.strength.map_or_else(|| l.name.clone(), |s| format!("{}  {s}", l.name)))));
+    rows.extend(r.loras.iter().map(|l| ("LoRA", l.strength.map_or_else(|| l.name.clone(), |s| format!("{}  {}", l.name, lora_strength(s))))));
     rows.extend(r.embeddings.iter().map(|e| ("Embedding", e.clone())));
     rows.extend(r.negative_embeddings.iter().map(|e| ("Negative embedding", e.clone())));
     rows.extend([

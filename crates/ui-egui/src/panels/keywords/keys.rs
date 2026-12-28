@@ -72,13 +72,13 @@ pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context, cl
     }
 }
 
-/// The keywords of `selection` in the order the panel shows them.
+/// The capsules of `selection` in the order the panel shows them.
 fn in_order(app: &mut LightcraftApp, selection: &[PhotoId]) -> Vec<Chip> {
     if app.ui.settings.keyword_chips == crate::state::KeywordChips::Grouped {
         let groups = app.caches.keyword_groups(&app.session.catalog, selection);
         return groups.iter().flat_map(|g| g.chips.iter().map(|(_, c)| c.clone())).collect();
     }
-    app.caches.keyword_chips(&app.session.catalog, selection).iter().cloned().collect()
+    app.caches.made_with(&app.session.catalog, selection).own.to_vec()
 }
 
 /// The keyword the focus was last on, and those around it. When that keyword goes, whatever took it off (its ×, Delete,
