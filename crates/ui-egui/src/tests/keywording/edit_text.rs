@@ -55,6 +55,13 @@ fn press(h: &mut Headless, at: egui::Pos2, pressed: bool) {
     h.step();
 }
 
+/// Long enough after a click that it can't become a double-click.
+fn wait_out_a_double_click(h: &mut Headless) {
+    for _ in 0..30 {
+        h.step();
+    }
+}
+
 /// Edit as Text shows the keywords of two selected photos as one text in place of the capsules, with the cursor in it;
 /// Return applies an edit to both as one undo step and brings the capsules back. Shift+Return separates keywords.
 #[test]
@@ -174,6 +181,7 @@ fn a_click_elsewhere_applies_the_text_and_reaches_its_target() {
         assert_eq!(rect(&h, target), place, "{target} stays under the pressed button");
         press(&mut h, place.center(), false);
         h.settle(SETTLE);
+        wait_out_a_double_click(&mut h);
         assert!(all_have(&h, &ids, "sea") && !has(&h, FIELD), "{target}: the text is applied");
         match target {
             "section:keywordTagging" => assert!(h.app.ui.section_folded("keywordTagging")),
@@ -182,6 +190,26 @@ fn a_click_elsewhere_applies_the_text_and_reaches_its_target() {
             _ => assert!(all_have(&h, &ids, "Weddings"), "{target} gave its keyword"),
         }
     }
+}
+
+/// Both presses of a double-click elsewhere meet the same control: the box closes, and what is under it moves, only after
+/// the second.
+#[test]
+fn nothing_moves_between_the_presses_of_a_double_click() {
+    let (mut h, ids) = two_selected();
+    enter(&mut h, "beach, Weddings*, sea");
+    let (place, title) = (rect(&h, "kwSuggest:Weddings"), rect(&h, "section:keywordSuggestions"));
+    for _ in 0..2 {
+        assert_eq!(rect(&h, "kwSuggest:Weddings"), place);
+        for pressed in [true, false] {
+            press(&mut h, place.center(), pressed);
+            h.step();
+            h.step();
+        }
+    }
+    wait_out_a_double_click(&mut h);
+    assert!(all_have(&h, &ids, "sea") && !has(&h, FIELD));
+    assert_ne!(rect(&h, "section:keywordSuggestions"), title, "closing the box does move it");
 }
 
 /// A click on another photo selects it, and the text goes to the photos it was typed for.
@@ -222,6 +250,11 @@ fn a_screen_reader_hears_what_the_box_is() {
     };
     assert_eq!(field(&open, "Keywords on 2 selected photos, as text").as_deref(), Some("beach, Weddings*"));
     assert!(button(&open, "Done"));
+    enter(&mut h, "beach, sky*");
+    key(&mut h, "Enter");
+    h.app.ui.toast = None;
+    let says_why = |n: &egui::accesskit::Node| [n.label(), n.value()].into_iter().flatten().any(|t| t.contains("can't end with an asterisk"));
+    assert!(tree(&mut h).iter().any(says_why), "the reason beside a refused text can be read");
     super::boxes::select(&mut h, &ids[..1]);
     click(&mut h, BUTTON);
     assert!(field(&tree(&mut h), "Keywords on this photo, as text").is_some());
@@ -256,6 +289,68 @@ fn folding_or_hiding_the_panel_applies_the_edit() {
     assert!(on_screen(&h).contains("beach, sky*") && has(&h, "keywordEditTextRefused"));
 }
 
+/// A picture drawn off screen, which has no cursor in the box, neither applies the text nor closes the box.
+#[test]
+fn a_screenshot_drawn_off_screen_leaves_the_text_alone() {
+    let (mut h, ids) = two_selected();
+    enter(&mut h, "beach, sea");
+    let main = h.view.ctx.clone();
+    assert!(h.app.headless_screenshot(&main, true).is_some());
+    h.step();
+    assert_eq!(keywords_of(&h, ids[0]), ["beach", "Weddings"]);
+    assert_eq!(enter_text(&mut h), "beach, sea");
+    key(&mut h, "Escape");
+    assert!(!has(&h, FIELD) && none_has(&h, &ids, "sea"), "Esc still gives it up");
+}
+
+/// Quitting applies the text. A refused one keeps the app open with the reason, once.
+#[test]
+fn quitting_applies_the_text() {
+    let (mut h, ids) = two_selected();
+    let ctx = h.view.ctx.clone();
+    enter(&mut h, "beach, Weddings*, sea");
+    assert!(h.app.may_close_after_saving_edits(&ctx));
+    assert!(all_have(&h, &ids, "sea"));
+    h.settle(SETTLE);
+    enter(&mut h, "beach, sky*");
+    assert!(!h.app.may_close_after_saving_edits(&ctx), "the text would be lost");
+    assert!(toast(&h).contains("sky*"), "{}", toast(&h));
+    h.settle(SETTLE);
+    assert!(on_screen(&h).contains("beach, sky*") && has(&h, "keywordEditTextRefused"));
+    assert!(h.app.may_close_after_saving_edits(&ctx), "asked twice");
+}
+
+/// Opening another library applies the text to the one it was typed in. A refused one keeps that library open, once.
+#[test]
+fn opening_another_library_applies_the_text_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    let mut session = lightcraft_engine::Session::new();
+    session.open_library(&a, true).unwrap();
+    let (mut h, ids) = two_selected_in(session);
+    let open = |h: &mut Headless, library: &std::path::Path| {
+        let opened = h.app.run("app.openLibrary", json!({"path": library.to_string_lossy()}));
+        h.settle(SETTLE);
+        opened
+    };
+    enter(&mut h, "beach, Weddings*, sea");
+    open(&mut h, &b).unwrap();
+    assert!(!has(&h, FIELD));
+    open(&mut h, &a).unwrap();
+    assert!(all_have(&h, &ids, "sea"), "{:?}", keywords_of(&h, ids[0]));
+
+    super::boxes::select(&mut h, &ids);
+    enter(&mut h, "beach, sky*");
+    let generation = h.app.session.library_generation();
+    let refused = open(&mut h, &b).unwrap_err();
+    assert!(refused.contains("sky*"), "{refused}");
+    assert_eq!(h.app.session.library_generation(), generation);
+    assert!(on_screen(&h).contains("beach, sky*"));
+    open(&mut h, &b).unwrap();
+    assert_ne!(h.app.session.library_generation(), generation, "asked twice");
+    let _ = h.app.session.close_library();
+}
+
 /// A text is given up when another library is open by the time the box is drawn or folded again: that library's photos with
 /// the same ids keep their keywords.
 #[test]
@@ -276,31 +371,35 @@ fn another_library_gives_the_edit_up() {
     }
 }
 
-/// An asterisk after a name that is not a keyword only some photos have is refused, by Return and by a click elsewhere: the
-/// photos keep their keywords, and the box stays open with the text and the reason until the text is changed.
+/// An asterisk after a name that is not a keyword only some photos have is refused, by Return, by a click elsewhere and by
+/// Tab: the photos keep their keywords, and the box stays open with the text and the reason until the text is changed. Esc
+/// gives it up wherever the focus is by then, and nothing else: tagging by clicking goes on.
 #[test]
 fn a_refused_text_stays_with_the_reason() {
     let (mut h, ids) = two_selected();
-    for by_click in [false, true] {
+    ask(&mut h, "engine.execute", json!({"command": "tool.keywordPainter", "params": {"keyword": "beach"}}));
+    for by in ["Enter", "click", "Tab"] {
         enter(&mut h, "beach, Weddings*, sea*");
         h.app.ui.toast = None;
-        if by_click {
+        if by == "click" {
             click(&mut h, "section:keywordTagging");
+            wait_out_a_double_click(&mut h);
         } else {
-            key(&mut h, "Enter");
-            assert!(enter_focused(&h), "the box keeps the cursor to put it right");
+            key(&mut h, by);
         }
+        assert_eq!(enter_focused(&h), by == "Enter", "{by}: Return keeps the cursor in the box to put it right");
         assert_eq!(keywords_of(&h, ids[0]), ["beach", "Weddings"]);
         assert_eq!(keywords_of(&h, ids[1]), ["beach"]);
         assert!(toast(&h).contains("asterisk") && toast(&h).contains("sea*"), "{}", toast(&h));
         h.app.ui.toast = None;
         h.settle(SETTLE);
         assert!(on_screen(&h).contains("beach, Weddings*, sea*") && on_screen(&h).contains("can't end with an asterisk"));
-        if by_click {
-            click(&mut h, FIELD);
-        }
         key(&mut h, "Escape");
-        assert!(!has(&h, FIELD), "Esc gives it up");
+        assert!(!has(&h, FIELD), "{by}: Esc gives it up");
+        assert!(h.app.session.tagging().is_some(), "{by}: one Esc ends one thing");
+        if by == "Tab" {
+            assert_eq!(focused(&h).as_deref(), Some(BUTTON), "the keyboard goes back to the button");
+        }
     }
     enter(&mut h, "beach, Weddings*, sea*");
     click(&mut h, DONE);

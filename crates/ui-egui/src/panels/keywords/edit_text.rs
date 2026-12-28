@@ -3,7 +3,8 @@
 //!
 //! The box is open while [`EnterEdit`] is kept. Return, Done, Tab and a click elsewhere apply the text and close it, and
 //! only Esc gives it up. [`edit_box`] does that while the box is drawn, and [`settle_text_edit`] when it is not: its panel
-//! hidden or folded, or other photos selected.
+//! hidden or folded, or other photos selected. [`apply_text_before_leaving`] applies it before the window or the library
+//! closes.
 
 use craft::behavior::Proposal;
 use craft::ui::buttons::Button;
@@ -49,6 +50,8 @@ struct EnterEdit {
     library: u64,
     /// Why the text as it is was refused: the box stays open with it, to be put right.
     refused: Option<String>,
+    /// Closing the window or the library was stopped once for the text as it is: the next try gives it up.
+    stopped: bool,
     /// The field has had the cursor. Until then the box asks for it.
     begun: bool,
     /// The mouse was pressed elsewhere since the field was last worked in.
@@ -64,17 +67,17 @@ impl EnterEdit {
     }
 
     /// Applies the text to the photos the box was opened on, as one undo step. A text that changes nothing is applied, and
-    /// so is one saved in memory but not written to disk, which is said. A refusal is said too, and kept.
-    fn apply(&mut self, app: &mut LightcraftApp, ctx: &egui::Context) -> bool {
+    /// so is one saved in memory but not written to disk, which is said. The reason for a refusal is kept too.
+    fn try_apply(&mut self, app: &mut LightcraftApp, ctx: &egui::Context) -> Result<(), String> {
         let refused = match entered(&app.session.catalog, &self.start, &self.text) {
-            Ok(change) if change.is_empty() => return true,
+            Ok(change) if change.is_empty() => return Ok(()),
             Ok(change) => {
                 let params = json!({"ids": &*self.ids, "addKeywords": change.add, "removeKeywords": change.remove});
                 match app.run_typed("photo.setMeta", params) {
-                    Ok(_) => return true,
+                    Ok(_) => return Ok(()),
                     Err(e) if e.kind == crate::ErrorKind::NotSaved => {
                         app.toast_error(ctx, e.message);
-                        return true;
+                        return Ok(());
                     }
                     Err(e) => e.message,
                 }
@@ -82,10 +85,14 @@ impl EnterEdit {
             Err(Refused::Asterisk(name)) => crate::i18n::tr_format!("A keyword name can't end with an asterisk: “{name}”", name = name),
             Err(Refused::Several(e)) => super::several(&e),
         };
-        app.toast_error(ctx, refused.clone());
-        self.refused = Some(refused);
+        self.refused = Some(refused.clone());
         self.left = false;
-        false
+        Err(refused)
+    }
+
+    /// [`Self::try_apply`], which says a refusal. Whether the text was applied.
+    fn apply(&mut self, app: &mut LightcraftApp, ctx: &egui::Context) -> bool {
+        self.try_apply(app, ctx).map_err(|refused| app.toast_error(ctx, refused)).is_ok()
     }
 }
 
@@ -152,6 +159,36 @@ pub(crate) fn settle_text_edit(app: &mut LightcraftApp, ctx: &egui::Context) {
     }
 }
 
+/// The window or the library is about to close: applies the text of an open box. A refused one is the `Err`, for the caller
+/// to say and to stay open; the next try with the same text gives it up.
+pub(crate) fn apply_text_before_leaving(app: &mut LightcraftApp, ctx: &egui::Context) -> Result<(), String> {
+    let Some(mut edit) = ctx.data(|d| d.get_temp::<EnterEdit>(enter_id())) else { return Ok(()) };
+    if edit.stopped || edit.library != app.session.library_generation() {
+        return Ok(());
+    }
+    let applied = edit.try_apply(app, ctx);
+    if applied.is_ok() {
+        close(ctx);
+    } else {
+        edit.stopped = true;
+        ctx.data_mut(|d| d.insert_temp(enter_id(), edit));
+        ctx.request_repaint();
+    }
+    applied
+}
+
+/// Esc with the cursor in no field, while a refused text is on show: gives the edit up, as Esc in its field does. A click
+/// elsewhere or Tab has taken the cursor from the field then. Whether it did.
+pub(crate) fn give_up_refused_text(ctx: &egui::Context) -> bool {
+    let shown = |edit: &EnterEdit| edit.refused.is_some() && edit.drawn.saturating_add(1) >= ctx.cumulative_frame_nr();
+    if !ctx.data(|d| d.get_temp::<EnterEdit>(enter_id())).is_some_and(|edit| shown(&edit)) {
+        return false;
+    }
+    crate::shortcuts::use_up_held_keys(ctx);
+    close_by_hand(ctx);
+    true
+}
+
 /// The button Edit as Text, which opens the box on the keywords of `selection`.
 pub(super) fn open_button(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     let glyph = IconGlyph(Icon::Pencil);
@@ -184,6 +221,7 @@ pub(super) fn open_button(app: &mut LightcraftApp, ui: &mut egui::Ui, selection:
         changes: app.selection_changes(),
         library: app.session.library_generation(),
         refused: None,
+        stopped: false,
         begun: false,
         left: false,
         drawn: ctx.cumulative_frame_nr(),
@@ -219,12 +257,14 @@ struct Did {
 /// The box: the keywords of `selection` as text, separated by commas, one only some of the photos have marked with an
 /// asterisk; what the marks mean; why the text was refused; and Done.
 ///
-/// A click elsewhere applies the text once the button is up and the click has reached its target. Closing the box moves
-/// what is under it, and applying the text changes what the rows there do, so neither happens under a pressed button.
+/// A click elsewhere applies the text once the click has reached its target and can no longer become a double-click.
+/// Closing the box moves what is under it, and applying the text changes what the rows there do, so neither happens under
+/// a pressed button or between the two presses of a double-click.
 pub(super) fn edit_box(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     let Some(mut edit) = ui.data(|d| d.get_temp::<EnterEdit>(enter_id())) else { return };
-    // (a box of other photos is only drawn: the end of the pass closes it)
-    let live = !measuring(ui) && edit.is_for(app, crate::key_of(selection));
+    // (a box of other photos is only drawn: the end of the pass closes it; so is the copy in an offscreen frame, which has
+    // no cursor in it)
+    let live = !measuring(ui) && !app.drawing_offscreen && edit.is_for(app, crate::key_of(selection));
     if live && !edit.edited {
         let now = app.caches.keyword_chips(&app.session.catalog, selection);
         if !std::sync::Arc::ptr_eq(&now, &edit.start) {
@@ -245,7 +285,7 @@ pub(super) fn edit_box(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[
     }
     edit.begun |= did.editing;
     let by_hand = did.returned || did.done;
-    if by_hand || (edit.refused.is_none() && edit.begun && (edit.left || !did.editing) && button_is_up(&ctx)) {
+    if by_hand || (edit.refused.is_none() && edit.begun && (edit.left || !did.editing) && mouse_is_done(&ctx, edit.left)) {
         let applied = edit.apply(app, &ctx);
         if by_hand {
             crate::shortcuts::use_up_held_keys(&ctx);
@@ -266,13 +306,23 @@ pub(super) fn edit_box(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[
     ctx.data_mut(|d| d.insert_temp(enter_id(), edit));
 }
 
-/// Whether no mouse button is down, nor went up in this pass; one that did gets another pass.
-fn button_is_up(ctx: &egui::Context) -> bool {
+/// Whether no mouse button is down, nor went up in this pass; one that did gets another pass. After a click elsewhere
+/// (`clicked`) also whether the time for the second press of a double-click is over.
+fn mouse_is_done(ctx: &egui::Context, clicked: bool) -> bool {
     let (down, moved) = ctx.input(|i| (i.pointer.any_down(), i.pointer.any_pressed() || i.pointer.any_released()));
     if moved {
         ctx.request_repaint();
     }
-    !down && !moved
+    if down || moved {
+        return false;
+    }
+    let double = ctx.options(|o| o.input_options.max_double_click_delay);
+    let left = double - f64::from(ctx.input(|i| i.pointer.time_since_last_click()));
+    if clicked && left > 0.0 {
+        ctx.request_repaint_after(std::time::Duration::try_from_secs_f64(left).unwrap_or_default());
+        return false;
+    }
+    true
 }
 
 /// Draws the box of `edit`, which is for so many `photos`, and takes its keys when it is `live`.
@@ -302,6 +352,7 @@ fn draw(ui: &mut egui::Ui, edit: &mut EnterEdit, photos: usize, live: bool) -> D
         if edit.text != before {
             edit.edited = true;
             edit.refused = None;
+            edit.stopped = false;
         }
         // (a press on the field's own Cut / Copy / Paste menu is not elsewhere)
         let menu = overlay::any_open(ui.ctx(), overlay::OpenFilter::Keys);

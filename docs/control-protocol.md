@@ -374,9 +374,9 @@ Edit as Text shows those keywords as one text, in place of the widgets above:
 | Widget | | |
 |---|---|---|
 | `button:keywordEditText` | Edit as Text | Added, in place of `keywordView:enter`: opens the text, with the cursor in it. Not there while the text is open |
-| `field:enterKeywords` | The text | Moved: only there while the text is open. `ui.key` `Enter` applies it and closes it, `Enter` with `shift` starts a line, `Escape` gives the edit up |
+| `field:enterKeywords` | The text | Moved: only there while the text is open. `ui.key` `Enter` applies it and closes it, `Enter` with `shift` starts a line, `Escape` gives the edit up. After a click elsewhere the text is applied, and the widget goes, once a double-click is no longer possible (0.3 s) |
 | `button:keywordEditTextDone` | Done | Added: applies the text and closes it |
-| `keywordEditTextRefused` | Why the text was refused | Added; there until the text is changed. The toast says the same |
+| `keywordEditTextRefused` | Why the text was refused | Added; there until the text is changed. `Escape` gives the edit up then with the focus on any control that doesn't type. The toast says the same |
 
 A click on any other widget applies the text too, and does what it does otherwise. So does selecting other photos: the
 text goes to the photos it was opened on.

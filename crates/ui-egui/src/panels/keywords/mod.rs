@@ -25,7 +25,7 @@ mod keyword_suggestions_flow_tests;
 mod tests_library;
 
 pub(crate) use add::field_focused;
-pub(crate) use edit_text::settle_text_edit;
+pub(crate) use edit_text::{apply_text_before_leaving, give_up_refused_text, settle_text_edit};
 pub(in crate::panels) use hold::{AREA, ENDED, OFFSET, held_offset};
 pub(crate) use keys::handle_delete_key;
 pub(crate) use model::{Chip, Group, chips, distinct, grouped};

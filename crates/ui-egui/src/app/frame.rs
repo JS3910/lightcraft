@@ -647,6 +647,13 @@ impl LightcraftApp {
         saved
     }
 
+    /// [`Self::save_unfinished_edits`], and the text of an open Edit as Text: the window or the library is about to close.
+    fn save_edits_before_leaving(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        let fields = self.save_unfinished_edits(ctx);
+        let keywords = panels::keywords::apply_text_before_leaving(self, ctx);
+        fields.and(keywords)
+    }
+
     fn text_save_library_changed(&self) -> bool {
         self.shown_library.is_some_and(|generation| generation != self.session.library_generation())
     }
@@ -656,7 +663,7 @@ impl LightcraftApp {
     /// unsaved-changes question is about), then [`panels::notices::may_close`] asks. A save the
     /// engine refuses keeps the app open with the error shown. `false`: stay open.
     pub fn may_close_after_saving_edits(&mut self, ctx: &egui::Context) -> bool {
-        match self.save_unfinished_edits(ctx) {
+        match self.save_edits_before_leaving(ctx) {
             Ok(()) => panels::notices::may_close(self),
             Err(e) => {
                 panels::notices::quit_refused(self);
@@ -666,11 +673,11 @@ impl LightcraftApp {
         }
     }
 
-    /// [`Self::save_unfinished_edits`] where no frame is at hand: before a library closes (Open
+    /// [`Self::save_edits_before_leaving`] where no frame is at hand: before a library closes (Open
     /// Library, New Library), whose photos the text was typed for.
     pub(crate) fn save_edits_before_library_closes(&mut self) -> Result<(), String> {
         match self.egui_ctx.clone() {
-            Some(ctx) => self.save_unfinished_edits(&ctx),
+            Some(ctx) => self.save_edits_before_leaving(&ctx),
             None => Ok(()),
         }
     }
