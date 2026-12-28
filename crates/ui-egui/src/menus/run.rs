@@ -1872,7 +1872,7 @@ fn ui_commands_7(app: &mut LightcraftApp, ctx: &egui::Context, id: &str, p: &Val
         "panel.versions" => panel(app, ctx, RightPanel::Versions, "Versions"),
         "panel.editKeywords" => {
             // the Keywords panel with All Keywords open; the keyword picked there opens in
-            // Edit Keyword Tag (with none picked, no dialog opens)
+            // Edit Keyword (with none picked, no dialog opens)
             if app.ui.right != RightPanel::Keywords
                 && let Err(e) = panel(app, ctx, RightPanel::Keywords, "Keywords")
             {

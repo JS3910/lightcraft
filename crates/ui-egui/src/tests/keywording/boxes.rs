@@ -314,6 +314,33 @@ fn a_menu_from_the_keyboard_gives_the_keys_back_to_its_keyword() {
     assert_eq!(focused(&h).as_deref(), Some("keywordChip:beach"));
 }
 
+// Given a button beside the filter of All Keywords, reached with Tab,
+// when a box above it goes with the selection, or is folded by a command,
+// then the button keeps the focus, and Enter presses it.
+#[test]
+fn the_buttons_beside_the_filter_keep_the_focus_when_the_boxes_above_change() {
+    for (button, tabs) in [("keywordList:create", 1), ("keywordList:delete", 2)] {
+        let (mut h, _) = two_selected();
+        ask(&mut h, "ui.resize", json!({"width": 1400, "height": 1600}));
+        // (Delete can be used once a keyword is picked)
+        ask(&mut h, "ui.clickWidget", json!({"id": "keywordRow:beach"}));
+        ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordFilter"}));
+        for _ in 0..tabs {
+            ask(&mut h, "ui.key", json!({"key": "Tab"}));
+        }
+        assert_eq!(focused(&h).as_deref(), Some(button), "Tab reaches it");
+        select(&mut h, &[]);
+        assert!(!has(&h, "section:keywordSuggestions"), "a box above is gone");
+        assert_eq!(focused(&h).as_deref(), Some(button), "without a photo");
+        h.app.ui.toggle_folded("keywordSet");
+        h.settle(super::SETTLE);
+        assert!(!has(&h, "keywordSetCombo"), "a box above is shut");
+        assert_eq!(focused(&h).as_deref(), Some(button), "with a box folded");
+        ask(&mut h, "ui.key", json!({"key": "Enter"}));
+        assert!(h.app.ui.dialog.is_some(), "Enter presses {button}");
+    }
+}
+
 /// What screen readers hear of the window.
 pub(super) fn tree(h: &mut Headless) -> Vec<egui::accesskit::Node> {
     h.view.ctx.enable_accesskit();

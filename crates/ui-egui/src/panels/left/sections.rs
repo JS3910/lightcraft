@@ -355,7 +355,7 @@ fn header_button(app: &LightcraftApp, section: SidebarSection) -> Option<HeaderB
             Some(HeaderButton { id: "albumNew", icon: Icon::Plus, tooltip: "Create Album", action: HeaderAction::Menu(new_album_menu) })
         }
         SidebarSection::Keywords => {
-            Some(HeaderButton { id: "keywordNew", icon: Icon::Plus, tooltip: "Create Keyword Tag", action: HeaderAction::Run(new_keyword) })
+            Some(HeaderButton { id: "keywordNew", icon: Icon::Plus, tooltip: "New Keyword", action: HeaderAction::Run(new_keyword) })
         }
         SidebarSection::People => {
             Some(HeaderButton { id: "personFolderNew", icon: Icon::Plus, tooltip: "Create Folder", action: HeaderAction::Run(new_person_folder) })
@@ -403,8 +403,8 @@ fn show_header_button(app: &mut LightcraftApp, ui: &mut egui::Ui, section: Sideb
     }
 }
 
-/// Keywords' +: Create Keyword Tag, for a keyword at the usual place for new ones (not inside
-/// whatever is picked in the Keyword List, which may not even be on screen).
+/// Keywords' +: New Keyword, for a keyword at the usual place for new ones (not inside
+/// whatever is picked in All Keywords, which may not even be on screen).
 /// Made from here, the keyword is shown here: Keywords opens down to it (`reveal_keyword`).
 fn new_keyword(app: &mut LightcraftApp, _ctx: &egui::Context) {
     let mut dialog = crate::panels::keyword_list::create_dialog_inside(app, None);

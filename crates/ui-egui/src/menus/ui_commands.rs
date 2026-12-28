@@ -221,7 +221,7 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     // the Keywords panel with the cursor in its Add keyword box
     ("panel.addKeywords", "Add Keywords", Some("Cmd+K"), ""),
     ("panel.versions", "Versions", Some("Shift+V"), "Window"),
-    // Edit Keyword Tag for the keyword picked in the Keyword List
+    // Edit Keyword for the keyword picked in All Keywords
     ("panel.editKeywords", "Edit Keywords", Some("Cmd+Shift+K"), ""),
     ("panel.activity", "History", None, "Window"),
     ("panel.bursts", "Bursts", None, "Window"),

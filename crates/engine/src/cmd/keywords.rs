@@ -408,7 +408,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Keyword Shortcut",
             [],
             None,
-            "{keywords: [whole paths] or \"a, b\" as typed, where a name finds the keyword called so (none clears it)}: sets the keyword shortcut, a mark on its keywords in the keyword list (a new name is listed; one undo step) → {keywords}",
+            "{keywords: [whole paths] or \"a, b\" as typed, where a name finds the keyword called so (none clears it)}: sets the keyword shortcut, a mark on its keywords in the library (a new name is added; one undo step) → {keywords}",
             always,
             |s, p| {
                 let op = s.catalog.set_keyword_shortcut_ops(&shortcut_keywords(s, p)?);
@@ -486,7 +486,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         cmd!(
             "keyword.create",
-            "Create Keyword",
+            "New Keyword",
             [],
             None,
             "{name (a new level can't end in `*`), parent?: keyword | null (default: the default parent; null = the top level), synonyms?, includeOnExport?, exportContaining?, exportSynonyms?, person?, addToSelected?: bool, ids?} → {keyword}",
@@ -507,7 +507,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     .catalog
                     .create_keyword_ops(&path, info_from(p, KeywordInfo::default()), &photos)
                     .map_err(|e| refused("keyword.create", e, ""))?;
-                s.commit("Create Keyword", op)?;
+                s.commit("New Keyword", op)?;
                 if !photos.is_empty() {
                     note_recent(s, std::slice::from_ref(&path));
                 }
@@ -578,7 +578,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Purge Unused Keywords",
             [],
             None,
-            "{} — takes off the keyword list the keywords no photo has → {purged}",
+            "{} — deletes the keywords no photo has from the library → {purged}",
             always,
             |s, _| {
                 let op = s.catalog.purge_unused_keywords_ops();

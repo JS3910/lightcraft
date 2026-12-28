@@ -593,7 +593,7 @@ impl Caches {
         self.keyword_tree = Some((cat.revision, t.clone()));
         t
     }
-    /// The Keyword List's keywords in the tree's order, with their counts: read again with each new
+    /// All Keywords' keywords in the tree's order, with their counts: read again with each new
     /// keyword tree, and laid out again only when the keywords themselves change.
     pub(crate) fn keyword_flat(&mut self, cat: &lightcraft_catalog::Catalog) -> std::sync::Arc<panels::keyword_list::Flat> {
         let tree = self.keyword_tree(cat);
@@ -606,7 +606,7 @@ impl Caches {
             }
         }
     }
-    /// The Keyword List's rows for a `filter` and the `open` levels, worked out again only when
+    /// All Keywords' rows for a `filter` and the `open` levels, worked out again only when
     /// one of them or the keywords change (not every frame: a vocabulary can run to 200 000). While
     /// a filter is set the open levels don't count: the filter opens the levels itself.
     pub(crate) fn keyword_rows(
@@ -707,7 +707,7 @@ impl Caches {
             }
         }
     }
-    /// How many selected photos have each keyword (the Keyword List's tick boxes).
+    /// How many selected photos have each keyword (All Keywords' tick boxes).
     pub(crate) fn keyword_ticks(
         &mut self,
         cat: &lightcraft_catalog::Catalog,

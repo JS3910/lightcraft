@@ -97,8 +97,8 @@ pub(super) fn keyword_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, nodes: &[
             app,
             ui,
             row.rect,
-            crate::i18n::tr("Add keywords in the Keyword List"),
-            crate::i18n::tr("Give photos a keyword in the Keyword List (Window → Keywords, K): drop them on it there"),
+            crate::i18n::tr("Add keywords in All Keywords"),
+            crate::i18n::tr("Give photos a keyword in All Keywords (Window → Keywords, K): drop them on it there"),
         );
     }
     host_menu(ui, "keywords", crate::i18n::tr("Keyword"), out.response.as_ref(), request, |ui, key| {

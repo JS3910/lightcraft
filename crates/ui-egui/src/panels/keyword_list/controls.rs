@@ -1,4 +1,4 @@
-//! Actual Keyword List controls on the SDK component pipeline, not native focus proxies.
+//! Actual All Keywords controls on the SDK component pipeline, not native focus proxies.
 //! Separate leaf controls retain native Tab order (row, disclosure, enabled tick, arrow).
 use std::ops::Deref;
 

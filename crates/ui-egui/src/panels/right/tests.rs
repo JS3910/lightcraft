@@ -52,7 +52,7 @@ fn the_keywords_panel_keeps_its_offset_from_no_selection_to_a_selection() {
     const T: Duration = Duration::from_secs(20);
     let services = crate::Services { png: None, ..Default::default() };
     let mut h = Headless::new(crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), services), [1200.0, 420.0], 1.0);
-    // a Keyword List longer than the panel
+    // an All Keywords list longer than the panel
     for i in 0..80 {
         h.app.session.execute("keyword.create", &json!({"name": format!("keyword {i:02}")})).unwrap();
     }

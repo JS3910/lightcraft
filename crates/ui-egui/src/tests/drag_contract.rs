@@ -13,7 +13,7 @@ use crate::{LightcraftApp, Services};
 const T: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_secs(120);
 
-/// The demo library in the grid with the sidebar's Albums and Keywords and the Keyword List open,
+/// The demo library in the grid with the sidebar's Albums and Keywords and All Keywords open,
 /// in a window tall enough for every row to be on screen.
 fn app() -> Headless {
     let services = Services { png: None, ..Default::default() };
@@ -201,7 +201,7 @@ fn esc_only_gives_up_an_album_or_keyword_drag() {
     assert_eq!(h.app.ui.dragging_album, None);
     assert_eq!(h.app.ui.lights_out, crate::state::LightsOut::Dim, "an album drag's Esc is its own");
     release(&mut h, from);
-    // a keyword dragged in the Keyword List
+    // a keyword dragged in All Keywords
     let from = widget(&h, "keywordRow:mountains").center();
     hold(&mut h, from, from + egui::vec2(0.0, 40.0));
     assert_eq!(h.app.ui.dragging_keyword.as_deref(), Some("mountains"));
@@ -381,7 +381,7 @@ fn rows_that_cannot_hold_photos_say_so_and_refuse() {
     for (row, pointing_at) in [
         (format!("source:album:{smart}"), "Edit Smart Album…"),
         (format!("source:folder:{travel_folder}"), "inside"),
-        ("source:keyword:mountains".to_string(), "Keyword List"),
+        ("source:keyword:mountains".to_string(), "All Keywords"),
     ] {
         let target = drag_photos(&mut h, &outside, &row);
         assert_eq!(h.last_cursor, egui::CursorIcon::NotAllowed, "{row}: refused");

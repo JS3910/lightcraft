@@ -947,8 +947,8 @@ fn dialog_title(app: &LightcraftApp, dlg: &Dialog) -> String {
         Dialog::RenameKeyword { .. } => "Rename Keyword",
         Dialog::RenamePerson { .. } => "Rename Person",
         Dialog::CombinePeople { .. } => "Combine People",
-        Dialog::KeywordTag { editing: None, .. } => "Create Keyword Tag",
-        Dialog::KeywordTag { .. } => "Edit Keyword Tag",
+        Dialog::KeywordTag { editing: None, .. } => "New Keyword",
+        Dialog::KeywordTag { .. } => "Edit Keyword",
         Dialog::DeleteKeyword { .. } => "Delete Keyword",
         Dialog::MoveKeyword { .. } => "Merge Keywords",
         Dialog::KeywordSet { .. } => "Edit Keyword Set",
@@ -2410,7 +2410,7 @@ fn keyword_tag_body(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, conf
         );
         ui.add_space(gap.row);
     }
-    caption(ui, "Keyword Tag Options");
+    caption(ui, "Keyword Options");
     for (on, label, alias) in [
         (include_on_export, "Include on Export", "check:keywordIncludeOnExport"),
         (export_containing, "Export Containing Keywords", "check:keywordExportContaining"),
