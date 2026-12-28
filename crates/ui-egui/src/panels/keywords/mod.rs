@@ -31,6 +31,7 @@ pub(crate) use keys::handle_delete_key;
 pub(crate) use model::{Chip, Group, chips, distinct, grouped};
 pub(crate) use offers::{Offers, offers, several};
 pub(crate) use set::typed_slots;
+pub(crate) use suggestions::HeldSuggestions;
 pub(crate) use tagging::keyword_to_paint;
 pub(crate) use views::{will_export, with_containing};
 
@@ -65,7 +66,7 @@ fn boxes_and_list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         on_photo::show(app, ui, &selection, &have);
         set::show(app, ui, &selection);
         if photo {
-            suggestions::show(app, ui, &selection, &have);
+            suggestions::show(app, ui, &selection);
         }
         tagging::show(app, ui);
     } else if ui.data(|d| d.get_temp::<EnterEdit>(enter_id())).is_some_and(|e| !e.refused) {

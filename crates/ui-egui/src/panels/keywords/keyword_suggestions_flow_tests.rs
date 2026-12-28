@@ -390,7 +390,7 @@ impl Review {
         next["undo"].as_array_mut().unwrap().push(json!({"label":"Edit Info","op":inverse,"folder":"None"}));
         next["redo"] = json!([]);
         next["commits"] = json!(self.app.session.commits() + 1);
-        next["journal"].as_array_mut().unwrap().push(json!(["photo.setMeta",{"addKeywords":[keyword]}]));
+        next["journal"].as_array_mut().unwrap().push(json!(["photo.setMeta",{"addKeywords":[keyword],"holdRecent":true}]));
         let mut recent = self.app.session.recent_keywords.clone();
         recent.retain(|k| !k.eq_ignore_ascii_case(keyword));
         recent.insert(0, keyword.to_owned());
@@ -422,7 +422,7 @@ impl Review {
             json!({"alias":alias,"actual":format!("{id:?}"),"phase":"release","clicked":format!("{:?}",self.clicked),"point":[point.x,point.y]})
         );
         self.accept("pointer-applied");
-        assert!(!self.rects.contains_key(&alias), "a now-common keyword disappears, so it cannot replay as this suggestion");
+        assert!(self.rects.contains_key(&alias), "the clicked row stays, for a second click to take it back");
     }
     fn undo_redo(&mut self) {
         let inverse = self.inverse.clone().unwrap();

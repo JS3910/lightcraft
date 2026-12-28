@@ -178,6 +178,164 @@ fn a_number_key_acts_on_the_keyword_its_row_shows() {
     }
 }
 
+/// Two photos selected, the first with "waves" and Sunset, beside one with six more keywords; "dusk" was added last.
+fn sunset_on_one_of_two() -> (Headless, Vec<u64>) {
+    let (mut h, ids) = library(&[&["waves", "Sunset"], &["waves"], &["waves", "Harbour", "Rome", "Fog", "Snow"]], 2);
+    added_last(&mut h, &["dusk"]);
+    (h, ids)
+}
+
+/// The rows, and the keyword of each, stay where they are while they are clicked, through Undo and Redo, while the box is
+/// folded or another panel is shown, and when the same photos are selected in another order. A clicked row has a check, also
+/// for a screen reader, and the number keys keep to their rows.
+#[test]
+fn the_rows_hold_still_while_they_are_clicked() {
+    let (mut h, ids) = sunset_on_one_of_two();
+    let before = rows(&h);
+    let acts: [(&str, fn(&mut Headless, &[u64])); 9] = [
+        ("a suggestion", |h, _| click(h, "kwSuggest:Harbour")),
+        ("another", |h, _| click(h, "kwSuggest:Rome")),
+        ("a second click", |h, _| click(h, "kwSuggest:Rome")),
+        ("a keyword added last", |h, _| click(h, "kwRecent:1")),
+        ("Undo", |h, _| execute(h, "edit.undo", json!({}))),
+        ("Redo", |h, _| execute(h, "edit.redo", json!({}))),
+        ("a fold", |h, _| {
+            click(h, "section:keywordSuggestions");
+            click(h, "section:keywordSuggestions");
+        }),
+        ("another panel", |h, _| {
+            ask(h, "ui.set", json!({"view": "photoGrid", "right": "info"}));
+            assert!(!has(h, "kwSuggest:Harbour"));
+            ask(h, "ui.set", json!({"view": "photoGrid", "right": "keywords"}));
+        }),
+        ("another order", |h, ids| select(h, &[ids[1], ids[0]])),
+    ];
+    for (what, act) in acts {
+        act(&mut h, &ids);
+        assert_eq!(rows(&h), before, "after {what}");
+        assert_eq!(rect(&h, "kwRecent:1"), rect(&h, "kwSuggest:dusk"), "after {what}");
+    }
+    let tree = tree(&mut h);
+    assert_eq!(heard(&tree, "Harbour").toggled(), Some(Toggled::True));
+    assert_eq!(heard(&tree, "Rome").toggled(), Some(Toggled::False));
+}
+
+/// After a click on Harbour, its row goes and it stands under Recently added, first unless another keyword was added since, as soon as other photos are
+/// selected, a keyword is taken off elsewhere, or a keyword set was chosen and edited.
+#[test]
+fn the_rows_renew_for_what_happens_outside_the_box() {
+    let acts: [(&str, &str, fn(&mut Headless, &[u64])); 5] = [
+        ("one photo less", "Harbour", |h, ids| select(h, &ids[..1])),
+        ("a typed keyword", "Quay", |h, _| {
+            super::typed(h, "Quay");
+            ask(h, "ui.key", json!({"key": "Enter"}));
+        }),
+        ("a × above", "Harbour", |h, _| {
+            click(h, "keywordChipRemove:waves");
+            assert!(has(h, "kwSuggest:waves"), "no photo has it now, so it is suggested");
+        }),
+        ("a tick below", "Fog", |h, _| click(h, "keywordCheck:Fog")),
+        ("a keyword set", "Harbour", |h, _| {
+            execute(h, "keyword.saveSet", json!({"name": "Coast", "keywords": ["Rome"]}));
+            assert!(!has(h, "kwSuggest:Rome") && has(h, "kwSuggest:Snow"));
+            execute(h, "keyword.saveSet", json!({"name": "Coast", "keywords": ["Snow"], "replace": "Coast"}));
+            assert!(has(h, "kwSuggest:Rome") && !has(h, "kwSuggest:Snow"), "the edited set");
+            execute(h, "keyword.useSet", json!({"name": "Recent Keywords"}));
+        }),
+    ];
+    for (what, first, act) in acts {
+        let (mut h, ids) = sunset_on_one_of_two();
+        click(&mut h, "kwSuggest:Harbour");
+        assert_eq!(rect(&h, "kwRecent:1"), rect(&h, "kwSuggest:dusk"));
+        act(&mut h, &ids);
+        assert_eq!(rect(&h, "kwRecent:1"), rect(&h, &format!("kwSuggest:{first}")), "after {what}");
+        assert_eq!(rows(&h).iter().filter(|k| *k == "Harbour").count(), 1, "after {what}");
+    }
+}
+
+/// An empty list is not held: what Undo brings back shows at once.
+#[test]
+fn an_empty_list_is_not_held() {
+    let (mut h, ids) = library(&[&[], &["Harbour"], &["Harbour"]], 1);
+    execute(&mut h, "photo.setMeta", json!({"ids": ids[1..], "removeKeywords": ["Harbour"]}));
+    assert!(rows(&h).is_empty());
+    execute(&mut h, "edit.undo", json!({}));
+    assert_eq!(rows(&h), ["Harbour"]);
+}
+
+/// Given Sunset on one of two photos, the first click gives it to both and the second takes it off the one that got it
+/// alone, also after Undo and Redo between them, for a suggestion and for a keyword added last.
+#[test]
+fn a_second_click_takes_the_keyword_off_the_photos_that_got_it() {
+    for added_before in [false, true] {
+        for undone in [false, true] {
+            let (mut h, ids) = sunset_on_one_of_two();
+            if added_before {
+                added_last(&mut h, &["Sunset"]);
+            }
+            assert_eq!(has(&h, "kwRecent:1") && rect(&h, "kwRecent:1") == rect(&h, "kwSuggest:Sunset"), added_before);
+            click(&mut h, "kwSuggest:Sunset");
+            assert!(all_have(&h, &ids[..2], "Sunset"));
+            if undone {
+                execute(&mut h, "edit.undo", json!({}));
+                assert!(!all_have(&h, &ids[..2], "Sunset"));
+                execute(&mut h, "edit.redo", json!({}));
+            }
+            click(&mut h, "kwSuggest:Sunset");
+            assert!(all_have(&h, &ids[..1], "Sunset"), "it had Sunset before");
+            assert!(!all_have(&h, &ids[1..2], "Sunset"), "it got Sunset from the click");
+        }
+    }
+}
+
+/// Given Sunset came onto all the photos another way, also after a click on its row, a click takes it off all of them.
+#[test]
+fn a_click_takes_off_all_photos_what_they_got_another_way() {
+    for clicked_before in [false, true] {
+        let (mut h, ids) = sunset_on_one_of_two();
+        if clicked_before {
+            click(&mut h, "kwSuggest:Sunset");
+            execute(&mut h, "photo.setMeta", json!({"removeKeywords": ["Sunset"]}));
+        }
+        execute(&mut h, "photo.setMeta", json!({"addKeywords": ["Sunset"]}));
+        assert!(all_have(&h, &ids[..2], "Sunset"));
+        click(&mut h, "kwSuggest:Sunset");
+        assert!(super::none_has(&h, &ids[..2], "Sunset"), "clicked before: {clicked_before}");
+    }
+}
+
+/// Given a view of the photos with "waves", a click that takes "waves" off shows the next photo with rows of its own. That
+/// photo keeps its keywords, also when the button was pressed on a row of the photo before and is let go over one of its own.
+#[test]
+fn a_press_on_a_row_does_nothing_to_the_next_photo() {
+    let (mut h, ids) = library(&[&["waves"], &["waves", "Harbour"], &["waves", "Rome"]], 1);
+    added_last(&mut h, &["waves", "dusk"]);
+    execute(&mut h, "library.filter", json!({"keyword": "waves"}));
+    select(&mut h, &ids[..1]);
+    click(&mut h, "kwSuggest:waves");
+    assert!(keywords_of(&h, ids[0]).is_empty());
+    let selected = |h: &Headless| h.app.session.selected().iter().map(|p| p.0).collect::<Vec<_>>();
+    let next = selected(&h);
+    assert!(next.len() == 1 && next[0] != ids[0], "{next:?}");
+    let had = keywords_of(&h, next[0]);
+    assert!(had.contains(&"waves".to_owned()));
+    // pressed on "dusk" for this photo, which leaves the view before the button is let go
+    let at = rect(&h, "kwSuggest:dusk").center();
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.events.extend([egui::Event::PointerMoved(at), button(true)]);
+    h.step();
+    h.app.run("photo.setMeta", json!({"removeKeywords": ["waves"]})).unwrap();
+    h.step();
+    let last = selected(&h);
+    assert!(last.len() == 1 && last != next, "{last:?}");
+    let had = keywords_of(&h, last[0]);
+    assert!(h.app.widgets.iter().any(|(w, r)| w.starts_with("kwSuggest:") && r.contains(at)), "a row of the next photo is there");
+    h.events.push(button(false));
+    h.settle(SETTLE);
+    assert_eq!(keywords_of(&h, last[0]), had);
+    assert!(super::none_has(&h, &ids, "dusk"));
+}
+
 /// The caption says what the ranking used.
 #[test]
 fn the_caption_says_what_the_ranking_used() {

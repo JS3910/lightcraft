@@ -311,6 +311,7 @@ impl LightcraftApp {
             review_listed: None,
             sync: None,
             sync_changes: None,
+            held_suggestions: None,
             sync_run: None,
             #[cfg(not(target_arch = "wasm32"))]
             immich_thumb_busy: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),

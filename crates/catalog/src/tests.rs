@@ -1819,6 +1819,28 @@ fn metadata_that_leaves_the_keywords_keeps_the_keyword_index() {
     assert!(c.keyword_index().photos_of("travel|rome").contains(&a));
 }
 
+/// Keywords given to a photo and an edit of the keyword list are keyword edits; a photo that joins the library with its
+/// keywords, another title and a rating are not.
+#[test]
+fn a_photo_that_joins_the_library_edits_no_keywords() {
+    let mut c = Catalog::default();
+    let a = photo(&mut c, "a.jpg", "2026-01-01T10:00:00");
+    let titled = Meta { title: "Forum".into(), ..Default::default() };
+    let tagged = Meta { keywords: vec!["waves".into()], ..titled.clone() };
+    let edits = |c: &mut Catalog, op: Op| {
+        let before = c.revision;
+        c.apply(op).unwrap();
+        c.keywords_edited_since(before)
+    };
+    let mut joins = Photo::new(PhotoId(900), Source::Demo { scene: 0 }, "b.jpg", "JPEG", 64, 48, "2026-01-01T10:00:00");
+    joins.meta.keywords = vec!["dusk".into()];
+    assert!(!edits(&mut c, Op::AddPhoto { photo: Box::new(joins) }));
+    assert!(!edits(&mut c, Op::SetMeta { id: a, meta: Box::new(titled) }));
+    assert!(!edits(&mut c, Op::SetRating { id: a, rating: 3 }));
+    assert!(edits(&mut c, Op::SetMeta { id: a, meta: Box::new(tagged) }));
+    assert!(edits(&mut c, Op::SetKeyword { path: "Rome".into(), info: Some(Default::default()) }));
+}
+
 /// An op that fails leaves nothing behind in what the catalog remembers of its ops: no photo it never changed (one
 /// that does not even exist), and, for a batch rolled back, none of what its first ops had touched.
 #[test]

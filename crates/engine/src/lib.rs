@@ -985,6 +985,8 @@ pub struct Session {
     pub keyword_sets: Vec<cmd::keywords::KeywordSet>,
     pub keyword_set: Option<String>,
     pub recent_keywords: Vec<String>,
+    /// The order the number keys read, which holds while suggestions are clicked ([`cmd::keywords::recently_added`]).
+    pub(crate) keyword_rows: cmd::keywords::KeywordRows,
     /// Before/After: the "before" settings chosen per photo (this session; default: the photo's
     /// import state). See `cmd/before.rs`.
     pub before: HashMap<PhotoId, Arc<DevelopSettings>>,
@@ -1236,6 +1238,7 @@ impl Session {
             keyword_sets: Vec::new(),
             keyword_set: None,
             recent_keywords: Vec::new(),
+            keyword_rows: Default::default(),
             before: Default::default(),
             import_probes: Default::default(),
             import_claims: Default::default(),
@@ -1518,6 +1521,7 @@ impl Session {
         if self.depth == 0 {
             // whatever the command changed, and however it ended: the view points at what is there
             self.reconcile_view();
+            self.renew_keyword_rows();
         }
         let in_result = self.depth == 0 && std::mem::take(&mut self.not_saved_in_result);
         if self.depth == 0 && self.library.is_some() {
@@ -2387,6 +2391,7 @@ impl Session {
 
     pub(crate) fn undo_step_with(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
         self.refuse_step_while_trashing("edit.undo", self.undo.last())?;
+        self.hold_keyword_rows(cmd::keywords::Hold::Rows);
         let mut e = self.undo.pop().ok_or_else(|| EngineError::Other("nothing to undo".into()))?;
         let album_order = self.album_removal_order(&e.op);
         let redo = match self.apply_with_files(&mut e, fs) {
@@ -2515,6 +2520,7 @@ impl Session {
     }
 
     fn redo_checked_step(&mut self, fs: &dyn rename::MoveFs) -> Result<String> {
+        self.hold_keyword_rows(cmd::keywords::Hold::Rows);
         let mut e = self.redo.pop().ok_or_else(|| EngineError::Other("nothing to redo".into()))?;
         match e.label.as_str() {
             cmd::missing::RELINK_LABEL => e.op = cmd::missing::redo_relink(&self.catalog, e.op),

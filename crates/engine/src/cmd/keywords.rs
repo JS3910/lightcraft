@@ -132,8 +132,101 @@ fn same_set(a: &str, b: &str) -> bool {
 /// The set name meaning "the nine most recently added keywords".
 pub const RECENT: &str = "Recent Keywords";
 
-/// Remember `added` as the most recent keywords (newest first, nine kept).
-pub fn note_recent(s: &mut Session, added: &[String]) {
+/// What holds the rows of the Suggestions box, and with them the number keys while no set is chosen, still
+/// ([`Session::keyword_renewals`]).
+#[derive(Default)]
+pub(crate) struct KeywordRows {
+    /// The keywords added last in the order the rows and keys keep; none while that is [`Session::recent_keywords`]' own.
+    order: Option<Vec<String>>,
+    renewals: u64,
+    /// What the running command leaves in place.
+    hold: Hold,
+    seen: Seen,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Hold {
+    #[default]
+    Nothing,
+    /// A number key: the order it reads stays, the suggestions follow the change.
+    Order,
+    /// A click in the box, Undo or Redo: everything stays.
+    Rows,
+}
+
+/// What the rows were renewed for.
+#[derive(Default)]
+struct Seen {
+    library: u64,
+    revision: u64,
+    selection: crate::Selection,
+    /// The selected photos, sorted: their order doesn't count.
+    photos: Vec<lightcraft_catalog::PhotoId>,
+    set: Option<KeywordSet>,
+}
+
+impl Session {
+    /// How often the rows of the Suggestions box were renewed: for another selection, library, chosen or edited keyword
+    /// set, and for keywords changed other than by a click in the box (`holdRecent`), Undo or Redo. The box keeps its rows
+    /// while this stays the same; [`recently_added`] follows it too.
+    pub fn keyword_renewals(&mut self) -> u64 {
+        self.renew_keyword_rows();
+        self.keyword_rows.renewals
+    }
+
+    /// The running command holds the rows as they are ([`Hold`]).
+    pub(crate) fn hold_keyword_rows(&mut self, hold: Hold) {
+        self.keyword_rows.hold = hold;
+    }
+
+    /// Renews the rows when something they follow has changed. Asked after every outermost command, so it holds with the
+    /// panel closed too.
+    pub(crate) fn renew_keyword_rows(&mut self) {
+        let hold = std::mem::take(&mut self.keyword_rows.hold);
+        let seen = &self.keyword_rows.seen;
+        let (library, revision) = (self.library_generation(), self.catalog.revision);
+        let edited = revision != seen.revision && self.catalog.keywords_edited_since(seen.revision);
+        // (worked out only when it can differ: it looks at every selected photo)
+        let same = library == seen.library && revision == seen.revision && self.selection == seen.selection && self.folded.is_empty();
+        let photos = (!same).then(|| {
+            let mut photos = self.selected();
+            photos.sort_unstable();
+            photos.dedup();
+            photos
+        });
+        let set = current_set(self);
+        let other_set = set != seen.set.as_ref();
+        let moved = library != seen.library || other_set || photos.as_ref().is_some_and(|p| *p != seen.photos);
+        let set = other_set.then(|| set.cloned());
+        let rows = &mut self.keyword_rows;
+        if moved || (edited && hold != Hold::Rows) {
+            rows.renewals = rows.renewals.wrapping_add(1);
+            if moved || hold == Hold::Nothing {
+                rows.order = None;
+            }
+        }
+        rows.seen.library = library;
+        rows.seen.revision = revision;
+        if let Some(photos) = photos {
+            rows.seen.photos = photos;
+            rows.seen.selection.clone_from(&self.selection);
+        }
+        if let Some(set) = set {
+            rows.seen.set = set;
+        }
+    }
+}
+
+/// The keywords added last as Recently added shows them and ⌥1–⌥9 apply them while no set is chosen: a click in the
+/// Suggestions box joins them when its rows renew.
+pub fn recently_added(s: &Session) -> &[String] {
+    s.keyword_rows.order.as_deref().unwrap_or(&s.recent_keywords)
+}
+
+/// Remember `added` as the most recent keywords (newest first, nine kept). With `hold` the order the rows and number keys
+/// read stays as it is until they renew.
+pub fn note_recent(s: &mut Session, added: &[String], hold: bool) {
+    s.keyword_rows.order = if hold { Some(recently_added(s).to_vec()) } else { None };
     for k in added.iter().rev() {
         let k = clean(k);
         if k.is_empty() {
@@ -224,14 +317,14 @@ pub fn current_set(s: &Session) -> Option<&KeywordSet> {
 
 /// The nine keywords ⌥1–⌥9 apply: the current set's, or the recent ones.
 pub fn current_keywords(s: &Session) -> Vec<String> {
-    let mut v = current_set(s).map_or_else(|| s.recent_keywords.clone(), |x| x.keywords.clone());
+    let mut v = current_set(s).map_or_else(|| recently_added(s).to_vec(), |x| x.keywords.clone());
     v.truncate(9);
     v
 }
 
 /// `{sets: [{name, keywords}], current, keywords}` (Recent Keywords first).
 pub fn keyword_sets_json(s: &Session) -> Value {
-    let mut sets = vec![json!({"name": RECENT, "keywords": s.recent_keywords})];
+    let mut sets = vec![json!({"name": RECENT, "keywords": recently_added(s)})];
     sets.extend(s.keyword_sets.iter().map(|x| json!({"name": x.name, "keywords": x.keywords})));
     json!({"sets": sets, "current": s.keyword_set.clone().unwrap_or_else(|| RECENT.into()), "keywords": current_keywords(s)})
 }
@@ -364,7 +457,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Toggle Keyword from Set",
             [],
             None,
-            "{index: 1..9, ids?} — the set's keyword N: added to the target photos, or removed when they all have it → {changed, changedIds, keywordsAdded, keywordsRemoved, keyword, added}; an empty slot changes nothing → {changed: 0, index, set}",
+            "{index: 1..9, ids?, holdRecent?: as photo.setMeta} — the set's keyword N: added to the target photos, or removed when they all have it → {changed, changedIds, keywordsAdded, keywordsRemoved, keyword, added}; an empty slot changes nothing → {changed: 0, index, set}",
             super::has_selection,
             |s, p| {
                 let i = p
@@ -387,12 +480,19 @@ pub fn specs() -> Vec<CommandSpec> {
                 let ids: Vec<u64> = ids.iter().map(|i| i.0).collect();
                 let key = if all { "removeKeywords" } else { "addKeywords" };
                 // applying from Recent Keywords mustn't reshuffle the numbers under the keys
-                let recent = s.recent_keywords.clone();
-                let mut r = s.execute("photo.setMeta", &json!({"ids": ids, key: [k.clone()]}))?;
-                if current_set(s).is_none() && s.recent_keywords != recent {
-                    s.recent_keywords = recent;
-                    // photo.setMeta saved the reshuffled list; a failed write is retried like its own
-                    let _ = s.save_prefs();
+                let hold = bool_or(p, "holdRecent", false);
+                let (recent, order) = (s.recent_keywords.clone(), s.keyword_rows.order.clone());
+                let mut r = s.execute("photo.setMeta", &json!({"ids": ids, key: [k.clone()], "holdRecent": hold}))?;
+                if current_set(s).is_none() {
+                    s.keyword_rows.order = order;
+                    if !hold {
+                        s.hold_keyword_rows(Hold::Order);
+                    }
+                    if s.recent_keywords != recent {
+                        s.recent_keywords = recent;
+                        // photo.setMeta saved the reshuffled list; a failed write is retried like its own
+                        let _ = s.save_prefs();
+                    }
                 }
                 r["keyword"] = json!(k);
                 r["added"] = json!(!all);
@@ -508,7 +608,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     .map_err(|e| refused("keyword.create", e, ""))?;
                 s.commit("New Keyword", op)?;
                 if !photos.is_empty() {
-                    note_recent(s, std::slice::from_ref(&path));
+                    note_recent(s, std::slice::from_ref(&path), false);
                 }
                 Ok(json!({"keyword": path}))
             }

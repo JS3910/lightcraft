@@ -154,7 +154,7 @@ fn save_keyword_set(
     }
     let held = match replaces {
         Some(old) => sets.iter().find(|x| same(&x.name, old)).map(|x| x.keywords.as_slice()).unwrap_or_default(),
-        None => &app.session.recent_keywords,
+        None => lightcraft_engine::cmd::keywords::recently_added(&app.session),
     };
     let slots = crate::panels::keywords::typed_slots(&app.session.catalog, slots, held).map_err(|e| crate::panels::keywords::several(&e))?;
     let mut params = json!({"name": name, "keywords": slots});

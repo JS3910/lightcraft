@@ -331,12 +331,18 @@ the photo they rate or tag. A slider drag that takes the photo out of the view m
 
 ### What a keyword edit changed
 
-`photo.setMeta` with only keywords (`addKeywords`, `removeKeywords`, `keywords`, beside `ids`, `id` and `keepActive`)
+`photo.setMeta` with only keywords (`addKeywords`, `removeKeywords`, `keywords`, beside `ids`, `id`, `keepActive` and `holdRecent`)
 skips the photos whose keywords stay the same. Its answer names the others in `changedIds`, and `changed` counts them.
 `keywordsAdded` and `keywordsRemoved` hold the keywords at least one photo gained or lost, not those that made no difference.
 When no photo changes there is no undo step, Redo stays and the recent keywords keep their order. A call that also gives
 other fields works as before and has none of these three. `keyword.toggleFromSet` and `keyword.toggleShortcut` answer with
 all three too; for an empty slot `keyword.toggleFromSet` answers `{changed: 0, index, set}`.
+
+While no keyword set is chosen, the number keys (`keyword.toggleFromSet`) and Recently added read one order, which
+`keyword.sets` answers too. A click in the Suggestions box passes `"holdRecent": true` to `photo.setMeta` or
+`keyword.toggleFromSet`: the rows and that order then stay as they are, and a keyword it adds joins the order when they
+renew. They renew for another set of selected photos, another library, another or edited keyword set, and any other change
+of keywords; not for `edit.undo` and `edit.redo`. A number key changes the suggestions but not the order it reads.
 
 ### The Keywords panel's boxes
 
@@ -349,7 +355,7 @@ The titles that fold a box, for `ui.clickWidget` (the folds are `foldedSections`
 | `keywordScope` | On This Photo, On N Selected Photos | New meaning: the first box's title, always there, also without a photo. It does not fold. Before, it was a line shown only with several photos selected |
 | `section:keywordSet` | Your Keyword Set | Added |
 | `section:keywordSuggestions` | Suggestions | Added; not there without a photo |
-| `kwSuggest:<keyword>` | A row of Suggestions, by the keyword's whole path | Now also the rows of Recently added, which were not in this box before |
+| `kwSuggest:<keyword>` | A row of Suggestions, by the keyword's whole path | Now also the rows of Recently added, which were not in this box before. A clicked row stays, with a check; a second click takes the keyword off the photos the first one gave it to |
 | `kwRecent:<n>` | The row of Recently added that Alt+n acts on | Added; the same row as its `kwSuggest:<keyword>`, only there while no keyword set is chosen |
 | `kwSuggestMore`, `kwSuggestFewer` | Show N More, Show Fewer | Added; only there with more than six suggestions. The choice is `keywordSuggestionsAll` in the UI state |
 | `section:keywordTagging` | Tag Photos by Clicking | Added |
