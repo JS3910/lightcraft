@@ -244,6 +244,29 @@ fn a_long_path_is_cut_before_its_own_name() {
     assert!(name_at.right() < count_at.left() && row.contains_rect(*name_at) && row.contains_rect(*count_at), "{texts:?} in {row:?}");
 }
 
+/// Resting on a row shows a tooltip only when it says more than the row: it lies over the rows below, which are there to be
+/// clicked one after the other. It says the whole path where the row leaves parents out, and explains "1 of 2".
+#[test]
+fn a_row_has_a_tooltip_only_when_it_says_more_than_the_row() {
+    let long = "Places|A country with a long name|A town with a long name|Quay";
+    let (mut h, _) = library(&[&["waves", "Harbour"], &["waves"], &["dusk", "Places|Italy|Rome", long]], 2);
+    let tip = |h: &mut Headless, keyword: &str| {
+        ask(h, "ui.hoverWidget", json!({"id": format!("kwSuggest:{keyword}")}));
+        let rested = h.time() + f64::from(h.view.ctx.global_style().interaction.tooltip_delay) + 1.0;
+        while h.time() < rested {
+            h.step();
+        }
+        h.view.ctx.memory(|m| m.areas().visible_layer_ids().into_iter().any(|l| l.order == egui::Order::Tooltip))
+    };
+    assert!(tip(&mut h, "Harbour") && on_screen(&h).contains("On 1 of 2 selected photos"));
+    assert!(!tip(&mut h, "dusk"), "the row says it all");
+    assert!(!tip(&mut h, "Places|Italy|Rome"), "also with its parents");
+    assert!(tip(&mut h, long) && on_screen(&h).contains(&long.replace('|', " › ")), "parents cut");
+    h.app.ui.settings.keyword_chips = crate::state::KeywordChips::Grouped;
+    h.settle(SETTLE);
+    assert!(tip(&mut h, "Places|Italy|Rome") && on_screen(&h).contains("Places › Italy › Rome"), "parents left out");
+    assert!(!tip(&mut h, "dusk"));
+}
 /// Given two photos selected, one of them made with the model "dusk" and also having "Model|noon",
 /// then "noon" is suggested and "dusk" is not, but typing offers it;
 /// when that photo's recipe comes to say "noon", then "noon" is the one left out.

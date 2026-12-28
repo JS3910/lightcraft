@@ -166,14 +166,18 @@ impl Row {
             crate::widgets::register_response(format!("kwRecent:{n}"), area_rect, &shown.response);
         }
         let count = some.map(|c| crate::i18n::tr_format!("{have} of {of}", have = c.have, of = c.of));
-        self.face(ui, rect, shown.hovered(), on, count.into_iter().chain(key).collect::<Vec<_>>().join(" · "), alone);
+        let whole = self.face(ui, rect, shown.hovered(), on, count.into_iter().chain(key).collect::<Vec<_>>().join(" · "), alone);
         shown.face_under_ring();
         let clicked = real && ui.is_enabled() && ui.is_visible() && ui.clip_rect().intersects(rect) && shown.clicked();
         let path = one_line(&self.keyword).replace(SEP, " › ");
-        let _ = shown.on_hover_text(match some {
-            Some(c) => format!("{path}\n{}", crate::i18n::tr_format!("On {have} of {of} selected photos", have = c.have, of = c.of)),
-            None => path,
-        });
+        // (it lies over the next rows, so only when it says more than the row)
+        let tip = match some {
+            Some(c) => Some(format!("{path}\n{}", crate::i18n::tr_format!("On {have} of {of} selected photos", have = c.have, of = c.of))),
+            None => (!whole).then_some(path),
+        };
+        if let Some(tip) = tip {
+            let _ = shown.on_hover_text(tip);
+        }
         if !clicked || app.session.library_generation() != generation || app.session.active() != active || app.session.selected() != selection {
             return;
         }
@@ -184,7 +188,8 @@ impl Row {
     }
 
     /// Paints the row: `note` at its end, the name in the room left, its parents quieter and cut short before its own name.
-    fn face(&self, ui: &egui::Ui, rect: Rect, hovered: bool, on: bool, note: String, alone: bool) {
+    /// Returns whether the whole path shows.
+    fn face(&self, ui: &egui::Ui, rect: Rect, hovered: bool, on: bool, note: String, alone: bool) -> bool {
         let t = Tokens::get(ui.ctx());
         if hovered {
             ui.painter().rect_filled(rect.expand2(vec2(RING_ROOM, 0.0)), 3.0, t.hover.gamma_multiply(0.4));
@@ -200,6 +205,7 @@ impl Row {
         let path = one_line(&self.keyword);
         let own = own_name(&path);
         let name = if alone { None } else { with_parents(&path, room, measure) }.unwrap_or_else(|| chip_label(own, false, room.max(1.0), measure));
+        let whole = name == path.replace(SEP, " › ");
         let (parents, own) = name.strip_suffix(own).map_or(("", name.as_str()), |parents| (parents, own));
         let mut job = LayoutJob::default();
         job.append(parents, 0.0, TextFormat::simple(font.clone(), t.text_dim));
@@ -207,6 +213,7 @@ impl Row {
         let name = ui.painter().layout_job(job);
         ui.painter().galley(pos2(rect.left() + NAME_X, rect.center().y - name.size().y / 2.0), name, t.text);
         ui.painter().galley(pos2(note_x, rect.center().y - note.size().y / 2.0), note, t.text_dim);
+        whole
     }
 }
 

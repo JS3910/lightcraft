@@ -1418,7 +1418,7 @@ mod cache_tests {
             (c.keyword_tree(&session.catalog), c.filter_values(&session.catalog), c.people(&mut session, Default::default()));
         let (chips, ticks, problems) =
             (c.keyword_chips(&session.catalog, &selection), c.keyword_ticks(&session.catalog, &selection), c.smart_album_problems(&session.catalog));
-        let suggestions = c.suggested(&session.catalog, &[], &[], 5);
+        let (suggestions, suggested) = (c.suggestions(&session.catalog, &[], "", 5), c.suggested(&session.catalog, &[], &[], 5));
         for i in 0..20 {
             develop(&mut session.catalog, 2, &|s| s.light.exposure = i as f64 / 10.0);
             let (view, count) = c.rules_view(&session.catalog, 0, &rating, super::Editing::default(), now, &ctx);
@@ -1430,7 +1430,8 @@ mod cache_tests {
             assert!(std::sync::Arc::ptr_eq(&chips, &c.keyword_chips(&session.catalog, &selection)));
             assert!(std::sync::Arc::ptr_eq(&ticks, &c.keyword_ticks(&session.catalog, &selection)));
             assert!(std::sync::Arc::ptr_eq(&problems, &c.smart_album_problems(&session.catalog)));
-            assert!(std::sync::Arc::ptr_eq(&suggestions, &c.suggested(&session.catalog, &[], &[], 5)));
+            assert!(std::sync::Arc::ptr_eq(&suggestions, &c.suggestions(&session.catalog, &[], "", 5)));
+            assert!(std::sync::Arc::ptr_eq(&suggested, &c.suggested(&session.catalog, &[], &[], 5)));
         }
         assert_eq!((c.rules_view_scans, c.smart_problem_scans), (1, 1), "slider ticks don't work them out again");
         assert_eq!(c.rules_count.jobs + c.rules_count.ui_thread_scans, count_scans);
