@@ -381,14 +381,18 @@ set's places (`kwSet:<n>`) are, but can't be used.
 `engine.execute {command: "tool.keywordPainter", params: {keyword}}` starts tagging in the grid with the keyword of that
 whole path, and without `keyword` stops it. `tool.enablePainting` is the key: it starts with the keyword in the box's
 field, read as typed, stops while tagging is on in the grid, and goes to the grid while tagging waits elsewhere. Both answer
-`{keyword}`, the path being given or `null`. A click on a photo (`thumb:<id>`) then adds the keyword or takes it off.
+`{keyword}`, the path being given or `null`. A click on a photo (`thumb:<id>`) then adds the keyword or takes it off, and so do
+`Enter` and `Space` on the photo with the focus. A closed stack gets it on the photos that lack it, and loses it when all have
+it. The second press of a double-click does nothing, and a click with ⌘ / Ctrl or Shift selects as ever. While tagging is on,
+`edit.undo` and `edit.redo` of a step that changed only keywords leave the selection as it is.
 
 | Widget | |
 |---|---|
 | `field:keywordPainter` | The keyword, while tagging is off. Its offers are `kwComplete:<path>` and `kwCompleteCreate`, as under `field:keyword` |
 | `button:keywordPaint` | Start, and Stop while tagging is on |
 | `taggingBar`, `button:taggingStop` | The bar in place of the grid's title (`grid:title` and `grid:count`, or `grid:folderHeader`), and its Stop |
-| `taggingHint` | At the pointer over a photo: what a click does |
+| `taggingHint` | At the pointer over a photo: what a click does, for a closed stack with the number of photos |
+| `badge:tagged:<id>`, `badge:taggedSome:<id>` | The check on a photo that has the keyword, and the dash on a closed stack only some of whose photos have it. Painted only |
 
 ### When the library can't be saved
 

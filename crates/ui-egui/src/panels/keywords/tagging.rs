@@ -1,12 +1,15 @@
 //! Tag Photos by Clicking: a click on a photo in the grid gives it a keyword, or takes it away. Here are its box in the
-//! panel and how it starts; `tagging/bar.rs` has the bar over the grid and the hint at the pointer.
+//! panel and how it starts; `tagging/bar.rs` has the bar over the grid and the hint at the pointer, `tagging/photo.rs` the
+//! photos in the grid and the click.
 //!
 //! The keyword is [`lightcraft_engine::Session::tagging`], `None` while tagging is off. Whether tagging waits is never
 //! kept: it is on, and the grid is not on show ([`clicking`]).
 
 mod bar;
+mod photo;
 
 pub(in crate::panels) use bar::{bar, pointer_hint};
+pub(in crate::panels) use photo::Target;
 
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, Props as _, Show as _};

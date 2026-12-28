@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use super::boxes::{focused, select, tree};
-use super::{SETTLE, ask, count, has, keywords_of, on_screen, rect, toast, two_selected, with_places};
+use super::{SETTLE, ask, count, has, keywords_of, on_screen, others, rect, toast, two_selected, with_places};
 use crate::headless::Headless;
 use crate::state::{LightsOut, RightPanel, ViewMode};
 
@@ -53,6 +53,26 @@ fn tab_to(h: &mut Headless, id: &str) {
         }
     }
     panic!("Tab does not reach {id}");
+}
+
+/// Waits so long that the next click is no second press of a double-click.
+fn pause(h: &mut Headless) {
+    for _ in 0..30 {
+        h.step();
+    }
+}
+
+fn run(h: &mut Headless, command: &str, params: serde_json::Value) {
+    ask(h, "engine.execute", json!({"command": command, "params": params}));
+}
+
+fn thumb(id: u64) -> String {
+    format!("thumb:{id}")
+}
+
+/// Whether the photo `id` has `keyword`.
+fn has_keyword(h: &Headless, id: u64, keyword: &str) -> bool {
+    keywords_of(h, id).iter().any(|k| k == keyword)
 }
 
 /// What a screen reader is told about tagging, in the order it comes.
@@ -217,9 +237,160 @@ fn the_first_photo_makes_a_new_keyword() {
     click(&mut h, &photo);
     assert!(keywords_of(&h, ids[1]).contains(&"dusk".to_owned()));
     assert!(on_screen(&h).contains("Remove “dusk”") && !on_screen(&h).contains("(new keyword)"));
+    pause(&mut h);
     click(&mut h, &photo);
     assert_eq!(keywords_of(&h, ids[1]), ["beach"]);
     assert_eq!(h.app.session.selection.ids.len(), 2);
+}
+
+/// While tagging, and only then, the photos with the keyword have a check in the grid, and a screen reader hears of each
+/// photo whether it has it.
+#[test]
+fn photos_with_the_keyword_have_a_check_while_tagging() {
+    let (mut h, ids) = with_places();
+    let third = others(&mut h)[0];
+    let spoken = |h: &mut Headless, said: &str| tree(h).iter().filter(|n| n.label().is_some_and(|l| l.ends_with(said))).count();
+    assert_eq!(count(&h, "badge:tagged"), 0);
+    start(&mut h, "Weddings");
+    let check = |id: u64| format!("badge:tagged:{id}");
+    assert!(has(&h, &check(ids[0])) && !has(&h, &check(ids[1])) && !has(&h, &check(third)));
+    assert_eq!(spoken(&mut h, ", has “Weddings”"), 1);
+    assert!(spoken(&mut h, ", doesn't have “Weddings”") > 1);
+    click(&mut h, &thumb(third));
+    assert!(has(&h, &check(third)));
+    ask(&mut h, "ui.set", json!({"view": "detail"}));
+    assert_eq!(count(&h, "badge:tagged") + count(&h, "film:badge:tagged"), 0, "it waits with a photo large");
+    ask(&mut h, "ui.set", json!({"view": "squareGrid"}));
+    assert!(has(&h, &check(third)));
+    click(&mut h, "button:taggingStop");
+    assert_eq!(count(&h, "badge:tagged") + spoken(&mut h, "have “Weddings”") + spoken(&mut h, "has “Weddings”"), 0);
+}
+
+/// A closed stack only some of whose photos have the keyword has a dash. A click gives the keyword to those that lack it,
+/// as one undo step, and takes it off only when all have it. The hint and the message say how many photos that is.
+#[test]
+fn a_click_on_a_closed_stack_fills_it_up_first() {
+    let (mut h, ids) = with_places();
+    let third = others(&mut h)[0];
+    let stack = [ids[0], ids[1], third];
+    run(&mut h, "stack.group", json!({"ids": stack, "top": ids[0]}));
+    start(&mut h, "Weddings");
+    let having = |h: &Headless| stack.iter().filter(|id| has_keyword(h, **id, "Weddings")).count();
+    let (check, dash) = (format!("badge:tagged:{}", ids[0]), format!("badge:taggedSome:{}", ids[0]));
+    assert!(has(&h, &dash) && !has(&h, &check));
+    assert!(tree(&mut h).iter().any(|n| n.label().is_some_and(|l| l.ends_with(", 1 of 3 have “Weddings”"))));
+    ask(&mut h, "ui.hoverWidget", json!({"id": thumb(ids[0])}));
+    assert!(on_screen(&h).contains("Add “Weddings” · 2 photos"), "{}", on_screen(&h));
+    click(&mut h, &thumb(ids[0]));
+    assert_eq!((having(&h), toast(&h).as_str()), (3, "Added Weddings · 2 photos"));
+    assert!(has(&h, &check) && !has(&h, &dash));
+    assert!(on_screen(&h).contains("Remove “Weddings” · 3 photos"));
+    run(&mut h, "edit.undo", json!({}));
+    assert_eq!(having(&h), 1, "one undo step");
+    run(&mut h, "edit.redo", json!({}));
+    pause(&mut h);
+    click(&mut h, &thumb(ids[0]));
+    assert_eq!((having(&h), toast(&h).as_str()), (0, "Removed Weddings · 3 photos"));
+    assert!(!has(&h, &check) && !has(&h, &dash));
+}
+
+/// The number of photos stays in the hint whatever the length of the keyword.
+#[test]
+fn a_long_keyword_leaves_the_number_in_the_hint() {
+    let (mut h, ids) = two_selected();
+    run(&mut h, "stack.group", json!({"ids": ids, "top": ids[0]}));
+    start(&mut h, &"harbour ".repeat(40).trim_end().to_owned());
+    ask(&mut h, "ui.hoverWidget", json!({"id": thumb(ids[0])}));
+    let hint = h.painted_text().into_iter().find(|l| l.starts_with("Add “harbour")).expect("the hint");
+    assert!(hint.ends_with("…” · 2 photos"), "{hint}");
+}
+
+/// A double-click tags once and opens nothing, also when its first press takes the photo out of the view and another photo
+/// comes in its place. Two clicks apart both count.
+#[test]
+fn a_double_click_counts_as_one_click() {
+    let (mut h, ids) = two_selected();
+    let selection = h.app.session.selection.clone();
+    start(&mut h, "dusk");
+    ask(&mut h, "ui.clickWidget", json!({"id": thumb(ids[1]), "count": 2}));
+    assert!(has_keyword(&h, ids[1], "dusk"));
+    assert_eq!((h.app.ui.view, &h.app.session.selection), (ViewMode::PhotoGrid, &selection));
+    pause(&mut h);
+    click(&mut h, &thumb(ids[0]));
+    run(&mut h, "library.filter", json!({"keyword": "dusk"}));
+    let shown: Vec<u64> = h.app.session.visible_cloned().iter().map(|p| p.0).collect();
+    assert_eq!(shown.len(), 2);
+    pause(&mut h);
+    let at = rect(&h, &thumb(shown[0])).center();
+    ask(&mut h, "ui.click", json!({"x": at.x, "y": at.y, "count": 2}));
+    assert!(!has_keyword(&h, shown[0], "dusk") && has_keyword(&h, shown[1], "dusk"), "the photo that came in its place keeps it");
+    pause(&mut h);
+    ask(&mut h, "ui.click", json!({"x": at.x, "y": at.y}));
+    assert!(!has_keyword(&h, shown[1], "dusk"), "it was under the pointer");
+}
+
+/// Undo and Redo of a click leave tagging and the selection as they are.
+#[test]
+fn undo_and_redo_of_a_click_keep_tagging_and_the_selection() {
+    let (mut h, _) = two_selected();
+    let third = others(&mut h)[0];
+    let selection = h.app.session.selection.clone();
+    start(&mut h, "dusk");
+    click(&mut h, &thumb(third));
+    for (key, done) in [(json!({"key": "Z", "cmd": true}), false), (json!({"key": "Z", "cmd": true, "shift": true}), true)] {
+        ask(&mut h, "ui.key", key);
+        assert_eq!(has_keyword(&h, third, "dusk"), done);
+        assert_eq!((h.app.session.tagging(), &h.app.session.selection), (Some("dusk"), &selection), "{done}");
+    }
+}
+
+/// Enter and Space on the photo with the focus tag it, once however long they are held, and the focus stays there.
+#[test]
+fn enter_and_space_tag_the_focused_photo() {
+    let (mut h, ids) = two_selected();
+    start(&mut h, "dusk");
+    tab_to(&mut h, &thumb(ids[1]));
+    for (key, given) in [(egui::Key::Enter, true), (egui::Key::Space, false)] {
+        let event = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        for frame in 0..40 {
+            h.events.push(event(true));
+            h.step();
+            assert!(frame < 2 || has_keyword(&h, ids[1], "dusk") == given, "{key:?}, frame {frame}");
+        }
+        h.events.push(event(false));
+        h.settle(SETTLE);
+        assert_eq!((h.app.ui.view, focused(&h)), (ViewMode::PhotoGrid, Some(thumb(ids[1]))), "{key:?}");
+        let said = tree(&mut h).iter().filter(|n| n.label().is_some_and(|l| l.ends_with(", has “dusk”"))).count();
+        assert_eq!(said, usize::from(given), "a screen reader hears it, {key:?}");
+    }
+}
+
+/// Ctrl- and Shift-clicks select, a drag carries the photos, a right-click opens the photo's menu and the rating keys rate
+/// the selection, as without tagging. None of them tags.
+#[test]
+fn the_other_clicks_and_the_rating_keys_work_as_without_tagging() {
+    let (mut h, ids) = two_selected();
+    let [third, fourth] = others(&mut h)[..2] else { panic!("four photos") };
+    let selected = |h: &Headless| h.app.session.selection.ids.iter().map(|p| p.0).collect::<Vec<_>>();
+    start(&mut h, "dusk");
+    ask(&mut h, "ui.clickWidget", json!({"id": thumb(third), "cmd": true}));
+    assert_eq!(selected(&h).len(), 3);
+    select(&mut h, &[ids[0]]);
+    ask(&mut h, "ui.clickWidget", json!({"id": thumb(third), "shift": true}));
+    assert_eq!(selected(&h).len(), 3, "from the first to the third");
+    key(&mut h, "3");
+    let rating = |h: &Headless, id: u64| h.app.session.catalog.photo(lightcraft_catalog::PhotoId(id)).unwrap().rating;
+    assert_eq!((rating(&h, ids[0]), rating(&h, ids[1]), rating(&h, third)), (3, 3, 3));
+    let to = rect(&h, "taggingBar").center();
+    ask(&mut h, "ui.dragWidget", json!({"id": thumb(fourth), "toX": to.x, "toY": to.y}));
+    assert_eq!(selected(&h), [fourth], "a photo dragged from outside the selection is selected");
+    ask(&mut h, "ui.clickWidget", json!({"id": thumb(third), "button": "right"}));
+    assert_eq!(selected(&h), [third]);
+    let menu = |h: &Headless| craft::ui::runtime::overlay::any_open(&h.view.ctx, craft::ui::runtime::overlay::OpenFilter::Keys);
+    assert!(menu(&h) && !has(&h, "taggingHint"));
+    key(&mut h, "Escape");
+    assert!(!menu(&h) && h.app.session.tagging().is_some());
+    assert!(!h.app.session.catalog.has_keyword("dusk"), "no photo was tagged");
 }
 
 /// The bar takes the room of the grid's title, in a library view and in a Local folder, whose own controls are gone

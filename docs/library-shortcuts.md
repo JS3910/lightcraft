@@ -188,6 +188,12 @@ with the keyword in the Keywords panel's box of that name: LightCraft shows the 
 keyword or takes it off, without changing the selection. While it is on, a bar in place of the grid's title names the
 keyword and has Stop, and a hint at the pointer says what a click does. Pressed again, the key stops, as `Esc` does.
 
+A photo that has the keyword carries a check, and a closed stack only some of whose photos have it a dash. A click on such a
+stack gives the keyword to the photos that lack it, and takes it off only when all have it. `Return` and `Space` on the photo
+with the keyboard focus do what a click does. A double-click counts as one click and doesn't open the photo. Clicks with `⌘` /
+`Ctrl` or `Shift`, dragging, the right-click menu and the rating keys work as they do without tagging. Undo and Redo of a
+click leave tagging and the selection as they are.
+
 Outside the grid (a photo large, People, the Map, full screen, a slideshow) tagging waits: nothing reacts, `Esc` does what
 it does there, and back in the grid tagging goes on. While it waits the key goes to the grid. Lights Out doesn't count as
 leaving the grid. One `Esc`, however long it is held, ends one thing: an open menu, a text edit, a drag and Lights Out go

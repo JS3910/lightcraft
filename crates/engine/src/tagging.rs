@@ -1,8 +1,8 @@
 //! Tag Photos by Clicking: the keyword the interface is giving to photos, kept right while keywords are renamed, moved
 //! and deleted. Not persisted.
 
-use lightcraft_catalog::Catalog;
 use lightcraft_catalog::keywords::SEP;
+use lightcraft_catalog::{Catalog, Meta, Op};
 use serde_json::Value;
 
 use crate::{Result, Session};
@@ -45,6 +45,20 @@ impl Session {
     /// Starts giving `keyword` to photos, or stops with `None`.
     pub fn set_tagging(&mut self, keyword: Option<String>) {
         self.tagging = Tagging { keyword, names: Vec::new() };
+    }
+
+    /// Whether `op`, a step about to be undone or redone, can be a click of Tag Photos by Clicking: tagging is on, and all
+    /// it changes is the keywords of photos. Such a step leaves the selection as it is, as the click did.
+    pub(crate) fn tagged_by_click(&self, op: &Op) -> bool {
+        let only_keywords = |op: &Op| match op {
+            Op::SetMeta { id, meta } => self.catalog.photo(*id).is_some_and(|p| **meta == Meta { keywords: meta.keywords.clone(), ..p.meta.clone() }),
+            _ => false,
+        };
+        self.tagging().is_some()
+            && match op {
+                Op::Batch { ops } => ops.iter().all(only_keywords),
+                op => only_keywords(op),
+            }
     }
 
     /// Runs [`PURGE`] (`step`), which ends tagging when it takes the keyword being given out of the library. One the

@@ -147,6 +147,11 @@ impl HostOutput {
         craft::ui::contract::clicked(&self.response)
     }
 
+    /// Activated this pass from the keyboard, or by a screen reader.
+    pub fn by_key(&self) -> bool {
+        self.by_key
+    }
+
     /// The activation was the second press of a double click.
     pub fn double_clicked(&self) -> bool {
         self.clicked() && self.clicks >= 2

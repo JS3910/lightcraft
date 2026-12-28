@@ -1173,6 +1173,10 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, view: 
         spoken.push_str(", ");
         spoken.push_str(&who.names);
     }
+    let tagging = tagging::Target::of(app, id);
+    if let Some(target) = &tagging {
+        spoken.push_str(&target.spoken());
+    }
     if thumb_loading(app, id) {
         spoken.push_str(&format!(", {}", crate::i18n::tr("Thumbnail loading")));
     }
@@ -1213,12 +1217,13 @@ fn cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect, view: 
         // who is in the photo is text, which needs the band under it: only on a hovered or selected
         // photo, also where the stars always show
         people: people.filter(|_| engaged && show_marks),
+        tagged: tagging.as_ref().and_then(tagging::Target::mark),
         failure,
         surround: square,
     };
     let badge = crate::thumb::overlay(app, ui, &overlay);
     if let Some(resp) = &resp {
-        cell_interaction(app, ui, resp, id, &photo, badge);
+        cell_interaction(app, ui, resp, id, tagging, badge);
     }
 }
 
@@ -1359,33 +1364,24 @@ fn paint_cell_caption(app: &LightcraftApp, p: &egui::Painter, t: &Tokens, photo:
 fn cell_interaction(
     app: &mut LightcraftApp,
     ui: &mut egui::Ui,
-    resp: &egui::Response,
+    cell: &host::HostOutput,
     id: PhotoId,
-    photo: &lightcraft_catalog::Photo,
+    tagging: Option<tagging::Target>,
     badge: Option<egui::Response>,
 ) {
+    let resp = &cell.response;
     if resp.clicked() {
         app.end_keyword_pick();
     }
-    if let Some(k) = tagging::clicking(app).map(str::to_owned) {
-        // tagging: a click toggles the keyword on this photo (a collapsed stack: on all of it)
-        let has = || photo.meta.keywords.iter().any(|x| lightcraft_catalog::keywords::same(&lightcraft_catalog::keywords::clean(x), &k));
+    let m = ui.input(|i| i.modifiers);
+    // tagging takes the plain click alone, and no double-click opens a photo meanwhile
+    let opens = tagging.is_none();
+    if let Some(target) = tagging.filter(|_| !m.shift && !m.command) {
         if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
-            tagging::pointer_hint(app, ui, &k, has());
+            tagging::pointer_hint(app, ui, &target);
         }
-        if resp.clicked() {
-            let has = has();
-            let key = if has { "removeKeywords" } else { "addKeywords" };
-            let ids: Vec<u64> = app.session.with_stacks(&[id]).iter().map(|p| p.0).collect();
-            if let Err(e) = app.run("photo.setMeta", json!({"ids": ids, key: [k]})) {
-                app.toast_error(ui.ctx(), e);
-            }
-        }
-        return;
-    }
-    if resp.clicked() {
-        let m = ui.input(|i| i.modifiers);
+        target.click(app, ui.ctx(), cell);
+    } else if resp.clicked() {
         let mode = if m.shift {
             "range"
         } else if m.command {
@@ -1395,7 +1391,7 @@ fn cell_interaction(
         };
         let _ = app.run("library.select", json!({"ids": [id.0], "mode": mode}));
     }
-    if resp.double_clicked() {
+    if opens && resp.double_clicked() {
         let _ = app.run("library.select", json!({"ids": [id.0]}));
         let _ = app.run("view.detail", json!({}));
     }
