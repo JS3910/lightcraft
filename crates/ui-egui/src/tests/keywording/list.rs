@@ -2,7 +2,8 @@
 
 use serde_json::json;
 
-use super::{SETTLE, ask, has, on_screen, two_selected};
+use super::keys::{focused, key, tab_to};
+use super::{SETTLE, ask, has, on_screen, rect, two_selected};
 use crate::headless::Headless;
 
 /// Given a selection with a keyword that is inside others, when All Keywords is shown, then
@@ -109,4 +110,22 @@ fn keywords_are_not_called_tags() {
     ask(&mut h, "ui.dialog.cancel", json!({}));
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordRow:beach", "count": 2}));
     shows(&h, "Edit Keyword");
+}
+
+/// Given a window so low that the rows of All Keywords are below the panel's edge, when Tab goes on from the last button
+/// beside the filter, then it reaches the first row and scrolls it into view.
+#[test]
+fn tab_goes_on_to_the_rows_below_the_edge() {
+    for (picked, last) in [(None, "keywordList:create"), (Some("beach"), "keywordList:delete")] {
+        let (mut h, _) = two_selected();
+        h.app.ui.keyword_list_selected = picked.map(str::to_owned);
+        ask(&mut h, "ui.resize", json!({"width": 1400, "height": 500}));
+        tab_to(&mut h, last);
+        key(&mut h, "Tab");
+        let row = focused(&h, "keywordRow:").unwrap_or_else(|| panic!("no row after {last}"));
+        // (the scroll glides over a few frames)
+        let in_view = |h: &Headless| rect(h, "panel:right_panel").expand(1.0).contains_rect(rect(h, &row));
+        assert!(h.step_until(SETTLE, in_view), "{row} after {last}: {:?} in {:?}", rect(&h, &row), rect(&h, "panel:right_panel"));
+        assert_eq!(focused(&h, "keywordRow:").as_deref(), Some(row.as_str()), "it keeps the focus");
+    }
 }

@@ -167,6 +167,12 @@ fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         built.extend([i.saturating_sub(1), i, i + 1].into_iter().filter(|&i| i < rows.len()));
     }
     built.extend(held.menu.as_deref().and_then(at));
+    // Tab from the buttons beside the filter goes to the first row, which can be below the panel's edge still. (The Tab
+    // moves the focus before the list is laid out, so what had it as the last pass began counts too.)
+    let buttons = ["keywordList:create", "keywordList:delete"].map(|widget| Some(egui::Id::unique(widget)));
+    if !rows.is_empty() && (buttons.contains(&held.focused) || buttons.contains(&focused_rec(ui.ctx()).map(|rec| rec.stop.id))) {
+        built.push(0);
+    }
     // A row a script asked to see (`ui.revealWidget`): scrolled to at once and drawn again, so the
     // next request finds it built and in view.
     let reveal = if measuring(ui) { None } else { app.ui.keyword_list_reveal.take() };
