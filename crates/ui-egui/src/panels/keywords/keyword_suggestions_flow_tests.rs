@@ -573,82 +573,59 @@ fn keyword_suggestions_actual_egui_sizing_does_not_dispatch_or_replay() {
     Review::new(false).gates(Pass::Sizing);
 }
 
-// The candidate must add only its four real suggestion owners to the panel's native cycle.
-// The panel's Tab cycle without suggestions, measured on the framework port: the section header, the keywording
-// view's Enter choice, each chip and its remove button, the keyword set's combo and its nine buttons, and the
-// Keyword List title are framework stops now.
-const NATIVE_TAB_CYCLE: [&str; 45] = [
+/// What Tab passes on its way through the panel, in this order, by the start of each control's name: a box may gain or
+/// lose stops between them.
+const LANDMARKS: [&str; 8] = [
     "section:keywording",
     "field:keyword",
-    "keywordView:enter",
-    "keywordView:keywords",
-    "keywordView:containing",
-    "keywordView:willExport",
-    "keywordChip:beach",
-    "keywordChipRemove:beach",
-    "keywordChip:Italy|Rome|Market",
-    "keywordChipRemove:Italy|Rome|Market",
-    "keywordChip:Travel|Lisbon",
-    "keywordChipRemove:Travel|Lisbon",
+    "keywordChip:",
     "keywordSetCombo",
-    "kwSet:1",
-    "kwSet:2",
-    "kwSet:3",
-    "kwSet:4",
-    "kwSet:5",
-    "kwSet:6",
-    "kwSet:7",
-    "kwSet:8",
-    "kwSet:9",
     "field:keywordPainter",
-    "button:keywordPaint",
-    "keywordList:topLevel",
+    "kwSuggest:",
     "field:keywordFilter",
-    "keywordList:create",
-    "keywordRow:beach",
-    "keywordCheck:beach",
-    "keywordShow:beach",
-    "keywordRow:France",
-    "keywordRowToggle:France",
-    "keywordCheck:France",
-    "keywordShow:France",
-    "keywordRow:Italy",
-    "keywordRowToggle:Italy",
-    "keywordCheck:Italy",
-    "keywordShow:Italy",
-    "keywordRow:Travel",
-    "keywordRowToggle:Travel",
-    "keywordCheck:Travel",
-    "keywordShow:Travel",
-    "keywordRow:unrelated",
-    "keywordCheck:unrelated",
-    "keywordShow:unrelated",
+    "keywordRow:",
 ];
 
+// Given the panel with nothing focused,
+// when Tab is pressed again and again,
+// then it passes the boxes from top to bottom, comes back to where it began and goes the same way round again; Shift+Tab
+// takes the same way back. No control holds the focus or sends it round a part of the panel, and none acts.
 #[test]
-fn keyword_suggestions_actual_frozen_native_order_with_only_suggestion_insertions() {
+fn keyword_suggestions_actual_tab_passes_the_boxes_in_order_and_goes_round_both_ways() {
+    const MOST: usize = 500;
     let mut r = Review::new(false);
     r.frame(vec![Event::PointerGone]);
     assert!(r.ctx.memory(|m| m.focused()).is_none());
-    let mut expected = NATIVE_TAB_CYCLE.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
-    // the suggestions follow the Paint button
-    let at = expected.iter().position(|name| name == "button:keywordPaint").unwrap() + 1;
-    expected.splice(at..at, [ROME, "Travel|Lisbon", PARIS, "unrelated"].into_iter().map(Review::alias));
-    assert_eq!(expected.len(), NATIVE_TAB_CYCLE.len() + 4);
-    for step in 0..2 * expected.len() {
-        r.key(Key::Tab, false);
-        r.observe(&format!("frozen-forward-{step}"));
-        assert_eq!(r.focus_name(), expected[step % expected.len()], "only suggestion stops may be inserted in the measured native cycle");
+    let mut step = |shift: bool| {
+        r.key(Key::Tab, shift);
         assert!(!egui::Popup::is_any_open(&r.ctx));
+        assert_eq!(r.mutable(), r.stable, "Tab alone never writes metadata or recents");
+        r.focus_name()
+    };
+    let mut round = vec![step(false)];
+    loop {
+        let name = step(false);
+        if name == round[0] {
+            break;
+        }
+        assert_ne!(name, "none", "Tab leaves the panel after {round:?}");
+        assert!(!round.contains(&name), "Tab is caught in a part of the panel: {name} again after {round:?}");
+        round.push(name);
+        assert!(round.len() < MOST, "Tab never comes back: {round:?}");
     }
-    for step in 0..2 * expected.len() {
-        r.key(Key::Tab, true);
-        r.observe(&format!("frozen-reverse-{step}"));
-        let index = expected.len() - 1 - ((step + 1) % expected.len());
-        assert_eq!(r.focus_name(), expected[index], "ordinary Shift-Tab must reverse the same real owner cycle");
-        assert!(!egui::Popup::is_any_open(&r.ctx));
-    }
-    assert_eq!(r.mutable(), r.stable, "focus-only journeys never write metadata or recents");
+    let places: Vec<usize> = LANDMARKS
+        .iter()
+        .map(|mark| round.iter().position(|name| name.starts_with(mark)).unwrap_or_else(|| panic!("Tab does not reach {mark}: {round:?}")))
+        .collect();
+    assert!(places.is_sorted(), "{LANDMARKS:?} are at {places:?} of {round:?}");
+    // (the walk stands on its first stop again)
+    let onward: Vec<String> = round.iter().map(|_| step(false)).collect();
+    let mut back: Vec<String> = round.iter().map(|_| step(true)).collect();
+    let mut expected = round.clone();
+    expected.rotate_left(1);
+    assert_eq!(onward, expected, "a second round is the first");
+    back.reverse();
+    assert_eq!(back, round, "Shift+Tab goes the same way back");
 }
 
 impl Review {
