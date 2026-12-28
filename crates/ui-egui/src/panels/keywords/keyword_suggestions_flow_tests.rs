@@ -369,12 +369,14 @@ impl Review {
         let mut expected_catalog = self.app.session.catalog.clone();
         let ops = [PhotoId(101), PhotoId(102)]
             .into_iter()
-            .map(|id| {
+            .filter_map(|id| {
+                // (a photo that has it already is left alone)
                 let mut meta = expected_catalog.photo(id).unwrap().meta.clone();
-                if !meta.keywords.iter().any(|k| k.eq_ignore_ascii_case(keyword)) {
-                    meta.keywords.push(keyword.to_owned());
+                if meta.keywords.iter().any(|k| k.eq_ignore_ascii_case(keyword)) {
+                    return None;
                 }
-                Op::SetMeta { id, meta: Box::new(meta) }
+                meta.keywords.push(keyword.to_owned());
+                Some(Op::SetMeta { id, meta: Box::new(meta) })
             })
             .collect();
         // Pure independently predicted SetMeta batch on a COPY, not the command under test.
@@ -421,6 +423,12 @@ impl Review {
     }
     fn undo_redo(&mut self) {
         let inverse = self.inverse.clone().unwrap();
+        // Undoing a step that changed one photo makes that photo the active one; both stay selected.
+        if let Op::Batch { ops } = &inverse
+            && let [Op::SetMeta { id, .. }] = ops.as_slice()
+        {
+            self.invariant["selection"] = json!({"ids":[101,102],"active":id});
+        }
         let mut catalog = self.app.session.catalog.clone();
         let forward = catalog.apply(inverse).unwrap();
         let mut next = self.stable.clone();

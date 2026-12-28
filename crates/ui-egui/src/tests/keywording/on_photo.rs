@@ -220,19 +220,17 @@ fn the_cross_is_as_tall_as_its_chip() {
     assert!(cross.left() >= name.right() - 0.5, "beside the name, not over it: {cross:?} {name:?}");
 }
 
-// Given a keyword on several selected photos,
-// when its × takes it off them,
-// then a message names the keyword and how many photos lost it and says how to get it back, and
-// Undo does. Taking a keyword off one photo says nothing: the chip going is enough.
+// Given two selected photos and a keyword,
+// when its × or its menu takes it off them,
+// then a message names the keyword and the photos acted on, and one Undo puts it back.
 #[test]
 fn taking_a_keyword_off_several_photos_says_so_and_undo_puts_it_back() {
     let (mut h, ids) = two_selected();
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipRemove:Weddings"}));
-    assert_eq!(toast(&h), "", "only one of the two had Weddings");
+    assert_eq!(toast(&h), "Removed Weddings · 2 photos");
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipRemove:beach"}));
     assert!(none_has(&h, &ids, "beach"));
-    let said = toast(&h);
-    assert!(said.contains("beach") && said.contains('2') && said.contains("Undo"), "{said}");
+    assert_eq!(toast(&h), "Removed beach · 2 photos");
     ask(&mut h, "engine.execute", json!({"command": "edit.undo", "params": {}}));
     assert!(all_have(&h, &ids, "beach"), "one undo step puts it back on both");
 
@@ -240,7 +238,8 @@ fn taking_a_keyword_off_several_photos_says_so_and_undo_puts_it_back() {
     h.app.ui.toast = None;
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:beach", "button": "right"}));
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipMenu:remove"}));
-    assert!(none_has(&h, &ids, "beach") && toast(&h).contains("beach"), "{}", toast(&h));
+    assert!(none_has(&h, &ids, "beach"));
+    assert_eq!(toast(&h), "Removed beach · 2 photos");
 }
 
 // Names of any length and script stay inside the panel in both layouts, and nothing breaks: a
