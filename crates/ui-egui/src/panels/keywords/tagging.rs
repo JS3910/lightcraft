@@ -23,9 +23,23 @@ pub(super) fn painter(app: &mut LightcraftApp, ui: &mut egui::Ui) {
             .clicked()
             || returned
         {
-            let _ = app.run("tool.keywordPainter", json!({"keyword": if painting.is_some() { serde_json::Value::Null } else { json!(k) }}));
+            if painting.is_some() {
+                let _ = app.run("tool.keywordPainter", json!({"keyword": null}));
+            } else if let Ok(k) = keyword_to_paint(app, ui.ctx()) {
+                let _ = app.run("tool.keywordPainter", json!({"keyword": k}));
+            }
         }
     });
+}
+
+/// The keyword the painter's field names ([`lightcraft_catalog::Catalog::resolve_typed`]); a name several keywords
+/// have is refused, saying which.
+pub(crate) fn keyword_to_paint(app: &mut LightcraftApp, ctx: &egui::Context) -> Result<String, String> {
+    app.session.catalog.resolve_typed(&app.ui.keyword_painter_text).one().map_err(|e| {
+        let e = super::several(&e);
+        app.toast_error(ctx, e.clone());
+        e
+    })
 }
 
 /// The painter is a real sibling SDK stop, so Tab can leave the add field's typing run.

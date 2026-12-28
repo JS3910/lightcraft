@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{SETTLE, T, all_have, ask, count, give, has, keywords_of, lit, none_has, others, rect, sixteen, two_selected, typed, with_places};
+use super::{SETTLE, T, all_have, ask, count, give, has, keywords_of, lit, none_has, others, rect, sixteen, toast, two_selected, typed, with_places};
 use crate::headless::Headless;
 use crate::{LightcraftApp, Services};
 
@@ -133,11 +133,16 @@ fn down_and_return_give_the_offered_keyword() {
     assert!(all_have(&h, &ids, "harbour"));
 }
 
-// Given the offers under the box, Return alone still gives what was typed, as it always did; ↑
-// from the first offer goes back to that.
+// Given the offers under the box, Return alone reads what was typed: a keyword's own name is that
+// keyword, wherever it is and whatever its case, and the start of one is a new keyword; ↑ from the
+// first offer goes back to that.
 #[test]
-fn return_alone_gives_what_was_typed() {
+fn return_alone_gives_the_keyword_typed() {
     let (mut h, ids) = with_places();
+    typed(&mut h, "lisbon");
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    assert!(all_have(&h, &ids, "Places|Portugal|Lisbon") && none_has(&h, &ids, "lisbon"), "{:?}", keywords_of(&h, ids[0]));
+    ask(&mut h, "engine.execute", json!({"command": "edit.undo", "params": {}}));
     typed(&mut h, "lis");
     ask(&mut h, "ui.key", json!({"key": "Enter"}));
     assert!(all_have(&h, &ids, "lis") && none_has(&h, &ids, "Places|Portugal|Lisbon"));
@@ -166,6 +171,97 @@ fn a_new_name_is_announced_as_new() {
     ask(&mut h, "ui.key", json!({"key": "Escape"}));
     typed(&mut h, "Places|Portugal");
     assert!(!has(&h, "kwCompleteCreate"), "a keyword with keywords inside it is there too");
+}
+
+// Given two keywords called Ostia,
+// when "ostia" is typed and Return pressed,
+// then nothing is given: the list stays open on both, and ↓ and Return give the one picked.
+#[test]
+fn return_on_a_name_two_keywords_have_leaves_the_list_open() {
+    let (mut h, ids) = with_places();
+    let next = others(&mut h);
+    let two = json!(["Food|Ostia", "Trips|Ostia"]);
+    ask(&mut h, "engine.execute", json!({"command": "photo.setMeta", "params": {"ids": [next[1]], "keywords": two}}));
+    let undo = h.app.session.undo.len();
+    typed(&mut h, "sea, ostia");
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    assert_eq!(h.app.session.undo.len(), undo, "nothing was given, not even sea");
+    assert!(has(&h, "kwComplete:Food|Ostia") && has(&h, "kwComplete:Trips|Ostia") && has(&h, "kwCompleteCreate"));
+    assert!(crate::panels::keywords::field_focused(&h.view.ctx), "the box keeps the cursor");
+    assert!(toast(&h).contains("ostia"), "and says why: {}", toast(&h));
+    ask(&mut h, "ui.key", json!({"key": "ArrowDown"}));
+    ask(&mut h, "ui.key", json!({"key": "ArrowDown"}));
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    assert!(all_have(&h, &ids, "Trips|Ostia") && all_have(&h, &ids, "sea"));
+    assert!(none_has(&h, &ids, "Food|Ostia") && none_has(&h, &ids, "ostia"));
+
+    // before the last comma there is no list to pick from: the paths are named, and the text stays
+    let undo = h.app.session.undo.len();
+    typed(&mut h, "ostia, harbour");
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    assert!(toast(&h).contains("Food|Ostia") && toast(&h).contains("Trips|Ostia"), "{}", toast(&h));
+    assert_eq!(h.app.session.undo.len(), undo);
+    assert!(has(&h, "kwCompleteCreate"), "harbour is still typed");
+}
+
+// Given a keyword called Lisbon inside another,
+// when "lisbon" is typed,
+// then the last line offers a new keyword of that name, which a click or ↓ and Return make; for a
+// path the library has there is no such line.
+#[test]
+fn a_new_keyword_can_be_made_beside_one_called_the_same() {
+    for click in [true, false] {
+        let (mut h, ids) = with_places();
+        typed(&mut h, "lisbon");
+        assert!(rect(&h, "kwCompleteCreate").top() >= rect(&h, "kwComplete:Places|Portugal|Lisbon").bottom());
+        if click {
+            ask(&mut h, "ui.clickWidget", json!({"id": "kwCompleteCreate"}));
+        } else {
+            for _ in 0..5 {
+                ask(&mut h, "ui.key", json!({"key": "ArrowDown"}));
+            }
+            assert_eq!(lit(&h), ["lisbon"], "the last line");
+            ask(&mut h, "ui.key", json!({"key": "Enter"}));
+        }
+        assert!(all_have(&h, &ids, "lisbon") && none_has(&h, &ids, "Places|Portugal|Lisbon"), "{:?}", keywords_of(&h, ids[0]));
+        ask(&mut h, "engine.execute", json!({"command": "edit.undo", "params": {}}));
+        assert!(none_has(&h, &ids, "lisbon"), "one undo step for both photos");
+    }
+}
+
+// Given a narrow panel and a default parent with a long name,
+// when a name two keywords have is typed,
+// then what is painted tells the two apart, and says where the new keyword would go.
+#[test]
+fn a_narrow_list_says_where_each_keyword_is() {
+    // the letters painted in a widget (a line cut by its button lacks the ones cut)
+    fn letters(h: &Headless, id: &str) -> String {
+        let r = rect(h, id);
+        let mut out = String::new();
+        for shape in h.view.painted_shapes() {
+            if let egui::Shape::Text(text) = shape
+                && r.contains(text.pos + text.galley.rect.center().to_vec2())
+            {
+                out.extend(text.galley.rows.iter().flat_map(|row| &row.glyphs).map(|g| g.chr));
+                out.push('\n');
+            }
+        }
+        out
+    }
+    let (mut h, _) = two_selected();
+    let next = others(&mut h);
+    let two = ["Travel|Europe|2024 Summer|Rome", "Travel|Europe|2024 Winter|Rome"];
+    ask(&mut h, "engine.execute", json!({"command": "photo.setMeta", "params": {"ids": [next[1]], "keywords": two}}));
+    ask(&mut h, "engine.execute", json!({"command": "keyword.create", "params": {"name": "Everything new|Inbox of new keywords"}}));
+    ask(&mut h, "engine.execute", json!({"command": "keyword.setDefaultParent", "params": {"keyword": "Everything new|Inbox of new keywords"}}));
+    ask(&mut h, "ui.set", json!({"rightWidth": 250}));
+    typed(&mut h, "rome");
+    for (k, tell) in two.iter().zip(["Summer", "Winter"]) {
+        let line = letters(&h, &format!("kwComplete:{k}"));
+        assert!(line.contains("Rome") && line.contains(tell), "{line:?} for {k}");
+    }
+    let line = letters(&h, "kwCompleteCreate");
+    assert!(line.contains("“rome”") && line.contains("inside") && line.contains("new keywords"), "{line:?}");
 }
 
 // Given the offers under the box, a click on one gives that keyword to the selected photos; a

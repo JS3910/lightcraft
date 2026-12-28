@@ -350,6 +350,29 @@ fn cmd_alt_shift_k_sets_the_keyword_shortcut_and_shift_k_toggles_it() {
     );
 }
 
+/// Given two keywords called Ostia, when "ostia" is confirmed in Set Keyword Shortcut, then the dialog stays open with
+/// its text and says which keywords have the name, as the other keyword fields say it (no command name); the whole path
+/// of one is taken.
+#[test]
+fn set_keyword_shortcut_names_the_keywords_a_typed_name_has() {
+    let (mut h, _) = keywords_panel();
+    for path in ["Food|Ostia", "Trips|Ostia"] {
+        run(&mut h, "keyword.create", json!({"name": path}));
+    }
+    ask(&mut h, "ui.key", json!({"key": "K", "cmd": true, "alt": true, "shift": true}));
+    ask(&mut h, "ui.text", json!({"text": "ostia"}));
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    assert!(matches!(&h.app.ui.dialog, Some(crate::state::Dialog::TextPrompt { value, .. }) if value == "ostia"), "{:?}", h.app.ui.dialog);
+    let said = h.app.ui.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(said.contains("Food|Ostia") && said.contains("Trips|Ostia") && !said.contains("setShortcut"), "{said}");
+    assert!(h.app.session.catalog.keyword_shortcut().is_empty());
+    ask(&mut h, "ui.key", json!({"key": "A", "cmd": true}));
+    ask(&mut h, "ui.text", json!({"text": "trips|ostia"}));
+    ask(&mut h, "ui.key", json!({"key": "Enter"}));
+    assert_eq!(h.app.ui.dialog, None);
+    assert_eq!(h.app.session.catalog.keyword_shortcut(), ["Trips|Ostia"]);
+}
+
 /// A keyword's Use This as Keyword Shortcut makes it the keyword shortcut, and the list marks the
 /// keywords of the keyword shortcut with a +.
 #[test]

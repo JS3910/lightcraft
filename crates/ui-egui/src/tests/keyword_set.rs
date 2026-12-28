@@ -208,3 +208,30 @@ fn escape_from_a_dirty_slot_cancels_and_the_editor_reopens() {
     assert_eq!(h.app.ui.dialog, None);
     assert_eq!(sets(&mut h), before);
 }
+
+/// A name typed in a slot is the keyword called so; one that two keywords have is refused with their paths, and the
+/// editor stays open. A keyword the set holds already stays as it is, also one deleted from the library since.
+#[test]
+fn a_slot_finds_a_keyword_by_its_name() {
+    let mut h = keywords_panel();
+    let id = h.app.session.visible_cloned()[1].0;
+    let there = json!(["Places|Oslo", "Food|Ostia", "Trips|Ostia", "Trips|Ceremony"]);
+    ask(&mut h, "engine.execute", json!({"command": "photo.setMeta", "params": {"ids": [id], "keywords": there}}));
+    h.app.session.execute("keyword.saveSet", &json!({"name": "Travel", "keywords": ["ceremony"]})).unwrap();
+    h.settle(SETTLE);
+    open_editor(&mut h);
+    ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordSetSlot:2"}));
+    ask(&mut h, "ui.text", json!({"text": "oslo"}));
+    ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordSetSlot:3"}));
+    ask(&mut h, "ui.text", json!({"text": "ostia"}));
+    ask(&mut h, "ui.clickWidget", json!({"id": "button:dialogOk"}));
+    assert!(matches!(h.app.ui.dialog, Some(crate::state::Dialog::KeywordSet { .. })), "still open");
+    let said = h.app.ui.toast.clone().map(|t| t.0).unwrap_or_default();
+    assert!(said.contains("Food|Ostia") && said.contains("Trips|Ostia"), "{said}");
+    ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordSetSlot:3"}));
+    ask(&mut h, "ui.key", json!({"key": "A", "cmd": true}));
+    ask(&mut h, "ui.text", json!({"text": "Trips|Ostia"}));
+    ask(&mut h, "ui.clickWidget", json!({"id": "button:dialogOk"}));
+    assert_eq!(h.app.ui.dialog, None);
+    assert_eq!(sets(&mut h)["keywords"], json!(["ceremony", "Places|Oslo", "Trips|Ostia"]));
+}

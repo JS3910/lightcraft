@@ -151,3 +151,14 @@ pub(super) fn keyword_set(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
     });
 }
+
+/// The slots typed in the set editor, each the keyword its name means
+/// ([`lightcraft_catalog::Catalog::resolve_typed`]). A keyword the edited set holds (`held`) stays as it is: one
+/// deleted from the library is not swapped for another called the same.
+pub(crate) fn typed_slots(
+    catalog: &lightcraft_catalog::Catalog,
+    slots: &[String],
+    held: &[String],
+) -> Result<Vec<String>, lightcraft_catalog::keywords::SeveralKeywords> {
+    slots.iter().map(|k| if held.contains(k) { Ok(k.clone()) } else { catalog.resolve_typed(k).one() }).collect()
+}

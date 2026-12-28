@@ -187,6 +187,17 @@ With the box empty, the key opens the Keywords panel and asks for a keyword to p
 names the key only; stopping on a second press and opening the panel are LightCraft's choice. The key
 can be reassigned in Help → Keyboard Shortcuts.
 
+## Typing a keyword
+
+Wherever a keyword is typed (the Add keyword box, Enter Keywords, the painter box, the slots of a keyword set and Set
+Keyword Shortcut), its own name is enough: with `Places|Italy|Rome` in the library, `rome` is that keyword. A whole
+path comes first, then the one keyword with that name, whatever its case. When several keywords have the name, the
+Add keyword box keeps its list open to pick one, and the other fields name the paths and wait for one of them. A name
+no keyword has is a new keyword, inside the keyword new ones go in if there is one. To make a second keyword of a name
+the library has, take the last line of the Add keyword box's list, New keyword “rome”, with a click or `↓` and
+`Return`. Commands take whole paths and do not look for a keyword by its name; the text of `keyword.setShortcut` is
+read as typed, a list of keywords as whole paths.
+
 ## Keyword sets
 
 `⌥1`–`⌥9` (`Alt+1`–`Alt+9` on Windows and Linux) add or remove the current keyword set's keywords on
