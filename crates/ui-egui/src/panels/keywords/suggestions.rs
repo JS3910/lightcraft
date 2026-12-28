@@ -1,99 +1,235 @@
-//! Suggestions: keywords to give with a click.
+//! Suggestions: keywords to give with a click, a row each, in groups with a caption.
+//!
+//! What the box lists ([`groups`]) is worked out apart from how a row looks ([`Row::show`]), which asks at every draw how
+//! many of the selected photos have its keyword: a list can be held while the photos change. Another source of
+//! suggestions is another [`Group`].
 
-use craft::ui::contract::{Props as _, Show as _};
 use craft::ui::display::Shade;
 use craft::ui::style::TypeRole;
-use egui::vec2;
+use egui::text::LayoutJob;
+use egui::{Rect, TextFormat, pos2, vec2};
 use lightcraft_catalog::PhotoId;
+use lightcraft_catalog::keywords::{SEP, clean, one_line, same};
+use lightcraft_engine::cmd::keywords::{current_keywords, current_set};
 use serde_json::json;
 
-use super::on_photo::GAP;
-use super::{boxes, note};
+use super::model::{chip_label, spoken_name};
+use super::{Chip, boxes, note};
 use crate::LightcraftApp;
-use crate::widgets::measuring;
+use crate::icons::{Icon, paint};
+use crate::theme::Tokens;
+use crate::widgets::{HitArea, measuring, text_button};
+
+/// This many keywords are suggested…
+const MOST: usize = 12;
+/// …and this many of them shown until Show More.
+const SHORT: usize = 6;
+/// A row is this tall.
+const ROW_H: f32 = 24.0;
+/// The name starts here, after the plus or check.
+const NAME_X: f32 = 22.0;
+/// A row reaches this far past its text on either side.
+const RING_ROOM: f32 = 5.0;
 
 /// Suggestions for the photos of `selection`, which all have the keywords `have`.
 pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], have: &[String]) {
-    boxes::fold_box(app, ui, boxes::SUGGESTIONS, "Suggestions", |app, ui| suggestions(app, ui, selection, have));
-}
-
-fn suggestions(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], have: &[String]) {
-    let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
-    // suggestions: keywords used together with the selection's keywords, else the most used
-    // ones (what matches the text being typed is offered under the box itself)
-    let suggestions = (*app.caches.suggestions(&app.session.catalog, have, "", 12)).clone();
-    if suggestions.is_empty() {
-        note(ui, crate::i18n::tr("Nothing to suggest yet.").to_owned(), TypeRole::Body, Shade::Muted);
-        return;
-    }
-    // grouped: the keyword's own name, its whole path in the tooltip
-    let grouped = app.ui.settings.keyword_chips == crate::state::KeywordChips::Grouped;
-    let names = if grouped { suggestion_names(&suggestions) } else { Vec::new() };
-    let generation = app.session.library_generation();
-    let active = app.session.active();
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(if grouped { GAP } else { gap.inline }, gap.row);
-        for (i, k) in suggestions.into_iter().enumerate() {
-            let whole = k.replace('|', " › ");
-            let name = names.get(i).unwrap_or(&whole);
-            // A different library, selection or active photo is a different input owner.
-            let owner = egui::Id::unique(("lc-keyword-suggestion", generation, active, selection, &k));
-            if suggestion_button(ui, owner, &k, name, &whole, grouped)
-                && app.session.library_generation() == generation
-                && app.session.active() == active
-                && app.session.selected() == selection
-            {
-                let _ = app.run("photo.setMeta", json!({"addKeywords": [k]}));
-            }
-        }
+    boxes::fold_box(app, ui, boxes::SUGGESTIONS, "Suggestions", |app, ui| {
+        let groups = groups(app, ui, selection, have);
+        show_groups(app, ui, selection, &groups);
     });
 }
 
-/// Only the suggestion leaf changes: the caller keeps its full-path command and selection.
-fn suggestion_button(ui: &mut egui::Ui, owner: egui::Id, keyword: &str, name: &str, whole: &str, grouped: bool) -> bool {
-    let real = !measuring(ui);
-    let enabled = ui.is_enabled();
-    // The SDK owns the press lifecycle, keyboard activation and focus. Do not bridge keys or
-    // interpret egui's cached click snapshot, including a press from a disabled/measurement pass.
-    // Cancel this leaf's press lifecycle during measurement too, not merely its returned
-    // action: a measuring press must never arm the same owner for a later real release.
-    let shown = craft::ui::buttons::Button::new(format!("+ {name}")).id(owner).size(craft::theme::ControlSize::Sm).enabled(real && enabled).show(ui);
-    if real {
-        crate::widgets::register_response(format!("kwSuggest:{keyword}"), shown.response.rect, &shown.response);
-    }
-    let eligible = real && enabled && ui.is_visible() && ui.clip_rect().intersects(shown.response.rect);
-    let clicked = eligible && shown.clicked();
-    if grouped {
-        let _ = shown.response.on_hover_text(whole);
-    }
-    clicked
+/// Keywords from one source.
+struct Group {
+    /// Where they come from.
+    caption: Option<String>,
+    rows: Vec<Row>,
+    /// What it says without any.
+    empty: String,
+    /// Only the first [`SHORT`] show until Show More.
+    shortened: bool,
 }
 
-/// What the grouped box's suggestions say of the keywords `paths`: each one's own name, or its
-/// whole path (" › " between its levels) when another of them has the same name.
-fn suggestion_names(paths: &[String]) -> Vec<String> {
-    use lightcraft_catalog::keywords::SEP;
-    let leaf = |p: &str| p.rsplit(SEP).next().unwrap_or(p).to_lowercase();
-    let mut named: std::collections::HashMap<String, usize> = Default::default();
-    for p in paths {
-        *named.entry(leaf(p)).or_default() += 1;
-    }
-    paths
-        .iter()
-        .map(|p| if named.get(&leaf(p)).is_some_and(|n| *n > 1) { p.replace(SEP, " › ") } else { p.rsplit(SEP).next().unwrap_or(p).to_string() })
-        .collect()
+/// One keyword to give.
+struct Row {
+    /// Its whole path.
+    keyword: String,
+    /// Under Recently added: the number key that acts on it.
+    key: Option<usize>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The grouped box's suggestions say a keyword's own name; two with the same name say their
-    /// whole paths, so they can be told apart.
-    #[test]
-    fn suggestions_are_named_apart() {
-        let paths: Vec<String> = ["Italy|Rome|Market", "Spain|Madrid|market", "Places|Lisbon", "sea"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(suggestion_names(&paths), ["Italy › Rome › Market", "Spain › Madrid › market", "Lisbon", "sea"]);
-        assert!(suggestion_names(&[]).is_empty());
+/// What the box lists: while no keyword set is chosen the keywords added last, in the order of the number keys, then those
+/// the library's use suggests. These leave out what the set or Recently added offers already.
+fn groups(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[PhotoId], have: &[String]) -> Vec<Group> {
+    let on_keys = current_keywords(&app.session);
+    let suggested = app.caches.suggested(&app.session.catalog, have, &on_keys, MOST);
+    let mut groups = Vec::new();
+    if current_set(&app.session).is_none() {
+        groups.push(Group {
+            caption: Some(crate::i18n::tr("Recently added").to_owned()),
+            rows: on_keys.into_iter().enumerate().map(|(i, keyword)| Row { keyword, key: Some(i + 1) }).collect(),
+            empty: super::set::keys_hint(ui),
+            shortened: false,
+        });
     }
+    let several = app.caches.selected_photos(&app.session.catalog, selection) > 1;
+    let ranked_by = match (suggested.together, several) {
+        (true, true) => crate::i18n::tr("Often used with their shared keywords, then most used"),
+        (true, false) => crate::i18n::tr("Often used with these keywords, then most used"),
+        (false, _) => crate::i18n::tr("Most used in this library"),
+    };
+    groups.push(Group {
+        caption: (!suggested.keywords.is_empty()).then(|| ranked_by.to_owned()),
+        rows: suggested.keywords.iter().map(|k| Row { keyword: k.clone(), key: None }).collect(),
+        empty: crate::i18n::tr("Nothing to suggest yet.").to_owned(),
+        shortened: true,
+    });
+    groups
+}
+
+fn show_groups(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], groups: &[Group]) {
+    let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
+    let chips = app.caches.keyword_chips(&app.session.catalog, selection);
+    // grouped by parent: the keyword's own name, its whole path in the tooltip
+    let own_names = app.ui.settings.keyword_chips == crate::state::KeywordChips::Grouped;
+    let clashing = if own_names { shared_names(groups.iter().flat_map(|g| &g.rows).map(|r| r.keyword.as_str())) } else { Default::default() };
+    for (i, group) in groups.iter().enumerate() {
+        if i > 0 {
+            ui.add_space(gap.item);
+        }
+        if let Some(caption) = &group.caption {
+            note(ui, caption.clone(), TypeRole::Caption, Shade::Muted);
+            ui.add_space(gap.stack);
+        }
+        if group.rows.is_empty() {
+            note(ui, group.empty.clone(), TypeRole::Body, Shade::Muted);
+            continue;
+        }
+        let long = group.shortened && group.rows.len() > SHORT;
+        let shown = if long && !app.ui.keyword_suggestions_all { SHORT } else { group.rows.len() };
+        for row in group.rows.iter().take(shown) {
+            let alone = own_names && !clashing.contains(&own_name(&row.keyword).to_lowercase());
+            let chip = chips.iter().find(|c| same(&c.path, &clean(&row.keyword)));
+            row.show(app, ui, selection, chip, alone);
+        }
+        if long {
+            ui.add_space(gap.item);
+            more_or_fewer(app, ui, group.rows.len() - SHORT);
+        }
+    }
+}
+
+/// The button under a long list: shows the `more` keywords left out, or leaves them out again. Its choice holds for every
+/// photo.
+fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, more: usize) {
+    let all = app.ui.keyword_suggestions_all;
+    let label = if all { crate::i18n::tr("Show Fewer").to_owned() } else { crate::i18n::tr_format!("Show {n} More", n = more) };
+    // (one id for both, so the keyboard focus stays on it)
+    let shown = text_button(ui, "keywordSuggestMore", &label, false);
+    if measuring(ui) {
+        return;
+    }
+    crate::widgets::register_response(if all { "kwSuggestFewer" } else { "kwSuggestMore" }, shown.response.rect, &shown.response);
+    if ui.is_enabled() && shown.clicked() {
+        app.ui.keyword_suggestions_all = !all;
+    }
+}
+
+impl Row {
+    /// The row: a plus, or a check when every photo of `selection` has the keyword (`chip`), its name (`alone`: without its
+    /// parents), on how many photos it is when only on some, and the number key it answers to. A click gives the keyword
+    /// to the photos. Under Recently added it does what the key does, which also takes off a keyword they all have.
+    fn show(&self, app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], chip: Option<&Chip>, alone: bool) {
+        let real = !measuring(ui);
+        let generation = app.session.library_generation();
+        let active = app.session.active();
+        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ROW_H));
+        // (wider than its text, so the focus ring stays clear of it)
+        let area_rect = rect.expand2(vec2(RING_ROOM, 0.0));
+        // A different library, selection or active photo is a different input owner: a press begun on this row never lands
+        // on the one that takes its place.
+        let owner = egui::Id::unique(("lc-keyword-suggestion", generation, active, selection, &self.keyword));
+        let on = chip.is_some_and(Chip::on_all);
+        let some = chip.filter(|c| !c.on_all());
+        let key = self.key.map(|n| crate::shortcuts::keyword_set_key(n, ui.ctx().os() == egui::os::OperatingSystem::Mac));
+        // (a measuring run must not arm the row for a later release)
+        let mut area = HitArea::new(spoken_name(&self.keyword), owner)
+            .widget(format!("kwSuggest:{}", self.keyword))
+            .selected(on)
+            .mixed(some.is_some())
+            .enabled(real && ui.is_enabled());
+        if let Some(key) = &key {
+            area = area.shortcut(key.clone());
+        }
+        let shown = area.show_at(ui, area_rect);
+        if real && let Some(n) = self.key {
+            crate::widgets::register_response(format!("kwRecent:{n}"), area_rect, &shown.response);
+        }
+        let count = some.map(|c| crate::i18n::tr_format!("{have} of {of}", have = c.have, of = c.of));
+        self.face(ui, rect, shown.hovered(), on, count.into_iter().chain(key).collect::<Vec<_>>().join(" · "), alone);
+        shown.face_under_ring();
+        let clicked = real && ui.is_enabled() && ui.is_visible() && ui.clip_rect().intersects(rect) && shown.clicked();
+        let path = one_line(&self.keyword).replace(SEP, " › ");
+        let _ = shown.on_hover_text(match some {
+            Some(c) => format!("{path}\n{}", crate::i18n::tr_format!("On {have} of {of} selected photos", have = c.have, of = c.of)),
+            None => path,
+        });
+        if !clicked || app.session.library_generation() != generation || app.session.active() != active || app.session.selected() != selection {
+            return;
+        }
+        let _ = match self.key {
+            Some(n) => app.run("keyword.toggleFromSet", json!({"index": n})),
+            None => app.run("photo.setMeta", json!({"addKeywords": [self.keyword]})),
+        };
+    }
+
+    /// Paints the row: `note` at its end, the name in the room left, its parents quieter and cut short before its own name.
+    fn face(&self, ui: &egui::Ui, rect: Rect, hovered: bool, on: bool, note: String, alone: bool) {
+        let t = Tokens::get(ui.ctx());
+        if hovered {
+            ui.painter().rect_filled(rect.expand2(vec2(RING_ROOM, 0.0)), 3.0, t.hover.gamma_multiply(0.4));
+        }
+        let mark = Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), vec2(12.0, 12.0));
+        let (icon, ink) = if on { (Icon::Check, t.text) } else { (Icon::Plus, t.text_dim) };
+        paint(ui.painter(), mark, icon, ink);
+        let note = ui.painter().layout_no_wrap(note, Tokens::role(ui, TypeRole::Caption), t.text_dim);
+        let note_x = rect.right() - 2.0 - note.size().x;
+        let room = note_x - if note.size().x > 0.0 { 8.0 } else { 0.0 } - (rect.left() + NAME_X);
+        let font = Tokens::role(ui, TypeRole::Body);
+        let measure = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), t.text).size().x;
+        let path = one_line(&self.keyword);
+        let own = own_name(&path);
+        let name = if alone { None } else { with_parents(&path, room, measure) }.unwrap_or_else(|| chip_label(own, false, room.max(1.0), measure));
+        let (parents, own) = name.strip_suffix(own).map_or(("", name.as_str()), |parents| (parents, own));
+        let mut job = LayoutJob::default();
+        job.append(parents, 0.0, TextFormat::simple(font.clone(), t.text_dim));
+        job.append(own, 0.0, TextFormat::simple(font.clone(), t.text));
+        let name = ui.painter().layout_job(job);
+        ui.painter().galley(pos2(rect.left() + NAME_X, rect.center().y - name.size().y / 2.0), name, t.text);
+        ui.painter().galley(pos2(note_x, rect.center().y - note.size().y / 2.0), note, t.text_dim);
+    }
+}
+
+/// A keyword's own name: its last level.
+fn own_name(path: &str) -> &str {
+    path.rsplit(SEP).next().unwrap_or(path)
+}
+
+/// The keyword `path` with its parents in at most `room`: as many of them as fit, the ones left out shown as "…". None
+/// when not one fits.
+fn with_parents(path: &str, room: f32, measure: impl Fn(&str) -> f32) -> Option<String> {
+    let whole = path.replace(SEP, " › ");
+    if measure(&whole) <= room {
+        return Some(whole);
+    }
+    path.match_indices(SEP)
+        .map(|(at, sep)| format!("… › {}", path.get(at + sep.len()..).unwrap_or_default().replace(SEP, " › ")))
+        .find(|s| measure(s) <= room)
+}
+
+/// The own names, in lower case, that more than one of the keywords `paths` has: these show their parents, to be told
+/// apart.
+fn shared_names<'a>(paths: impl Iterator<Item = &'a str>) -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    paths.map(|p| own_name(p).to_lowercase()).filter(|name| !seen.insert(name.clone())).collect()
 }

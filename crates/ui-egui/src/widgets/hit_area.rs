@@ -9,7 +9,7 @@ use std::ops::Deref;
 use craft::behavior::Metrics;
 use craft::ui::contract::{Access, Common, Component, Cx, NoValue, Outcome, Props as _, Role, Show as _};
 use craft::ui::primitives::PaintSlot;
-use craft::ui::style::{ComponentStyle, FocusLook, StyleCx};
+use craft::ui::style::{ComponentStyle, Flags, FocusLook, StyleCx};
 use egui::{Color32, Rect, Response, Stroke, Ui};
 
 use crate::theme::Tokens;
@@ -32,6 +32,10 @@ struct AreaLeaf {
     expanded: Option<bool>,
     /// What it is to a screen reader when not a plain button.
     role: Option<Role>,
+    /// A toggle that is on in part.
+    mixed: bool,
+    /// The key that does the same.
+    shortcut: Option<String>,
 }
 
 impl Component for AreaLeaf {
@@ -48,6 +52,10 @@ impl Component for AreaLeaf {
         AreaStyle { focus: FocusLook::new(Stroke::new(2.0, key.focus), -2.0), metrics: Metrics::new() }
     }
 
+    fn flags(&self) -> Flags {
+        if self.mixed { Flags::MIXED } else { Flags::empty() }
+    }
+
     fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
         // A disclosure announces AccessKit's `Expanded` state, not `Toggled`.
         if let Some(open) = self.expanded {
@@ -56,6 +64,9 @@ impl Component for AreaLeaf {
         }
         if let Some(role) = self.role {
             access.role(role);
+        }
+        if let Some(key) = &self.shortcut {
+            access.shortcut(key.clone());
         }
     }
 
@@ -120,6 +131,8 @@ pub struct HitArea {
     label: String,
     id: egui::Id,
     selected: Option<bool>,
+    mixed: bool,
+    shortcut: Option<String>,
     expanded: Option<bool>,
     role: Option<Role>,
     enabled: bool,
@@ -128,7 +141,7 @@ pub struct HitArea {
 impl HitArea {
     /// An area named `label` for a screen reader, under the egui id `id`.
     pub fn new(label: impl Into<String>, id: egui::Id) -> Self {
-        Self { widget: None, label: label.into(), id, selected: None, expanded: None, role: None, enabled: true }
+        Self { widget: None, label: label.into(), id, selected: None, mixed: false, shortcut: None, expanded: None, role: None, enabled: true }
     }
 
     /// Registered for automation (scripts, tests, `ui.clickWidget`) as `widget`.
@@ -150,6 +163,18 @@ impl HitArea {
         self
     }
 
+    /// The area is a toggle that is on for some of what it acts on (over [`HitArea::selected`]).
+    pub fn mixed(mut self, mixed: bool) -> Self {
+        self.mixed = mixed;
+        self
+    }
+
+    /// The key that does what a click does, told to screen readers.
+    pub fn shortcut(mut self, key: impl Into<String>) -> Self {
+        self.shortcut = Some(key.into());
+        self
+    }
+
     /// The area folds something: whether it is open now.
     pub fn expanded(mut self, open: bool) -> Self {
         self.expanded = Some(open);
@@ -164,10 +189,11 @@ impl HitArea {
     /// Show it in `rect`. A measuring run publishes no automation name.
     pub fn show_at(self, ui: &mut Ui, rect: Rect) -> HitAreaOutput {
         let t = Tokens::get(ui.ctx());
-        let mut leaf = AreaLeaf { common: Common::new(), focus: t.focus, expanded: self.expanded, role: self.role }
-            .id(self.id)
-            .label(self.label)
-            .enabled(self.enabled && ui.is_enabled());
+        let mut leaf =
+            AreaLeaf { common: Common::new(), focus: t.focus, expanded: self.expanded, role: self.role, mixed: self.mixed, shortcut: self.shortcut }
+                .id(self.id)
+                .label(self.label)
+                .enabled(self.enabled && ui.is_enabled());
         if let Some(selected) = self.selected {
             leaf = leaf.selected(selected);
         }

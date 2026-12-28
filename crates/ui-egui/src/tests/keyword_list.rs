@@ -99,8 +99,7 @@ fn the_filter_box_narrows_the_list() {
 /// The arrow on a row shows the photos with that keyword.
 #[test]
 fn the_arrow_shows_the_photos_with_the_keyword() {
-    // (the Keywords box is taller than it was, so the window is too: the list's rows are in sight)
-    let (mut h, _) = keywords_panel_at([1400.0, 1160.0]);
+    let (mut h, _) = keywords_panel_at([1400.0, 2400.0]);
     ask(&mut h, "ui.hoverWidget", json!({"id": "keywordRow:mountains"}));
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordShow:mountains"}));
     assert_eq!(h.app.session.filter.keyword.as_deref(), Some("mountains"));
@@ -771,7 +770,9 @@ fn ticks_in_quick_succession_land_on_their_rows() {
 pub(crate) fn scroll_row_to(h: &mut Headless, id: &str, y: f32) {
     let path = id.strip_prefix("keywordRow:").unwrap_or(id).to_string();
     let place = listed(h).iter().position(|p| *p == path).unwrap_or_else(|| panic!("{path} is not in the list"));
-    ask(h, "ui.hoverWidget", json!({"id": "keywordList:topLevel"}));
+    // (over the panel, wherever the list is: the wheel scrolls what is under the pointer)
+    let panel = rect(h, "panel:right_panel").center();
+    ask(h, "ui.move", json!({"x": panel.x, "y": panel.y}));
     for _ in 0..50 {
         if let Some(r) = h.app.widgets.iter().rev().find(|(w, _)| w == id).map(|(_, r)| *r) {
             ask(h, "ui.scroll", json!({"dx": 0, "dy": -(r.top() - y)}));

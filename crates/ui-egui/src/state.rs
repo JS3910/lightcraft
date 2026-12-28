@@ -915,6 +915,9 @@ pub struct UiState {
     /// `panels/keywords/boxes.rs`); the others are open.
     #[serde(deserialize_with = "lenient_ids")]
     pub folded_sections: Vec<String>,
+    /// The Keywords panel's Suggestions shows its whole list ("Show 6 More"), for every photo until Show Fewer.
+    #[serde(deserialize_with = "settings::lenient")]
+    pub keyword_suggestions_all: bool,
     /// The Crop panel's Manual Adjustments (the seven Geometry sliders) are open. Saved with the other panel state
     /// (`cropManualOpen`); closed when a preferences file from before it has no such field.
     pub crop_manual_open: bool,
@@ -1374,6 +1377,7 @@ impl Default for UiState {
             keywording_view: KeywordingView::default(),
             keyword_chips_all: None,
             folded_sections: Vec::new(),
+            keyword_suggestions_all: false,
             crop_manual_open: false,
             mask_create_open: None,
             mask_open_groups: vec!["maskLight".into()],

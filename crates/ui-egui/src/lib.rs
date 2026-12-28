@@ -832,6 +832,8 @@ pub struct Caches {
     people: Option<(u64, u64, state::PeopleSort, std::sync::Arc<caches::Cards>)>,
     /// (catalog revision, what was asked, the suggestions).
     suggestions: Option<(u64, u64, std::sync::Arc<Vec<String>>)>,
+    /// What the Keywords panel suggests: (catalog revision, what was asked, the suggestions).
+    suggested: Option<(u64, u64, std::sync::Arc<lightcraft_catalog::keywords::Suggested>)>,
     /// What the Add keyword box offers for the text typed in it, by library revision, the
     /// selection's keywords and that text.
     completions: Option<(u64, u64, std::sync::Arc<panels::keywords::Offers>)>,
