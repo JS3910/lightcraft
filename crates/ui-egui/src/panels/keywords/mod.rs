@@ -32,7 +32,7 @@ pub(crate) use keys::handle_delete_key;
 pub(crate) use model::{Chip, Group, chips, distinct, grouped};
 pub(crate) use offers::{Offers, offers, several};
 pub use on_photo::JustAdded;
-pub(crate) use on_photo::note_added;
+pub(crate) use on_photo::{before_adding, note_added};
 pub(crate) use set::typed_slots;
 pub(crate) use tagging::keyword_to_paint;
 pub(crate) use views::{will_export, with_containing};

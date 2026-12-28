@@ -64,6 +64,30 @@ fn a_keyword_only_some_photos_have_says_how_many() {
     assert_eq!(name("beach").has_popup(), Some(egui::accesskit::HasPopup::Menu));
 }
 
+// A screen reader hears whether a keyword's menu is open, however it was opened, and which keyword its × removes.
+#[test]
+fn a_capsule_tells_a_screen_reader_of_its_menu_and_its_cross() {
+    let (mut h, _) = two_selected();
+    h.view.ctx.enable_accesskit();
+    let expanded = |h: &mut Headless| {
+        for _ in 0..3 {
+            h.step();
+        }
+        let tree = h.view.accesskit.as_ref().expect("AccessKit is on");
+        let cross = tree.nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some("Remove “beach”")).expect("the ×");
+        assert_eq!((cross.role(), cross.has_popup()), (egui::accesskit::Role::Button, None));
+        let name = |label: &str| tree.nodes.iter().map(|(_, n)| n).find(|n| n.label() == Some(label) && n.has_popup().is_some());
+        ["beach", "Weddings"].map(|label| name(label).unwrap_or_else(|| panic!("no {label}")).is_expanded())
+    };
+    assert_eq!(expanded(&mut h), [Some(false), Some(false)]);
+    for button in ["left", "right"] {
+        ask(&mut h, "ui.clickWidget", json!({"id": "keywordChip:beach", "button": button}));
+        assert_eq!(expanded(&mut h), [Some(true), Some(false)], "{button}");
+        close_menu(&mut h);
+        assert_eq!(expanded(&mut h), [Some(false), Some(false)], "{button}");
+    }
+}
+
 /// Only the × removes a keyword, from every selected photo; a click on the chip itself doesn't.
 #[test]
 fn only_the_cross_removes_a_keyword() {
@@ -454,6 +478,35 @@ fn a_long_list_opens_for_a_keyword_just_added_that_it_would_hide() {
         ask(&mut h, "ui.key", json!({"key": "1", "alt": true}));
         assert!(all_have(&h, &ids, "Subjects|zz last"));
         assert!(has(&h, "keywordChip:Subjects|zz last"), "{layout:?}: with its key");
+    }
+}
+
+// Given a long list that is shortened,
+// when Paste Metadata, a metadata preset or an edit of other fields too gives the photos a keyword it would hide,
+// then it opens as for a typed one. The same again adds nothing, and leaves it short.
+#[test]
+fn a_long_list_opens_for_a_keyword_that_comes_with_other_metadata() {
+    let last = "Subjects|zz last";
+    for (id, params) in [
+        ("photo.pasteMetadata", json!({})),
+        ("metadata.applyPreset", json!({"name": "Harbour"})),
+        ("photo.setMeta", json!({"title": "Harbour", "addKeywords": [last]})),
+    ] {
+        let (mut h, ids) = two_selected();
+        let run = |h: &mut Headless, id: &str, params: &serde_json::Value| ask(h, "engine.execute", json!({"command": id, "params": params}));
+        let with_last: Vec<String> = sixteen().into_iter().chain([last.to_owned()]).collect();
+        run(&mut h, "metadata.savePreset", &json!({"name": "Harbour", "fields": {"title": "Harbour", "keywords": [last]}}));
+        give(&mut h, &ids, &with_last);
+        run(&mut h, "photo.copyMetadata", &json!({}));
+        give(&mut h, &ids, &sixteen());
+        assert!(has(&h, "keywordChipsMore"), "{id}: short before");
+
+        run(&mut h, id, &params);
+        assert!(all_have(&h, &ids, last), "{id}");
+        assert!(has(&h, &format!("keywordChip:{last}")) && has(&h, "keywordChipsFewer"), "{id}");
+        ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipsFewer"}));
+        run(&mut h, id, &params);
+        assert!(has(&h, "keywordChipsMore"), "{id}: nothing was added");
     }
 }
 

@@ -664,6 +664,7 @@ impl LightcraftApp {
         }
         // the photos a rating, flag, label or keyword command acts on, read before it moves the selection on
         let cull_targets = cull_toast::targets(self, id, &params);
+        let keywords_before = panels::keywords::before_adding(self, id, &params);
         let relinked = if id == "photo.relink" {
             params
                 .get("id")
@@ -734,13 +735,16 @@ impl LightcraftApp {
             }
             crate::trash_run::start_history(self, files, id == "edit.undo", answer, reply);
         }
+        if r.is_ok()
+            && let Some(before) = keywords_before
+        {
+            panels::keywords::note_added(self, &before);
+        }
         if let Ok(result) = &r
             && let Some(targets) = cull_targets
+            && let Some((text, color)) = cull_toast::feedback(self, id, &params, result, &targets)
         {
-            panels::keywords::note_added(self, cull_toast::keywords_added(id, &params, result), &targets);
-            if let Some((text, color)) = cull_toast::feedback(self, id, &params, result, &targets) {
-                self.ui.toast = Some((text, self.tick_now() + TOAST_SECONDS, color));
-            }
+            self.ui.toast = Some((text, self.tick_now() + TOAST_SECONDS, color));
         }
         r
     }

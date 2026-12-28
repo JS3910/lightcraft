@@ -159,14 +159,40 @@ pub struct JustAdded {
     keywords: Vec<String>,
 }
 
-/// Notes that a command added `keywords` to the photos `targets`, when the selection has any of them.
-pub(crate) fn note_added(app: &mut LightcraftApp, keywords: Vec<String>, targets: &[PhotoId]) {
-    if keywords.is_empty() {
-        return;
+/// The selection's keywords before a command that may add some: [`note_added`] compares them with those after it.
+pub(crate) struct Before {
+    selection: u64,
+    chips: std::sync::Arc<Vec<Chip>>,
+}
+
+/// Reads the selection's keywords before the command `id` runs, when it is one that may add some. What it adds is read from
+/// the photos afterwards, because not every such command answers with it (a paste, a metadata preset). A `photo.setMeta`
+/// that gives a photo's whole list adds to none.
+pub(crate) fn before_adding(app: &mut LightcraftApp, id: &str, params: &serde_json::Value) -> Option<Before> {
+    let adds = match id {
+        "photo.setMeta" => params.get("addKeywords").is_some() && params.get("keywords").is_none(),
+        "photo.pasteMetadata" | "metadata.applyPreset" | "keyword.toggleFromSet" | "keyword.toggleShortcut" | "keyword.create" => true,
+        _ => false,
+    };
+    if !adds {
+        return None;
     }
     let selection = app.session.selected();
-    if targets.iter().any(|photo| selection.contains(photo)) {
-        app.ui.keywords_just_added = Some(JustAdded { selection: crate::key_of(&*selection), keywords });
+    Some(Before { selection: crate::key_of(&*selection), chips: app.caches.keyword_chips(&app.session.catalog, &selection) })
+}
+
+/// Notes the keywords that more photos of the selection have than `before` the command, if it is still the same selection.
+pub(crate) fn note_added(app: &mut LightcraftApp, before: &Before) {
+    let selection = app.session.selected();
+    if crate::key_of(&*selection) != before.selection {
+        return;
+    }
+    let had: std::collections::HashMap<String, usize> = before.chips.iter().map(|c| (c.path.to_lowercase(), c.have)).collect();
+    let now = app.caches.keyword_chips(&app.session.catalog, &selection);
+    let gained = now.iter().filter(|c| had.get(&c.path.to_lowercase()).is_none_or(|had| c.have > *had));
+    let keywords: Vec<String> = gained.map(|c| c.path.clone()).collect();
+    if !keywords.is_empty() {
+        app.ui.keywords_just_added = Some(JustAdded { selection: before.selection, keywords });
     }
 }
 
