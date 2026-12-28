@@ -372,6 +372,22 @@ pub struct UndoEntry {
     /// The step brought in what a photo's file says beside a sidecar that was never read (Locate Missing File):
     /// undoing or redoing it writes no sidecar either ([`Session::skip_auto_write`]).
     pub(crate) leave_sidecars: bool,
+    /// Tells the step from every other of this session; undoing and redoing it keeps the number.
+    number: u64,
+}
+
+impl UndoEntry {
+    /// The step's number: no other step of the session has it, and it stays the same through undo and redo.
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// The photos the step changed, in the order of their ids.
+    pub fn photos(&self) -> Vec<PhotoId> {
+        let mut ids: Vec<PhotoId> = changed_photos(&self.op).into_iter().collect();
+        ids.sort_unstable();
+        ids
+    }
 }
 
 /// An undo or redo step's label, with what could not be done about its files.
@@ -787,6 +803,8 @@ pub struct Session {
     /// Undo steps committed in this session, ever (the history drops its oldest past 1000, so
     /// its length can't tell how many steps a command just made; see [`Session::commits`]).
     commits: u64,
+    /// The number of the undo step made last ([`UndoEntry::number`]). Unlike [`Self::commits`] it never goes back.
+    step_number: u64,
     pub redo: Vec<UndoEntry>,
     /// Exact filesystem repairs from discarded history; catalog inverses stay discarded.
     pub(crate) pending_sidecar_repairs: Vec<rename::SidecarMove>,
@@ -1156,6 +1174,7 @@ impl Session {
             total: None,
             undo: Vec::new(),
             commits: 0,
+            step_number: 0,
             redo: Vec::new(),
             pending_sidecar_repairs: Vec::new(),
             pending_trash_restores: Arc::default(),
@@ -1641,6 +1660,7 @@ impl Session {
         self.follow_edit_in_interaction(if failure.is_some() { &inv } else { &fwd });
         let album_selection = if failure.is_none() { self.follow_album_change(album_order, None) } else { None };
         self.pending_log.push(fwd);
+        let number = self.next_step_number();
         self.undo.push(UndoEntry {
             label: label.to_string(),
             op: inv,
@@ -1653,6 +1673,7 @@ impl Session {
             sort: None,
             preserve_faces,
             leave_sidecars: false,
+            number,
         });
         self.commits = self.commits.wrapping_add(1);
         if self.undo.len() > UNDO_LIMIT {
@@ -2056,6 +2077,11 @@ impl Session {
         }
     }
 
+    fn next_step_number(&mut self) -> u64 {
+        self.step_number = self.step_number.wrapping_add(1);
+        self.step_number
+    }
+
     /// How many undo steps were committed in this session so far: what a command that commits
     /// several steps compares before and after to merge them ([`Session::merge_undo`]).
     pub fn commits(&self) -> u64 {
@@ -2130,6 +2156,7 @@ impl Session {
             sort: None,
             preserve_faces: None,
             leave_sidecars,
+            number: self.next_step_number(),
         };
         if below {
             self.undo.extend(kept);
@@ -2430,6 +2457,7 @@ impl Session {
             sort,
             preserve_faces: e.preserve_faces.clone(),
             leave_sidecars: e.leave_sidecars,
+            number: e.number,
         });
         Ok(noted(undo_label_text(&e.label).to_string(), note))
     }
@@ -2465,6 +2493,7 @@ impl Session {
             sort: None,
             preserve_faces: e.preserve_faces.clone(),
             leave_sidecars: e.leave_sidecars,
+            number: self.next_step_number(),
         })
     }
 
@@ -2573,6 +2602,7 @@ impl Session {
             sort,
             preserve_faces: e.preserve_faces.clone(),
             leave_sidecars: e.leave_sidecars,
+            number: e.number,
         });
         Ok(noted(undo_label_text(&e.label).to_string(), note))
     }

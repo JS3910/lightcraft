@@ -12,17 +12,34 @@ use crate::{LightcraftApp, Services};
 /// The Keywords panel over a library with a photo for each list of keywords, the first `selected` of them selected and
 /// nothing added recently. The window is so tall that every row is in sight.
 fn library(photos: &[&[&str]], selected: usize) -> (Headless, Vec<u64>) {
-    let mut session = lightcraft_engine::Session::new();
+    library_in(lightcraft_engine::Session::new(), photos, selected)
+}
+
+/// [`library`] in `session`'s library, which has no photos yet.
+fn library_in(mut session: lightcraft_engine::Session, photos: &[&[&str]], selected: usize) -> (Headless, Vec<u64>) {
+    let ids = add_photos(&mut session, photos);
+    let mut h = Headless::new(LightcraftApp::new(session, Services { png: None, ..Default::default() }), [1400.0, 1600.0], 1.0);
+    ask(&mut h, "ui.set", json!({"view": "photoGrid", "right": "keywords"}));
+    select(&mut h, &ids[..selected]);
+    (h, ids)
+}
+
+/// Adds a photo for each list of keywords to a library without photos.
+fn add_photos(session: &mut lightcraft_engine::Session, photos: &[&[&str]]) -> Vec<u64> {
     let ids: Vec<u64> = (1..).take(photos.len()).collect();
     for (id, keywords) in ids.iter().zip(photos) {
         let mut photo = Photo::new(PhotoId(*id), Source::Demo { scene: 0 }, &format!("p{id}.jpg"), "JPEG", 64, 48, "2026-01-01T00:00:00");
         photo.meta.keywords = keywords.iter().map(|k| k.to_string()).collect();
         session.commit("fixture", Op::AddPhoto { photo: Box::new(photo) }).unwrap();
     }
-    let mut h = Headless::new(LightcraftApp::new(session, Services { png: None, ..Default::default() }), [1400.0, 1600.0], 1.0);
-    ask(&mut h, "ui.set", json!({"view": "photoGrid", "right": "keywords"}));
-    select(&mut h, &ids[..selected]);
-    (h, ids)
+    ids
+}
+
+/// Opens an empty library that keeps its photos in `catalog`.
+fn open_library(session: &mut lightcraft_engine::Session, catalog: Box<dyn lightcraft_catalog::Store>) {
+    let files = Box::new(lightcraft_catalog::MemStore::new());
+    let stores = lightcraft_engine::library::LibraryStores { dir: "suggestions".into(), catalog, files, on_disk: false };
+    session.open_library_in(stores, false).unwrap();
 }
 
 fn execute(h: &mut Headless, command: &str, params: serde_json::Value) {
@@ -302,6 +319,79 @@ fn a_click_takes_off_all_photos_what_they_got_another_way() {
         click(&mut h, "kwSuggest:Sunset");
         assert!(super::none_has(&h, &ids[..2], "Sunset"), "clicked before: {clicked_before}");
     }
+}
+
+/// Given Sunset on two photos, taken off one of them and given back with a click: when Undo goes back past both, the photos
+/// have it from before the click, and a click takes it off both.
+#[test]
+fn a_click_takes_off_all_photos_what_undo_brought_back_from_before_the_click() {
+    let (mut h, ids) = library(&[&["waves", "Sunset"], &["waves", "Sunset"], &["Harbour"]], 2);
+    execute(&mut h, "photo.setMeta", json!({"ids": ids[1..2], "removeKeywords": ["Sunset"]}));
+    click(&mut h, "kwSuggest:Sunset");
+    assert!(all_have(&h, &ids[..2], "Sunset"));
+    execute(&mut h, "edit.undo", json!({}));
+    assert!(!all_have(&h, &ids[..2], "Sunset"));
+    execute(&mut h, "edit.undo", json!({}));
+    assert!(all_have(&h, &ids[..2], "Sunset"));
+    click(&mut h, "kwSuggest:Sunset");
+    assert!(super::none_has(&h, &ids[..2], "Sunset"));
+}
+
+/// Given Sunset on one of two photos and its row clicked three times: when Undo goes back to after the first click, the next
+/// one still takes it off the photo that got it alone.
+#[test]
+fn undo_to_an_earlier_click_leaves_that_click_to_be_taken_back() {
+    let (mut h, ids) = sunset_on_one_of_two();
+    for _ in 0..3 {
+        click(&mut h, "kwSuggest:Sunset");
+    }
+    for _ in 0..2 {
+        execute(&mut h, "edit.undo", json!({}));
+    }
+    assert!(all_have(&h, &ids[..2], "Sunset"));
+    click(&mut h, "kwSuggest:Sunset");
+    assert!(all_have(&h, &ids[..1], "Sunset") && !all_have(&h, &ids[1..2], "Sunset"));
+}
+
+/// A click whose change could not be written to disk has changed the photos all the same: a second click takes the keyword
+/// off the photo that got it alone.
+#[test]
+fn a_second_click_takes_back_a_click_that_could_not_be_saved() {
+    let store = crate::tests::unsaved::Flaky::default();
+    let mut session = lightcraft_engine::Session::new();
+    open_library(&mut session, Box::new(store.clone()));
+    let (mut h, ids) = library_in(session, &[&["waves", "Sunset"], &["waves"]], 2);
+    store.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    h.request("ui.clickWidget", json!({"id": "kwSuggest:Sunset"}), super::T);
+    assert!(h.app.session.unsaved().is_some() && all_have(&h, &ids, "Sunset"));
+    store.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    h.settle(SETTLE);
+    click(&mut h, "kwSuggest:Sunset");
+    assert!(all_have(&h, &ids[..1], "Sunset") && !all_have(&h, &ids[1..], "Sunset"));
+}
+
+/// Another library gets rows of its own, also when its rows were renewed as often as those of the one before and its photos
+/// have the same ids.
+#[test]
+fn another_library_does_not_get_the_rows_of_the_one_before() {
+    let (mut h, ids) = library(&[&["waves"], &["waves"], &["waves", "Harbour"]], 1);
+    for _ in 0..3 {
+        select(&mut h, &ids[1..2]);
+        select(&mut h, &ids[..1]);
+    }
+    assert_eq!(rows(&h), ["Harbour"]);
+    let session = &mut h.app.session;
+    let before = session.keyword_renewals();
+    open_library(session, Box::new(lightcraft_catalog::MemStore::new()));
+    assert_eq!(add_photos(session, &[&["waves"], &["waves"], &["waves", "Fog"]]), ids);
+    while session.keyword_renewals() + 1 < before {
+        let other = ids[1 + (session.keyword_renewals() % 2) as usize];
+        session.execute("library.select", &json!({"ids": [other]})).unwrap();
+    }
+    session.execute("library.select", &json!({"ids": ids[..1]})).unwrap();
+    assert_eq!(session.keyword_renewals(), before);
+    h.settle(SETTLE);
+    assert_eq!(rows(&h), ["Fog"]);
 }
 
 /// Given a view of the photos with "waves", a click that takes "waves" off shows the next photo with rows of its own. That

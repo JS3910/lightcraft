@@ -556,6 +556,44 @@ fn the_number_keys_keep_their_order_while_suggestions_are_clicked() {
     }
 }
 
+/// With no panel open, given a closed stack selected and a keyword clicked in the Suggestions box: when a filter leaves the
+/// photo under the stack out, other photos are selected, though the selection names the same one, so the number keys renew.
+#[test]
+fn the_number_keys_renew_when_a_filter_empties_the_selected_stack() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible_cloned().iter().take(2).map(|p| p.0).collect();
+    s.execute("photo.setMeta", &json!({"ids": ids[..1], "addKeywords": ["Rome"]})).unwrap();
+    s.execute("stack.group", &json!({"ids": ids, "top": ids[0]})).unwrap();
+    s.visible();
+    s.execute("photo.setMeta", &json!({"addKeywords": ["waves"]})).unwrap();
+    s.execute("photo.setMeta", &json!({"addKeywords": ["Harbour"], "holdRecent": true})).unwrap();
+    assert_eq!(s.selected().len(), 2);
+    assert_eq!(crate::cmd::keywords::recently_added(&s), ["waves", "Rome"]);
+    let selection = s.selection.clone();
+    s.execute("library.filter", &json!({"keyword": "Rome"})).unwrap();
+    assert_eq!((s.selected().len(), &s.selection), (1, &selection));
+    assert_eq!(crate::cmd::keywords::recently_added(&s), ["Harbour", "waves", "Rome"]);
+}
+
+/// The order the number keys keep while suggestions are clicked stays with its library.
+#[test]
+fn another_library_does_not_get_the_order_of_the_number_keys() {
+    use lightcraft_catalog::MemStore;
+    let mut s = Session::with_demo();
+    let id = s.visible_cloned()[0].0;
+    s.execute("photo.setMeta", &json!({"ids": [id], "addKeywords": ["waves"]})).unwrap();
+    s.execute("photo.setMeta", &json!({"ids": [id], "addKeywords": ["Harbour"], "holdRecent": true})).unwrap();
+    assert_eq!(s.execute("keyword.sets", &json!({})).unwrap()["keywords"], json!(["waves"]));
+    let stores = crate::library::LibraryStores {
+        dir: "keywords-other-library".into(),
+        catalog: Box::new(MemStore::new()),
+        files: Box::new(MemStore::new()),
+        on_disk: false,
+    };
+    s.open_library_in(stores, false).unwrap();
+    assert_eq!(s.execute("keyword.sets", &json!({})).unwrap()["keywords"], json!([]));
+}
+
 /// Export Keywords writes the keyword list file, and names the keywords Capture One's importer
 /// refuses (it allows none of ; , < > in a list); without a path it gives the text.
 #[test]

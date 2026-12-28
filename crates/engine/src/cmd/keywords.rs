@@ -160,6 +160,8 @@ pub(crate) enum Hold {
 struct Seen {
     library: u64,
     revision: u64,
+    /// The view's generation: a closed stack stands for the photos the view folds under it.
+    view: u64,
     selection: crate::Selection,
     /// The selected photos, sorted: their order doesn't count.
     photos: Vec<lightcraft_catalog::PhotoId>,
@@ -188,7 +190,8 @@ impl Session {
         let (library, revision) = (self.library_generation(), self.catalog.revision);
         let edited = revision != seen.revision && self.catalog.keywords_edited_since(seen.revision);
         // (worked out only when it can differ: it looks at every selected photo)
-        let same = library == seen.library && revision == seen.revision && self.selection == seen.selection && self.folded.is_empty();
+        let view = self.visible_gen;
+        let same = library == seen.library && revision == seen.revision && view == seen.view && self.selection == seen.selection;
         let photos = (!same).then(|| {
             let mut photos = self.selected();
             photos.sort_unstable();
@@ -208,6 +211,7 @@ impl Session {
         }
         rows.seen.library = library;
         rows.seen.revision = revision;
+        rows.seen.view = view;
         if let Some(photos) = photos {
             rows.seen.photos = photos;
             rows.seen.selection.clone_from(&self.selection);

@@ -39,8 +39,18 @@ pub(crate) struct HeldSuggestions {
     /// What the number keys offered beside them.
     on_keys: Vec<String>,
     suggested: std::sync::Arc<Suggested>,
-    /// By keyword (in lower case), the photos a click on its row gave it to: the next click takes it off these alone.
-    given: std::collections::HashMap<String, Vec<u64>>,
+    /// What the clicks on the rows gave, the newest last.
+    given: Vec<Given>,
+}
+
+/// A keyword given to photos with a click on its row: the next click takes it off these alone, unless Undo has taken the
+/// click back. Then all the photos have the keyword another way.
+struct Given {
+    /// In lower case.
+    keyword: String,
+    photos: Vec<u64>,
+    /// The click's undo step ([`lightcraft_engine::UndoEntry::number`]).
+    step: u64,
 }
 
 /// The keywords to suggest beside `on_keys`: those held, or new ones when the rows renew. An empty list is not held.
@@ -217,13 +227,17 @@ impl Row {
 
     /// Gives the keyword to the selected photos, or takes it off when they all have it (`on`).
     fn clicked(&self, app: &mut LightcraftApp, on: bool) {
-        let name = clean(&self.keyword).to_lowercase();
+        let keyword = clean(&self.keyword).to_lowercase();
         // (the rows stay where they are for the next click)
         let mut params = json!({"holdRecent": true});
-        if on && let Some(ids) = app.held_suggestions.as_ref().and_then(|h| h.given.get(&name)) {
-            params["ids"] = json!(ids);
+        let undone = |step: u64| app.session.undo.iter().all(|e| e.number() != step);
+        let given = app.held_suggestions.as_ref().map(|h| h.given.as_slice()).unwrap_or_default();
+        if on && let Some(last) = given.iter().rev().find(|g| g.keyword == keyword && !undone(g.step)) {
+            params["ids"] = json!(last.photos);
         }
-        let result = match self.key {
+        let step_before = app.session.undo.last().map(lightcraft_engine::UndoEntry::number);
+        // (what it changed is read from its undo step: a change that could not be written to disk is an error, and is there)
+        let _ = match self.key {
             Some(n) => {
                 params["index"] = json!(n);
                 app.run("keyword.toggleFromSet", params)
@@ -233,12 +247,10 @@ impl Row {
                 app.run("photo.setMeta", params)
             }
         };
-        let gave = result
-            .ok()
-            .filter(|_| !on)
-            .and_then(|r| r.get("changedIds")?.as_array().map(|ids| ids.iter().filter_map(serde_json::Value::as_u64).collect()));
-        if let (Some(ids), Some(held)) = (gave, app.held_suggestions.as_mut()) {
-            held.given.insert(name, ids);
+        let step = app.session.undo.last().filter(|e| !on && Some(e.number()) != step_before);
+        let gave = step.map(|e| Given { keyword, photos: e.photos().iter().map(|p| p.0).collect(), step: e.number() });
+        if let (Some(gave), Some(held)) = (gave, app.held_suggestions.as_mut()) {
+            held.given.push(gave);
         }
     }
 
