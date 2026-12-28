@@ -634,7 +634,7 @@ impl Caches {
         cat: &lightcraft_catalog::Catalog,
         selection: &[lightcraft_catalog::PhotoId],
         export: bool,
-    ) -> std::sync::Arc<Vec<panels::keywording::Chip>> {
+    ) -> std::sync::Arc<Vec<panels::keywords::Chip>> {
         let key = key_of((selection, export));
         match &mut self.keyword_names {
             Some((r, k, c)) if *k == key && still_right(cat, *r, READS_KEYWORDS) => {
@@ -643,9 +643,9 @@ impl Caches {
             }
             _ => {
                 let c = std::sync::Arc::new(if export {
-                    panels::keywording::will_export(cat, selection)
+                    panels::keywords::will_export(cat, selection)
                 } else {
-                    panels::keywording::with_containing(cat, selection)
+                    panels::keywords::with_containing(cat, selection)
                 });
                 self.keyword_names = Some((cat.revision, key, c.clone()));
                 c
@@ -657,7 +657,7 @@ impl Caches {
         &mut self,
         cat: &lightcraft_catalog::Catalog,
         selection: &[lightcraft_catalog::PhotoId],
-    ) -> std::sync::Arc<Vec<panels::keywording::Chip>> {
+    ) -> std::sync::Arc<Vec<panels::keywords::Chip>> {
         let key = key_of(selection);
         match &mut self.keyword_chips {
             Some((r, k, c)) if *k == key && still_right(cat, *r, READS_KEYWORDS) => {
@@ -665,7 +665,7 @@ impl Caches {
                 c.clone()
             }
             _ => {
-                let c = std::sync::Arc::new(panels::keywording::chips(cat, selection));
+                let c = std::sync::Arc::new(panels::keywords::chips(cat, selection));
                 self.keyword_chips = Some((cat.revision, key, c.clone()));
                 c
             }
@@ -681,7 +681,7 @@ impl Caches {
                 *n
             }
             _ => {
-                let n = panels::keywording::distinct(cat, selection).len();
+                let n = panels::keywords::distinct(cat, selection).len();
                 self.selected_photos = Some((cat.revision, key, n));
                 n
             }
@@ -692,7 +692,7 @@ impl Caches {
         &mut self,
         cat: &lightcraft_catalog::Catalog,
         selection: &[lightcraft_catalog::PhotoId],
-    ) -> std::sync::Arc<Vec<panels::keywording::Group>> {
+    ) -> std::sync::Arc<Vec<panels::keywords::Group>> {
         let key = key_of(selection);
         match &mut self.keyword_groups {
             Some((r, k, g)) if *k == key && still_right(cat, *r, READS_KEYWORDS) => {
@@ -701,7 +701,7 @@ impl Caches {
             }
             _ => {
                 let chips = self.keyword_chips(cat, selection);
-                let g = std::sync::Arc::new(panels::keywording::grouped(&chips));
+                let g = std::sync::Arc::new(panels::keywords::grouped(&chips));
                 self.keyword_groups = Some((cat.revision, key, g.clone()));
                 g
             }
@@ -987,7 +987,7 @@ impl Caches {
             }
         }
     }
-    /// What the Add keyword box offers for `typed` (see [`panels::keywording::offers`]). Kept apart
+    /// What the Add keyword box offers for `typed` (see [`panels::keywords::offers`]). Kept apart
     /// from [`Self::suggestions`]: both are asked for on every frame of typing, and each looks
     /// through the library's keywords.
     pub(crate) fn completions(
@@ -995,7 +995,7 @@ impl Caches {
         cat: &lightcraft_catalog::Catalog,
         current: &[String],
         typed: &str,
-    ) -> std::sync::Arc<panels::keywording::Offers> {
+    ) -> std::sync::Arc<panels::keywords::Offers> {
         let k = key_of((current, typed));
         match &mut self.completions {
             Some((r, h, v)) if *h == k && still_right(cat, *r, READS_KEYWORDS) => {
@@ -1003,7 +1003,7 @@ impl Caches {
                 v.clone()
             }
             _ => {
-                let v = std::sync::Arc::new(panels::keywording::offers(cat, current, typed));
+                let v = std::sync::Arc::new(panels::keywords::offers(cat, current, typed));
                 self.completions = Some((cat.revision, k, v.clone()));
                 v
             }

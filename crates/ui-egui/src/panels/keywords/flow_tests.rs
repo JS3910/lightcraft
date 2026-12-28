@@ -1,4 +1,4 @@
-//! Reusable behavioral suite: include beside keywording.rs in either source tree.
+//! Reusable behavioral suite: include beside add.rs in either source tree.
 use std::time::Duration;
 
 use lightcraft_catalog::PhotoId;
@@ -35,7 +35,7 @@ fn keywords(h: &Headless, id: u64) -> Vec<String> {
 
 fn type_keywords(h: &mut Headless, text: &str) {
     ask(h, "ui.clickWidget", json!({"id": "field:keyword"}));
-    assert!(crate::panels::keywording::field_focused(&h.view.ctx), "the actual current add field has focus");
+    assert!(crate::panels::keywords::field_focused(&h.view.ctx), "the actual current add field has focus");
     ask(h, "ui.text", json!({"text": text}));
 }
 
@@ -66,7 +66,7 @@ fn escape_discards_new_draft_without_writing_history() {
     type_keywords(&mut h, "never commit");
     ask(&mut h, "ui.key", json!({"key": "Escape"}));
     ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
-    assert!(crate::panels::keywording::field_focused(&h.view.ctx), "this Enter must reach the actual keyword field");
+    assert!(crate::panels::keywords::field_focused(&h.view.ctx), "this Enter must reach the actual keyword field");
     ask(&mut h, "ui.key", json!({"key": "Enter"}));
     assert_eq!(h.app.ui.view, crate::state::ViewMode::PhotoGrid, "Enter must not escape to the grid's open-Detail shortcut");
     assert_eq!(photos.iter().map(|id| keywords(&h, *id)).collect::<Vec<_>>(), before);
@@ -87,7 +87,7 @@ fn changing_selection_does_not_retarget_an_unfinished_draft() {
     type_keywords(&mut h, "belongs to original selection");
     ask(&mut h, "engine.execute", json!({"command": "library.select", "params": {"ids": [photos[2]]}}));
     ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
-    assert!(crate::panels::keywording::field_focused(&h.view.ctx), "this Enter must reach the actual keyword field");
+    assert!(crate::panels::keywords::field_focused(&h.view.ctx), "this Enter must reach the actual keyword field");
     ask(&mut h, "ui.key", json!({"key": "Enter"}));
     assert_eq!(h.app.ui.view, crate::state::ViewMode::PhotoGrid, "Enter must not escape to the grid's open-Detail shortcut");
     assert_eq!(photos.iter().map(|id| keywords(&h, *id)).collect::<Vec<_>>(), before);
@@ -102,7 +102,7 @@ fn changing_selection_does_not_retarget_an_unfinished_draft() {
     // Returning to the old selection must not revive its prior SDK draft either.
     ask(&mut h, "engine.execute", json!({"command": "library.select", "params": {"ids": &photos[..2]}}));
     ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
-    assert!(crate::panels::keywording::field_focused(&h.view.ctx), "this Enter must reach the actual keyword field");
+    assert!(crate::panels::keywords::field_focused(&h.view.ctx), "this Enter must reach the actual keyword field");
     ask(&mut h, "ui.key", json!({"key": "Enter"}));
     assert_eq!(h.app.ui.view, crate::state::ViewMode::PhotoGrid, "Enter must not escape to the grid's open-Detail shortcut");
     assert_eq!(photos.iter().map(|id| keywords(&h, *id)).collect::<Vec<_>>(), after_third);
@@ -121,7 +121,7 @@ fn escape_restores_draft_kept_by_an_earlier_blur() {
     type_keywords(&mut h, "kept on blur");
     ask(&mut h, "ui.key", json!({"key": "Tab"}));
     assert!(
-        !crate::panels::keywording::field_focused(&h.view.ctx),
+        !crate::panels::keywords::field_focused(&h.view.ctx),
         "Tab must end the first edit before Escape can restore the second edit's starting draft"
     );
     ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
@@ -131,7 +131,7 @@ fn escape_restores_draft_kept_by_an_earlier_blur() {
     let draft = h.view.ctx.data(|d| d.get_temp::<String>(egui::Id::unique("kw-input"))).unwrap_or_default();
     assert_eq!(draft, "kept on blur", "Escape restores the UI draft before Enter can write any photo metadata");
     ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
-    assert!(crate::panels::keywording::field_focused(&h.view.ctx), "this Enter must reach the actual keyword field");
+    assert!(crate::panels::keywords::field_focused(&h.view.ctx), "this Enter must reach the actual keyword field");
     ask(&mut h, "ui.key", json!({"key": "Enter"}));
     assert_eq!(h.app.ui.view, crate::state::ViewMode::PhotoGrid, "Enter must not escape to the grid's open-Detail shortcut");
     assert_eq!(h.app.session.undo.len(), undo + 1);
@@ -181,7 +181,7 @@ fn same_owner_reopening_keeps_text_but_requires_new_focus_before_submit() {
             let undo = h.app.session.undo.len();
             type_keywords(&mut h, "retained hidden draft");
             hide_keywords(&mut h, fold);
-            assert!(!crate::panels::keywording::field_focused(&h.view.ctx), "hidden field cannot keep focus");
+            assert!(!crate::panels::keywords::field_focused(&h.view.ctx), "hidden field cannot keep focus");
             no_keyword_offers(&h);
             ask(&mut h, "ui.key", json!({"key": "Enter"}));
             assert_eq!(
@@ -198,10 +198,10 @@ fn same_owner_reopening_keeps_text_but_requires_new_focus_before_submit() {
             // Enter without a text field may open Detail; return to the starting view before reopening.
             ask(&mut h, "ui.set", json!({"view": "photoGrid"}));
             show_keywords(&mut h, fold);
-            assert!(!crate::panels::keywording::field_focused(&h.view.ctx), "reopening must not restore stale field focus");
+            assert!(!crate::panels::keywords::field_focused(&h.view.ctx), "reopening must not restore stale field focus");
             no_keyword_offers(&h);
             ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
-            assert!(crate::panels::keywording::field_focused(&h.view.ctx), "explicit click focuses the new SDK field");
+            assert!(crate::panels::keywords::field_focused(&h.view.ctx), "explicit click focuses the new SDK field");
             assert!(h.app.widgets.iter().any(|(id, _)| id == "kwCompleteCreate"), "fresh focus offers the preserved new keyword, not a stale popup");
             if escape {
                 ask(&mut h, "ui.key", json!({"key": "End"}));
@@ -209,7 +209,7 @@ fn same_owner_reopening_keeps_text_but_requires_new_focus_before_submit() {
                 ask(&mut h, "ui.key", json!({"key": "Escape"}));
                 ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
             }
-            assert!(crate::panels::keywording::field_focused(&h.view.ctx), "this Enter reaches the actual keyword field");
+            assert!(crate::panels::keywords::field_focused(&h.view.ctx), "this Enter reaches the actual keyword field");
             ask(&mut h, "ui.key", json!({"key": "Enter"}));
             assert_eq!(h.app.ui.view, crate::state::ViewMode::PhotoGrid);
             assert_eq!(h.app.session.undo.len(), undo + 1, "same-owner draft remains available after explicit focus");
@@ -258,10 +258,10 @@ fn hidden_drafts_are_discarded_when_photo_targets_or_library_change() {
         let before: Vec<_> = photos.iter().map(|id| keywords(&h, *id)).collect();
         let undo = h.app.session.undo.len();
         show_keywords(&mut h, true);
-        assert!(!crate::panels::keywording::field_focused(&h.view.ctx));
+        assert!(!crate::panels::keywords::field_focused(&h.view.ctx));
         no_keyword_offers(&h);
         ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
-        assert!(crate::panels::keywording::field_focused(&h.view.ctx), "negative Enter reaches the actual field");
+        assert!(crate::panels::keywords::field_focused(&h.view.ctx), "negative Enter reaches the actual field");
         ask(&mut h, "ui.key", json!({"key": "Enter"}));
         assert_eq!(h.app.ui.view, crate::state::ViewMode::PhotoGrid);
         assert_eq!(h.app.session.undo.len(), undo, "stale draft cannot create history for {change}");
@@ -311,7 +311,7 @@ fn tab_between_add_and_painter_preserves_distinct_drafts_and_native_caret_edits(
     ask(&mut h, "ui.text", json!({"text": "Weddings"}));
     through_views(&mut h, true);
     ask(&mut h, "ui.key", json!({"key": "Tab", "shift": true}));
-    assert!(crate::panels::keywording::field_focused(&h.view.ctx), "Shift+Tab returns to the real add field");
+    assert!(crate::panels::keywords::field_focused(&h.view.ctx), "Shift+Tab returns to the real add field");
     assert_eq!(h.app.ui.keyword_painter_text, "Weddings");
     let draft = h.view.ctx.data(|d| d.get_temp::<String>(egui::Id::unique("kw-input"))).unwrap_or_default();
     assert_eq!(draft, "kept add draft", "the painter's edit never becomes an add-keyword draft");
