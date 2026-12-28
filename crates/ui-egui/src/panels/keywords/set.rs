@@ -188,7 +188,7 @@ fn places(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId], set: &Key
     let (_, area) = ui.allocate_space(vec2(width, PLACES.div_ceil(columns) as f32 * (PLACE_H + GAP) - GAP));
     for (i, place) in places.iter().enumerate() {
         let at = vec2((i % columns) as f32 * (place_w + GAP), (i / columns) as f32 * (PLACE_H + GAP));
-        place.show(app, ui, Rect::from_min_size(area.min + at, vec2(place_w, PLACE_H)), &set.name);
+        place.show(app, ui, Rect::from_min_size(area.min + at, vec2(place_w, PLACE_H)), selection, &set.name);
     }
 }
 
@@ -224,9 +224,12 @@ impl Place {
         self.chip.is_some() && !self.on()
     }
 
-    /// Shows the place of the set `set` in `rect`. A click does what its key does.
-    fn show(&self, app: &mut LightcraftApp, ui: &mut Ui, rect: Rect, set: &str) {
-        let id = egui::Id::unique(("kw-set-place", set, self.n, &self.keyword));
+    /// Shows the place of the set `set` in `rect`. A click does what its key does, to the photos of `selection`.
+    fn show(&self, app: &mut LightcraftApp, ui: &mut Ui, rect: Rect, selection: &[PhotoId], set: &str) {
+        let generation = app.session.library_generation();
+        let active = app.session.active();
+        // As on the rows of Suggestions, a press begun for one library, selection or active photo never lands on another.
+        let id = egui::Id::unique(("kw-set-place", generation, active, selection, set, self.n, &self.keyword));
         if self.keyword.is_empty() {
             let area = HitArea::new(crate::i18n::tr_format!("Place {n}, empty", n = self.n), id);
             let shown = area.widget(format!("kwSetEmpty:{}", self.n)).enabled(false).show_at(ui, rect);
@@ -259,7 +262,10 @@ impl Place {
         }
         let clicked = self.usable && shown.clicked();
         let _ = shown.response.on_hover_text(&tip).on_disabled_hover_text(&tip);
-        if clicked && let Err(e) = app.run("keyword.toggleFromSet", json!({"index": self.n})) {
+        if !clicked || app.session.library_generation() != generation || app.session.active() != active || app.session.selected() != selection {
+            return;
+        }
+        if let Err(e) = app.run("keyword.toggleFromSet", json!({"index": self.n})) {
             app.toast_error(ui.ctx(), e);
         }
     }

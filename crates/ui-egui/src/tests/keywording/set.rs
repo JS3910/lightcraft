@@ -88,6 +88,25 @@ fn a_click_on_a_place_adds_or_removes_its_keyword() {
     assert!(none_has(&h, &ids, "Weddings"));
 }
 
+/// The button pressed on a place for one photo and let go when another is selected changes neither.
+#[test]
+fn a_press_on_a_place_does_nothing_to_another_photo() {
+    let (mut h, ids) = with_a_set();
+    // (alike, so the box above keeps its height)
+    give(&mut h, &ids, &["beach".into()]);
+    ask(&mut h, "engine.execute", json!({"command": "library.select", "params": {"ids": ids[..1]}}));
+    let at = rect(&h, "kwSet:3").center();
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    h.events.extend([egui::Event::PointerMoved(at), button(true)]);
+    h.step();
+    h.app.run("library.select", json!({"ids": ids[1..]})).unwrap();
+    h.step();
+    assert!(rect(&h, "kwSet:3").contains(at), "the place is still under the pointer");
+    h.events.push(button(false));
+    h.settle(SETTLE);
+    assert!(none_has(&h, &ids, "Harbour"));
+}
+
 fn click(h: &mut Headless, id: &str) {
     ask(h, "ui.clickWidget", json!({"id": id}));
 }

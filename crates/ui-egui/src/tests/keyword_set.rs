@@ -62,6 +62,29 @@ fn a_new_set_starts_empty_and_becomes_the_chosen_one() {
     assert_eq!(s["keywords"], json!(["", "", "harbour"]), "slot 3 is ⌥3");
 }
 
+/// A name typed in a new set is the keyword called so, also when a keyword added last had that name alone and has been
+/// deleted since.
+#[test]
+fn a_new_set_finds_a_keyword_by_its_name() {
+    let mut h = keywords_panel();
+    let id = h.app.session.visible_cloned()[1].0;
+    for (command, params) in [
+        ("photo.setMeta", json!({"addKeywords": ["Oslo"]})),
+        ("keyword.delete", json!({"keyword": "Oslo"})),
+        ("photo.setMeta", json!({"ids": [id], "addKeywords": ["Places|Oslo"]})),
+    ] {
+        ask(&mut h, "engine.execute", json!({"command": command, "params": params}));
+    }
+    assert!(lightcraft_engine::cmd::keywords::recently_added(&h.app.session).contains(&"Oslo".to_owned()));
+    ask(&mut h, "ui.clickWidget", json!({"id": "button:keywordSetNew"}));
+    ask(&mut h, "ui.text", json!({"text": "Travel"}));
+    ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordSetSlot:1"}));
+    ask(&mut h, "ui.text", json!({"text": "Oslo"}));
+    ask(&mut h, "ui.clickWidget", json!({"id": "button:dialogOk"}));
+    assert_eq!(h.app.ui.dialog, None);
+    assert_eq!(sets(&mut h)["keywords"], json!(["Places|Oslo"]));
+}
+
 /// Edit Set… on a named set edits it: renamed, it keeps its place and stays current.
 #[test]
 fn editing_a_named_set_renames_it() {
