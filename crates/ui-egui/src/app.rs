@@ -221,6 +221,7 @@ impl LightcraftApp {
             clock: AppClock::new(),
             accesskit_language: None,
             selection_seen: (0, 0),
+            keyword_pick_photos: None,
             slideshow_hidden_at: None,
             slideshow_auto_paused: false,
             dropped_files: vec![],
@@ -492,6 +493,9 @@ impl LightcraftApp {
         let (photo, left_out) = self.masks_left_out();
         let toast_before = self.ui.toast.clone();
         let r = self.run_command(id, params);
+        if r.is_ok() {
+            self.end_keyword_pick_after(id);
+        }
         // (the commands that add or show a mask: Lens Blur's Find Subject adds one too)
         if ["mask.", "tool.", "lensBlur."].iter().any(|family| id.starts_with(family)) {
             let (now, past) = self.masks_left_out();
@@ -540,6 +544,7 @@ impl LightcraftApp {
     /// How many times the selection has been seen to change, counting a change to other photos and
     /// back as two. Each command and each finished UI pass looks at the selection.
     pub(crate) fn selection_changes(&mut self) -> u64 {
+        self.end_keyword_pick_of_other_photos();
         let s = &self.session.selection;
         let key = if s.ids.is_empty() { crate::key_of(s.active.as_slice()) } else { crate::key_of(s.ids.as_slice()) };
         if key != self.selection_seen.0 {

@@ -929,7 +929,8 @@ pub struct UiState {
     pub mask_open_groups: Vec<String>,
     /// The Keyword List's open levels (lower-case paths).
     pub keyword_list_open: Vec<String>,
-    /// The keyword picked in the Keyword List (− deletes it, Edit edits it).
+    /// The keyword picked in the Keyword List, its highlighted row (− and Delete ask to delete it, Edit edits it), until
+    /// the user turns to a photo (`panels::keyword_list::pick`).
     #[serde(skip)]
     pub keyword_list_selected: Option<String>,
     /// A keyword the Keyword List scrolls to next frame (`ui.revealWidget`), once.

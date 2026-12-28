@@ -22,6 +22,7 @@ use crate::widgets::{measuring, register};
 use craft::theme::TypeRole;
 
 mod controls;
+pub(crate) mod pick;
 use controls::Face;
 
 /// Rows are this tall; each level is indented this much.
@@ -146,6 +147,16 @@ fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let held = Held::get(ui.ctx());
     // (rows are in the keywords' order: a binary search finds a keyword's row)
     let at = |path: &str| flat.place(path).and_then(|p| rows.binary_search_by_key(&p, |s| s.at as usize).ok());
+    if !measuring(ui) {
+        app.selection_changes();
+        let picked = app.ui.keyword_list_selected.as_deref().and_then(at);
+        let view = ui.clip_rect();
+        let row = picked.and_then(|i| {
+            let y = top + i as f32 * pitch;
+            Some((flat.row(*rows.get(i)?)?.path, y >= view.top() && y + ROW_H <= view.bottom()))
+        });
+        pick::note(ui.ctx(), row);
+    }
     let mut built: Vec<usize> = (first..end).collect();
     if let Some(i) = held.focus.as_ref().and_then(|(_, path)| at(path)) {
         built.extend([i.saturating_sub(1), i, i + 1].into_iter().filter(|&i| i < rows.len()));

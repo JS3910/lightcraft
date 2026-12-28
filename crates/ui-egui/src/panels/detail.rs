@@ -2066,6 +2066,7 @@ pub(crate) fn zoomed(img: Rect, canvas: Rect) -> bool {
 pub(crate) fn click_zoom_and_pan(app: &mut LightcraftApp, resp: &egui::Response, img: Rect, canvas: Rect) {
     let zoomed = zoomed(img, canvas);
     if resp.clicked() || resp.double_clicked() {
+        app.end_keyword_pick();
         if (app.ui.zoom == Zoom::Fit || resp.double_clicked() || !zoomed)
             && let Some(q) = resp.interact_pointer_pos()
         {
