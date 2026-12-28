@@ -1,11 +1,13 @@
 //! The right panel's Keywords: the boxes for the selected photos' keywords, one file per box, with All
 //! Keywords under them (`panels/keyword_list.rs`). `boxes.rs` has the frame and the title they share, `hold.rs` keeps All
-//! Keywords in place as they change height, and `mouse.rs` gives the keys back to the photos after a click in any of them.
+//! Keywords in place as they change height, `keys.rs` has Delete and where the focus goes when its keyword is taken off, and `mouse.rs`
+//! gives the keys back to the photos after a click in any of them.
 
 mod add;
 pub(crate) mod boxes;
 mod edit_text;
 mod hold;
+mod keys;
 mod model;
 mod mouse;
 mod offers;
@@ -25,6 +27,7 @@ mod tests_library;
 pub(crate) use add::field_focused;
 pub(crate) use edit_text::forget_stale_enter_keywords;
 pub(in crate::panels) use hold::{AREA, ENDED, OFFSET, held_offset};
+pub(crate) use keys::handle_delete_key;
 pub(crate) use model::{Chip, Group, chips, distinct, grouped};
 pub(crate) use offers::{Offers, offers, several};
 pub(crate) use set::typed_slots;
@@ -41,10 +44,15 @@ use crate::LightcraftApp;
 use crate::widgets::measuring;
 use edit_text::{EnterEdit, enter_id, leave_enter_keywords};
 use hold::hold_list_in_place;
+use keys::noting_focus;
 
 /// The panel, with or without a selected photo: the boxes under the title Keywords, which folds them all, then All
 /// Keywords.
 pub(in crate::panels) fn keywords(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+    noting_focus(ui, |ui| boxes_and_list(app, ui));
+}
+
+fn boxes_and_list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let selection = app.session.selected();
     let photo = !selection.is_empty();
     if !photo && !measuring(ui) {

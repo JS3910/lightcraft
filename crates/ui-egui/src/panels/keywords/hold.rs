@@ -66,7 +66,8 @@ pub(super) fn kept_room(ctx: &egui::Context) -> f32 {
 ///
 /// Otherwise (a keyword ticked or unticked in the list, another selection) it holds only while the boxes' top is scrolled
 /// out of sight (at the top of the panel they are watched growing) and while the change does not come from the boxes
-/// themselves (the pointer on them, or typing in a field). Without it a long tree slides away from under the pointer by a
+/// themselves (the pointer on them, typing in a field, or a key that took the focused keyword off: the panel then follows
+/// the focus). Without it a long tree slides away from under the pointer by a
 /// row of keywords each time.
 pub(super) fn hold_list_in_place(ui: &mut egui::Ui, top: f32, photo: bool) {
     // A sizing or measuring run draws the boxes at another width and height than the real pass: its numbers are not
@@ -115,6 +116,7 @@ fn in_sight_or_worked_in(ui: &egui::Ui, top: f32, height: f32) -> bool {
     ui.input(|i| i.pointer.latest_pos()).is_some_and(|p| boxes.contains(p))
         || field_focused(ui.ctx())
         || crate::text_field::focused(ui.ctx(), ENTER_FIELD)
+        || super::keys::focus_moved(ui.ctx())
 }
 
 /// Draws the pass again at once with the panel scrolled on by `by`, so the list never shows a frame out of place.

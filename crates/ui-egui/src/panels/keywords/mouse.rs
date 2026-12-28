@@ -19,22 +19,21 @@ pub(super) fn leaves_the_keys_with_the_photos(app: &LightcraftApp, ui: &egui::Ui
         return;
     }
     let ctx = ui.ctx();
-    let key = egui::Id::unique("kw-mouse-click");
     let frame = ctx.cumulative_frame_nr();
     let (released, held) = ui.input(|i| {
         let released = i.pointer.any_released() && i.pointer.interact_pos().is_some_and(|p| ui.clip_rect().contains(p));
         (released, i.pointer.any_down())
     });
-    let due = ctx.data(|d| d.get_temp::<u64>(key));
+    let due = ctx.data(|d| d.get_temp::<u64>(due_key()));
     if !released && due.is_none() {
         return;
     }
     if focus_by_keys(ctx) {
-        ctx.data_mut(|d| d.remove::<u64>(key));
+        ctx.data_mut(|d| d.remove::<u64>(due_key()));
         return;
     }
     if released || held || app.ui.dialog.is_some() || overlay::any_open(ctx, overlay::OpenFilter::Keys) {
-        ctx.data_mut(|d| d.insert_temp(key, frame.saturating_add(SETTLED)));
+        ctx.data_mut(|d| d.insert_temp(due_key(), frame.saturating_add(SETTLED)));
         if released {
             ctx.request_repaint();
         }
@@ -44,10 +43,20 @@ pub(super) fn leaves_the_keys_with_the_photos(app: &LightcraftApp, ui: &egui::Ui
         ctx.request_repaint();
         return;
     }
-    ctx.data_mut(|d| d.remove::<u64>(key));
+    ctx.data_mut(|d| d.remove::<u64>(due_key()));
     if !crate::text_field::typing(ctx)
         && let Some(rec) = focus::focused_rec(ctx)
     {
         ctx.memory_mut(|m| m.surrender_focus(rec.stop.root));
     }
+}
+
+/// The frame from which on the focus goes, after a mouse click in the panel.
+fn due_key() -> egui::Id {
+    egui::Id::unique("kw-mouse-click")
+}
+
+/// Whether a mouse click in the panel is about to take the focus from it: nothing in the panel moves it on then.
+pub(super) fn clicked(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(due_key())).is_some()
 }

@@ -12,6 +12,7 @@ use serde_json::json;
 use super::add::add_field;
 use super::edit_text::{enter_keywords, leave_enter_keywords};
 use super::hold::kept_room;
+use super::keys::{keep_focus, saw};
 use super::model::{Chip, Group, Line, chip_label, lines, measured, path_lines};
 use super::views::{names_row, view_switch};
 use super::{boxes, note};
@@ -97,6 +98,16 @@ fn chip_button_width(ui: &mut egui::Ui, name: &str, shown: &str) -> f32 {
     Button::new(name.to_owned()).painted(shown.to_owned()).size(craft::theme::ControlSize::Sm).measure_in(&child, craft::behavior::Proposal::Ideal).x
 }
 
+/// The id of the keyword `path`'s name on a chip with a ×.
+pub(super) fn chip_id(path: &str) -> egui::Id {
+    egui::Id::unique(("keyword-chip", path.to_lowercase(), true))
+}
+
+/// The id of the × of the keyword `path`.
+pub(super) fn cross_id(path: &str) -> egui::Id {
+    chip_id(path).with("remove")
+}
+
 /// What [`chip`] drew: the name's response, and for a chip with a × the ×'s response and whether
 /// this pass pressed it.
 pub(super) struct Drawn {
@@ -116,9 +127,9 @@ pub(super) fn chip(ui: &mut egui::Ui, path: &str, name: &str, partial: bool, cro
     // the row places it; its name and × answer under ids of their own keyword, so an open menu
     // stays with its keyword when the chips change
     let (rect, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
-    let id = egui::Id::unique(("keyword-chip", path.to_lowercase(), cross));
     let full = path.replace('|', " › ");
     if !cross {
+        let id = egui::Id::unique(("keyword-chip", path.to_lowercase(), false));
         let body = Badge::new(shown).id(id).variant(craft::theme::Variant::SECONDARY).tooltip(tip).show_at(ui, rect);
         return Drawn { body, cross: None, removed: false };
     }
@@ -126,14 +137,19 @@ pub(super) fn chip(ui: &mut egui::Ui, path: &str, name: &str, partial: bool, cro
     // spans the whole chip so that its outline holds the ×, which sits over its end (the later widget takes the press).
     let body = Rect::from_min_max(rect.min, pos2(rect.right() - CROSS_W, rect.bottom()));
     let end = Rect::from_min_max(pos2(rect.right() - CROSS_W, rect.top()), rect.max);
-    let mut name =
-        Button::new(full.clone()).painted(shown).id(id).size(craft::theme::ControlSize::Sm).align(HAlign::Start).tooltip(tip).show_at(ui, rect);
+    let mut name = Button::new(full.clone())
+        .painted(shown)
+        .id(chip_id(path))
+        .size(craft::theme::ControlSize::Sm)
+        .align(HAlign::Start)
+        .tooltip(tip)
+        .show_at(ui, rect);
     // (the name answers as the part of the chip that is not the ×)
     name.response.rect = body;
     name.response.interact_rect = name.response.interact_rect.intersect(body);
     let said = crate::i18n::tr_format!("Remove “{name}”", name = full);
     let x = IconButton::new(IconSpec::svg(craft::behavior::IconId::new("close")))
-        .id(id.with("remove"))
+        .id(cross_id(path))
         .label(said)
         .tooltip(crate::i18n::tr("Remove from Selected Photos").to_owned())
         .show_at(ui, end);
@@ -141,8 +157,11 @@ pub(super) fn chip(ui: &mut egui::Ui, path: &str, name: &str, partial: bool, cro
     Drawn { body: name.response, cross: Some(x.response), removed }
 }
 
-/// Take the chip's keyword off the selected photos. The command says so itself (`app::cull_toast`); a refusal is said here.
-fn remove(app: &mut LightcraftApp, ctx: &egui::Context, chip: &Chip) {
+/// Take the chip's keyword off the selected photos; the focus, if it is on the chip, goes on to the next ([`keep_focus`]).
+/// A key that did it is used up until it goes up: held, it would do the same to the next one. The command says what it did
+/// itself (`app::cull_toast`); a refusal is said here.
+pub(super) fn remove(app: &mut LightcraftApp, ctx: &egui::Context, chip: &Chip) {
+    crate::shortcuts::use_up_held_keys(ctx);
     if let Err(e) = app.run("photo.setMeta", json!({"removeKeywords": [chip.path]})) {
         app.toast_error(ctx, e);
     }
@@ -180,6 +199,11 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, chip: &Chip) {
 /// grouped by the keyword they are inside (Settings ▸ Interface). Either way a long list stops
 /// after eight lines with "+N more".
 fn chip_row(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
+    selection_chips(app, ui, selection);
+    keep_focus(app, ui, selection);
+}
+
+fn selection_chips(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     let chips = app.caches.keyword_chips(&app.session.catalog, selection);
     if chips.is_empty() {
         let r = note(ui, crate::i18n::tr("No keywords yet").to_owned(), TypeRole::Body, Shade::Muted);
@@ -274,6 +298,7 @@ fn chip_tip(c: &Chip) -> String {
 /// menu.
 fn chip_acts(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &Chip, drawn: Drawn) {
     if !measuring(ui) {
+        saw(ui.ctx(), &c.path);
         crate::widgets::register_response(format!("keywordChip:{}", c.path), drawn.body.rect, &drawn.body);
         if !c.on_all() {
             crate::widgets::register_response(format!("keywordChipPartial:{}", c.path), drawn.body.rect, &drawn.body);

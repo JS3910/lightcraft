@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{ask, has, none_has, on_screen, rect, two_selected};
+use super::{ask, give, has, none_has, on_screen, rect, two_selected};
 use crate::headless::Headless;
 
 /// The four boxes that fold and something inside each.
@@ -171,6 +171,29 @@ fn a_mouse_click_in_the_panel_leaves_the_arrows_with_the_photos() {
         ask(&mut h, "ui.key", json!({"key": "ArrowRight"}));
         assert_ne!(h.app.session.active(), first, "{what}: the arrows move between photos");
     }
+}
+
+// Given the only keyword reached with Tab,
+// when its × is clicked with the mouse,
+// then the cursor does not go to the Add keyword field, as it does after Delete: the arrow keys move between photos.
+#[test]
+fn a_click_on_the_last_keywords_cross_leaves_the_arrows_with_the_photos() {
+    let (mut h, ids) = two_selected();
+    give(&mut h, &ids, &["beach".to_owned()]);
+    ask(&mut h, "ui.clickWidget", json!({"id": "field:keyword"}));
+    for _ in 0..12 {
+        ask(&mut h, "ui.key", json!({"key": "Tab"}));
+        if focused(&h).as_deref() == Some("keywordChip:beach") {
+            break;
+        }
+    }
+    assert_eq!(focused(&h).as_deref(), Some("keywordChip:beach"), "Tab reaches the keyword");
+    ask(&mut h, "ui.clickWidget", json!({"id": "keywordChipRemove:beach"}));
+    assert!(none_has(&h, &ids, "beach"));
+    assert_eq!(focused(&h), None);
+    let first = h.app.session.active();
+    ask(&mut h, "ui.key", json!({"key": "ArrowRight"}));
+    assert_ne!(h.app.session.active(), first, "the arrows move between photos");
 }
 
 // A keyword's menu opened from the keyboard gives the keys back to the keyword.

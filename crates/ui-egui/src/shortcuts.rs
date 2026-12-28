@@ -509,10 +509,63 @@ pub(crate) fn note_clipboard(ctx: &egui::Context, raw: &egui::RawInput) {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<egui::Event>>(clipboard_id()).extend(clips));
 }
 
-/// Which of the keys that reach the shortcuts without a repeat mark are down: ⌘V, for which the host sends a `Paste` per
-/// repeat and no key press, and ⌥0–⌥9, which the runtime holds back for the app.
+/// The keys that are down, by the host's events, and those of them that did their work and do nothing more until they go
+/// up ([`use_up_held_keys`]). The host marks no repeats (egui does, once the framework has routed the keys), and a focused
+/// button acts on each.
 #[derive(Clone, Default)]
-struct HeldKeys {
+struct UsedUpKeys {
+    down: Vec<(Key, Option<Key>)>,
+    used_up: Vec<(Key, Option<Key>)>,
+}
+
+impl UsedUpKeys {
+    fn id() -> egui::Id {
+        egui::Id::unique("lightcraft-shortcuts-used-up-keys")
+    }
+}
+
+/// The keys that are down now did their work: what they repeat reaches nothing, until they go up. For a key whose action
+/// moves the focus to a control that would take the repeats.
+pub(crate) fn use_up_held_keys(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        let keys = d.get_temp_mut_or_default::<UsedUpKeys>(UsedUpKeys::id());
+        keys.used_up.clone_from(&keys.down);
+    });
+}
+
+/// Takes the repeats of the used up keys, and the text they type, out of the host's input, before the framework routes it.
+pub(crate) fn drop_used_up_keys(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    let mut keys = ctx.data(|d| d.get_temp::<UsedUpKeys>(UsedUpKeys::id())).unwrap_or_default();
+    let mut dropped = false;
+    raw.events.retain(|event| {
+        let after_dropped = std::mem::take(&mut dropped);
+        match event {
+            egui::Event::Key { key, physical_key, pressed, .. } => {
+                let same = |(k, place): &(Key, Option<Key>)| k == key || (place.is_some() && place == physical_key);
+                if !pressed {
+                    keys.down.retain(|k| !same(k));
+                    keys.used_up.retain(|k| !same(k));
+                } else if keys.used_up.iter().any(same) {
+                    dropped = true;
+                    return false;
+                } else if !keys.down.iter().any(same) {
+                    keys.down.push((*key, *physical_key));
+                }
+            }
+            egui::Event::Text(_) => return !after_dropped,
+            // (the keys go up in another window)
+            egui::Event::WindowFocused(false) => keys = UsedUpKeys::default(),
+            _ => {}
+        }
+        true
+    });
+    ctx.data_mut(|d| d.insert_temp(UsedUpKeys::id(), keys));
+}
+
+/// Which of the keys that reach the shortcuts without a repeat mark are down: ⌘C, ⌘X and ⌘V, for which the host sends a
+/// `Copy`, `Cut` or `Paste` per repeat and no key press, and ⌥0–⌥9, which the runtime holds back for the app.
+#[derive(Clone, Default)]
+pub(crate) struct HeldKeys {
     down: Vec<Key>,
     /// Those that went down since the last shortcut pass.
     fresh: Vec<Key>,
@@ -536,16 +589,31 @@ impl HeldKeys {
     }
 }
 
-/// Follows the keys of [`HeldKeys`]: each counts as down from its first press until it goes up (for a paste also ⌘) or
-/// the window loses the keyboard.
+/// The key of the chord the clipboard event `event` stands for: the windowing layer turns ⌘C / ⌘X / ⌘V (with any other
+/// modifiers held) and the keyboard's Copy / Cut / Paste keys into these on Windows and Linux (macOS's menu bar takes them
+/// first).
+fn clip_key(event: &egui::Event) -> Option<Key> {
+    match event {
+        egui::Event::Copy => Some(Key::C),
+        egui::Event::Cut => Some(Key::X),
+        egui::Event::Paste(_) => Some(Key::V),
+        _ => None,
+    }
+}
+
+/// Follows the keys of [`HeldKeys`]: each counts as down from its first press until it goes up (for a clipboard key also
+/// ⌘) or the window loses the keyboard.
 fn note_held_keys(ctx: &egui::Context, raw: &egui::RawInput) {
     let mut keys = ctx.data(|d| d.get_temp::<HeldKeys>(HeldKeys::id())).unwrap_or_default();
+    let clipboard = |k: &Key| matches!(k, Key::C | Key::X | Key::V);
     if !ctx.input(|i| i.modifiers.command) {
-        keys.down.retain(|k| *k != Key::V);
+        keys.down.retain(|k| !clipboard(k));
     }
     for event in &raw.events {
+        if let Some(key) = clip_key(event) {
+            keys.press(key);
+        }
         match event {
-            egui::Event::Paste(_) => keys.press(Key::V),
             egui::Event::Key { key, physical_key, pressed: true, .. } => {
                 let digit = ALT_DIGITS.iter().map(|(digit, _)| *digit).find(|digit| *physical_key == Some(*digit) || key == digit);
                 if let Some(digit) = digit {
@@ -554,7 +622,7 @@ fn note_held_keys(ctx: &egui::Context, raw: &egui::RawInput) {
             }
             egui::Event::Key { key, physical_key, pressed: false, .. } => keys.down.retain(|k| k != key && Some(*k) != *physical_key),
             egui::Event::WindowFocused(false) => keys.down.clear(),
-            egui::Event::ModifiersChanged(modifiers) if !modifiers.command => keys.down.retain(|k| *k != Key::V),
+            egui::Event::ModifiersChanged(modifiers) if !modifiers.command => keys.down.retain(|k| !clipboard(k)),
             _ => {}
         }
     }
@@ -592,20 +660,21 @@ fn matches_with(i: &egui::InputState, extra: &[egui::Event], m: Modifiers, k: Ke
 
 /// [`matches_with`] over the events that `counts`.
 fn presses(i: &egui::InputState, extra: &[egui::Event], m: Modifiers, k: Key, counts: impl Fn(&egui::Event) -> bool) -> bool {
-    // the windowing layer turns ⌘C / ⌘X / ⌘V (with any other modifiers held) and the keyboard's
-    // Copy / Cut / Paste keys into these on Windows and Linux (macOS's menu bar takes them first);
+    i.events
+        .iter()
+        .chain(extra)
+        .filter(|e| counts(e))
+        .any(|e| pressed_chord(e, i.modifiers).is_some_and(|(key, at, mods)| key_matches(key, at, mods, m, k)))
+}
+
+/// The key, its place and the modifiers of the press `event` is or stands for ([`clip_key`]), with `held` the modifiers
+/// down in the pass.
+fn pressed_chord(event: &egui::Event, held: Modifiers) -> Option<(Key, Option<Key>, Modifiers)> {
+    if let egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } = event {
+        return Some((*key, *physical_key, *modifiers));
+    }
     // without ⌘/Ctrl held they came from a key that is the plain command (Windows' ⇧Insert pastes)
-    let clipboard = if i.modifiers.command { i.modifiers } else { Modifiers::COMMAND };
-    i.events.iter().chain(extra).filter(|e| counts(e)).any(|e| {
-        let (key, physical_key, modifiers) = match e {
-            egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } => (key, physical_key, modifiers),
-            egui::Event::Copy => (&Key::C, &None, &clipboard),
-            egui::Event::Cut => (&Key::X, &None, &clipboard),
-            egui::Event::Paste(_) => (&Key::V, &None, &clipboard),
-            _ => return false,
-        };
-        key_matches(*key, *physical_key, *modifiers, m, k)
-    })
+    Some((clip_key(event)?, None, if held.command { held } else { Modifiers::COMMAND }))
 }
 
 /// The keys egui names for the punctuation a layout types: the ones a digit-row key can type instead of its digit.
@@ -1047,6 +1116,7 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context) {
             data.get_temp_mut_or_default::<Vec<&'static str>>(deferred_branch_key()).extend(claimed_branch.into_iter().map(|(_, (id, _, _))| id));
         });
     }
+    crate::panels::keywords::handle_delete_key(app, ctx, &mut clips, &held_keys);
     if app.recording_shortcut.is_none()
         && app.ui.name_edit.is_none()
         && app.ui.card_name.is_none()
@@ -1611,6 +1681,44 @@ fn tool_takes_delete(app: &LightcraftApp) -> bool {
 /// on Delete Permanently only then.
 pub(crate) fn delete_key_deletes_permanently(app: &LightcraftApp) -> bool {
     !tool_takes_delete(app) && trashed_selection(app).is_some()
+}
+
+/// A key press taken from the input: the first of a held key, or only its repeats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Press {
+    First,
+    Repeat,
+}
+
+/// Takes Delete and Backspace, and the key the user gave Delete Photo, from this pass's input and from `clips`, its
+/// clipboard events, for a control that keeps them from the photo. `held` are the keys that were down before the pass. The
+/// keys of a focused control (Enter, Space, Tab, the arrows) stay: they never reach the photo from there
+/// ([`keyboard_owned`]).
+pub(crate) fn take_delete(app: &LightcraftApp, ctx: &egui::Context, clips: &mut Vec<egui::Event>, held: &HeldKeys) -> Option<Press> {
+    let bound = shortcut_of(&app.ui.settings.keymap, "photo.delete")
+        .and_then(parse)
+        .filter(|(_, k)| !matches!(k, Key::Enter | Key::Space | Key::Tab | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown));
+    let mut taken = None;
+    ctx.input_mut(|i| {
+        let mods = i.modifiers;
+        let mut stays = |e: &egui::Event| {
+            let Some((key, place, modifiers)) = pressed_chord(e, mods) else { return true };
+            let plain = modifiers.is_none() && matches!(key, Key::Delete | Key::Backspace);
+            if !plain && !bound.is_some_and(|(m, k)| key_matches(key, place, modifiers, m, k)) {
+                return true;
+            }
+            let repeat = if let egui::Event::Key { repeat, .. } = e { *repeat } else { held.repeats(key) };
+            if !repeat {
+                taken = Some(Press::First);
+            } else if taken.is_none() {
+                taken = Some(Press::Repeat);
+            }
+            false
+        };
+        i.events.retain(&mut stays);
+        clips.retain(&mut stays);
+    });
+    taken
 }
 
 /// Delete acts on what's being edited: the active mask in the Masking panel; never the photo while retouching (spots
