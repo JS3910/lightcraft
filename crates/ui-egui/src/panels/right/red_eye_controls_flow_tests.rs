@@ -814,8 +814,10 @@ fn red_eye_actual_parent_post_selection_immediate_enter_belongs_to_observed_catc
         expected_undo.push_str(", ");
     }
     expected_undo.push_str(&format!(
-        "UndoEntry {{ label: {:?}, op: {:?}, folder: None, retry_inverse: [], retry_sidecars: [], stem_shares: {{}}, album_selection: None, trash: None, sort: None, preserve_faces: None, leave_sidecars: false }}",
-        "Catchlight", expected_inverse
+        "UndoEntry {{ label: {:?}, op: {:?}, folder: None, retry_inverse: [], retry_sidecars: [], stem_shares: {{}}, album_selection: None, trash: None, sort: None, preserve_faces: None, leave_sidecars: false, number: {} }}",
+        "Catchlight",
+        expected_inverse,
+        f.app.session.undo.last().unwrap().number()
     ));
     expected_undo.push(']');
     expected["undo"] = json!(expected_undo);

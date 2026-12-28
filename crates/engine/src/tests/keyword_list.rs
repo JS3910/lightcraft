@@ -516,6 +516,84 @@ fn a_number_key_does_not_reorder_the_keywords_added_last() {
     }
 }
 
+/// With no panel open: the number keys keep their order through clicks in the Suggestions box (`holdRecent`), Undo, Redo and
+/// a rating. The keyword the click gave joins them when another set of photos or a keyword set is chosen, or keywords change
+/// another way. The same photos selected in another order, and a number key, renew nothing.
+#[test]
+fn the_number_keys_keep_their_order_while_suggestions_are_clicked() {
+    let on_keys = |s: &mut Session| s.execute("keyword.sets", &json!({})).unwrap()["keywords"].clone();
+    let after_a_click = || {
+        let mut s = Session::with_demo();
+        let ids: Vec<u64> = s.visible_cloned().iter().take(3).map(|p| p.0).collect();
+        s.execute("library.select", &json!({"ids": ids[..2]})).unwrap();
+        s.execute("photo.setMeta", &json!({"addKeywords": ["waves", "dusk"]})).unwrap();
+        s.execute("photo.setMeta", &json!({"addKeywords": ["Harbour"], "holdRecent": true})).unwrap();
+        (s, ids)
+    };
+    let (mut s, ids) = after_a_click();
+    for (command, params) in [
+        ("edit.undo", json!({})),
+        ("edit.redo", json!({})),
+        ("photo.rate", json!({"rating": 3})),
+        ("library.select", json!({"ids": [ids[1], ids[0]]})),
+        ("keyword.toggleFromSet", json!({"index": 2, "holdRecent": true})),
+        ("keyword.toggleFromSet", json!({"index": 1})),
+    ] {
+        s.execute(command, &params).unwrap();
+        assert_eq!(on_keys(&mut s), json!(["waves", "dusk"]), "after {command} {params}");
+    }
+    let renews: [(&str, serde_json::Value, serde_json::Value); 4] = [
+        ("library.select", json!({"ids": ids[2..]}), json!(["Harbour", "waves", "dusk"])),
+        ("photo.setMeta", json!({"addKeywords": ["Rome"]}), json!(["Rome", "Harbour", "waves", "dusk"])),
+        ("photo.setMeta", json!({"removeKeywords": ["waves"]}), json!(["Harbour", "waves", "dusk"])),
+        ("keyword.saveSet", json!({"name": "Coast", "keywords": ["Rome"]}), json!(["Harbour", "waves", "dusk"])),
+    ];
+    for (command, params, expected) in renews {
+        let (mut s, _) = after_a_click();
+        s.execute(command, &params).unwrap();
+        s.execute("keyword.useSet", &json!({"name": "Recent Keywords"})).unwrap();
+        assert_eq!(on_keys(&mut s), expected, "after {command} {params}");
+    }
+}
+
+/// With no panel open, given a closed stack selected and a keyword clicked in the Suggestions box: when a filter leaves the
+/// photo under the stack out, other photos are selected, though the selection names the same one, so the number keys renew.
+#[test]
+fn the_number_keys_renew_when_a_filter_empties_the_selected_stack() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible_cloned().iter().take(2).map(|p| p.0).collect();
+    s.execute("photo.setMeta", &json!({"ids": ids[..1], "addKeywords": ["Rome"]})).unwrap();
+    s.execute("stack.group", &json!({"ids": ids, "top": ids[0]})).unwrap();
+    s.visible();
+    s.execute("photo.setMeta", &json!({"addKeywords": ["waves"]})).unwrap();
+    s.execute("photo.setMeta", &json!({"addKeywords": ["Harbour"], "holdRecent": true})).unwrap();
+    assert_eq!(s.selected().len(), 2);
+    assert_eq!(crate::cmd::keywords::recently_added(&s), ["waves", "Rome"]);
+    let selection = s.selection.clone();
+    s.execute("library.filter", &json!({"keyword": "Rome"})).unwrap();
+    assert_eq!((s.selected().len(), &s.selection), (1, &selection));
+    assert_eq!(crate::cmd::keywords::recently_added(&s), ["Harbour", "waves", "Rome"]);
+}
+
+/// The order the number keys keep while suggestions are clicked stays with its library.
+#[test]
+fn another_library_does_not_get_the_order_of_the_number_keys() {
+    use lightcraft_catalog::MemStore;
+    let mut s = Session::with_demo();
+    let id = s.visible_cloned()[0].0;
+    s.execute("photo.setMeta", &json!({"ids": [id], "addKeywords": ["waves"]})).unwrap();
+    s.execute("photo.setMeta", &json!({"ids": [id], "addKeywords": ["Harbour"], "holdRecent": true})).unwrap();
+    assert_eq!(s.execute("keyword.sets", &json!({})).unwrap()["keywords"], json!(["waves"]));
+    let stores = crate::library::LibraryStores {
+        dir: "keywords-other-library".into(),
+        catalog: Box::new(MemStore::new()),
+        files: Box::new(MemStore::new()),
+        on_disk: false,
+    };
+    s.open_library_in(stores, false).unwrap();
+    assert_eq!(s.execute("keyword.sets", &json!({})).unwrap()["keywords"], json!([]));
+}
+
 /// Export Keywords writes the keyword list file, and names the keywords Capture One's importer
 /// refuses (it allows none of ; , < > in a list); without a path it gives the text.
 #[test]

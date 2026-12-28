@@ -493,6 +493,8 @@ pub struct LightcraftApp {
     /// What the Synchronize Folder dialog shows, and its library ([`lightcraft_engine::Session::library_generation`]):
     /// it goes with the dialog. (An agent's scan is `session.folder_changes`.)
     pub sync_changes: Option<(u64, lightcraft_engine::sync::FolderChanges)>,
+    /// The rows of the Keywords panel's Suggestions, held while they are clicked.
+    pub(crate) held_suggestions: Option<panels::keywords::HeldSuggestions>,
     /// A Synchronize Folder at work in the background.
     pub sync_run: Option<sync::SyncRun>,
     /// In-flight Immich thumbnail requests across the app. Successive dialogs share it, so closing

@@ -1319,6 +1319,8 @@ impl Session {
         self.keyword_sets = prefs.keyword_sets;
         self.keyword_set = prefs.keyword_set;
         self.recent_keywords = prefs.recent_keywords;
+        // (an order held for the last library's rows is not this one's)
+        self.keyword_rows = Default::default();
         self.import_defaults = prefs.import;
         self.cache_mb = prefs.cache_mb;
         // the Immich servers (with their API keys) are per-user settings, not library preferences

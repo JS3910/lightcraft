@@ -1,15 +1,15 @@
 //! Suggestions: keywords to give with a click, a row each, in groups with a caption.
 //!
 //! What the box lists ([`groups`]) is worked out apart from how a row looks ([`Row::show`]), which asks at every draw how
-//! many of the selected photos have its keyword: a list can be held while the photos change. Another source of
-//! suggestions is another [`Group`].
+//! many of the selected photos have its keyword: the list is held while its rows are clicked ([`HeldSuggestions`]). Another
+//! source of suggestions is another [`Group`].
 
 use craft::ui::display::Shade;
 use craft::ui::style::TypeRole;
 use egui::text::LayoutJob;
 use egui::{Rect, TextFormat, pos2, vec2};
 use lightcraft_catalog::PhotoId;
-use lightcraft_catalog::keywords::{SEP, clean, one_line, same};
+use lightcraft_catalog::keywords::{SEP, Suggested, clean, one_line, same};
 use lightcraft_engine::cmd::keywords::{current_keywords, current_set};
 use serde_json::json;
 
@@ -31,10 +31,49 @@ const NAME_X: f32 = 22.0;
 /// A row reaches this far past its text on either side.
 const RING_ROOM: f32 = 5.0;
 
-/// Suggestions for the photos of `selection`, which all have the keywords `have`.
-pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], have: &[String]) {
+/// The suggestions as they were worked out last. They stay until the engine says that the rows renew
+/// ([`lightcraft_engine::Session::keyword_renewals`]), so a click hits the row it is aimed at.
+pub(crate) struct HeldSuggestions {
+    /// The library and its renewals they are of.
+    renewed: (u64, u64),
+    /// What the number keys offered beside them.
+    on_keys: Vec<String>,
+    suggested: std::sync::Arc<Suggested>,
+    /// What the clicks on the rows gave, the newest last.
+    given: Vec<Given>,
+}
+
+/// A keyword given to photos with a click on its row: the next click takes it off these alone, unless Undo has taken the
+/// click back. Then all the photos have the keyword another way.
+struct Given {
+    /// In lower case.
+    keyword: String,
+    photos: Vec<u64>,
+    /// The click's undo step ([`lightcraft_engine::UndoEntry::number`]).
+    step: u64,
+}
+
+/// The keywords to suggest beside `on_keys`: those held, or new ones when the rows renew. An empty list is not held.
+fn held_or_new(app: &mut LightcraftApp, on_keys: &[String]) -> std::sync::Arc<Suggested> {
+    let renewed = (app.session.library_generation(), app.session.keyword_renewals());
+    let held = app.held_suggestions.take().filter(|h| h.renewed == renewed && h.on_keys == on_keys);
+    let (suggested, given) = match held {
+        Some(h) if !h.suggested.keywords.is_empty() => (h.suggested, h.given),
+        held => {
+            // (asked anew: a click in a box above may have changed the photos since this pass began)
+            let selection = app.session.selected();
+            let have = super::on_every_photo(app, &selection);
+            (app.caches.suggested(&app.session.catalog, &have, on_keys, MOST), held.map(|h| h.given).unwrap_or_default())
+        }
+    };
+    app.held_suggestions = Some(HeldSuggestions { renewed, on_keys: on_keys.to_vec(), suggested: suggested.clone(), given });
+    suggested
+}
+
+/// Suggestions for the photos of `selection`.
+pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     boxes::fold_box(app, ui, boxes::SUGGESTIONS, "Suggestions", |app, ui| {
-        let groups = groups(app, ui, selection, have);
+        let groups = groups(app, ui, selection);
         show_groups(app, ui, selection, &groups);
     });
 }
@@ -60,9 +99,11 @@ struct Row {
 
 /// What the box lists: while no keyword set is chosen the keywords added last, in the order of the number keys, then those
 /// the library's use suggests. These leave out what the set or Recently added offers already.
-fn groups(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[PhotoId], have: &[String]) -> Vec<Group> {
+fn groups(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[PhotoId]) -> Vec<Group> {
+    // (what the rows follow may have changed outside a command: asked before the keys' order is read)
+    app.session.keyword_renewals();
     let on_keys = current_keywords(&app.session);
-    let suggested = app.caches.suggested(&app.session.catalog, have, &on_keys, MOST);
+    let suggested = held_or_new(app, &on_keys);
     let mut groups = Vec::new();
     if current_set(&app.session).is_none() {
         groups.push(Group {
@@ -138,7 +179,7 @@ fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, more: usize) {
 impl Row {
     /// The row: a plus, or a check when every photo of `selection` has the keyword (`chip`), its name (`alone`: without its
     /// parents), on how many photos it is when only on some, and the number key it answers to. A click gives the keyword
-    /// to the photos. Under Recently added it does what the key does, which also takes off a keyword they all have.
+    /// to the photos, or takes it off when they all have it: off those the click before gave it to, else off all.
     fn show(&self, app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], chip: Option<&Chip>, alone: bool) {
         let real = !measuring(ui);
         let generation = app.session.library_generation();
@@ -181,10 +222,36 @@ impl Row {
         if !clicked || app.session.library_generation() != generation || app.session.active() != active || app.session.selected() != selection {
             return;
         }
+        self.clicked(app, on);
+    }
+
+    /// Gives the keyword to the selected photos, or takes it off when they all have it (`on`).
+    fn clicked(&self, app: &mut LightcraftApp, on: bool) {
+        let keyword = clean(&self.keyword).to_lowercase();
+        // (the rows stay where they are for the next click)
+        let mut params = json!({"holdRecent": true});
+        let undone = |step: u64| app.session.undo.iter().all(|e| e.number() != step);
+        let given = app.held_suggestions.as_ref().map(|h| h.given.as_slice()).unwrap_or_default();
+        if on && let Some(last) = given.iter().rev().find(|g| g.keyword == keyword && !undone(g.step)) {
+            params["ids"] = json!(last.photos);
+        }
+        let step_before = app.session.undo.last().map(lightcraft_engine::UndoEntry::number);
+        // (what it changed is read from its undo step: a change that could not be written to disk is an error, and is there)
         let _ = match self.key {
-            Some(n) => app.run("keyword.toggleFromSet", json!({"index": n})),
-            None => app.run("photo.setMeta", json!({"addKeywords": [self.keyword]})),
+            Some(n) => {
+                params["index"] = json!(n);
+                app.run("keyword.toggleFromSet", params)
+            }
+            None => {
+                params[if on { "removeKeywords" } else { "addKeywords" }] = json!([self.keyword]);
+                app.run("photo.setMeta", params)
+            }
         };
+        let step = app.session.undo.last().filter(|e| !on && Some(e.number()) != step_before);
+        let gave = step.map(|e| Given { keyword, photos: e.photos().iter().map(|p| p.0).collect(), step: e.number() });
+        if let (Some(gave), Some(held)) = (gave, app.held_suggestions.as_mut()) {
+            held.given.push(gave);
+        }
     }
 
     /// Paints the row: `note` at its end, the name in the room left, its parents quieter and cut short before its own name.
