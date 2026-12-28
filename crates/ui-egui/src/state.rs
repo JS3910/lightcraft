@@ -927,15 +927,15 @@ pub struct UiState {
     /// open at first.
     #[serde(deserialize_with = "lenient_ids")]
     pub mask_open_groups: Vec<String>,
-    /// The Keyword List's open levels (lower-case paths).
+    /// All Keywords' open levels (lower-case paths).
     pub keyword_list_open: Vec<String>,
-    /// The keyword picked in the Keyword List (− deletes it, Edit edits it).
+    /// The keyword picked in All Keywords (the trash button deletes it, Edit edits it).
     #[serde(skip)]
     pub keyword_list_selected: Option<String>,
-    /// A keyword the Keyword List scrolls to next frame (`ui.revealWidget`), once.
+    /// A keyword All Keywords scrolls to next frame (`ui.revealWidget`), once.
     #[serde(skip)]
     pub keyword_list_reveal: Option<String>,
-    /// A keyword being dragged in the Keyword List (onto another to nest it).
+    /// A keyword being dragged in All Keywords (onto another to nest it).
     #[serde(skip)]
     pub dragging_keyword: Option<String>,
     /// A running slideshow (full screen; see [`crate::panels::slideshow`]).

@@ -167,8 +167,8 @@ pub(super) fn remove(app: &mut LightcraftApp, ctx: &egui::Context, chip: &Chip) 
     }
 }
 
-/// A chip's menu: it acts on the selected photos (deleting a keyword from the whole library is the
-/// Keyword List's).
+/// A chip's menu: it acts on the selected photos (deleting a keyword from the whole library is
+/// All Keywords').
 fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, chip: &Chip) {
     let item = |ui: &mut egui::Ui, id: &str, label: &str| {
         let row = MenuItem::new(label.replace('&', "&&")).id_salt(id).show(ui);
@@ -189,7 +189,7 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, chip: &Chip) {
         let _ = app.run("library.filter", json!({"keyword": chip.path}));
     }
     Divider::horizontal().show(ui);
-    if item(ui, "edit", crate::i18n::tr("Edit Keyword Tag…")) {
+    if item(ui, "edit", crate::i18n::tr("Edit Keyword…")) {
         app.ui.dialog = Some(crate::panels::keyword_list::edit_dialog(app, &chip.path));
     }
 }

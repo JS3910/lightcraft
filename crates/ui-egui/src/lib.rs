@@ -821,11 +821,11 @@ pub struct Caches {
     /// The Keywording box's chips grouped by the keyword they are inside, by library revision and
     /// selection.
     keyword_groups: Option<(u64, u64, std::sync::Arc<Vec<panels::keywords::Group>>)>,
-    /// The Keyword List's tick boxes, by library revision and selection.
+    /// All Keywords' tick boxes, by library revision and selection.
     keyword_ticks: Option<(u64, u64, std::sync::Arc<panels::keyword_list::Ticks>)>,
-    /// The Keyword List's keywords in order, by the keyword tree they come from.
+    /// All Keywords' keywords in order, by the keyword tree they come from.
     keyword_flat: Option<(std::sync::Arc<Vec<lightcraft_catalog::KeywordNode>>, std::sync::Arc<panels::keyword_list::Flat>)>,
-    /// The Keyword List's rows, by its keywords in order, the filter and the open levels.
+    /// All Keywords' rows, by its keywords in order, the filter and the open levels.
     keyword_rows: Option<(std::sync::Arc<panels::keyword_list::Flat>, u64, std::sync::Arc<Vec<panels::keyword_list::Shown>>)>,
     folder_tree: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::FolderNode>>)>,
     /// (catalog revision, generation of the grid's photos, sort, the cards).

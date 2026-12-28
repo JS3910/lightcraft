@@ -1698,7 +1698,7 @@ fn profile_browser_with_a_large_lut_pack_builds_only_visible_cells() {
 }
 
 /// A focused profile cell stays built after it is scrolled far out of view, so keyboard focus
-/// and its accessibility node are not dropped (the Keyword List's pattern).
+/// and its accessibility node are not dropped (All Keywords' pattern).
 #[test]
 fn a_focused_profile_cell_stays_built_when_scrolled_out_of_view() {
     let mut h = demo([1400.0, 700.0]);

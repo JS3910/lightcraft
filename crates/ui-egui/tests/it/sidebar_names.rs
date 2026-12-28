@@ -81,7 +81,7 @@ fn a_month_triangle_names_its_year() {
     assert!(!names.iter().any(|n| n == "Expand March"), "no month triangle lacks its year: {names:?}");
 }
 
-/// The Keyword List (right panel ▸ Keywords) is its own code path: its triangles name the keyword
+/// All Keywords (right panel ▸ Keywords) is its own code path: its triangles name the keyword
 /// they open, by its own name and not its whole path ("Expand Italy", not "Expand Trips|Italy").
 #[test]
 fn a_keyword_list_triangle_names_its_keyword() {

@@ -34,7 +34,7 @@ fn thumb_edge(cw: f32, th: f32, ppp: f32, w: f64, h: f64) -> usize {
 }
 
 /// What keeps a profile cell built while it is out of view (keyboard focus), from one pass to the
-/// next — the Keyword List's pattern: a control that isn't built loses its focus.
+/// next — All Keywords' pattern: a control that isn't built loses its focus.
 #[derive(Clone, Default)]
 pub(crate) struct Held {
     /// `(tag, profile id)` of the cell whose tile or star had focus last pass.
