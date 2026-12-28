@@ -1,7 +1,7 @@
 //! The keyword list's commands (Lightroom Classic's Keyword List): create, edit, move and purge
 //! keywords, their attributes, and the default parent for new keywords.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::Session;
 
@@ -414,6 +414,7 @@ fn a_keyword_sets_slots_keep_their_places() {
     let before = keywords_of(&s, id);
     let r = s.execute("keyword.toggleFromSet", &json!({"index": 2, "ids": [id]})).unwrap();
     assert_eq!((r["changed"].as_u64(), keywords_of(&s, id)), (Some(0), before), "⌥2 is empty: nothing");
+    assert_eq!((&r["index"], &r["set"]), (&json!(2), &json!("Weddings")), "and the answer says which slot of which set");
     s.execute("keyword.toggleFromSet", &json!({"index": 3, "ids": [id]})).unwrap();
     assert!(keywords_of(&s, id).contains(&"reception".to_string()), "⌥3 is reception");
 }
@@ -645,4 +646,79 @@ fn a_split_default_parent_stays_one_when_its_first_name_is_listed() {
     let parents: Vec<&str> = s.catalog.listed_keywords().filter(|k| k.info.new_keywords_inside).map(|k| k.path.as_str()).collect();
     assert_eq!(parents, ["Ceremony"]);
     assert_eq!(s.catalog.default_keyword_parent().as_deref(), Some("Ceremony"));
+}
+
+/// A call that gives only keywords and changes no photo leaves everything as it was: no undo step, the redo still
+/// there, the recent keywords in their order.
+#[test]
+fn keywords_every_photo_has_make_no_undo_step_and_keep_the_redo() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible_cloned().iter().take(2).map(|p| p.0).collect();
+    s.execute("photo.setMeta", &json!({"ids": ids, "keywords": ["Harbour"]})).unwrap();
+    s.execute("photo.setMeta", &json!({"ids": ids, "addKeywords": ["dusk"]})).unwrap();
+    s.execute("photo.setMeta", &json!({"ids": ids, "addKeywords": ["waves"]})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    let before = (s.undo.len(), s.redo.len(), s.commits(), s.recent_keywords.clone());
+    for params in [
+        json!({"ids": ids, "addKeywords": ["harbour"]}),
+        json!({"ids": ids, "removeKeywords": ["Rome"]}),
+        json!({"ids": ids, "keywords": ["Harbour", "dusk"], "keepActive": true}),
+        json!({"id": ids[0], "addKeywords": ["dusk"], "removeKeywords": []}),
+    ] {
+        let r = s.execute("photo.setMeta", &params).unwrap();
+        assert_eq!((&r["changed"], &r["changedIds"]), (&json!(0), &json!([])), "{params}");
+        assert_eq!((s.undo.len(), s.redo.len(), s.commits(), s.recent_keywords.clone()), before, "{params}");
+    }
+    s.execute("edit.redo", &json!({})).unwrap();
+    assert!(ids.iter().all(|id| keywords_of(&s, *id).contains(&"waves".to_string())), "the redo still works");
+}
+
+/// The answer names the photos whose keywords really changed, each once, also through the keyword set and shortcut.
+#[test]
+fn a_keyword_edit_names_the_photos_it_changed() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible_cloned().iter().take(3).map(|p| p.0).collect();
+    s.execute("photo.setMeta", &json!({"ids": ids, "keywords": []})).unwrap();
+    s.execute("photo.setMeta", &json!({"ids": [ids[1]], "keywords": ["Harbour"]})).unwrap();
+    let r = s.execute("photo.setMeta", &json!({"ids": [ids[0], ids[0], ids[1], ids[2]], "addKeywords": ["harbour"]})).unwrap();
+    assert_eq!((&r["changed"], &r["changedIds"]), (&json!(2), &json!([ids[0], ids[2]])));
+    assert_eq!(keywords_of(&s, ids[1]), ["Harbour"], "the one that had it keeps its spelling");
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("keyword.saveSet", &json!({"name": "Travel", "keywords": ["Harbour"]})).unwrap();
+    let r = s.execute("keyword.toggleFromSet", &json!({"index": 1, "ids": ids})).unwrap();
+    assert_eq!((&r["added"], &r["changedIds"]), (&json!(true), &json!([ids[0], ids[2]])));
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("keyword.setShortcut", &json!({"keywords": ["Harbour"]})).unwrap();
+    let r = s.execute("keyword.toggleShortcut", &json!({"ids": ids})).unwrap();
+    assert_eq!((&r["added"], &r["changedIds"]), (&json!(true), &json!([ids[0], ids[2]])));
+}
+
+/// The answer names the keywords some photo gained or lost, not those given that made no difference.
+#[test]
+fn a_keyword_edit_names_the_keywords_that_changed() {
+    let mut s = Session::with_demo();
+    let ids: Vec<u64> = s.visible_cloned().iter().take(2).map(|p| p.0).collect();
+    s.execute("photo.setMeta", &json!({"ids": ids, "keywords": ["dusk"]})).unwrap();
+    s.execute("photo.setMeta", &json!({"ids": [ids[1]], "addKeywords": ["Harbour"]})).unwrap();
+    let mut changed = |params: Value| {
+        let r = s.execute("photo.setMeta", &params).unwrap();
+        (r["keywordsAdded"].clone(), r["keywordsRemoved"].clone())
+    };
+    assert_eq!(changed(json!({"ids": ids, "addKeywords": ["waves", "Dusk"]})), (json!(["waves"]), json!([])));
+    assert_eq!(changed(json!({"ids": ids, "addKeywords": ["dusk"], "removeKeywords": ["harbour", "Rome"]})), (json!([]), json!(["Harbour"])));
+    assert_eq!(changed(json!({"ids": ids, "keywords": ["dusk", "Rome"]})), (json!(["Rome"]), json!(["waves"])));
+    assert_eq!(changed(json!({"ids": ids, "addKeywords": ["Rome"]})), (json!([]), json!([])));
+}
+
+/// A paste is one undo step, also when it is of keywords alone that the photo already has.
+#[test]
+fn pasting_keywords_a_photo_has_is_still_one_undo_step() {
+    let mut s = Session::with_demo();
+    let id = s.visible_cloned()[0].0;
+    s.execute("library.select", &json!({"ids": [id]})).unwrap();
+    s.execute("photo.setMeta", &json!({"keywords": ["Harbour"]})).unwrap();
+    s.execute("photo.copyMetadata", &json!({})).unwrap();
+    let undo = s.undo.len();
+    s.execute("photo.pasteMetadata", &json!({"fields": ["keywords"]})).unwrap();
+    assert_eq!(s.undo.len(), undo + 1);
 }
