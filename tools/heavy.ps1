@@ -80,6 +80,10 @@ try {
         Write-Host "heavy: long job started $(Get-Date -Format 'HH:mm') at idle priority"
     }
     $global:LASTEXITCODE = 0
+    # No LTO pass inside a crate in dev and test builds: it rewrites every object of the UI crate for any change
+    # (measured: about 5 min instead of 7 for the UI tests, fork issue 165). Release builds are not affected. Every
+    # session must build with the same value, or the shared build folder holds two sets of files.
+    if (-not $env:CARGO_PROFILE_DEV_LTO) { $env:CARGO_PROFILE_DEV_LTO = 'off' }
     & $Work
     $code = $global:LASTEXITCODE
 } finally {
