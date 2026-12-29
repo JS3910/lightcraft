@@ -1,5 +1,6 @@
 //! On This Photo: the field that adds keywords, the selection's keywords as capsules, and what a capsule does. The
-//! button under them opens the keywords as text in their place (`edit_text.rs`).
+//! button under them opens the keywords as text in their place (`edit_text.rs`). What an image generator made the photos
+//! with stands below (`made_with.rs`).
 
 use craft::ui::contract::{Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Divider, Elide, Shade, Text};
@@ -13,10 +14,9 @@ use super::add::add_field;
 use super::capsule::{Capsule, Drawn};
 use super::edit_text::{edit_box, is_open, open_button};
 use super::hold::kept_room;
-use super::keys::{keep_focus, saw};
+use super::keys::{Part, keep_focus, saw};
 use super::model::{Chip, Group, Line, is_shown, lines, measured, path_lines};
-use super::mouse;
-use super::{boxes, note};
+use super::{boxes, made_with, mouse, note};
 use crate::LightcraftApp;
 use crate::widgets::{measuring, text_button};
 
@@ -42,6 +42,7 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[Phot
                 ui.add_space(gap.item);
                 open_button(app, ui, selection);
             }
+            made_with::show(app, ui, selection);
             ui.add_space(room);
         });
     });
@@ -92,6 +93,12 @@ pub(super) fn remove(app: &mut LightcraftApp, ctx: &egui::Context, chip: &Chip) 
     }
 }
 
+/// All Photos, filtered on the keyword `path`.
+pub(super) fn show_photos(app: &mut LightcraftApp, path: &str) {
+    crate::panels::left::browse_all_photos(app, true);
+    let _ = app.run("library.filter", json!({"keyword": path}));
+}
+
 /// A chip's menu: it acts on the selected photos (deleting a keyword from the whole library is
 /// All Keywords').
 fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, chip: &Chip) {
@@ -114,8 +121,7 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, chip: &Chip) {
         remove(app, ui.ctx(), chip);
     }
     if item(ui, "show", crate::i18n::tr("Show Photos with Keyword")) {
-        crate::panels::left::browse_all_photos(app, true);
-        let _ = app.run("library.filter", json!({"keyword": chip.path}));
+        show_photos(app, &chip.path);
     }
     Divider::horizontal().show(ui);
     if item(ui, "edit", crate::i18n::tr("Edit Keyword…")) {
@@ -123,17 +129,18 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, chip: &Chip) {
     }
 }
 
-/// The selection's keywords as capsules: the name opens the keyword's menu, and × takes it off every selected photo. One
-/// only some of them have says how many. Whole names, or grouped by the keyword they are inside (Settings ▸ Interface).
-/// Either way a long list stops after eight lines with "Show N More", and opens by itself when a keyword just added
+/// The selection's own keywords as capsules (Made with has the others): the name opens the keyword's menu, and × takes it
+/// off every selected photo. One only some of them have says how many. Whole names, or grouped by the keyword they are
+/// inside (Settings ▸ Interface). Either way a long list stops after eight lines with "Show N More", and opens by itself when a keyword just added
 /// would be hidden.
 fn chip_row(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
     selection_chips(app, ui, selection);
-    keep_focus(app, ui, selection);
+    keep_focus(app, ui, selection, &[Part::Name, Part::Cross]);
 }
 
 fn selection_chips(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) {
-    let chips = app.caches.keyword_chips(&app.session.catalog, selection);
+    let with = app.caches.made_with(&app.session.catalog, selection);
+    let chips = &with.own;
     if chips.is_empty() {
         let r = note(ui, crate::i18n::tr("No keywords yet").to_owned(), TypeRole::Body, Shade::Muted);
         if !measuring(ui) {
@@ -146,7 +153,7 @@ fn selection_chips(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[Phot
         chip_groups(app, ui, &groups, crate::key_of(selection));
         return;
     }
-    chip_paths(app, ui, &chips, crate::key_of(selection));
+    chip_paths(app, ui, chips, crate::key_of(selection));
 }
 
 /// The keywords the last command added to photos of the selection: its list opens when one would be hidden.
@@ -296,7 +303,8 @@ fn chip(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &Chip, name: &str, row_w:
 
 /// Gives the parts of a drawn capsule their names for automation.
 fn register(ui: &egui::Ui, c: &Chip, drawn: &Drawn) {
-    saw(ui.ctx(), &c.path);
+    saw(ui.ctx(), Part::Name, &c.path);
+    saw(ui.ctx(), Part::Cross, &c.path);
     crate::widgets::register_response(format!("keywordChip:{}", c.path), drawn.body.rect, &drawn.body);
     if !c.on_all() {
         crate::widgets::register_response(format!("keywordChipPartial:{}", c.path), drawn.body.rect, &drawn.body);

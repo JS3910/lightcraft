@@ -627,7 +627,7 @@ impl Caches {
             }
         }
     }
-    /// The selection's keywords (the Keywording box's chips).
+    /// The selection's keywords, its own and those of Made with.
     pub(crate) fn keyword_chips(
         &mut self,
         cat: &lightcraft_catalog::Catalog,
@@ -643,6 +643,27 @@ impl Caches {
                 let c = std::sync::Arc::new(panels::keywords::chips(cat, selection));
                 self.keyword_chips = Some((cat.revision, key, c.clone()));
                 c
+            }
+        }
+    }
+    /// The selection's keywords parted into those the capsules show and those of Made with.
+    pub(crate) fn made_with(
+        &mut self,
+        cat: &lightcraft_catalog::Catalog,
+        selection: &[lightcraft_catalog::PhotoId],
+    ) -> std::sync::Arc<panels::keywords::MadeWith> {
+        let key = key_of(selection);
+        match &mut self.made_with {
+            // (GEAR: the strengths of the LoRAs)
+            Some((r, k, m)) if *k == key && still_right(cat, *r, READS_FILTER_VALUES) => {
+                *r = cat.revision;
+                m.clone()
+            }
+            _ => {
+                let chips = self.keyword_chips(cat, selection);
+                let m = std::sync::Arc::new(panels::keywords::MadeWith::of(cat, selection, chips));
+                self.made_with = Some((cat.revision, key, m.clone()));
+                m
             }
         }
     }
@@ -662,7 +683,7 @@ impl Caches {
             }
         }
     }
-    /// The selection's keywords grouped by the keyword they are inside (the grouped Keywording box).
+    /// The keywords the capsules show, grouped by the keyword they are inside (the grouped Keywording box).
     pub(crate) fn keyword_groups(
         &mut self,
         cat: &lightcraft_catalog::Catalog,
@@ -675,8 +696,8 @@ impl Caches {
                 g.clone()
             }
             _ => {
-                let chips = self.keyword_chips(cat, selection);
-                let g = std::sync::Arc::new(panels::keywords::grouped(&chips));
+                let with = self.made_with(cat, selection);
+                let g = std::sync::Arc::new(panels::keywords::grouped(&with.own));
                 self.keyword_groups = Some((cat.revision, key, g.clone()));
                 g
             }

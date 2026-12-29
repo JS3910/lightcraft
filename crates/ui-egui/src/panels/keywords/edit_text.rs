@@ -1,5 +1,5 @@
 //! Edit as Text: the selection's keywords as one text, in place of the capsules while it is open, and how that text is
-//! read.
+//! read. The names in Made with are no part of it, so the text never takes one off.
 //!
 //! The box is open while [`EnterEdit`] is kept. Return, Done, Tab and a click elsewhere apply the text and close it, and
 //! only Esc gives it up. [`edit_box`] does that while the box is drawn, and [`settle_text_edit`] when it is not: its panel
@@ -36,7 +36,7 @@ struct EnterEdit {
     text: String,
     /// The text was changed. Until then it follows the photos' keywords.
     edited: bool,
-    /// The selection's keywords that the text started from (shared with `Caches::keyword_chips`).
+    /// The selection's keywords that the text started from (shared with `Caches::made_with`).
     start: std::sync::Arc<Vec<Chip>>,
     /// The photos the edit is for (`photo.setMeta` `ids`).
     ids: std::sync::Arc<[u64]>,
@@ -210,7 +210,7 @@ pub(super) fn open_button(app: &mut LightcraftApp, ui: &mut egui::Ui, selection:
     if !shown.clicked() || !super::mouse::once(&shown.response) {
         return;
     }
-    let start = app.caches.keyword_chips(&app.session.catalog, selection);
+    let start = std::sync::Arc::clone(&app.caches.made_with(&app.session.catalog, selection).own);
     let mut seen = std::collections::HashSet::new();
     let edit = EnterEdit {
         text: entered_text(&start),
@@ -266,7 +266,7 @@ pub(super) fn edit_box(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[
     // no cursor in it)
     let live = !measuring(ui) && !app.drawing_offscreen && edit.is_for(app, crate::key_of(selection));
     if live && !edit.edited {
-        let now = app.caches.keyword_chips(&app.session.catalog, selection);
+        let now = std::sync::Arc::clone(&app.caches.made_with(&app.session.catalog, selection).own);
         if !std::sync::Arc::ptr_eq(&now, &edit.start) {
             edit.text = entered_text(&now);
             edit.start = now;

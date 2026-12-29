@@ -4,6 +4,7 @@
 use craft::ui::runtime::focus::{FocusTarget, focused_rec, request, stops_in};
 use lightcraft_catalog::PhotoId;
 
+use super::made_with::made_id;
 use super::model::Chip;
 use super::on_photo::{chip_id, cross_id, remove};
 use crate::LightcraftApp;
@@ -72,13 +73,35 @@ pub(crate) fn handle_delete_key(app: &mut LightcraftApp, ctx: &egui::Context, cl
     }
 }
 
-/// The keywords of `selection` in the order the panel shows them.
+/// The capsules of `selection` in the order the panel shows them.
 fn in_order(app: &mut LightcraftApp, selection: &[PhotoId]) -> Vec<Chip> {
     if app.ui.settings.keyword_chips == crate::state::KeywordChips::Grouped {
         let groups = app.caches.keyword_groups(&app.session.catalog, selection);
         return groups.iter().flat_map(|g| g.chips.iter().map(|(_, c)| c.clone())).collect();
     }
-    app.caches.keyword_chips(&app.session.catalog, selection).iter().cloned().collect()
+    app.caches.made_with(&app.session.catalog, selection).own.to_vec()
+}
+
+/// What of a keyword of the selected photos can have the focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Part {
+    /// The name on its capsule.
+    Name,
+    /// The × of its capsule.
+    Cross,
+    /// Its name in Made with.
+    MadeWith,
+}
+
+impl Part {
+    /// The id of this part of the keyword `path`.
+    fn id(self, path: &str) -> egui::Id {
+        match self {
+            Self::Name => chip_id(path),
+            Self::Cross => cross_id(path),
+            Self::MadeWith => made_id(path),
+        }
+    }
 }
 
 /// The keyword the focus was last on, and those around it. When that keyword goes, whatever took it off (its ×, Delete,
@@ -86,11 +109,9 @@ fn in_order(app: &mut LightcraftApp, selection: &[PhotoId]) -> Vec<Chip> {
 /// ([`keep_focus`]). Without this it would be nowhere, and the next Delete would be the photo's.
 #[derive(Clone)]
 struct Place {
-    /// The control: the keyword's name, or its ×.
-    stop: egui::Id,
-    cross: bool,
+    part: Part,
     photos: Vec<PhotoId>,
-    /// The keywords of the photos in the order shown, and which of them it is.
+    /// The keywords shown with that part, in the order shown, and which of them it is.
     order: Vec<String>,
     at: usize,
 }
@@ -100,45 +121,52 @@ impl Place {
         egui::Id::unique("kw-focus-place")
     }
 
-    /// Notes the keyword the focus is on, and answers with it. With the focus anywhere else, also on a keyword that has
-    /// just gone, the last note stays.
+    /// Notes the keyword the focus is on, and answers with it when Delete takes it off (a name in Made with stays). With
+    /// the focus anywhere else, also on a keyword that has just gone, the last note stays.
     fn note(app: &mut LightcraftApp, ctx: &egui::Context) -> Option<Chip> {
         let stop = focused_rec(ctx)?.stop.id;
         let photos = app.session.selected();
-        let chips = in_order(app, &photos);
-        let at = chips.iter().position(|c| stop == chip_id(&c.path) || stop == cross_id(&c.path))?;
-        let chip = chips.get(at)?.clone();
-        let place = Place { stop, cross: stop == cross_id(&chip.path), photos, order: chips.into_iter().map(|c| c.path).collect(), at };
+        let own = in_order(app, &photos);
+        let made = app.caches.made_with(&app.session.catalog, &photos);
+        let place = [Part::Name, Part::Cross, Part::MadeWith].into_iter().find_map(|part| {
+            let order: Vec<&str> = if part == Part::MadeWith { made.paths().collect() } else { own.iter().map(|c| c.path.as_str()).collect() };
+            let at = order.iter().position(|path| part.id(path) == stop)?;
+            Some(Place { part, photos: photos.clone(), order: order.into_iter().map(str::to_owned).collect(), at })
+        })?;
+        let chip = if place.part == Part::MadeWith { None } else { own.get(place.at).cloned() };
         ctx.data_mut(|d| d.insert_temp(Self::key(), place));
-        Some(chip)
+        chip
     }
 }
 
-/// The keywords drawn in this pass, by the ids of their names.
+/// The parts of keywords drawn in this pass, by their ids.
 fn drawn_key() -> egui::Id {
     egui::Id::unique("kw-chips-drawn")
 }
 
-/// The keyword `path` was drawn in this pass.
-pub(super) fn saw(ctx: &egui::Context, path: &str) {
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<egui::Id>>(drawn_key()).push(chip_id(path)));
+/// The `part` of the keyword `path` was drawn in this pass.
+pub(super) fn saw(ctx: &egui::Context, part: Part, path: &str) {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<egui::Id>>(drawn_key()).push(part.id(path)));
 }
 
-/// The keywords of `selection` are drawn: when the one with the focus is no longer among them, moves the focus on to one
-/// that is shown (see [`Place`]; a long list may leave the next one out). For another selection the focus goes, as it
-/// does from any control that is gone, and after a mouse click in the panel, which leaves the keys with the photos.
-pub(super) fn keep_focus(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[PhotoId]) {
+/// The `parts` of the keywords of `selection` are drawn: when the one with the focus is no longer among them, moves the
+/// focus on to one that is shown (see [`Place`]; a long list may leave the next one out). For another selection the focus
+/// goes, as it does from any control that is gone, and after a mouse click in the panel, which leaves the keys with the
+/// photos.
+pub(super) fn keep_focus(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[PhotoId], parts: &[Part]) {
     if measuring(ui) {
         return;
     }
     let ctx = ui.ctx();
     let drawn = ctx.data_mut(|d| d.remove_temp::<Vec<egui::Id>>(drawn_key())).unwrap_or_default();
     let Some(place) = ctx.data(|d| d.get_temp::<Place>(Place::key())) else { return };
-    let shown = |path: &&String| drawn.contains(&chip_id(path));
-    if super::mouse::clicked(ctx)
+    let shown = |path: &&String| drawn.contains(&place.part.id(path));
+    let held = place.order.get(place.at);
+    if !parts.contains(&place.part)
+        || super::mouse::clicked(ctx)
         || place.photos != selection
-        || focused_rec(ctx).is_none_or(|rec| rec.stop.id != place.stop)
-        || place.order.get(place.at).as_ref().is_some_and(shown)
+        || !held.zip(focused_rec(ctx)).is_some_and(|(path, rec)| rec.stop.id == place.part.id(path))
+        || held.as_ref().is_some_and(shown)
     {
         return;
     }
@@ -146,7 +174,7 @@ pub(super) fn keep_focus(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[Ph
     let pass = ctx.cumulative_pass_nr();
     match next.or_else(|| place.order.iter().take(place.at).rev().find(shown)) {
         Some(path) => {
-            request(ctx, FocusTarget::Id(if place.cross { cross_id(path) } else { chip_id(path) }));
+            request(ctx, FocusTarget::Id(place.part.id(path)));
             crate::panels::scroll_focus::follow_focus(ctx);
         }
         None => {

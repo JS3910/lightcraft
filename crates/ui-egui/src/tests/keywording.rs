@@ -7,6 +7,7 @@ mod dialogs;
 mod edit_text;
 mod keys;
 mod list;
+mod made_with;
 mod on_photo;
 mod pick;
 mod set;
