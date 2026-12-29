@@ -11,6 +11,7 @@ const T: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_secs(120);
 
 fn ask(h: &mut Headless, method: &str, params: Value) {
+    h.apart_from_the_last_click(method);
     let answer = h.request(method, params.clone(), T);
     assert_eq!(answer["ok"], true, "{method} {params}: {answer}");
     h.settle(SETTLE);

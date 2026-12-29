@@ -192,11 +192,12 @@ fn a_click_elsewhere_applies_the_text_and_reaches_its_target() {
     }
 }
 
-/// Both presses of a double-click elsewhere meet the same control: the box closes, and what is under it moves, only after
-/// the second.
+/// Both presses of a double-click elsewhere meet the same control: the box closes only after the second. What was clicked
+/// stays under the pointer then too, and moves up once the pointer has left the panel.
 #[test]
 fn nothing_moves_between_the_presses_of_a_double_click() {
     let (mut h, ids) = two_selected();
+    let third = super::others(&mut h)[0];
     enter(&mut h, "beach, Weddings*, sea");
     let (place, title) = (rect(&h, "kwSuggest:Weddings"), rect(&h, "section:keywordSuggestions"));
     for _ in 0..2 {
@@ -209,7 +210,9 @@ fn nothing_moves_between_the_presses_of_a_double_click() {
     }
     wait_out_a_double_click(&mut h);
     assert!(all_have(&h, &ids, "sea") && !has(&h, FIELD));
-    assert_ne!(rect(&h, "section:keywordSuggestions"), title, "closing the box does move it");
+    assert_eq!(rect(&h, "section:keywordSuggestions"), title, "closing the box leaves it under the pointer");
+    ask(&mut h, "ui.hoverWidget", json!({"id": format!("thumb:{third}")}));
+    assert!(rect(&h, "section:keywordSuggestions").top() < title.top(), "without the pointer it moves up");
 }
 
 /// A click on another photo selects it, and the text goes to the photos it was typed for.

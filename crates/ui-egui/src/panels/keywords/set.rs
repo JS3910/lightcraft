@@ -1,6 +1,6 @@
 //! Your Keyword Set: the set chooser, and the nine places of the chosen set, which ⌥1–⌥9 act on.
 
-use craft::ui::contract::{Props as _, Show as _, ShowContainer as _, Trigger};
+use craft::ui::contract::{Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::Shade;
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::style::TypeRole;
@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::model::{capsule_name, spoken_name};
 use super::suggestions::{own_name, shared_names};
-use super::{Chip, boxes, note};
+use super::{Chip, boxes, hold, mouse, note};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::state::Dialog;
@@ -50,7 +50,8 @@ fn keyword_set(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId]) {
         );
         note(ui, what, TypeRole::Body, Shade::Muted);
         ui.add_space(gap.item);
-        if text_button(ui, "keywordSetNew", crate::i18n::tr("New Set…"), false).clicked() && !measuring(ui) {
+        let new = text_button(ui, "keywordSetNew", crate::i18n::tr("New Set…"), false);
+        if new.clicked() && !measuring(ui) && mouse::once(&new.response) {
             new_set(app);
         }
         return;
@@ -67,7 +68,8 @@ fn keyword_set(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId]) {
     if set.keywords.iter().all(|k| clean(k).is_empty()) {
         note(ui, crate::i18n::tr("Nothing in this set yet.").to_owned(), TypeRole::Body, Shade::Muted);
         ui.add_space(gap.item);
-        if text_button(ui, "keywordSetEdit", crate::i18n::tr("Edit Set…"), false).clicked() && !measuring(ui) {
+        let edit = text_button(ui, "keywordSetEdit", crate::i18n::tr("Edit Set…"), false);
+        if edit.clicked() && !measuring(ui) && mouse::once(&edit.response) {
             edit_set(app, &set);
         }
         return;
@@ -97,7 +99,11 @@ fn chooser(app: &mut LightcraftApp, ui: &mut Ui, chosen: Option<&KeywordSet>) {
             node.set_expanded(open);
         });
     }
-    Menu::new(label.to_owned()).id_salt("keyword-set-menu").values().opened_by(&face, Trigger::Click).show(ui, |ui, _| choices(app, ui, chosen));
+    Menu::new(label.to_owned())
+        .id_salt("keyword-set-menu")
+        .values()
+        .opened_by(&face, mouse::opens_menu(&face))
+        .show(ui, |ui, _| choices(app, ui, chosen));
 }
 
 /// The chooser's rows: the sets in the order they were made, No set, and what can be done with sets.
@@ -268,11 +274,12 @@ impl Place {
             ui.ctx().accesskit_node_builder(shown.response.id, |node| node.set_description(more.clone()));
             tip = format!("{tip}\n{more}");
         }
-        let clicked = self.usable && shown.clicked();
+        let clicked = self.usable && shown.clicked() && mouse::once(&shown.response);
         let _ = shown.response.on_hover_text(&tip).on_disabled_hover_text(&tip);
         if !clicked || app.session.library_generation() != generation || app.session.active() != active || app.session.selected() != selection {
             return;
         }
+        hold::clicked(ui.ctx(), hold::Part::Set);
         if let Err(e) = app.run("keyword.toggleFromSet", json!({"index": self.n})) {
             app.toast_error(ui.ctx(), e);
         }

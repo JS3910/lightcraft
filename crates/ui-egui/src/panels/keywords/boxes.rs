@@ -91,7 +91,7 @@ pub(in crate::panels) fn fold_title(app: &mut LightcraftApp, ui: &mut Ui, fold: 
     }
     paint(ui.painter(), chevron, if open { Icon::ChevronDown } else { Icon::ChevronRight }, t.icon);
     shown.face_under_ring();
-    if !measuring(ui) && shown.clicked() {
+    if !measuring(ui) && shown.clicked() && super::mouse::once(&shown.response) {
         app.ui.toggle_folded(fold);
     }
     Title { open, rect }

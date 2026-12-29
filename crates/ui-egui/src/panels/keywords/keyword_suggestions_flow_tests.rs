@@ -683,6 +683,10 @@ fn keyword_suggestions_actual_active_owner_change_does_not_replay() {
     r.observe("old-owner-release-does-not-apply");
     assert_eq!(r.mutable(), r.stable);
     r.select_owner(101);
+    // (a click of its own, not the second press of a double-click)
+    for _ in 0..8 {
+        r.idle();
+    }
     r.click(ROME);
     r.undo_redo();
 }

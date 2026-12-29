@@ -13,7 +13,8 @@ use lightcraft_catalog::keywords::{KeywordInfo, KeywordNode, same};
 use lightcraft_catalog::{Catalog, PhotoId};
 use serde_json::json;
 
-use super::keywords::{boxes, note};
+use super::keywords::mouse::{self, Click};
+use super::keywords::{boxes, hold, note};
 use crate::LightcraftApp;
 use crate::icons::Icon;
 use crate::state::Dialog;
@@ -324,7 +325,7 @@ fn tick_hint(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]) 
 /// A button beside the filter. With `why_not` it is greyed, and that is its tooltip.
 fn header_action(ui: &mut egui::Ui, widget: &str, icon: Icon, label: &str, why_not: Option<&str>) -> bool {
     let shown = icon_button_filled_unless(ui, widget, icon, vec2(24.0, 24.0), crate::i18n::tr(label), why_not.map(crate::i18n::tr));
-    !measuring(ui) && shown.clicked()
+    !measuring(ui) && shown.clicked() && mouse::once(&shown.response)
 }
 
 /// After the keyword `from` became `to` (renamed, moved or merged), the list's pick and open
@@ -434,6 +435,16 @@ pub(crate) fn put_inside_label(parent: &str) -> String {
     crate::i18n::tr_format!("Put inside “{parent}”", parent = hover_path(parent))
 }
 
+/// A click on the row of `path` picks it, and a double-click opens Edit Keyword. A row that has come under the pointer
+/// since the first press of a double-click takes no part in it.
+fn row_clicked(app: &mut LightcraftApp, path: &str, click: Click, double: bool) {
+    match click {
+        Click::First => app.ui.keyword_list_selected = Some(path.to_string()),
+        Click::Again if double => app.ui.dialog = Some(edit_dialog(app, path)),
+        Click::Again | Click::Stray => {}
+    }
+}
+
 /// One keyword's row: the triangle, the tick box, the name, the count, and on hover the arrow.
 /// `can_fold`: the triangle opens and closes the level (not while a filter opens it).
 /// `place`: its place in the list, which screen readers say. `next`: what keeps rows built next pass.
@@ -486,7 +497,7 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, r: &Row, place: SetPosition, 
             true,
         );
         note(&tr);
-        if tr.clicked() && can_fold {
+        if tr.clicked() && can_fold && mouse::once(&tr.response) {
             let key = r.path.to_lowercase();
             if r.open {
                 app.ui.keyword_list_open.retain(|o| !same(o, &key));
@@ -531,7 +542,8 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, r: &Row, place: SetPosition, 
     } else {
         tb
     };
-    if tb.clicked() {
+    if tb.clicked() && mouse::once(&tb.response) {
+        hold::clicked(ui.ctx(), hold::Part::List);
         let key = if state == Tick::All { "removeKeywords" } else { "addKeywords" };
         let _ = app.run("photo.setMeta", json!({key: [r.path]}));
     }
@@ -550,7 +562,8 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, r: &Row, place: SetPosition, 
         true,
     );
     note(&ar);
-    if ar.on_hover_text(crate::i18n::tr("Show Photos with Keyword")).clicked() {
+    let ar = ar.on_hover_text(crate::i18n::tr("Show Photos with Keyword"));
+    if ar.clicked() && mouse::once(&ar.response) {
         super::left::browse_all_photos(app, true);
         let _ = app.run("library.filter", json!({"keyword": r.path}));
     }
@@ -589,10 +602,7 @@ fn row(app: &mut LightcraftApp, ui: &mut egui::Ui, r: &Row, place: SetPosition, 
     }
     let resp = resp.on_hover_text(hover_path(r.path));
     if resp.clicked() {
-        app.ui.keyword_list_selected = Some(r.path.to_string());
-    }
-    if resp.double_clicked() {
-        app.ui.dialog = Some(edit_dialog(app, r.path));
+        row_clicked(app, r.path, mouse::click(&resp.response), resp.double_clicked());
     }
     if !crate::widgets::carrying(ui.ctx()) {
         Menu::context(r.path.to_string(), &resp.response).id_salt(("keyword-context", r.path)).show(ui, |ui, _| {
@@ -676,6 +686,7 @@ fn drop_photos_on_keyword(app: &mut LightcraftApp, ui: &mut egui::Ui, ids: &[u64
 
 /// Gives the keyword `path` to the dragged photos. The command says so itself (`app::cull_toast`); a refusal is said here.
 fn give_keyword(app: &mut LightcraftApp, ctx: &egui::Context, ids: &[u64], path: &str) {
+    hold::clicked(ctx, hold::Part::List);
     if let Err(e) = app.run("photo.setMeta", json!({"ids": ids, "addKeywords": [path]})) {
         app.toast(ctx, e);
     }
@@ -714,9 +725,11 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, path: &str, selection: &[Pho
     ui.separator();
     let some = !selection.is_empty();
     if item(ui, "add", crate::i18n::tr("Add to Selected Photos"), some) {
+        hold::clicked(ui.ctx(), hold::Part::List);
         let _ = app.run("photo.setMeta", json!({"addKeywords": [path]}));
     }
     if item(ui, "remove", crate::i18n::tr("Remove from Selected Photos"), some) {
+        hold::clicked(ui.ctx(), hold::Part::List);
         let _ = app.run("photo.setMeta", json!({"removeKeywords": [path]}));
     }
     if item(ui, "show", crate::i18n::tr("Show Photos with Keyword"), true) {

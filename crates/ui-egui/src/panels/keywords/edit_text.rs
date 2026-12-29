@@ -207,7 +207,7 @@ pub(super) fn open_button(app: &mut LightcraftApp, ui: &mut egui::Ui, selection:
         request(ctx, FocusTarget::Id(button_id()));
         reveal_requested(ctx, button_id());
     }
-    if !shown.clicked() {
+    if !shown.clicked() || !super::mouse::once(&shown.response) {
         return;
     }
     let start = std::sync::Arc::clone(&app.caches.made_with(&app.session.catalog, selection).own);
@@ -289,6 +289,9 @@ pub(super) fn edit_box(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[
         let applied = edit.apply(app, &ctx);
         if by_hand {
             crate::shortcuts::use_up_held_keys(&ctx);
+        } else {
+            // (the click elsewhere closes the box, or shows why not, only now)
+            super::hold::still_clicked(&ctx);
         }
         if applied && (by_hand || did.tabbed) {
             // (Tab went to Done, which closes with the box: it goes on from the button in its place)
@@ -376,7 +379,8 @@ fn draw(ui: &mut egui::Ui, edit: &mut EnterEdit, photos: usize, live: bool) -> D
     );
     note(ui, marks.to_owned(), TypeRole::Caption, Shade::Muted);
     ui.add_space(gap.item);
-    let done = text_button(ui, "keywordEditTextDone", "Done", false).clicked();
+    let done = text_button(ui, "keywordEditTextDone", "Done", false);
+    let done = done.clicked() && super::mouse::once(&done.response);
     Did { returned, done: live && done, cancelled, tabbed: r.tab_forward == Some(true), editing: r.editing }
 }
 

@@ -426,6 +426,14 @@ keywords it put there. The offers of a place are `kwComplete:<path>` and `kwComp
 In the dialog's state (`keywordSet`) `given` holds, for each place, the keyword that was put there whole; other text is read
 as typed. Removed: `check:keywordSetAsNew` and `as_new`. `ui.dialog.confirm` keeps the dialog open when it is refused.
 
+A mouse click on `kwSet:<n>`, `kwSuggest:<keyword>` or `keywordCheck:<keyword>`, from `ui.click` and `ui.clickWidget` too,
+leaves the widget where it was: the panel slides by as much as the boxes above it grew or shrank. Where it can't slide back
+that far the first box keeps its height, and where the panel is too short to slide on it gets room at its end, both until
+the pointer leaves the panel (`ui.move`). `ui.key`, `ui.text` and commands don't slide the panel while its boxes are in sight.
+In the whole panel the second press of a double-click does nothing: `count: 2`, or two clicks within 0.3 s on the same
+widget or at the same spot, act once. Only a keyword's row in All Keywords (`keywordRow:<keyword>`) takes a double-click, which
+opens Edit Keyword. Leave more than 0.3 s between two clicks on one widget that are to count both.
+
 Without a selected photo the panel shows too: `field:keyword` and the keywords' own widgets are not there, and the
 set's places (`kwSet:<n>`) are, but can't be used.
 

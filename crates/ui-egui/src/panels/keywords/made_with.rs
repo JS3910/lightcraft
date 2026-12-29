@@ -331,7 +331,7 @@ fn name(ui: &mut Ui, made: &Made, placed: &Placed, area: Rect) -> NameOutput {
 fn act(app: &mut LightcraftApp, ui: &mut Ui, path: &str, name: &NameOutput) {
     let response = &name.response;
     crate::widgets::register_response(format!("madeWith:{path}"), response.rect, response);
-    if ui.is_enabled() && craft::ui::contract::clicked(response) {
+    if ui.is_enabled() && craft::ui::contract::clicked(response) && super::mouse::once(response) {
         // (the key would go on to whatever has the focus in the photos shown)
         crate::shortcuts::use_up_held_keys(ui.ctx());
         show_photos(app, path);

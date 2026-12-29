@@ -1,17 +1,17 @@
 //! The right panel's Keywords: the boxes for the selected photos' keywords, one file per box, with All
-//! Keywords under them (`panels/keyword_list.rs`). `boxes.rs` has the frame and the title they share, `hold.rs` keeps All
-//! Keywords in place as they change height, `keys.rs` has Delete and where the focus goes when its keyword is taken off, and `mouse.rs`
-//! gives the keys back to the photos after a click in any of them.
+//! Keywords under them (`panels/keyword_list.rs`). `boxes.rs` has the frame and the title they share, `hold.rs` keeps what
+//! was clicked, or All Keywords, in place as they change height, `keys.rs` has Delete and where the focus goes when its keyword is taken off, and `mouse.rs`
+//! gives the keys back to the photos after a click in any of them and counts a double-click as one.
 
 mod add;
 pub(crate) mod boxes;
 mod capsule;
 mod edit_text;
-mod hold;
+pub(in crate::panels) mod hold;
 mod keys;
 mod made_with;
 mod model;
-mod mouse;
+pub(in crate::panels) mod mouse;
 mod offers;
 mod on_photo;
 mod set;
@@ -46,7 +46,7 @@ use lightcraft_catalog::PhotoId;
 use super::right::fold_header;
 use crate::LightcraftApp;
 use crate::widgets::measuring;
-use hold::hold_list_in_place;
+use hold::{Tops, hold_in_place};
 use keys::noting_focus;
 
 /// The panel, with or without a selected photo: the boxes under the title Keywords, which folds them all, then All
@@ -62,18 +62,25 @@ fn boxes_and_list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         // (without a photo there is no Add keyword field for Add Keywords to put the cursor in)
         app.ui.focus_keywords = None;
     }
+    mouse::note_press(ui);
     let top = ui.cursor().top();
+    let mut tops = Tops::default();
     if fold_header(app, ui, boxes::PANEL, "Keywords") {
         let have = on_every_photo(app, &selection);
         on_photo::show(app, ui, &selection, &have);
+        tops.set = Some(ui.cursor().top() - top);
         set::show(app, ui, &selection);
         if photo {
+            tops.suggestions = Some(ui.cursor().top() - top);
             suggestions::show(app, ui, &selection);
         }
         tagging::show(app, ui);
     }
-    hold_list_in_place(ui, top, photo, app.session.library_generation());
+    tops.list = ui.cursor().top() - top;
+    let of = hold::Of { library: app.session.library_generation(), selection: crate::key_of(&*selection), photo };
+    hold_in_place(ui, top, tops, of);
     crate::panels::keyword_list::show(app, ui);
+    hold::room_below(ui, top);
     mouse::leaves_the_keys_with_the_photos(app, ui);
 }
 

@@ -170,8 +170,8 @@ fn header_rect(ui: &mut egui::Ui, title: &str) -> Rect {
     r
 }
 
-/// A panel title that folds its section shut and open again (`section:{id}`; kept in
-/// [`crate::state::UiState::folded_sections`]). Says whether the section is open.
+/// The Keywords panel's title, which folds its section shut and open again (`section:{id}`; kept in
+/// [`crate::state::UiState::folded_sections`]); a double-click counts as one click. Says whether the section is open.
 pub fn fold_header(app: &mut LightcraftApp, ui: &mut egui::Ui, id: &str, title: &str) -> bool {
     let (_, r) = ui.allocate_space(vec2(ui.available_width(), 46.0));
     let title = crate::i18n::tr(title);
@@ -190,7 +190,7 @@ pub fn fold_header(app: &mut LightcraftApp, ui: &mut egui::Ui, id: &str, title: 
     p.text(pos2(r.left() + 24.0, r.center().y + 2.0), Align2::LEFT_CENTER, title, Tokens::role(ui, craft::theme::TypeRole::Heading), t.text);
     let chevron = Rect::from_center_size(pos2(r.right() - 30.0, r.center().y + 2.0), vec2(14.0, 14.0));
     paint(p, chevron, if open { Icon::ChevronDown } else { Icon::ChevronRight }, t.icon);
-    if craft::ui::contract::clicked(&resp) {
+    if craft::ui::contract::clicked(&resp) && super::keywords::mouse::once(&resp) {
         app.ui.toggle_folded(id);
     }
     open

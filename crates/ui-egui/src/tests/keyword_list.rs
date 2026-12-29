@@ -40,6 +40,7 @@ fn run(h: &mut Headless, command: &str, params: serde_json::Value) -> serde_json
 }
 
 fn ask(h: &mut Headless, method: &str, params: serde_json::Value) {
+    h.apart_from_the_last_click(method);
     let r = h.request(method, params.clone(), T);
     assert_eq!(r["ok"], true, "{method} {params}: {r}");
     h.settle(SETTLE);
