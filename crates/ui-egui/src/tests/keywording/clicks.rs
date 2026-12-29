@@ -191,8 +191,8 @@ fn a_double_click_on_a_cross_takes_off_one_keyword() {
     assert_eq!(keywords_of(&h, ids[0]), [long(3)]);
 }
 
-// A double-click on a keyword's name opens its menu and leaves it open, on a box's title folds the box, and on Show N More
-// shows all.
+// A double-click on a keyword's name opens its menu and leaves it open, on a box's title folds the box, on Show N More shows
+// all, and on the panel's title folds all the boxes.
 #[test]
 fn a_double_click_on_the_panels_other_controls_counts_once() {
     let (mut h, ids) = two_selected();
@@ -208,4 +208,7 @@ fn a_double_click_on_the_panels_other_controls_counts_once() {
     let at = rect(&h, "button:keywordChipsAll").center();
     click_at(&mut h, at, 2);
     assert!(shown < 16 && count(&h, "keywordChipRemove:") == 16, "all are shown, not {shown}");
+    let at = rect(&h, "section:keywording").center();
+    click_at(&mut h, at, 2);
+    assert!(h.app.ui.section_folded("keywording"), "all the boxes are shut");
 }
