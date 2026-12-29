@@ -255,7 +255,7 @@ fn without_a_photo_the_ticks_are_unavailable() {
     assert_eq!(node(&mut h, Role::ListItem, "Weddings").toggled(), Some(Toggled::Mixed));
     assert_eq!(node(&mut h, Role::ListItem, "aa").toggled(), Some(Toggled::False));
     assert_eq!(node(&mut h, Role::ListItem, "a").is_expanded(), Some(false));
-    assert!(!node(&mut h, Role::CheckBox, "Keyword aa").is_disabled());
+    assert!(!node(&mut h, Role::CheckBox, "Add aa to the selected photos (2)").is_disabled());
     select(&mut h, &[]);
     assert!(node(&mut h, Role::CheckBox, "Keyword aa").is_disabled());
     let row = node(&mut h, Role::ListItem, "aa");

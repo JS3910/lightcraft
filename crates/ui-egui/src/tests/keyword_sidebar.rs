@@ -60,6 +60,58 @@ fn keywords_section_draws_only_the_rows_near_the_screen() {
     assert!(!rows.contains(&"Keyword 00000".to_string()), "{rows:?}");
 }
 
+/// Hover `id` and wait for a tooltip holding `text` (tooltips wait for the pointer to rest).
+fn hover_says(h: &mut Headless, id: &str, text: &str) -> bool {
+    let r = h.request("ui.hoverWidget", json!({"id": id}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.step_until(Duration::from_secs(5), |h| h.painted_text().iter().any(|t| t.contains(text)))
+}
+
+/// Given the left sidebar, when it is drawn, then the keyword section is headed "By Keyword" (it
+/// browses, like By Date; All Keywords in the right panel is the one that gives keywords), and
+/// its widget id is still `sidebarSection:keywords`.
+#[test]
+fn the_keyword_section_is_headed_by_keyword() {
+    let h = app(12, 6);
+    assert!(h.app.widgets.iter().any(|(w, _)| w == "sidebarSection:keywords"), "the header keeps its id");
+    let texts = h.painted_text();
+    assert!(texts.iter().any(|t| t == "By Keyword"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t == "Keywords"), "the old heading is gone: {texts:?}");
+}
+
+/// Given a keyword in the left list, when the pointer rests on its row, then the tooltip says a
+/// click shows the photos with it (a keyword with others inside it says those are included).
+#[test]
+fn a_left_keyword_row_says_it_shows_the_photos() {
+    let mut h = app(12, 6);
+    let r = h.request("ui.clickWidget", json!({"id": "keywordToggle:Keyword 00000"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.settle(SETTLE);
+    assert!(
+        hover_says(&mut h, "source:keyword:Keyword 00000", "Show photos with Keyword 00000 (includes the keywords below it)"),
+        "{:?}",
+        h.painted_text()
+    );
+    assert!(hover_says(&mut h, "source:keyword:Keyword 00000|Child", "Show photos with Keyword 00000 › Child"), "{:?}", h.painted_text());
+}
+
+/// Given the keyword that is already the filter, when the pointer rests on its row, then the
+/// tooltip says a click stops showing only its photos (the click clears the filter), not "Show
+/// photos with", which would be the opposite of what happens.
+#[test]
+fn a_chosen_left_keyword_row_says_it_clears_the_filter() {
+    let mut h = app(12, 6);
+    let r = h.request("ui.clickWidget", json!({"id": "source:keyword:Keyword 00001"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.settle(SETTLE);
+    assert_eq!(h.app.session.filter.keyword.as_deref(), Some("Keyword 00001"));
+    assert!(hover_says(&mut h, "source:keyword:Keyword 00001", "Stop showing only photos with Keyword 00001"), "{:?}", h.painted_text());
+    let r = h.request("ui.clickWidget", json!({"id": "source:keyword:Keyword 00001"}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    h.settle(SETTLE);
+    assert_eq!(h.app.session.filter.keyword, None, "the click clears it");
+}
+
 /// Timings on a library the size of the report's (58,000 photos): `cargo test --release -p
 /// lightcraft-ui-egui --lib probe_keyword_sidebar_cost -- --ignored --nocapture`.
 #[test]
@@ -93,12 +145,13 @@ fn ink(text: &egui::epaint::TextShape) -> egui::Color32 {
 }
 
 /// Resting on a keyword whose name the row cuts short shows one tooltip, on a card in the theme's colours, with the
-/// whole name and the keyword's path on lines that do not overlap (fork issue: two bare labels over the rows below,
+/// whole name and what a click does, with the keyword's path, on lines that do not overlap (fork issue: two bare labels over the rows below,
 /// with no background, from the row's rich tooltip content, which the framework gives no card).
 #[test]
 fn a_cut_keyword_shows_one_tooltip_on_a_card_with_its_name_and_path() {
     let name = "Blonde group: fair hair, long, seen from behind";
     let path = format!("Face check|{name}");
+    let does = format!("Show photos with Face check › {name}");
     for kind in crate::theme::ThemeKind::ALL {
         let mut s = Session::new();
         let mut p =
@@ -131,7 +184,7 @@ fn a_cut_keyword_shows_one_tooltip_on_a_card_with_its_name_and_path() {
                 .filter_map(|layer| h.view.ctx.memory(|m| m.area_rect(layer.id)))
                 .collect::<Vec<_>>()
         };
-        assert!(h.step_until(T, |h| !tips(h).is_empty() && h.painted_text().iter().any(|text| text.contains(&path))), "{kind:?}: a tooltip shows");
+        assert!(h.step_until(T, |h| !tips(h).is_empty() && h.painted_text().iter().any(|text| text.contains(&does))), "{kind:?}: a tooltip shows");
         for _ in 0..10 {
             h.step();
         }
@@ -150,9 +203,9 @@ fn a_cut_keyword_shows_one_tooltip_on_a_card_with_its_name_and_path() {
                 _ => None,
             })
             .collect();
-        // And it holds the whole name and the path
+        // And it holds the whole name and what a click does
         let said: String = texts.iter().map(|text| text.galley.job.text.as_str()).collect::<Vec<_>>().join("\n");
-        assert!(said.lines().any(|line| line == name) && said.lines().any(|line| line == path), "{kind:?}: the tooltip says {said:?}");
+        assert!(said.lines().any(|line| line == name) && said.lines().any(|line| line == does), "{kind:?}: the tooltip says {said:?}");
         // On lines that do not overlap
         for (i, a) in texts.iter().enumerate() {
             for b in &texts[i + 1..] {

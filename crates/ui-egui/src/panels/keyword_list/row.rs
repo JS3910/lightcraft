@@ -11,7 +11,7 @@ use lightcraft_catalog::keywords::same;
 use serde_json::json;
 
 use super::controls::{self, Face};
-use super::{Held, INDENT, List, Row, Tick, drop_target, face, fold, hover_path, inside_said, menu, row_clicked, spoken_path};
+use super::{Held, INDENT, List, Row, Tick, drop_target, face, fold, hover_path, inside_said, menu, row_clicked, spoken_path, tick_action};
 use crate::LightcraftApp;
 use crate::i18n::tr;
 use crate::icons::{Icon, paint};
@@ -91,7 +91,9 @@ pub(super) fn show(
         step = drawn.triangle(app, ui, part(0.0), next).or(step);
     }
     step = drawn.tick(app, ui, part(1.0), next).or(step);
-    if resp.space && !list.selection.is_empty() {
+    // (a tick box that waits for a photo lets the pointer through to the row)
+    let over_waiting = !list.can_tick() && ui.rect_contains_pointer(part(1.0));
+    if resp.space && list.can_tick() {
         // (held down, the key would take back what it did)
         crate::shortcuts::use_up_held_keys(ui.ctx());
         drawn.give_or_take(app);
@@ -100,7 +102,7 @@ pub(super) fn show(
     let (right, shows, over_count) = drawn.end(app, ui, lit, next);
     let name = Rect::from_min_max(pos2(part(2.0).left() + 4.0, rect.top()), pos2(right - 4.0, rect.bottom()));
     let over_mark = drawn.name(ui, name, picked);
-    let resp = if over_count || over_mark { resp } else { resp.on_hover_text(hover_path(r.path)) };
+    let resp = if over_count || over_mark || over_waiting { resp } else { resp.on_hover_text(hover_path(r.path)) };
     if resp.clicked() {
         row_clicked(app, r.path, mouse::click(&resp.response), resp.double_clicked());
     }
@@ -122,12 +124,12 @@ impl Drawn<'_> {
             self.default.then(default_said),
             self.shortcut.then(shortcut_said),
             inside_said(self.inside),
-            self.list.selection.is_empty().then(|| tr("Select photos to use the tick boxes").to_owned()),
+            (!self.list.can_tick()).then(|| tr("Select photos to use the tick boxes").to_owned()),
         ];
         let said = marks.into_iter().flatten().collect::<Vec<_>>().join(". ");
         let open = self.r.has_children.then_some(self.r.open);
         // (the framework says only that a row is ticked)
-        let not_ticked = self.state == Tick::No && !self.list.selection.is_empty();
+        let not_ticked = self.state == Tick::No && self.list.can_tick();
         row.ctx.accesskit_node_builder(row.id, |node| {
             if !said.is_empty() {
                 node.set_description(said);
@@ -156,7 +158,8 @@ impl Drawn<'_> {
     /// The tick box: whether the selected photos have the keyword. A click gives it to them or takes it off.
     fn tick(&self, app: &mut LightcraftApp, ui: &mut egui::Ui, rect: Rect, next: &mut Held) -> Option<NavMove> {
         let Self { r, list, state, .. } = self;
-        let on = !list.selection.is_empty();
+        let on = list.can_tick();
+        let action = tick_action(*state, r.path, list.ticks.photos());
         // The actual SDK tick owns CLICK|DRAG|FOCUS when enabled, so moving a press
         // on it cannot become a drag on the row underneath. No photo selection: no member of the list's group.
         let shown = controls::show(
@@ -164,18 +167,13 @@ impl Drawn<'_> {
             &format!("keywordCheck:{}", r.path),
             rect,
             Face::Check { state: *state, on },
-            format!("{} {}", tr("Keyword"), spoken_path(r.path)),
+            action.clone().unwrap_or_else(|| format!("{} {}", tr("Keyword"), spoken_path(r.path))),
             on,
         );
         next.note(list.last, &shown, r.path);
-        // (with nothing selected it does nothing, and says nothing: the line over the rows does)
-        let shown = if on {
-            shown.on_hover_text(tr(match state {
-                Tick::All => "Remove from Selected Photos",
-                _ => "Add to Selected Photos",
-            }))
-        } else {
-            shown
+        let shown = match action {
+            Some(action) => shown.on_hover_text(action),
+            None => shown.on_disabled_hover_text(tr("Select photos to tick")),
         };
         if shown.clicked() && mouse::once(&shown.response) {
             hold::clicked(ui.ctx(), hold::Part::List);

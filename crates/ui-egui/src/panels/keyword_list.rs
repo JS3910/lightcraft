@@ -292,6 +292,13 @@ struct List<'a> {
     last: &'a Held,
 }
 
+impl List<'_> {
+    /// There are photos to tick for. (A selection can still name a photo taken away by undo.)
+    fn can_tick(&self) -> bool {
+        self.ticks.photos() > 0
+    }
+}
+
 impl Held {
     fn key() -> egui::Id {
         egui::Id::unique("keyword-list-held")
@@ -530,6 +537,17 @@ fn inside_said(inside: &[String]) -> Option<String> {
     let more = inside.len().saturating_sub(INSIDE_NAMED);
     let names = if more > 0 { format!("{named} {}", crate::i18n::tr_format!("+{n} more", n = more)) } else { named };
     (!inside.is_empty()).then(|| crate::i18n::tr_format!("Inside: {names}", names = names))
+}
+
+/// What the tick box does when clicked, as one sentence: it gives the keyword to the selected
+/// photos or, when all of them have it, takes it away. Nothing selected: the box does nothing.
+fn tick_action(state: Tick, path: &str, selected: usize) -> Option<String> {
+    let shown = hover_path(path);
+    match (selected, state) {
+        (0, _) => None,
+        (n, Tick::All) => Some(crate::i18n::tr_format!("Take {path} off the selected photos ({n})", path = shown, n = n)),
+        (n, _) => Some(crate::i18n::tr_format!("Add {path} to the selected photos ({n})", path = shown, n = n)),
+    }
 }
 
 /// A row while a keyword or photos are dragged: outlined under the pointer when the drop would
@@ -939,6 +957,11 @@ impl Ticks {
     /// keywords below it, at any depth. Empty for a keyword with nothing applied inside.
     pub(crate) fn inside(&self, path: &str) -> &[String] {
         self.inside.get(&lightcraft_catalog::keywords::clean(path).to_lowercase()).map_or(&[], Vec::as_slice)
+    }
+
+    /// How many photos the selection reaches: each once, those the library has.
+    fn photos(&self) -> usize {
+        self.photos
     }
 
     /// The tick box of `path`: a photo counts when it has the keyword itself (any case); one with

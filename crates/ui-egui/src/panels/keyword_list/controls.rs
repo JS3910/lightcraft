@@ -226,6 +226,10 @@ impl ControlOutput {
         self.response = self.response.on_hover_text(text);
         self
     }
+    pub fn on_disabled_hover_text(mut self, text: impl Into<egui::WidgetText>) -> Self {
+        self.response = self.response.on_disabled_hover_text(text);
+        self
+    }
 }
 
 impl Deref for ControlOutput {
