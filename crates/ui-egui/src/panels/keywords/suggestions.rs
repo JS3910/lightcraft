@@ -1,6 +1,6 @@
 //! Suggestions: keywords to give with a click, a row each, in groups with a caption.
 //!
-//! What the box lists ([`groups`]) is worked out apart from how a row looks ([`Row::show`]), which asks at every draw how
+//! What the box lists ([`groups`]) is worked out apart from how a row looks ([`Placed::show`]), which asks at every draw how
 //! many of the selected photos have its keyword: the list is held while its rows are clicked ([`HeldSuggestions`]). Another
 //! source of suggestions is another [`Group`].
 
@@ -14,7 +14,7 @@ use lightcraft_engine::cmd::keywords::{current_keywords, current_set};
 use serde_json::json;
 
 use super::model::{chip_label, spoken_name};
-use super::{Chip, boxes, note};
+use super::{Chip, boxes, group, note};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::theme::Tokens;
@@ -24,12 +24,13 @@ use crate::widgets::{HitArea, measuring, text_button};
 const MOST: usize = 12;
 /// …and this many of them shown until Show More.
 const SHORT: usize = 6;
-/// A row is this tall.
+/// A row is this tall, and this far from the next one: its focus ring fits between them.
 const ROW_H: f32 = 24.0;
+const GAP: f32 = 4.0;
 /// The name starts here, after the plus or check.
 const NAME_X: f32 = 22.0;
-/// A row reaches this far past its text on either side.
-const RING_ROOM: f32 = 5.0;
+/// A row reaches this far past its text on either side, and leaves room for its ring before the box's edge.
+const SIDE: f32 = 2.0;
 
 /// The suggestions as they were worked out last. They stay until the engine says that the rows renew
 /// ([`lightcraft_engine::Session::keyword_renewals`]), so a click hits the row it is aimed at.
@@ -134,6 +135,8 @@ fn show_groups(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
     // grouped by parent: the keyword's own name, its whole path in the tooltip
     let own_names = app.ui.settings.keyword_chips == crate::state::KeywordChips::Grouped;
     let clashing = if own_names { shared_names(groups.iter().flat_map(|g| &g.rows).map(|r| r.keyword.as_str())) } else { Default::default() };
+    let mut placed: Vec<Placed<'_>> = Vec::new();
+    let mut left_out = None;
     for (i, group) in groups.iter().enumerate() {
         if i > 0 {
             ui.add_space(gap.item);
@@ -148,15 +151,44 @@ fn show_groups(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
         }
         let long = group.shortened && group.rows.len() > SHORT;
         let shown = if long && !app.ui.keyword_suggestions_all { SHORT } else { group.rows.len() };
-        for row in group.rows.iter().take(shown) {
+        for (i, row) in group.rows.iter().take(shown).enumerate() {
+            ui.add_space(if i == 0 { 0.0 } else { GAP });
+            let (_, at) = ui.allocate_space(vec2(ui.available_width(), ROW_H));
             let alone = own_names && !clashing.contains(&own_name(&row.keyword).to_lowercase());
             let chip = chips.iter().find(|c| same(&c.path, &clean(&row.keyword)));
-            row.show(app, ui, selection, chip, alone);
+            placed.push(Placed { row, chip, alone, at });
         }
         if long {
-            ui.add_space(gap.item);
-            more_or_fewer(app, ui, group.rows.len() - SHORT);
+            left_out = Some(group.rows.len() - SHORT);
         }
+    }
+    show_placed(app, ui, selection, &placed);
+    if let Some(more) = left_out {
+        ui.add_space(gap.item);
+        more_or_fewer(app, ui, more);
+    }
+}
+
+/// Shows the rows where they were placed, those of every caption in one group for the keyboard, and does what a click on
+/// one does.
+fn show_placed(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], placed: &[Placed<'_>]) {
+    let Some(around) = placed.iter().map(|p| p.at).reduce(|a, b| a.union(b)) else { return };
+    let name = ("suggestions", crate::i18n::tr("Suggested keywords"));
+    let clicked = group::show_at(ui, around, name, group::Stand::Columns, |ui, members| {
+        let mut clicked = None;
+        for p in placed {
+            if p.show(app, ui, selection, members) {
+                clicked = Some(p);
+            }
+        }
+        clicked
+    });
+    if let Some(p) = clicked.flatten()
+        && !measuring(ui)
+    {
+        // (held down, the key would take back what it did)
+        crate::shortcuts::use_up_held_keys(ui.ctx());
+        p.row.clicked(app, p.chip.is_some_and(Chip::on_all));
     }
 }
 
@@ -176,41 +208,53 @@ fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, more: usize) {
     }
 }
 
-impl Row {
-    /// The row: a plus, or a check when every photo of `selection` has the keyword (`chip`), its name (`alone`: without its
-    /// parents), on how many photos it is when only on some, and the number key it answers to. A click gives the keyword
-    /// to the photos, or takes it off when they all have it: off those the click before gave it to, else off all.
-    fn show(&self, app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], chip: Option<&Chip>, alone: bool) {
+/// A row with its place in the box.
+struct Placed<'a> {
+    row: &'a Row,
+    /// Its keyword on the selected photos.
+    chip: Option<&'a Chip>,
+    /// It shows the keyword's own name, without its parents.
+    alone: bool,
+    at: Rect,
+}
+
+impl Placed<'_> {
+    /// Shows the row as one of `members`: a plus, or a check when every photo of `selection` has the keyword, its name, on
+    /// how many photos it is when only on some, and the number key it answers to. True when it is clicked: that gives the
+    /// keyword to the photos, or takes it off when they all have it, off those the click before gave it to, else off all.
+    fn show(&self, app: &LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], members: &mut group::Members) -> bool {
+        let Self { row, chip, alone, at: rect } = *self;
         let real = !measuring(ui);
         let generation = app.session.library_generation();
         let active = app.session.active();
-        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ROW_H));
-        // (wider than its text, so the focus ring stays clear of it)
-        let area_rect = rect.expand2(vec2(RING_ROOM, 0.0));
+        let area_rect = rect.expand2(vec2(SIDE, 0.0));
         // A different library, selection or active photo is a different input owner: a press begun on this row never lands
         // on the one that takes its place.
-        let owner = egui::Id::unique(("lc-keyword-suggestion", generation, active, selection, &self.keyword));
+        let owner = egui::Id::unique(("lc-keyword-suggestion", generation, active, selection, &row.keyword));
         let on = chip.is_some_and(Chip::on_all);
         let some = chip.filter(|c| !c.on_all());
-        let key = self.key.map(|n| crate::shortcuts::keyword_set_key(n, ui.ctx().os() == egui::os::OperatingSystem::Mac));
+        let key = row.key.map(|n| crate::shortcuts::keyword_set_key(n, ui.ctx().os() == egui::os::OperatingSystem::Mac));
         // (a measuring run must not arm the row for a later release)
-        let mut area = HitArea::new(spoken_name(&self.keyword), owner)
-            .widget(format!("kwSuggest:{}", self.keyword))
+        let mut area = HitArea::new(spoken_name(&row.keyword), owner)
+            .widget(format!("kwSuggest:{}", row.keyword))
             .selected(on)
             .mixed(some.is_some())
+            .ring_outside()
+            .member()
             .enabled(real && ui.is_enabled());
         if let Some(key) = &key {
             area = area.shortcut(key.clone());
         }
         let shown = area.show_at(ui, area_rect);
-        if real && let Some(n) = self.key {
+        members.add(&row.keyword, &shown.response, area_rect, shown.arrow);
+        if real && let Some(n) = row.key {
             crate::widgets::register_response(format!("kwRecent:{n}"), area_rect, &shown.response);
         }
         let count = some.map(|c| crate::i18n::tr_format!("{have} of {of}", have = c.have, of = c.of));
-        let whole = self.face(ui, rect, shown.hovered(), on, count.into_iter().chain(key).collect::<Vec<_>>().join(" · "), alone);
+        let whole = row.face(ui, rect, shown.hovered(), on, count.into_iter().chain(key).collect::<Vec<_>>().join(" · "), alone);
         shown.face_under_ring();
         let clicked = real && ui.is_enabled() && ui.is_visible() && ui.clip_rect().intersects(rect) && shown.clicked();
-        let path = one_line(&self.keyword).replace(SEP, " › ");
+        let path = one_line(&row.keyword).replace(SEP, " › ");
         // (it lies over the next rows, so only when it says more than the row)
         let tip = match some {
             Some(c) => Some(format!("{path}\n{}", crate::i18n::tr_format!("On {have} of {of} selected photos", have = c.have, of = c.of))),
@@ -219,12 +263,11 @@ impl Row {
         if let Some(tip) = tip {
             let _ = shown.on_hover_text(tip);
         }
-        if !clicked || app.session.library_generation() != generation || app.session.active() != active || app.session.selected() != selection {
-            return;
-        }
-        self.clicked(app, on);
+        clicked && app.session.library_generation() == generation && app.session.active() == active && app.session.selected() == selection
     }
+}
 
+impl Row {
     /// Gives the keyword to the selected photos, or takes it off when they all have it (`on`).
     fn clicked(&self, app: &mut LightcraftApp, on: bool) {
         let keyword = clean(&self.keyword).to_lowercase();
@@ -259,7 +302,7 @@ impl Row {
     fn face(&self, ui: &egui::Ui, rect: Rect, hovered: bool, on: bool, note: String, alone: bool) -> bool {
         let t = Tokens::get(ui.ctx());
         if hovered {
-            ui.painter().rect_filled(rect.expand2(vec2(RING_ROOM, 0.0)), 3.0, t.hover.gamma_multiply(0.4));
+            ui.painter().rect_filled(rect.expand2(vec2(SIDE, 0.0)), 3.0, t.hover.gamma_multiply(0.4));
         }
         let mark = Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), vec2(12.0, 12.0));
         let (icon, ink) = if on { (Icon::Check, t.text) } else { (Icon::Plus, t.text_dim) };

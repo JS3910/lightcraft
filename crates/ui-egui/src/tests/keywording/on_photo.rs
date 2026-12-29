@@ -2,6 +2,7 @@
 
 use serde_json::json;
 
+use super::keys::tab_to;
 use super::{SETTLE, T, all_have, ask, count, give, has, keywords_of, none_has, on_screen, others, rect, sixteen, toast, two_selected, typed};
 use crate::headless::Headless;
 
@@ -12,20 +13,6 @@ fn close_menu(h: &mut Headless) {
         h.step();
     }
     assert!(!has(h, "keywordChipMenu:show"), "the menu is shut");
-}
-
-/// Moves the keyboard focus from the Add keyword field to the name of `keyword`.
-fn tab_to_name(h: &mut Headless, keyword: &str) {
-    ask(h, "ui.clickWidget", json!({"id": "field:keyword"}));
-    let widget = format!("keywordChip:{keyword}");
-    for _ in 0..40 {
-        ask(h, "ui.key", json!({"key": "Tab"}));
-        let on = craft::ui::runtime::focus::focused_rec(&h.view.ctx).map(|rec| rec.stop.id);
-        if h.app.widget_hits.iter().any(|(name, hit)| *name == widget && Some(hit.id) == on) {
-            return;
-        }
-    }
-    panic!("Tab does not reach {widget}");
 }
 
 /// The chips are the keywords of every selected photo, not only the active one's; a keyword only
@@ -118,7 +105,7 @@ fn a_click_and_the_menu_keys_open_a_keywords_menu() {
             ("the Menu key", true, json!({"key": "Menu"})),
         ] {
             if by_key {
-                tab_to_name(&mut h, keyword);
+                tab_to(&mut h, &format!("keywordChip:{keyword}"));
             }
             ask(&mut h, if by_key { "ui.key" } else { "ui.clickWidget" }, params);
             for item in ["remove", "show", "edit"] {
@@ -139,7 +126,7 @@ fn a_held_key_on_a_keywords_name_only_opens_its_menu() {
     for (key, typed) in [(egui::Key::Enter, None), (egui::Key::Space, Some(" "))] {
         let (mut h, ids) = two_selected();
         let before: Vec<_> = ids.iter().map(|id| keywords_of(&h, *id)).collect();
-        tab_to_name(&mut h, "Weddings");
+        tab_to(&mut h, "keywordChip:Weddings");
         let event = |pressed| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
         for _ in 0..12 {
             h.events.push(event(true));

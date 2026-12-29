@@ -350,7 +350,15 @@ impl Review {
                 self.owners.insert(Self::alias(keyword), self.focused.as_ref().unwrap().id);
                 return;
             }
-            self.key(Key::Tab, false);
+            // (the rows are one Tab stop: from the first, Down goes through them)
+            if !self.focus_name().starts_with("kwSuggest:") {
+                self.key(Key::Tab, false);
+                if self.focus_name().starts_with("kwSuggest:") {
+                    self.key(Key::Home, false);
+                }
+            } else {
+                self.key(Key::ArrowDown, false);
+            }
             self.observe(&format!("{label}-tab-{step}"));
         }
         panic!("natural native Tab cannot reach {}", Self::alias(keyword));
@@ -586,12 +594,13 @@ fn keyword_suggestions_actual_egui_sizing_does_not_dispatch_or_replay() {
 
 /// What Tab passes on its way through the panel, in this order, by the start of each control's name: a box may gain or
 /// lose stops between them.
-const LANDMARKS: [&str; 12] = [
+const LANDMARKS: [&str; 13] = [
     "section:keywording",
     "field:keyword",
     "keywordChip:",
     "section:keywordSet",
     "keywordSetCombo",
+    "kwSet:",
     "section:keywordSuggestions",
     "kwSuggest:",
     "section:keywordTagging",
@@ -604,7 +613,8 @@ const LANDMARKS: [&str; 12] = [
 // Given the panel with nothing focused,
 // when Tab is pressed again and again,
 // then it passes the boxes from top to bottom, comes back to where it began and goes the same way round again; Shift+Tab
-// takes the same way back. No control holds the focus or sends it round a part of the panel, and none acts.
+// takes the same way back. No control holds the focus or sends it round a part of the panel, and none acts. The photos'
+// keywords, the set's places and the suggestions are one stop each.
 #[test]
 fn keyword_suggestions_actual_tab_passes_the_boxes_in_order_and_goes_round_both_ways() {
     const MOST: usize = 500;
@@ -633,6 +643,10 @@ fn keyword_suggestions_actual_tab_passes_the_boxes_in_order_and_goes_round_both_
         .map(|mark| round.iter().position(|name| name.starts_with(mark)).unwrap_or_else(|| panic!("Tab does not reach {mark}: {round:?}")))
         .collect();
     assert!(places.is_sorted(), "{LANDMARKS:?} are at {places:?} of {round:?}");
+    for group in [&["keywordChip:", "keywordChipRemove:"][..], &["kwSet:"], &["kwSuggest:"]] {
+        let stops = round.iter().filter(|name| group.iter().any(|start| name.starts_with(start))).count();
+        assert_eq!(stops, 1, "{group:?} is one stop: {round:?}");
+    }
     // (the walk stands on its first stop again)
     let onward: Vec<String> = round.iter().map(|_| step(false)).collect();
     let mut back: Vec<String> = round.iter().map(|_| step(true)).collect();

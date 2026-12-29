@@ -6,9 +6,10 @@
 
 use std::ops::Deref;
 
-use craft::behavior::Metrics;
-use craft::ui::contract::{Access, Common, Component, Cx, NoValue, Outcome, Props as _, Role, Show as _};
+use craft::behavior::{Metrics, MoveMods, NavMove};
+use craft::ui::contract::{Access, Common, Component, Cx, Focus as _, NoValue, Outcome, Props as _, Role, Show as _};
 use craft::ui::primitives::PaintSlot;
+use craft::ui::runtime::focus::{KeepKeys, KeyUse, NudgeMods};
 use craft::ui::style::{ComponentStyle, Flags, FocusLook, StyleCx};
 use egui::{Color32, Rect, Response, Stroke, Ui};
 
@@ -20,6 +21,22 @@ struct AreaStyle {
     focus: FocusLook,
     #[style(metrics)]
     metrics: Metrics,
+}
+
+/// The keys of a control in a group that is one Tab stop and finds its way between its members itself: `own`, and the
+/// plain arrow keys, which [`take_arrow`] gives.
+pub(crate) fn member_keys(own: KeyUse) -> KeyUse {
+    own.with_keep(KeepKeys::BlockArrows).with_moves().with_nudge_mods(NudgeMods::STEPS)
+}
+
+/// The arrow key pressed on a control with [`member_keys`], without other keys held.
+pub(crate) fn take_arrow<C: Component>(cx: &mut Cx<'_, C>) -> Option<NavMove> {
+    let arrow = |mv: NavMove, mods: MoveMods| matches!(mv, NavMove::Back | NavMove::Forward | NavMove::Up | NavMove::Down) && mods == MoveMods::PLAIN;
+    let mut last = None;
+    while let Some((mv, _)) = cx.intents().take_move_where(arrow) {
+        last = Some(mv);
+    }
+    last
 }
 
 #[derive(Component)]
@@ -39,6 +56,10 @@ struct AreaLeaf {
     mixed: bool,
     /// The key that does the same.
     shortcut: Option<String>,
+    /// One of a group with a single Tab stop.
+    member: bool,
+    /// The arrow key pressed on it in this pass.
+    arrow: Option<NavMove>,
 }
 
 impl Component for AreaLeaf {
@@ -55,6 +76,17 @@ impl Component for AreaLeaf {
         // of the area's edge.
         let offset = if key.ring_outside { 4.0 } else { -2.0 };
         AreaStyle { focus: FocusLook::new(Stroke::new(2.0, key.focus), offset), metrics: Metrics::new() }
+    }
+
+    fn keys(&self) -> KeyUse {
+        if self.member { member_keys(Self::KEYS) } else { Self::KEYS }
+    }
+
+    fn update(&mut self, cx: &mut Cx<'_, Self>) {
+        if self.member {
+            cx.join_roving();
+            self.arrow = take_arrow(cx);
+        }
     }
 
     fn flags(&self) -> Flags {
@@ -76,7 +108,7 @@ impl Component for AreaLeaf {
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> HitAreaOutput {
-        HitAreaOutput { response: cx.response.clone(), ring: None }
+        HitAreaOutput { response: cx.response.clone(), arrow: self.arrow, ring: None }
     }
 }
 
@@ -87,6 +119,8 @@ impl Component for AreaLeaf {
 #[derive(Clone, Debug)]
 pub struct HitAreaOutput {
     pub response: Response,
+    /// The arrow key pressed in this pass on an area that is a [`HitArea::member`].
+    pub(crate) arrow: Option<NavMove>,
     /// The places in the paint list before and after the leaf's own paint (its keyboard focus ring), for
     /// [`HitAreaOutput::face_under_ring`].
     ring: Option<(PaintSlot, PaintSlot)>,
@@ -142,6 +176,7 @@ pub struct HitArea {
     role: Option<Role>,
     enabled: bool,
     ring_outside: bool,
+    member: bool,
 }
 
 impl HitArea {
@@ -158,6 +193,7 @@ impl HitArea {
             role: None,
             enabled: true,
             ring_outside: false,
+            member: false,
         }
     }
 
@@ -210,6 +246,12 @@ impl HitArea {
         self
     }
 
+    /// The area is one of a group with a single Tab stop, which moves the focus by the arrow keys pressed on it.
+    pub(crate) fn member(mut self) -> Self {
+        self.member = true;
+        self
+    }
+
     /// Show it in `rect`. A measuring run publishes no automation name.
     pub fn show_at(self, ui: &mut Ui, rect: Rect) -> HitAreaOutput {
         let t = Tokens::get(ui.ctx());
@@ -221,6 +263,8 @@ impl HitArea {
             role: self.role,
             mixed: self.mixed,
             shortcut: self.shortcut,
+            member: self.member,
+            arrow: None,
         }
         .id(self.id)
         .label(self.label)

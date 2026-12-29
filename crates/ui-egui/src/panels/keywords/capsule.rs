@@ -3,20 +3,22 @@
 
 use std::sync::Arc;
 
-use craft::behavior::Metrics;
+use craft::behavior::{Metrics, NavMove};
 use craft::theme::{Stateful, States, TypeRole};
 use craft::ui::contract::overlay::opened_from;
 use craft::ui::contract::{Access, Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, Props as _, Role, Show as _};
 use craft::ui::runtime::access::PopupKind;
+use craft::ui::runtime::focus::KeyUse;
 use craft::ui::style::{ComponentStyle, FocusLook, StyleCx, SurfaceLook};
 use egui::epaint::TextShape;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, Galley, Rect, Response, Shape, Stroke, Ui, Vec2, pos2, vec2};
 
+use super::group::Members;
 use super::model::capsule_name;
 use super::on_photo::{chip_id, cross_id};
 use crate::theme::Tokens;
-use crate::widgets::measuring;
+use crate::widgets::{measuring, member_keys, take_arrow};
 
 /// A capsule is this tall, and round at both ends.
 pub(super) const HEIGHT: f32 = 24.0;
@@ -25,6 +27,8 @@ const RADIUS: u8 = 12;
 const PAD: f32 = 10.0;
 /// The × at a capsule's end is a target this wide, and as tall as the capsule.
 const CROSS_W: f32 = 26.0;
+/// The name before it is a target at least this wide.
+const NAME_W: f32 = 24.0;
 /// The room between the name and the number of photos after it.
 const COUNT_GAP: f32 = 8.0;
 /// The room a capsule needs besides its name and count.
@@ -83,6 +87,8 @@ struct Part {
     /// The texts of the name's part, left to right, each this far from the capsule's left edge.
     texts: Vec<(f32, Arc<Galley>)>,
     opacity: f32,
+    /// The arrow key pressed on it in this pass.
+    arrow: Option<NavMove>,
 }
 
 impl Component for Part {
@@ -115,6 +121,15 @@ impl Component for Part {
         vec2(CROSS_W, HEIGHT)
     }
 
+    fn keys(&self) -> KeyUse {
+        member_keys(Self::KEYS)
+    }
+
+    fn update(&mut self, cx: &mut Cx<'_, Self>) {
+        cx.join_roving();
+        self.arrow = take_arrow(cx);
+    }
+
     fn access(&self, access: &mut Access, cx: &Cx<'_, Self>) {
         if self.face == Face::Name {
             access.has_popup(PopupKind::Menu).expanded(opened_from(&cx.ctx, cx.response.id));
@@ -145,12 +160,13 @@ impl Component for Part {
     }
 
     fn finish(self, cx: Cx<'_, Self>) -> PartOutput {
-        PartOutput { response: cx.response.clone() }
+        PartOutput { response: cx.response.clone(), arrow: self.arrow }
     }
 }
 
 struct PartOutput {
     response: Response,
+    arrow: Option<NavMove>,
 }
 
 impl PartOutput {
@@ -190,16 +206,15 @@ impl Capsule {
         let named = ui.painter().layout_job(job);
         let name_w = named.size().x;
         let texts = std::iter::once((PAD, named)).chain(count.map(|galley| (PAD + name_w + COUNT_GAP, galley))).collect();
-        Self { texts, palette, width: EDGES + name_w + count_w }
+        Self { texts, palette, width: (EDGES + name_w + count_w).max(NAME_W + CROSS_W) }
     }
 
-    /// Shows the capsule of the keyword `path` where the row places it. `tip` is the name's tooltip, and `count` what a
-    /// screen reader hears of the photos that have it, when not all do. The name and the × answer under ids of their
-    /// keyword, so an open menu stays with it when the capsules change.
-    pub(super) fn show(self, ui: &mut Ui, path: &str, tip: String, count: Option<String>) -> Drawn {
-        let (_, rect) = ui.allocate_space(vec2(self.width, HEIGHT));
-        let part = |face, texts| Part { common: Common::new(), palette: self.palette, face, texts, opacity: ui.opacity() };
-        let (name, cross) = (part(Face::Name, self.texts), part(Face::Cross, Vec::new()));
+    /// Shows the capsule of the keyword `path` in `rect`, its name and its × as two of the group's `members`. `tip` is the
+    /// name's tooltip, and `count` what a screen reader hears of the photos that have it, when not all do. The two answer
+    /// under ids of their keyword, so an open menu stays with it when the capsules change.
+    pub(super) fn show(&self, ui: &mut Ui, rect: Rect, members: &mut Members, path: &str, (tip, count): (String, Option<String>)) -> Drawn {
+        let part = |face, texts| Part { common: Common::new(), palette: self.palette, face, texts, opacity: ui.opacity(), arrow: None };
+        let (name, cross) = (part(Face::Name, self.texts.clone()), part(Face::Cross, Vec::new()));
         let full = path.replace('|', " › ");
         let mut name = name.id(chip_id(path)).label(full.clone()).tooltip(tip);
         if let Some(count) = count {
@@ -210,6 +225,7 @@ impl Capsule {
         // The name's part spans the capsule, to be its face and to have the ring around it; the × lies over its end and
         // takes the press there. The name answers as the rest.
         let split = rect.right() - CROSS_W;
+        let named = name.arrow;
         let mut body = name.response;
         body.rect = Rect::from_min_max(rect.min, pos2(split, rect.bottom()));
         body.interact_rect = body.interact_rect.intersect(body.rect);
@@ -218,6 +234,9 @@ impl Capsule {
             .label(crate::i18n::tr_format!("Remove “{name}”", name = full))
             .tooltip(crate::i18n::tr("Remove from Selected Photos").to_owned())
             .show_at(ui, Rect::from_min_max(pos2(split, rect.top()), rect.max));
+        let key = path.to_lowercase();
+        members.add((&key, "name"), &body, body.rect, named);
+        members.add((&key, "remove"), &cross.response, cross.response.rect, cross.arrow);
         let removed = !measuring(ui) && ui.is_enabled() && cross.clicked();
         Drawn { body, opened, cross: cross.response, removed }
     }

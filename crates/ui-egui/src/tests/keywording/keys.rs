@@ -15,12 +15,49 @@ pub(super) fn key(h: &mut Headless, name: &str) {
     ask(h, "ui.key", json!({"key": name}));
 }
 
-/// Tab, from the Add keyword field on, until a control whose name starts with `widget` has the focus.
+/// The group with a single Tab stop that the control `name` is in.
+fn group_of(name: &str) -> Option<&'static str> {
+    let groups = [("keywordChip:", "applied"), ("keywordChipRemove:", "applied"), ("kwSet:", "set"), ("kwSuggest:", "suggestions")];
+    groups.iter().find(|(start, _)| name.starts_with(start)).map(|(_, group)| *group)
+}
+
+/// Goes on with the arrow keys from the member of a group that Tab reached: along each line, and down from its start, until
+/// a control whose name starts with `widget` has the focus.
+fn arrows_to(h: &mut Headless, widget: &str) -> Option<String> {
+    let on = |h: &Headless| ["keywordChip:", "keywordChipRemove:", "kwSet:", "kwSuggest:"].iter().find_map(|start| focused(h, start));
+    if group_of(widget).is_none() || on(h).as_deref().and_then(group_of) != group_of(widget) {
+        return None;
+    }
+    // (true when the focus moved)
+    let go = |h: &mut Headless, arrow: &str| {
+        let from = on(h);
+        key(h, arrow);
+        on(h) != from
+    };
+    key(h, "Home");
+    loop {
+        loop {
+            if let Some(name) = focused(h, widget) {
+                return Some(name);
+            }
+            if !go(h, "ArrowRight") {
+                break;
+            }
+        }
+        while go(h, "ArrowLeft") {}
+        if !go(h, "ArrowDown") {
+            return None;
+        }
+    }
+}
+
+/// Tab, from the Add keyword field on, and the arrow keys inside a group with a single Tab stop, until a control whose name
+/// starts with `widget` has the focus.
 pub(super) fn tab_to(h: &mut Headless, widget: &str) -> String {
     ask(h, "ui.clickWidget", json!({"id": "field:keyword"}));
     for _ in 0..120 {
         key(h, "Tab");
-        if let Some(name) = focused(h, widget) {
+        if let Some(name) = focused(h, widget).or_else(|| arrows_to(h, widget)) {
             return name;
         }
     }

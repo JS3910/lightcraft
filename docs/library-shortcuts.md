@@ -26,6 +26,8 @@ Select photos in Photo Grid or Square Grid, then use:
 | `\` (backslash) | Show / hide the Filter Bar |
 | ⌘K / Ctrl+K | Add Keywords: show the Keywords panel with the cursor in its Add keyword box |
 | `Return`, `Space`, `Shift+F10` or the Menu key, on the name of a selected photo's keyword in the Keywords panel | Open the keyword's menu, as a click on the name does; on its × `Return` and `Space` take the keyword off the selected photos |
+| The arrow keys, `Home` and `End`, in the Keywords panel once `Tab` reached the photos' keywords, the keyword set's places or the suggestions | Go to the one that stands there, or to the first or last; each of the three is one stop for `Tab`, which comes back to the one used last |
+| `Return` or `Space`, on a place of the keyword set or a suggestion | Give the keyword to the selected photos, or take it off, as a click does; held, once |
 | `Delete` / `Backspace`, on a keyword of the Keywords panel | Take that keyword off the selected photos and go on to the next one; on the panel's other controls the keys do nothing, and they never reach the photo |
 | `Delete` / `Backspace`, with a keyword picked in All Keywords | Ask to delete that keyword from the library, while its highlighted row is on show; a click on a photo or on a face, or a step to a photo, ends the pick, and the keys are the photo's (or the faces') again |
 | ⌘L / Ctrl+L | Enable Filters: switch the filter off and on |

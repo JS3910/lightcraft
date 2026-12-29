@@ -10,12 +10,12 @@ use lightcraft_catalog::keywords::same;
 use serde_json::json;
 
 use super::add::add_field;
-use super::capsule::{Capsule, Drawn};
+use super::capsule::{Capsule, Drawn, HEIGHT};
 use super::edit_text::{edit_box, is_open, open_button};
 use super::hold::kept_room;
 use super::keys::{keep_focus, saw};
 use super::model::{Chip, Group, Line, is_shown, lines, measured, path_lines};
-use super::{boxes, note};
+use super::{boxes, group, note};
 use crate::LightcraftApp;
 use crate::widgets::{measuring, text_button};
 
@@ -219,20 +219,50 @@ fn chip_paths(app: &mut LightcraftApp, ui: &mut egui::Ui, chips: &[Chip], select
     if opens_itself(app, ui, selection, hides) {
         lines = plan_paths(ui, chips, avail, true);
     }
-    for (i, line) in lines.into_iter().enumerate() {
-        match line {
-            Line::Chips(_, row) => {
-                ui.add_space(if i == 0 { 0.0 } else { gap.row });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
-                    for c in chips.get(row).into_iter().flatten() {
-                        chip(app, ui, c, &c.path, avail);
-                    }
-                });
-            }
-            Line::Heading(_) => {}
-            other => more_or_fewer(app, ui, &other, selection),
+    let mut placed = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if let Line::Chips(_, row) = line {
+            ui.add_space(if i == 0 { 0.0 } else { gap.row });
+            place(ui, chips.get(row.clone()).into_iter().flatten().map(|c| (c.path.as_str(), c)), avail, &mut placed);
         }
+    }
+    show_placed(app, ui, &placed);
+    if let Some(last) = lines.last() {
+        more_or_fewer(app, ui, last, selection);
+    }
+}
+
+/// A capsule with its place in the box.
+struct Placed<'a> {
+    chip: &'a Chip,
+    capsule: Capsule,
+    at: egui::Rect,
+}
+
+/// Takes the room of a line of capsules, each with what it shows of its keyword, in a row `avail` wide.
+fn place<'a>(ui: &mut egui::Ui, line: impl Iterator<Item = (&'a str, &'a Chip)>, avail: f32, placed: &mut Vec<Placed<'a>>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        for (name, chip) in line {
+            let capsule = capsule(ui, chip, name, avail);
+            let (_, at) = ui.allocate_space(egui::vec2(capsule.width, HEIGHT));
+            placed.push(Placed { chip, capsule, at });
+        }
+    });
+}
+
+/// Shows the capsules where they were placed, all in one group for the keyboard, and does their work.
+fn show_placed(app: &mut LightcraftApp, ui: &mut egui::Ui, placed: &[Placed<'_>]) {
+    let Some(around) = placed.iter().map(|p| p.at).reduce(|a, b| a.union(b)) else { return };
+    let name = ("applied", crate::i18n::tr("Keywords of the selected photos"));
+    let drawn = group::show_at(ui, around, name, group::Stand::Lines, |ui, members| {
+        placed.iter().map(|p| p.capsule.show(ui, p.at, members, &p.chip.path, told(p.chip))).collect::<Vec<_>>()
+    });
+    if measuring(ui) {
+        return;
+    }
+    for (p, drawn) in placed.iter().zip(drawn.unwrap_or_default()) {
+        act(app, ui, p.chip, &drawn);
     }
 }
 
@@ -260,18 +290,19 @@ fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, line: &Line, select
     }
 }
 
-/// Draws the capsule of `c`, which shows `name` of it in a row `row_w` wide, and does its work: × takes the keyword off
-/// the selected photos, and a click on the name opens its menu, as a right-click, Shift+F10 and the Menu key do. Its
-/// tooltip has the whole name, which may be cut short, and how many photos have it.
-fn chip(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &Chip, name: &str, row_w: f32) {
+/// The tooltip of the capsule of `c`, the whole name, which may be cut short, and how many photos have it; and that count
+/// for a screen reader.
+fn told(c: &Chip) -> (String, Option<String>) {
     let count = (!c.on_all()).then(|| crate::i18n::tr_format!("On {have} of {of} selected photos", have = c.have, of = c.of));
     let full = c.path.replace('|', " › ");
     let tip = count.as_ref().map_or_else(|| full.clone(), |count| format!("{full}\n{count}"));
-    let drawn = capsule(ui, c, name, row_w).show(ui, &c.path, tip, count);
-    if measuring(ui) {
-        return;
-    }
-    register(ui, c, &drawn);
+    (tip, count)
+}
+
+/// Does the work of the drawn capsule of `c`: × takes the keyword off the selected photos, and a click on the name opens
+/// its menu, as a right-click, Shift+F10 and the Menu key do.
+fn act(app: &mut LightcraftApp, ui: &mut egui::Ui, c: &Chip, drawn: &Drawn) {
+    register(ui, c, drawn);
     if drawn.removed {
         remove(app, ui.ctx(), c);
     }
@@ -331,10 +362,11 @@ fn chip_groups(app: &mut LightcraftApp, ui: &mut egui::Ui, groups: &[Group], sel
     if opens_itself(app, ui, selection, hides) {
         lines = plan_groups(ui, groups, avail, true);
     }
-    for (i, line) in lines.into_iter().enumerate() {
+    let mut placed = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
         match line {
             Line::Heading(g) => {
-                let Some(group) = groups.get(g) else { continue };
+                let Some(group) = groups.get(*g) else { continue };
                 ui.add_space(if i == 0 { 0.0 } else { gap.item });
                 let (r, _) = ui.allocate_exact_size(vec2(avail, 18.0), Sense::hover());
                 // (cut short at its start, it says its whole name on hover, as a chip does)
@@ -345,17 +377,16 @@ fn chip_groups(app: &mut LightcraftApp, ui: &mut egui::Ui, groups: &[Group], sel
                 }
             }
             Line::Chips(g, row) => {
-                let Some(group) = groups.get(g) else { continue };
+                let Some(group) = groups.get(*g) else { continue };
                 ui.add_space(if i == 0 { 0.0 } else { gap.row });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
-                    for (name, c) in group.chips.get(row).into_iter().flatten() {
-                        chip(app, ui, c, name, avail);
-                    }
-                });
+                place(ui, group.chips.get(row.clone()).into_iter().flatten().map(|(name, c)| (name.as_str(), c)), avail, &mut placed);
             }
-            other => more_or_fewer(app, ui, &other, selection),
+            Line::More(_) | Line::Fewer => {}
         }
+    }
+    show_placed(app, ui, &placed);
+    if let Some(last) = lines.last() {
+        more_or_fewer(app, ui, last, selection);
     }
 }
 
@@ -375,7 +406,9 @@ mod tests {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.set_max_width(120.0);
                 let path = "Places|Portugal|Lisbon|Belém tower";
-                let _ = Capsule::new(ui, "Belém tower", Some("1 of 2"), 120.0).show(ui, path, path.to_owned(), None);
+                let (_, at) = ui.allocate_space(egui::vec2(120.0, HEIGHT));
+                let mut members = group::Members::default();
+                let _ = Capsule::new(ui, "Belém tower", Some("1 of 2"), 120.0).show(ui, at, &mut members, path, (path.to_owned(), None));
             });
             out.textures_delta.clear();
             if let Some(update) = out.platform_output.accesskit_update.take() {

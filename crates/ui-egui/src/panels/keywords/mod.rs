@@ -1,12 +1,14 @@
 //! The right panel's Keywords: the boxes for the selected photos' keywords, one file per box, with All
 //! Keywords under them (`panels/keyword_list.rs`). `boxes.rs` has the frame and the title they share, `hold.rs` keeps All
-//! Keywords in place as they change height, `keys.rs` has Delete and where the focus goes when its keyword is taken off, and `mouse.rs`
-//! gives the keys back to the photos after a click in any of them.
+//! Keywords in place as they change height, `keys.rs` has Delete and where the focus goes when its keyword is taken off, `group.rs`
+//! makes the controls of a box one Tab stop with the arrow keys inside, and `mouse.rs` gives the keys back to the photos
+//! after a click in any of them.
 
 mod add;
 pub(crate) mod boxes;
 mod capsule;
 mod edit_text;
+mod group;
 mod hold;
 mod keys;
 mod model;

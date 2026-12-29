@@ -1340,6 +1340,7 @@ pub(crate) mod release_settle;
 mod slider;
 pub(crate) mod slider_wheel;
 pub use hit_area::{HitArea, HitAreaOutput};
+pub(crate) use hit_area::{member_keys, take_arrow};
 pub use icon_button::IconButtonOutput;
 pub(crate) use slider::{
     Row as SliderRow, drop_value_nudge, field as slider_field, field_on as slider_field_on, queue_value_nudge, slider_on, slider_row, slider_salted,
