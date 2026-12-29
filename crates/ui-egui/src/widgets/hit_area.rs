@@ -29,11 +29,23 @@ pub(crate) fn member_keys(own: KeyUse) -> KeyUse {
     own.with_keep(KeepKeys::BlockArrows).with_moves().with_nudge_mods(NudgeMods::STEPS)
 }
 
+fn is_arrow(mv: NavMove, mods: MoveMods) -> bool {
+    matches!(mv, NavMove::Back | NavMove::Forward | NavMove::Up | NavMove::Down) && mods == MoveMods::PLAIN
+}
+
 /// The arrow key pressed on a control with [`member_keys`], without other keys held.
 pub(crate) fn take_arrow<C: Component>(cx: &mut Cx<'_, C>) -> Option<NavMove> {
-    let arrow = |mv: NavMove, mods: MoveMods| matches!(mv, NavMove::Back | NavMove::Forward | NavMove::Up | NavMove::Down) && mods == MoveMods::PLAIN;
+    take_last(cx, is_arrow)
+}
+
+/// The same, with Home and End, for a member of a group that leaves those to its members too.
+pub(crate) fn take_step<C: Component>(cx: &mut Cx<'_, C>) -> Option<NavMove> {
+    take_last(cx, |mv, mods| is_arrow(mv, mods) || (matches!(mv, NavMove::Start | NavMove::End) && !mods.extend && !mods.lead))
+}
+
+fn take_last<C: Component>(cx: &mut Cx<'_, C>, wanted: fn(NavMove, MoveMods) -> bool) -> Option<NavMove> {
     let mut last = None;
-    while let Some((mv, _)) = cx.intents().take_move_where(arrow) {
+    while let Some((mv, _)) = cx.intents().take_move_where(wanted) {
         last = Some(mv);
     }
     last

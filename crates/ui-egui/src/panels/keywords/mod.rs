@@ -8,7 +8,7 @@ mod add;
 pub(crate) mod boxes;
 mod capsule;
 mod edit_text;
-mod group;
+pub(in crate::panels) mod group;
 pub(in crate::panels) mod hold;
 mod keys;
 mod made_with;

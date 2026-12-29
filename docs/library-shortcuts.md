@@ -28,6 +28,10 @@ Select photos in Photo Grid or Square Grid, then use:
 | `Return`, `Space`, `Shift+F10` or the Menu key, on the name of a selected photo's keyword in the Keywords panel | Open the keyword's menu, as a click on the name does; on its × `Return` and `Space` take the keyword off the selected photos |
 | The arrow keys, `Home` and `End`, in the Keywords panel once `Tab` reached the photos' keywords, the keyword set's places or the suggestions | Go to the one that stands there, or to the first or last; each of the three is one stop for `Tab`, which comes back to the one used last |
 | `Return` or `Space`, on a place of the keyword set or a suggestion | Give the keyword to the selected photos, or take it off, as a click does; held, once |
+| `↑` / `↓`, `Home` and `End`, in the Keywords panel once `Tab` reached the rows of All Keywords | Go to the row above or below, or to the first or last; the list is one stop for `Tab`, which comes back to the row used last |
+| `→` / `←`, on a row of All Keywords | Open a closed level, or go into an open one / close an open level, or go to the keyword that holds this one |
+| `Space`, on a row of All Keywords | Tick or untick it for the selected photos; held, once |
+| `Return`, on a row of All Keywords | Pick the keyword, as a click on its name does; `Shift+F10` or the Menu key opens its menu |
 | `Return` or `Space`, on a name under Made with in the Keywords panel | Show all photos with it; the arrow keys, `Home` and `End` go from name to name |
 | `Delete` / `Backspace`, on a keyword of the Keywords panel | Take that keyword off the selected photos and go on to the next one; on the panel's other controls the keys do nothing, and they never reach the photo |
 | `Delete` / `Backspace`, with a keyword picked in All Keywords | Ask to delete that keyword from the library, while its highlighted row is on show; a click on a photo or on a face, or a step to a photo, ends the pick, and the keys are the photo's (or the faces') again |

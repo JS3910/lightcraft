@@ -614,7 +614,7 @@ const LANDMARKS: [&str; 13] = [
 // when Tab is pressed again and again,
 // then it passes the boxes from top to bottom, comes back to where it began and goes the same way round again; Shift+Tab
 // takes the same way back. No control holds the focus or sends it round a part of the panel, and none acts. The photos'
-// keywords, the set's places and the suggestions are one stop each.
+// keywords, the set's places, the suggestions and the rows of All Keywords are one stop each.
 #[test]
 fn keyword_suggestions_actual_tab_passes_the_boxes_in_order_and_goes_round_both_ways() {
     const MOST: usize = 500;
@@ -643,7 +643,12 @@ fn keyword_suggestions_actual_tab_passes_the_boxes_in_order_and_goes_round_both_
         .map(|mark| round.iter().position(|name| name.starts_with(mark)).unwrap_or_else(|| panic!("Tab does not reach {mark}: {round:?}")))
         .collect();
     assert!(places.is_sorted(), "{LANDMARKS:?} are at {places:?} of {round:?}");
-    for group in [&["keywordChip:", "keywordChipRemove:"][..], &["kwSet:"], &["kwSuggest:"]] {
+    for group in [
+        &["keywordChip:", "keywordChipRemove:"][..],
+        &["kwSet:"],
+        &["kwSuggest:"],
+        &["keywordRow:", "keywordRowToggle:", "keywordCheck:", "keywordShow:"],
+    ] {
         let stops = round.iter().filter(|name| group.iter().any(|start| name.starts_with(start))).count();
         assert_eq!(stops, 1, "{group:?} is one stop: {round:?}");
     }

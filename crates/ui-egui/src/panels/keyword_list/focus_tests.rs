@@ -109,7 +109,7 @@ fn first_row_shift_tab_returns_to_actual_delete_then_create_then_filter() {
 }
 
 #[test]
-fn actual_last_row_transitions_to_its_arrow_and_back_and_enter_selects_it() {
+fn actual_last_row_is_reached_by_arrow_and_enter_selects_it() {
     let mut h = keywords();
     click(&mut h, "keywordRow:Seam boundary A");
     click(&mut h, FILTER);
@@ -117,16 +117,10 @@ fn actual_last_row_transitions_to_its_arrow_and_back_and_enter_selects_it() {
         key(&mut h, "Tab", false);
     }
     assert!(action_focused(&h, "keywordRow:Seam boundary A"), "Tab starts on the actual FIRST row");
-    // The two filtered leaf rows have no triangle; their checkboxes are disabled with no
-    // selected photos. Each row's real Show Photos arrow remains its next focus stop.
-    key(&mut h, "Tab", false);
-    assert!(action_focused(&h, "keywordShow:Seam boundary A"));
-    key(&mut h, "Tab", false);
-    assert!(action_focused(&h, "keywordRow:Seam boundary Z"), "previous row's arrow -> actual LAST row");
-    key(&mut h, "Tab", false);
-    assert!(action_focused(&h, "keywordShow:Seam boundary Z"), "LAST row -> its actual action");
-    key(&mut h, "Tab", true);
-    assert!(action_focused(&h, "keywordRow:Seam boundary Z"), "last action -> actual LAST row");
+    for at_the_end in [false, true] {
+        key(&mut h, "ArrowDown", false);
+        assert!(action_focused(&h, "keywordRow:Seam boundary Z"), "actual LAST row, there already: {at_the_end}");
+    }
     let undo = h.app.session.undo.len();
     key(&mut h, "Enter", false);
     assert_eq!(h.app.ui.keyword_list_selected.as_deref(), Some("Seam boundary Z"));
@@ -204,30 +198,28 @@ fn long_list() -> Headless {
     h
 }
 
-/// Given a list longer than the view, when Tab goes from row to row, then it reaches the last row
-/// before it leaves the list: a row Tab reaches is scrolled into view, so the one after it is built
-/// (rows out of view are not, issue #4353).
+/// Given a list longer than the view, when the down arrow goes from row to row, then it reaches every row in order and
+/// stops at the last one: rows out of view are not built until it comes to them.
 #[test]
-fn tab_reaches_every_row_of_a_list_longer_than_the_view() {
+fn the_down_arrow_reaches_every_row_of_a_list_longer_than_the_view() {
     let mut h = long_list();
     assert!(!h.app.widgets.iter().any(|(name, _)| name == "keywordRow:Seam long 59"), "the last row starts out of view, not built");
     click(&mut h, FILTER);
-    let mut reached = Vec::new();
-    for _ in 0..130 {
+    // (Create, then the first row: Delete is off with no keyword picked)
+    for _ in 0..2 {
         key(&mut h, "Tab", false);
-        let widget = focused_widget(&h).unwrap_or_default();
-        if let Some(row) = widget.strip_prefix("keywordRow:") {
-            reached.push(row.to_string());
-        } else if !reached.is_empty() && !widget.starts_with("keywordShow:") {
-            break; // out of the list
-        }
     }
-    let expected: Vec<String> = (0..60).map(|n| format!("Seam long {n:02}")).collect();
-    assert_eq!(reached, expected, "Tab stops on every row in order");
+    let mut reached = Vec::new();
+    for _ in 0..61 {
+        reached.push(focused_widget(&h).unwrap_or_default());
+        key(&mut h, "ArrowDown", false);
+    }
+    let expected: Vec<String> = (0..60).chain([59]).map(|n| format!("keywordRow:Seam long {n:02}")).collect();
+    assert_eq!(reached, expected, "the arrow stops on every row in order");
 }
 
 /// Given a row with keyboard focus, when the list is scrolled until the row is far out of view and
-/// then back, then the row keeps the focus all along, and Tab goes on from it to its arrow.
+/// then back, then the row keeps the focus all along, and the arrow keys go on from it.
 #[test]
 fn a_focused_row_keeps_focus_while_scrolled_away_and_back() {
     let mut h = long_list();
@@ -244,14 +236,14 @@ fn a_focused_row_keeps_focus_while_scrolled_away_and_back() {
     assert_eq!(focused_widget(&h).as_deref(), Some("keywordRow:Seam long 00"), "focus stays while it is out of view");
     ask(&mut h, "ui.scroll", json!({"dx": 0, "dy": 2400}));
     assert_eq!(focused_widget(&h).as_deref(), Some("keywordRow:Seam long 00"), "and once it is back");
-    key(&mut h, "Tab", false);
-    assert_eq!(focused_widget(&h).as_deref(), Some("keywordShow:Seam long 00"));
+    key(&mut h, "ArrowDown", false);
+    assert_eq!(focused_widget(&h).as_deref(), Some("keywordRow:Seam long 01"));
 }
 
-/// Given a focused row scrolled out of view, when Tab moves the focus on to the row's arrow, then the
-/// arrow has it and is scrolled into view: the row stays built while focus passes between its controls.
+/// Given a focused row scrolled out of view, when the down arrow is pressed, then the next row has the focus and is
+/// scrolled into view.
 #[test]
-fn tab_from_a_row_scrolled_away_moves_to_its_arrow() {
+fn the_down_arrow_from_a_row_scrolled_away_goes_to_the_next_and_shows_it() {
     let mut h = long_list();
     click(&mut h, FILTER);
     // (Create, then the first row: Delete is off with no keyword picked)
@@ -265,14 +257,16 @@ fn tab_from_a_row_scrolled_away_moves_to_its_arrow() {
     for _ in 0..60 {
         h.step();
     }
-    let hit = |h: &Headless| h.app.widget_hits.iter().rev().find(|(name, _)| name == "keywordShow:Seam long 00").map(|(_, hit)| hit.interact_rect);
-    assert!(hit(&h).is_some_and(|r| !r.is_positive()), "the row is out of view: {:?}", hit(&h));
-    key(&mut h, "Tab", false);
-    assert_eq!(focused_widget(&h).as_deref(), Some("keywordShow:Seam long 00"));
+    let hit = |h: &Headless, row: &str| h.app.widget_hits.iter().rev().find(|(name, _)| name == row).map(|(_, hit)| hit.interact_rect);
+    let away = hit(&h, "keywordRow:Seam long 00");
+    assert!(away.is_some_and(|r| !r.is_positive()), "the row is out of view: {away:?}");
+    key(&mut h, "ArrowDown", false);
+    assert_eq!(focused_widget(&h).as_deref(), Some("keywordRow:Seam long 01"));
     // (the scroll glides over a few frames)
     for _ in 0..60 {
         h.step();
     }
-    assert_eq!(focused_widget(&h).as_deref(), Some("keywordShow:Seam long 00"), "and keeps it");
-    assert!(hit(&h).is_some_and(|r| r.is_positive()), "the arrow is scrolled into view: {:?}", hit(&h));
+    assert_eq!(focused_widget(&h).as_deref(), Some("keywordRow:Seam long 01"), "and keeps it");
+    let shown = hit(&h, "keywordRow:Seam long 01");
+    assert!(shown.is_some_and(|r| r.is_positive()), "the row is scrolled into view: {shown:?}");
 }

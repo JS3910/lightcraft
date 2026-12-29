@@ -45,6 +45,8 @@ icons! {
     Activity,
     More,
     Tag,
+    /// A key of the keyboard does this: a key with two teeth.
+    Key,
     Info,
     GridPhoto,
     GridSquare,
@@ -540,6 +542,12 @@ fn paint_with(p: &Painter, rect: Rect, icon: Icon, color: Color32, turn: Option<
         Tag => {
             pen.closed(&[(3.0, 3.5), (10.0, 3.5), (17.0, 10.5), (10.5, 17.0), (3.0, 10.0)]);
             pen.dot(7.0, 7.5, 1.2);
+        }
+        Key => {
+            pen.circle(6.5, 13.5, 3.8);
+            pen.line(&[(9.2, 10.8), (17.0, 3.0)]);
+            pen.line(&[(12.2, 7.8), (14.6, 10.2)]);
+            pen.line(&[(15.2, 4.8), (17.6, 7.2)]);
         }
         Info => {
             pen.circle(10.0, 10.0, 7.5);

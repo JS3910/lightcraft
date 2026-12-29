@@ -4,9 +4,11 @@
 //! The framework has the group as its one stop and does Home and End. It does not know where the members stand, so the
 //! arrow keys come from the member that has the focus ([`Members::add`]) and [`next`] finds where they lead. A member that
 //! can't be used is none: every key passes it.
+//!
+//! All Keywords is such a group too ([`list_at`]), but finds its own way: most of its rows are not drawn.
 
 use craft::behavior::{Arrows, Metrics, NavMove, NavShape, Roving};
-use craft::ui::contract::{Common, Component, Container, ContainerProps, Cx, Props as _, Role, ShowContainer as _};
+use craft::ui::contract::{Access, Common, Component, Container, ContainerProps, Cx, Props as _, Role, ShowContainer as _};
 use craft::ui::runtime::focus::{FocusTarget, focused_rec, request};
 use craft::ui::style::{ComponentStyle, StyleCx};
 use egui::{Id, Rect, Response, Ui};
@@ -98,7 +100,7 @@ fn next(members: &[Rect], at: usize, arrow: NavMove) -> Option<usize> {
 /// what `add` gives, none when nothing was drawn.
 pub(super) fn show_at<R>(ui: &mut Ui, rect: Rect, (name, label): (&str, &str), mut add: impl FnMut(&mut Ui, &mut Members) -> R) -> Option<R> {
     let id = Id::unique(("kw-group", name));
-    let shown = Group::new(label).id(id).show_at(ui, rect.expand(RING_ROOM), |ui, _| {
+    let shown = Group::new(label, false).id(id).show_at(ui, rect.expand(RING_ROOM), |ui, _| {
         let mut members = Members::default();
         let out = add(ui, &mut members);
         if !measuring(ui) {
@@ -107,6 +109,21 @@ pub(super) fn show_at<R>(ui: &mut Ui, rect: Rect, (name, label): (&str, &str), m
         out
     });
     shown.inner
+}
+
+/// Shows the list `name` in `rect`, which the caller reserved, as one Tab stop: `rows` draws the rows it has built, whose
+/// controls join the group and get every key, Home and End too. Tab arrives at the control `arrival`, which is among them.
+/// `label` is what a screen reader calls the list.
+pub(in crate::panels) fn list_at<R>(
+    ui: &mut Ui,
+    rect: Rect,
+    (name, label): (&str, &str),
+    arrives_at: Id,
+    mut rows: impl FnMut(&mut Ui) -> R,
+) -> Option<R> {
+    let id = Id::unique(("kw-group", name));
+    ui.data_mut(|d| d.insert_temp(arrival(id), arrives_at));
+    Group::new(label, true).id(id).show_at(ui, rect.expand(RING_ROOM), |ui, _| rows(ui)).inner
 }
 
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
@@ -123,17 +140,20 @@ struct Group {
     common: Common,
     #[container]
     props: ContainerProps,
+    /// It is a list of rows, not all of them drawn, which do Home and End themselves.
+    list: bool,
 }
 
 impl Group {
-    fn new(label: &str) -> Self {
-        let roving = Roving::new(NavShape::Flat).arrows(Arrows::None);
-        Self { common: Common::new(), props: ContainerProps::new().roving(roving) }.label(label.to_owned())
+    fn new(label: &str, list: bool) -> Self {
+        let roving = Roving::new(NavShape::Flat).arrows(Arrows::None).home_end(!list);
+        Self { common: Common::new(), props: ContainerProps::new().roving(roving), list }.label(label.to_owned())
     }
 }
 
 impl Component for Group {
     const ROLE: Role = Role::GROUP;
+    const ALT_ROLES: &'static [Role] = &[Role::LIST];
     const PARTS: bool = false;
     type Style = GroupStyle;
     type Output = Response;
@@ -144,6 +164,12 @@ impl Component for Group {
 
     fn sense(&self) -> craft::behavior::Sense {
         craft::behavior::Sense::empty()
+    }
+
+    fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
+        if self.list {
+            access.role(Role::LIST);
+        }
     }
 
     fn finish(self, mut cx: Cx<'_, Self>) -> Response {

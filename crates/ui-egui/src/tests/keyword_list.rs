@@ -373,7 +373,7 @@ fn set_keyword_shortcut_names_the_keywords_a_typed_name_has() {
 }
 
 /// A keyword's Use This as Keyword Shortcut makes it the keyword shortcut, and the list marks the
-/// keywords of the keyword shortcut with a +.
+/// keywords of the keyword shortcut with a key sign.
 #[test]
 fn the_keyword_list_sets_and_marks_the_keyword_shortcut() {
     let (mut h, _) = keywords_panel();
@@ -383,12 +383,12 @@ fn the_keyword_list_sets_and_marks_the_keyword_shortcut() {
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordRow:Weddings", "button": "right"}));
     ask(&mut h, "ui.clickWidget", json!({"id": "keywordMenu:useAsShortcut"}));
     assert_eq!(h.app.session.catalog.keyword_shortcut(), ["Weddings"]);
-    assert!(has(&h, "keywordShortcut:Weddings"), "the + after the name");
+    assert!(has(&h, "keywordShortcut:Weddings"), "the key after the name");
     run(&mut h, "keyword.setShortcut", json!({"keywords": "harbor"}));
     assert!(!has(&h, "keywordShortcut:Weddings"), "no longer in the keyword shortcut");
 }
 
-/// A name too long for its row is cut short before the dot and the +, so both stay clear of the
+/// A name too long for its row is cut short before the dot and the key, so both stay clear of the
 /// Show photos arrow.
 #[test]
 fn a_long_keyword_name_leaves_room_for_its_marks() {
