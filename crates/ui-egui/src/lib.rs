@@ -813,12 +813,14 @@ pub struct Caches {
     /// Every burst of the library (pick first), by the view's generation: what a drag in the
     /// Bursts panel compares with, so a frame of the drag builds no index of its own.
     burst_index: Option<(u64, panels::bursts::All)>,
-    /// The Keywording box's chips, by library revision and selection.
+    /// The selection's keywords, by library revision and selection.
     keyword_chips: Option<(u64, u64, std::sync::Arc<Vec<panels::keywords::Chip>>)>,
     /// The Info panel's shown metadata and edit targets.
     info: Option<std::sync::Arc<panels::right::InfoData>>,
     /// How many photos of the library the selection is, by library revision and selection.
     selected_photos: Option<(u64, u64, usize)>,
+    /// The selection's keywords parted into the photographer's own and those of Made with, by library revision and selection.
+    made_with: Option<(u64, u64, std::sync::Arc<panels::keywords::MadeWith>)>,
     /// The Keywording box's chips grouped by the keyword they are inside, by library revision and
     /// selection.
     keyword_groups: Option<(u64, u64, std::sync::Arc<Vec<panels::keywords::Group>>)>,
