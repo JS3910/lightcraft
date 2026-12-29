@@ -56,7 +56,11 @@ fn scrolled_actual_keyword_hit_map_excludes_hidden_rows_and_controls() {
     // The framework's tick is not an egui widget of its own id, so `read_response` cannot find it: the actual
     // response's clipped rect is what the control channel recorded for it in the same pass (`register_response`).
     assert!(tick_hit.interact_rect.is_positive(), "the actual tick has a hit area");
-    assert_eq!(tick_hit.interact_rect, rect(&h, tick).expand(3.0), "receipt and actual control are from synchronized geometry");
+    assert_eq!(
+        tick_hit.interact_rect,
+        rect(&h, tick).expand(super::controls::TICK_ROOM),
+        "receipt and actual control are from synchronized geometry"
+    );
     let mut map = std::collections::BTreeMap::new();
     let mut hidden = 0;
     // built rows clipped away (the one either side of the view): built, yet no hit
@@ -87,7 +91,7 @@ fn scrolled_actual_keyword_hit_map_excludes_hidden_rows_and_controls() {
                 hidden += 1;
                 clipped += 1;
             }
-            // Native checkbox aliases are 13-point hover probes over a 19-point real control.
+            // Native checkbox aliases are hover probes over a larger real control.
             // Resolve the native control explicitly; the SDK alias is its actual response.
             let actual = if prefix == "keywordCheck" {
                 h.view.ctx.read_response(egui::Id::unique(("keyword-list-tick", path.to_lowercase()))).or_else(|| h.view.ctx.read_response(hit.id))

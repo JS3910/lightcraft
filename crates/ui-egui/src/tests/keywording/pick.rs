@@ -86,15 +86,15 @@ fn delete_asks_about_the_picked_keyword() {
 }
 
 // Given a keyword picked by keyboard,
-// when Tab has moved the focus on to another control of the panel,
+// when Shift+Tab has moved the focus back to another control of the panel,
 // then Delete does nothing there: the control with the focus is not the picked row.
 #[test]
 fn delete_on_another_control_does_not_ask_about_the_picked_keyword() {
     let (mut h, ids) = tall();
     let row = tab_to(&mut h, "keywordRow:");
     key(&mut h, "Enter");
-    key(&mut h, "Tab");
-    assert_ne!(focused(&h, "keyword"), Some(row.clone()));
+    ask(&mut h, "ui.key", json!({"key": "Tab", "shift": true}));
+    assert_eq!(focused(&h, "keywordList:").as_deref(), Some("keywordList:delete"));
     key(&mut h, "Delete");
     assert!(photos_are_safe(&h, &ids));
     assert_eq!(picked(&h), row.strip_prefix("keywordRow:"));

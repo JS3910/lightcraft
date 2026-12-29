@@ -406,6 +406,21 @@ In All Keywords, `keywordListHint` is the line over the rows that says what a ti
 has no rows. `keywordList:create` is New Keyword… and `keywordList:delete` is Delete Keyword from Library…, which can't be
 used until a keyword is picked.
 
+A row of All Keywords, `keywordRow:<keyword>`, has these inside it, each followed by the keyword's whole path:
+
+| Widget | | |
+|---|---|---|
+| `keywordRowToggle:` | The triangle | There only when keywords are inside it |
+| `keywordCheck:` | The tick box | Can't be used while no photo is selected |
+| `keywordDefault:` | The dot after its name: new keywords go inside it | There only then |
+| `keywordShortcut:` | The key after its name: it is part of the keyword shortcut | There only then |
+| `keywordShow:` | The arrow, Show Photos with Keyword | |
+| `keywordInside:` | A check with the number of keywords ticked inside it | There only on a closed level with some |
+| `keywordCount:` | How many photos have it | |
+
+The list is one Tab stop. With the focus on a row, `ui.key` with `ArrowUp`, `ArrowDown`, `Home` and `End` goes to another row,
+built or not, `ArrowRight` and `ArrowLeft` open and close its level, `Space` ticks and `Enter` picks.
+
 In Your Keyword Set:
 
 | Widget | | |

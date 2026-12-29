@@ -1,31 +1,42 @@
 //! Actual All Keywords controls on the SDK component pipeline, not native focus proxies.
-//! Separate leaf controls retain native Tab order (row, disclosure, enabled tick, arrow).
+//! The controls of every row are members of one group, a single Tab stop, and report the keys that go between rows.
 use std::ops::Deref;
 
-use craft::behavior::{Metrics, PressPhase, Sense};
-use craft::ui::contract::{Common, Component, Cx, NoValue, Outcome, PaintUi, Pointer as _, Props as _, Role, Show as _};
+use craft::behavior::{Metrics, NavMove, PressPhase, Sense};
+use craft::keymap::{Chord, Key};
+use craft::ui::contract::{Common, Component, Cx, Focus as _, NoValue, Outcome, PaintUi, Pointer as _, Props as _, Role, Show as _};
 use craft::ui::runtime::access::{Access, SetPosition};
+use craft::ui::runtime::focus::{ActivateKeys, FocusShape, KeyUse};
 use craft::ui::style::{ComponentStyle, Flags, FocusLook, StyleCx};
 use egui::{Color32, Rect, Response, Shape, Stroke, StrokeKind, Ui, vec2};
 
 use super::Tick;
 use crate::theme::Tokens;
+use crate::widgets::{member_keys, take_step};
+
+/// The tick box stands this far inside the area that takes its clicks.
+pub(super) const TICK_ROOM: f32 = 5.0;
+
+/// The key that ticks the focused row.
+const SPACE: &[Chord] = &[Chord::plain(Key::Space)];
 
 #[derive(Clone, Copy)]
 pub(super) enum Face {
     /// `place`: the row's place in the whole list, rows out of view and not built too, so screen
     /// readers can say how long the list is.
+    /// `state`: whether the photos have its keyword, for a screen reader on the row.
     Row {
         selected: bool,
         place: SetPosition,
+        state: Tick,
     },
     Disclosure {
         open: bool,
         can_fold: bool,
     },
+    /// `on`: there are photos to tick for.
     Check {
         state: Tick,
-        inside: bool,
         on: bool,
     },
     Arrow {
@@ -50,6 +61,10 @@ struct KeywordControl {
     face: Face,
     tokens: Tokens,
     opacity: f32,
+    /// The key pressed on it in this pass that goes to another row, or opens or closes this one.
+    step: Option<NavMove>,
+    /// Space was pressed on the row in this pass.
+    space: bool,
 }
 
 impl Component for KeywordControl {
@@ -73,11 +88,32 @@ impl Component for KeywordControl {
         sense
     }
 
+    fn keys(&self) -> KeyUse {
+        member_keys(match self.face {
+            Face::Row { .. } => Self::KEYS.with_activate(ActivateKeys::Enter).with_claims(SPACE),
+            _ => Self::KEYS,
+        })
+    }
+
+    fn update(&mut self, cx: &mut Cx<'_, Self>) {
+        cx.join_roving();
+        self.step = take_step(cx);
+        if matches!(self.face, Face::Row { .. }) {
+            self.space = cx.take_claimed(Chord::plain(Key::Space));
+            let r = super::face(cx.rect);
+            cx.focus_shape(FocusShape::Polygon(vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()]));
+        }
+    }
+
     fn flags(&self) -> Flags {
+        let ticked = |state: Tick| match state {
+            Tick::All => Flags::CHECKED,
+            Tick::Some => Flags::MIXED,
+            Tick::No => Flags::empty(),
+        };
         match self.face {
-            Face::Row { selected: true, .. } => Flags::SELECTED,
-            Face::Check { state: Tick::All, .. } => Flags::CHECKED,
-            Face::Check { state: Tick::Some, .. } => Flags::MIXED,
+            Face::Row { selected, state, .. } => ticked(state) | if selected { Flags::SELECTED } else { Flags::empty() },
+            Face::Check { state, .. } => ticked(state),
             _ => Flags::empty(),
         }
     }
@@ -116,31 +152,24 @@ impl Component for KeywordControl {
             Face::Disclosure { open, can_fold } => {
                 shapes.push(chevron(r, open, if hover && can_fold { ink(t.text) } else { ink(t.text_dim) }));
             }
-            Face::Check { state, inside, on } => {
-                // The real hit rect includes the native 3-point slop around the 13-point box.
-                let boxr = r.shrink(3.0);
-                let edge = if on { ink(t.text_label) } else { ink(t.text_dim).gamma_multiply(0.5) };
-                match state {
-                    Tick::All => {
-                        shapes.push(Shape::rect_filled(boxr, 2.0, ink(t.accent)));
-                        shapes.push(Shape::line(
-                            vec![boxr.left_center() + vec2(2.5, 0.0), boxr.center_bottom() + vec2(-1.0, -3.0), boxr.right_top() + vec2(-2.5, 3.0)],
-                            Stroke::new(1.6, ink(t.on_accent)),
-                        ));
-                    }
-                    Tick::Some => {
-                        shapes.push(Shape::rect_stroke(boxr, 2.0, Stroke::new(1.0, edge), StrokeKind::Inside));
-                        shapes.push(Shape::line_segment(
-                            [boxr.left_center() + vec2(3.0, 0.0), boxr.right_center() - vec2(3.0, 0.0)],
-                            Stroke::new(1.6, ink(t.text)),
-                        ));
-                    }
-                    Tick::No => {
-                        shapes.push(Shape::rect_stroke(boxr, 2.0, Stroke::new(1.0, edge), StrokeKind::Inside));
-                        if inside {
-                            shapes.push(Shape::circle_filled(boxr.center(), 2.5, ink(t.text)));
-                        }
-                    }
+            Face::Check { state, on } => {
+                let boxr = r.shrink(TICK_ROOM);
+                // (filled: on the photos, on all of them or on some)
+                let mark = match state {
+                    Tick::All => Some(vec![vec2(3.0, 7.2), vec2(5.8, 10.0), vec2(11.0, 4.4)]),
+                    Tick::Some => Some(vec![vec2(3.5, 7.0), vec2(10.5, 7.0)]),
+                    Tick::No => None,
+                };
+                if let Some(mark) = mark {
+                    shapes.push(Shape::rect_filled(boxr, 3.0, ink(t.accent)));
+                    shapes.push(Shape::line(mark.into_iter().map(|by| boxr.min + by).collect(), Stroke::new(1.6, ink(t.on_accent))));
+                } else {
+                    let edge = match (on, hover) {
+                        (false, _) => ink(t.text_dim).gamma_multiply(0.5),
+                        (true, false) => ink(t.text_label),
+                        (true, true) => ink(t.text),
+                    };
+                    shapes.push(Shape::rect_stroke(boxr, 3.0, Stroke::new(1.0, edge), StrokeKind::Inside));
                 }
             }
             Face::Arrow { revealed } => {
@@ -161,7 +190,8 @@ impl Component for KeywordControl {
         } else {
             0
         };
-        ControlOutput { response: cx.response.clone(), clicks, cancelled: matches!(cx.press().phase, PressPhase::Cancel { .. }) }
+        let cancelled = matches!(cx.press().phase, PressPhase::Cancel { .. });
+        ControlOutput { response: cx.response.clone(), clicks, cancelled, step: self.step, space: self.space }
     }
 }
 
@@ -178,6 +208,10 @@ pub(super) struct ControlOutput {
     pub response: Response,
     /// The actual control's captured press was cancelled (Escape, focus loss or removal).
     pub cancelled: bool,
+    /// The key pressed on it that goes to another row, or opens or closes its own.
+    pub step: Option<NavMove>,
+    /// Space was pressed on the row.
+    pub space: bool,
     clicks: u32,
 }
 
@@ -190,6 +224,10 @@ impl ControlOutput {
     }
     pub fn on_hover_text(mut self, text: impl Into<egui::WidgetText>) -> Self {
         self.response = self.response.on_hover_text(text);
+        self
+    }
+    pub fn on_disabled_hover_text(mut self, text: impl Into<egui::WidgetText>) -> Self {
+        self.response = self.response.on_disabled_hover_text(text);
         self
     }
 }
@@ -210,10 +248,10 @@ impl Outcome for ControlOutput {
 
 pub(super) fn show(ui: &mut Ui, widget: &str, rect: Rect, face: Face, label: String, enabled: bool) -> ControlOutput {
     let t = Tokens::get(ui.ctx());
-    let control = KeywordControl { common: Common::new(), focus: t.focus, face, tokens: t, opacity: ui.opacity() };
+    let control = KeywordControl { common: Common::new(), focus: t.focus, face, tokens: t, opacity: ui.opacity(), step: None, space: false };
     let shown = control.label(label).id(egui::Id::unique(widget)).enabled(enabled && ui.is_enabled()).show_at(ui, rect);
     if !super::measuring(ui) {
-        let visual = if matches!(face, Face::Check { .. }) { rect.shrink(3.0) } else { rect };
+        let visual = if matches!(face, Face::Check { .. }) { rect.shrink(TICK_ROOM) } else { rect };
         crate::widgets::register_response(widget, visual, &shown.response);
     }
     shown
