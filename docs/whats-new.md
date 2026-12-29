@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+### A clearer Keywords panel
+- The Keywords panel is divided into boxes that say what they are for: **On This Photo**, **Your Keyword Set**,
+  **Suggestions**, **Tag Photos by Clicking** and **All Keywords**. All but the first fold by their titles. The panel also
+  opens with no photo selected.
+- The keywords on the selected photos are blue capsules, and one that only some of them have says how many, such as
+  "1 of 2". × takes a keyword off, and a click on its name opens a menu.
+- **Edit as Text** shows those keywords as one text to change, copy or paste. Return, **Done** or a click elsewhere applies
+  it, Esc gives it up. It takes the place of the buttons Enter Keywords, Keywords, & Containing and Will Export, which are
+  gone. What exported files carry has not changed.
+- Typing the name of a keyword you already have uses that keyword: with Places › Italy › Rome in the library, "rome" no
+  longer makes a second Rome at the top level. If you do want another one, take **New keyword** at the end of the list.
+- A keyword set shows nine fixed places with their Alt keys, with a check on a keyword all selected photos have and a dash
+  on one only some have. One window makes, edits and duplicates sets, offers your library's keywords and can fill empty
+  places with the keywords you added last. Deleting a set asks first.
+- With **No set** chosen, Alt+1 to Alt+9 (⌥1 to ⌥9 on a Mac) give the nine keywords you added last. They are listed under
+  **Recently added**, in Suggestions.
+- Suggestions stay where they are while you click them, and a second click takes back the first. They no longer offer the
+  names of models, LoRAs and embeddings read from generated pictures.
+- What an image generator made a picture with stands apart from your own keywords, under **Made with**: the model, each LoRA
+  with its strength and the embeddings. A click on a name shows all photos with it.
+- **Tag Photos by Clicking** is the former keyword painter: choose a keyword, press **Start**, and every photo you click in
+  the grid gets it, or loses it when it has it. A bar above the grid says that tagging is on, and photos that have the
+  keyword carry a check. Tagging waits while you are outside the grid; **Stop** or Esc in the grid ends it.
+- **All Keywords** is the former Keyword List. A line over its rows says what a tick does, and a closed level shows how many
+  keywords are ticked inside it. "Keyword tags" are now called keywords everywhere.
+- The left sidebar's keyword section is headed **By Keyword**, and its rows say that a click shows the photos with that
+  keyword. Your saved sidebar arrangement stays as it is.
+- Changing keywords says what happened, such as "Added Museum · 3 photos", also from the keyboard with the panel closed. Paste
+  Metadata does so too. Adding a keyword that every selected photo has makes no empty Undo step.
+- Delete and Backspace in the Keywords panel no longer reach the photo. On one of the photos' keywords they take that
+  keyword off, and with a keyword highlighted in All Keywords they ask to delete that keyword from the library.
+- After a mouse click in the panel the arrow keys still move between photos, a double-click counts as one click, and what
+  you clicked stays under the pointer. With the keyboard, Tab goes from group to group and the arrow keys move inside one.
+- Holding Esc down ends one thing, as a short press does, anywhere in the app.
+
 ### Delete from Disk no longer erases very large files on Windows
 - A file larger than the Recycle Bin of its drive may hold was erased for good and reported as moved to the bin. It
   now stays where it is, with its photo, and the message says why. The limit is set per drive in the Recycle Bin's

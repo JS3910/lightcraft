@@ -357,7 +357,7 @@ The titles that fold a box, for `ui.clickWidget` (the folds are `foldedSections`
 | `section:keywordSuggestions` | Suggestions | Added; not there without a photo |
 | `kwSuggest:<keyword>` | A row of Suggestions, by the keyword's whole path | Now also the rows of Recently added, which were not in this box before. A clicked row stays, with a check; a second click takes the keyword off the photos the first one gave it to |
 | `kwRecent:<n>` | The row of Recently added that Alt+n acts on | Added; the same row as its `kwSuggest:<keyword>`, only there while no keyword set is chosen |
-| `kwSuggestMore`, `kwSuggestFewer` | Show N More, Show Fewer | Added; only there with more than six suggestions. The choice is `keywordSuggestionsAll` in the UI state |
+| `kwSuggestMore`, `kwSuggestFewer` | Show N More, Show Fewer | Added; only there with more than six suggestions. One button, `button:keywordSuggestMore`, by what it says now. The choice is `keywordSuggestionsAll` in the UI state |
 | `section:keywordTagging` | Tag Photos by Clicking | Added |
 | `section:keywordList` | All Keywords | |
 
@@ -413,9 +413,9 @@ A row of All Keywords, `keywordRow:<keyword>`, has these inside it, each followe
 | `keywordRowToggle:` | The triangle | There only when keywords are inside it |
 | `keywordCheck:` | The tick box | Can't be used while no photo is selected |
 | `keywordDefault:` | The dot after its name: new keywords go inside it | There only then |
-| `keywordShortcut:` | The key after its name: it is part of the keyword shortcut | There only then |
+| `keywordShortcut:` | The key after its name (before, a plus): it is part of the keyword shortcut | There only then |
 | `keywordShow:` | The arrow, Show Photos with Keyword | |
-| `keywordInside:` | A check with the number of keywords ticked inside it | There only on a closed level with some |
+| `keywordInside:` | A check with the number of keywords ticked inside it | New meaning: there only on a closed level with some. Before, it was a dot in an empty tick box |
 | `keywordCount:` | How many photos have it | |
 
 The list is one Tab stop. With the focus on a row, `ui.key` with `ArrowUp`, `ArrowDown`, `Home` and `End` goes to another row,

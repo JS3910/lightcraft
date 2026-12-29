@@ -202,6 +202,7 @@ establish OS keyboard delivery or cross-platform acceptance.
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-29 | minor | KEYC-METADATA, LRC-LIB-KEYWORDS, LR-BEHAV-ACCESS: the Keywords panel in titled boxes, with Edit as Text in place of its four views, Tag Photos by Clicking for the keyword painter, All Keywords for the Keyword List, and its mouse, Delete and Tab rules |
 | 2026-11-29 | patch | Settings ▸ General: Language is a boxed dropdown (as Export ▸ Resize to is) and When importing a Lightroom catalog a dropdown, instead of rows of buttons |
 | 2026-11-25 | patch | Export dialog: Format, Amount and Metadata are a dropdown beside their label, and Color space and Sharpen a boxed dropdown as Resize to is, instead of rows of buttons; the dialog keeps its width |
 | 2026-11-09 | minor | Add to Album follows the sidebar folder order on both menus (#3525). Deep branches are bounded, user names stay literal, and the control menu tree documents its optional submenu ID. Ranked gaps and feature counts are unchanged. |
