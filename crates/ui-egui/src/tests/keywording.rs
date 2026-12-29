@@ -5,6 +5,7 @@ mod boxes;
 mod clicks;
 mod dialogs;
 mod edit_text;
+mod groups;
 mod keys;
 mod list;
 mod made_with;

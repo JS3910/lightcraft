@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::model::{capsule_name, spoken_name};
 use super::suggestions::{own_name, shared_names};
-use super::{Chip, boxes, hold, mouse, note};
+use super::{Chip, boxes, group, hold, mouse, note};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::state::Dialog;
@@ -200,9 +200,25 @@ fn places(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId], set: &Key
     let fits = places.iter().all(|p| measure(&p.whole_name()) <= half - NAME_X - MARK_ROOM);
     let (columns, place_w) = if fits { (2, half) } else { (1, width) };
     let (_, area) = ui.allocate_space(vec2(width, PLACES.div_ceil(columns) as f32 * (PLACE_H + GAP) - GAP));
-    for (i, place) in places.iter().enumerate() {
-        let at = vec2((i % columns) as f32 * (place_w + GAP), (i / columns) as f32 * (PLACE_H + GAP));
-        place.show(app, ui, Rect::from_min_size(area.min + at, vec2(place_w, PLACE_H)), selection, &set.name);
+    let clicked = group::show_at(ui, area, ("set", set.name.as_str()), |ui, members| {
+        let mut clicked = None;
+        for (i, place) in places.iter().enumerate() {
+            let at = vec2((i % columns) as f32 * (place_w + GAP), (i / columns) as f32 * (PLACE_H + GAP));
+            if place.show(app, ui, Rect::from_min_size(area.min + at, vec2(place_w, PLACE_H)), (selection, set.name.as_str()), members) {
+                clicked = Some(place.n);
+            }
+        }
+        clicked
+    });
+    if let Some(n) = clicked.flatten()
+        && !measuring(ui)
+    {
+        // (held down, the key would take back what it did)
+        crate::shortcuts::use_up_held_keys(ui.ctx());
+        hold::clicked(ui.ctx(), hold::Part::Set);
+        if let Err(e) = app.run("keyword.toggleFromSet", json!({"index": n})) {
+            app.toast_error(ui.ctx(), e);
+        }
     }
 }
 
@@ -238,8 +254,9 @@ impl Place {
         self.chip.is_some() && !self.on()
     }
 
-    /// Shows the place of the set `set` in `rect`. A click does what its key does, to the photos of `selection`.
-    fn show(&self, app: &mut LightcraftApp, ui: &mut Ui, rect: Rect, selection: &[PhotoId], set: &str) {
+    /// Shows the place of the set `set` in `rect`, as one of `members`. True when it is clicked, which does what its key
+    /// does, to the photos of `selection`.
+    fn show(&self, app: &LightcraftApp, ui: &mut Ui, rect: Rect, (selection, set): (&[PhotoId], &str), members: &mut group::Members) -> bool {
         let generation = app.session.library_generation();
         let active = app.session.active();
         // As on the rows of Suggestions, a press begun for one library, selection or active photo never lands on another.
@@ -249,7 +266,7 @@ impl Place {
             let shown = area.widget(format!("kwSetEmpty:{}", self.n)).enabled(false).show_at(ui, rect);
             self.face(ui, rect, false);
             shown.face_under_ring();
-            return;
+            return false;
         }
         let shown = HitArea::new(spoken_name(&self.keyword), id)
             .widget(format!("kwSet:{}", self.n))
@@ -258,11 +275,13 @@ impl Place {
             .shortcut(key(ui, self.n))
             .enabled(self.usable)
             .ring_outside()
+            .member()
             .show_at(ui, rect);
+        members.add(self.n, &shown.response, rect, shown.arrow);
         self.face(ui, rect, self.usable && shown.hovered());
         shown.face_under_ring();
         if measuring(ui) {
-            return;
+            return false;
         }
         if self.on() {
             register_response(format!("kwSetOn:{}", self.n), rect, &shown.response);
@@ -276,13 +295,7 @@ impl Place {
         }
         let clicked = self.usable && shown.clicked() && mouse::once(&shown.response);
         let _ = shown.response.on_hover_text(&tip).on_disabled_hover_text(&tip);
-        if !clicked || app.session.library_generation() != generation || app.session.active() != active || app.session.selected() != selection {
-            return;
-        }
-        hold::clicked(ui.ctx(), hold::Part::Set);
-        if let Err(e) = app.run("keyword.toggleFromSet", json!({"index": self.n})) {
-            app.toast_error(ui.ctx(), e);
-        }
+        clicked && app.session.library_generation() == generation && app.session.active() == active && app.session.selected() == selection
     }
 
     /// What the tooltip and a screen reader say of the place besides its keyword.
