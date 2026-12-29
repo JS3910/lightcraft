@@ -9,11 +9,11 @@ use craft::ui::style::TypeRole;
 use craft::ui::text::TextField;
 use egui::{Align2, Rect, pos2, vec2};
 use lightcraft_catalog::Catalog;
-use lightcraft_catalog::keywords::{SeveralKeywords, clean, same};
-use lightcraft_engine::cmd::keywords::recently_added;
+use lightcraft_catalog::keywords::{SeveralKeywords, clean, one_line, same};
 
 use super::offers::{OfferList, typed_levels};
 use super::set::PLACES;
+use super::suggestions::own_name;
 use crate::LightcraftApp;
 use crate::theme::Tokens;
 use crate::widgets::{measuring, register_response};
@@ -57,22 +57,32 @@ impl Slots<'_> {
         escaped
     }
 
-    /// Puts the keywords added last, in their order, on the empty places: those that are on no place yet. Whether there
-    /// were any to put.
-    pub(crate) fn fill_from_recent(&mut self, app: &LightcraftApp) -> bool {
-        let catalog = &app.session.catalog;
-        let there: Vec<String> =
-            self.slots.iter().zip(self.given.iter()).map(|(text, given)| meant(catalog, text, given).unwrap_or_else(|_| clean(text))).collect();
-        let mut recent = recently_added(&app.session).iter().filter(|k| !there.iter().any(|t| same(t, k)));
-        let mut filled = false;
-        for (text, given) in self.slots.iter_mut().zip(self.given.iter_mut()).filter(|(text, _)| clean(text).is_empty()) {
-            let Some(k) = recent.next() else { break };
-            text.clone_from(k);
-            given.clone_from(k);
-            filled = true;
+    /// Puts `fills` on their places. What is said about it, because the places are away from the focus.
+    pub(crate) fn fill(&mut self, fills: &Fills) -> String {
+        for (at, k) in fills {
+            if let (Some(text), Some(given)) = (self.slots.get_mut(*at), self.given.get_mut(*at)) {
+                text.clone_from(k);
+                given.clone_from(k);
+            }
         }
-        filled
+        let names: Vec<_> = fills.iter().map(|(_, k)| one_line(own_name(k))).collect();
+        crate::i18n::tr_format!("Filled from Recently Added: {keywords}", keywords = names.join(", "))
     }
+}
+
+/// Keywords for empty places, each with the index of its place.
+pub(crate) type Fills = Vec<(usize, String)>;
+
+/// What Fill from Recently Added puts on the empty places: the keywords added last (`recent`), in their order, that are
+/// on no place yet. Reading typed names can go through the whole library: a frame asks `Caches::set_fills`.
+pub(crate) fn fills(catalog: &Catalog, slots: &[String], given: &[String], recent: &[String]) -> Fills {
+    let empty: Vec<usize> = slots.iter().enumerate().filter(|(_, text)| clean(text).is_empty()).map(|(at, _)| at).collect();
+    if empty.is_empty() || recent.is_empty() {
+        return Vec::new();
+    }
+    let there: Vec<String> = slots.iter().zip(given).map(|(text, given)| meant(catalog, text, given).unwrap_or_else(|_| clean(text))).collect();
+    let new = recent.iter().filter(|k| !there.iter().any(|t| same(t, k)));
+    empty.into_iter().zip(new.cloned()).collect()
 }
 
 /// The keywords of the editor's places, each the one its text means. The error is the first name several keywords have.

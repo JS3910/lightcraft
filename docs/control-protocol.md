@@ -420,8 +420,9 @@ In Your Keyword Set:
 | `kwSetEmpty:<n>` | An empty place | Can't be used |
 
 New, Edit and Duplicate Set… open one dialog: `field:keywordSetName`, `field:keywordSetSlot:<n>` for place 1 to 9, and
-`button:keywordSetFill`, Fill from Recently Added, which can't be used when it would add nothing. The offers of a place are
-`kwComplete:<path>` and `kwCompleteCreate`, as under `field:keyword`; while they show, `Escape` closes them and not the dialog.
+`button:keywordSetFill`, Fill from Recently Added, which can't be used when it would add nothing; a message names the
+keywords it put there. The offers of a place are `kwComplete:<path>` and `kwCompleteCreate`, as under
+`field:keyword`; while they show, `Escape` closes them and not the dialog.
 In the dialog's state (`keywordSet`) `given` holds, for each place, the keyword that was put there whole; other text is read
 as typed. Removed: `check:keywordSetAsNew` and `as_new`. `ui.dialog.confirm` keeps the dialog open when it is refused.
 

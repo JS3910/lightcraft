@@ -48,11 +48,13 @@ fn body(app: &mut LightcraftApp, ui: &mut egui::Ui, draft: &mut Draft) -> bool {
     let mut places = Slots { slots: &mut draft.slots, given: &mut draft.given };
     let escaped = places.show(app, ui);
     ui.add_space(gap.stack);
-    let can_fill = Slots { slots: &mut places.slots.clone(), given: &mut places.given.clone() }.fill_from_recent(app);
-    let fill = Button::new(crate::i18n::tr("Fill from Recently Added")).id_salt("keyword-set-fill").enabled(can_fill).show(ui);
+    let recent = lightcraft_engine::cmd::keywords::recently_added(&app.session);
+    let fills = app.caches.set_fills(&app.session.catalog, places.slots, places.given, recent);
+    let fill = Button::new(crate::i18n::tr("Fill from Recently Added")).id_salt("keyword-set-fill").enabled(!fills.is_empty()).show(ui);
     register("button:keywordSetFill", &fill.response);
     if fill.clicked() && !crate::widgets::measuring(ui) {
-        places.fill_from_recent(app);
+        let said = places.fill(&fills);
+        app.toast(ui.ctx(), said);
     }
     name.escaped || escaped
 }

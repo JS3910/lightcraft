@@ -35,7 +35,7 @@ pub(crate) use model::{Chip, Group, chips, distinct, grouped};
 pub(crate) use offers::{Offers, offers, several};
 pub use on_photo::JustAdded;
 pub(crate) use on_photo::{before_adding, note_added};
-pub(crate) use slots::{Slots, offering, typed_slots};
+pub(crate) use slots::{Fills, Slots, fills, offering, typed_slots};
 pub(crate) use suggestions::HeldSuggestions;
 
 use craft::ui::contract::Show as _;

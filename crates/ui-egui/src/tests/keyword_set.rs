@@ -114,7 +114,8 @@ fn a_new_set_starts_empty_and_becomes_the_chosen_one() {
 }
 
 /// Fill from Recently Added puts the keywords added last on the empty places, and leaves out one that is on a place already,
-/// typed by its name. What it puts there stays that keyword, also one the library no longer has.
+/// typed by its name. What it puts there stays that keyword, also one the library no longer has. Screen readers hear which
+/// they are. An open editor does not work out again and again what there is to fill.
 #[test]
 fn a_new_set_is_filled_from_recently_added() {
     let mut h = keywords_panel();
@@ -125,8 +126,20 @@ fn a_new_set_is_filled_from_recently_added() {
     ask(&mut h, "ui.text", json!({"text": "Mine"}));
     type_on(&mut h, 2, "weddings");
     ask(&mut h, "ui.key", json!({"key": "Tab"}));
+    let worked_out = |h: &Headless| h.app.caches.set_fills.clone().expect("kept").2;
+    let before = worked_out(&h);
+    h.step();
+    assert!(std::sync::Arc::ptr_eq(&before, &worked_out(&h)));
     click(&mut h, "button:keywordSetFill");
     let (_, slots) = draft(&h);
+    let put: Vec<&str> = slots.iter().filter(|k| !k.is_empty() && *k != "weddings").map(|k| k.rsplit('|').next().unwrap()).collect();
+    let message = said(&h);
+    assert!(message.ends_with(&put.join(", ")), "{message}");
+    h.view.ctx.enable_accesskit();
+    h.step();
+    let tree = h.view.accesskit.as_ref().expect("AccessKit is on");
+    let live = |n: &egui::accesskit::Node| n.value() == Some(message.as_str()) && n.live() == Some(egui::accesskit::Live::Polite);
+    assert!(tree.nodes.iter().any(|(_, n)| live(n)), "announced");
     assert_eq!(slots[1], "weddings", "what was typed stays");
     let mut filled: Vec<&str> = slots.iter().map(String::as_str).filter(|k| !k.is_empty()).collect();
     assert_eq!(filled[0], "Oslo", "the last one added comes first");

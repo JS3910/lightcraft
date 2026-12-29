@@ -840,6 +840,8 @@ pub struct Caches {
     /// What the Add keyword box offers for the text typed in it, by library revision, the
     /// selection's keywords and that text.
     completions: Option<(u64, u64, std::sync::Arc<panels::keywords::Offers>)>,
+    /// What Fill from Recently Added would put on the places of the keyword set editor.
+    set_fills: Option<(u64, u64, std::sync::Arc<panels::keywords::Fills>)>,
     counts: Option<(u64, LibraryCounts)>,
     date_groups: Option<(u64, std::sync::Arc<Vec<lightcraft_catalog::DateGroup>>)>,
     /// When every library photo's file was last handed to the background checks for the Missing
