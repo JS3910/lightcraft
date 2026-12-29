@@ -412,12 +412,19 @@ In Your Keyword Set:
 |---|---|---|
 | `keywordSetCombo` | The set chooser | There only when a set is made |
 | `keywordSetChoice:<set>`, `keywordSetNone` | A set, and No set, in the open chooser | Added. No set is what `keyword.sets` calls Recent Keywords |
-| `keywordSetMenu:new`, `:edit`, `:save`, `:delete` | New Set…, Edit Set…, Save Current Keywords as Set…, Delete, in the open chooser | `:new` added; `:edit` and `:delete` are there only while a set is chosen |
+| `keywordSetMenu:new`, `:edit`, `:duplicate`, `:delete` | New Set…, and Edit, Duplicate and Delete the chosen set, in the open chooser | `:new` and `:duplicate` added; all but `:new` are there only while a set is chosen. `:delete` asks first, `keyword.deleteSet` doesn't. Removed: `:save` |
 | `button:keywordSetNew` | New Set… | Added: there before any set is made, instead of the chooser |
 | `button:keywordSetEdit` | Edit Set… | Added: there while the chosen set is empty |
 | `kwSet:<n>` | The keyword on place 1 to 9 | There only while a set is chosen. A click does what `keyword.toggleFromSet` does |
 | `kwSetOn:<n>`, `kwSetSome:<n>` | The same, there only while every, or not every, selected photo has it | |
 | `kwSetEmpty:<n>` | An empty place | Can't be used |
+
+New, Edit and Duplicate Set… open one dialog: `field:keywordSetName`, `field:keywordSetSlot:<n>` for place 1 to 9, and
+`button:keywordSetFill`, Fill from Recently Added, which can't be used when it would add nothing; a message names the
+keywords it put there. The offers of a place are `kwComplete:<path>` and `kwCompleteCreate`, as under
+`field:keyword`; while they show, `Escape` closes them and not the dialog.
+In the dialog's state (`keywordSet`) `given` holds, for each place, the keyword that was put there whole; other text is read
+as typed. Removed: `check:keywordSetAsNew` and `as_new`. `ui.dialog.confirm` keeps the dialog open when it is refused.
 
 Without a selected photo the panel shows too: `field:keyword` and the keywords' own widgets are not there, and the
 set's places (`kwSet:<n>`) are, but can't be used.

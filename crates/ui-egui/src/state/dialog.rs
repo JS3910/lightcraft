@@ -266,16 +266,22 @@ pub enum Dialog {
         #[serde(default)]
         reveal: bool,
     },
-    /// Edit Keyword Set: a set's name and its nine slots (an empty one is an empty slot). `replaces`:
-    /// the set being edited (renamed when the name changes); `None` saves a new set (from Recent
-    /// Keywords).
+    /// New, Edit or Duplicate Keyword Set: a set's name and its nine slots (an empty one is an empty slot). `replaces`:
+    /// the set being edited (renamed when the name changes); `None` saves a new set.
     KeywordSet {
         replaces: Option<String>,
         name: String,
         slots: Vec<String>,
-        /// Save as a new set, leaving the edited one (Lightroom Classic's Save as New Preset).
+        /// For each slot the keyword it was given whole, not typed: while its text is that one, Save takes it as it is.
         #[serde(default)]
-        as_new: bool,
+        given: Vec<String>,
+        /// A new set that starts as a copy of another.
+        #[serde(default)]
+        duplicate: bool,
+    },
+    /// Delete a keyword set, after asking: Undo doesn't bring it back.
+    DeleteKeywordSet {
+        name: String,
     },
     /// Move a keyword inside `parent` (`None`: the top level) where one of its name is already:
     /// asks before merging the two.

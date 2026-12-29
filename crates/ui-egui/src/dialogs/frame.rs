@@ -194,6 +194,7 @@ pub fn confirm_style(dlg: &Dialog) -> ConfirmStyle {
         Dialog::ConfirmDelete { .. }
         | Dialog::DeleteFromDisk { .. }
         | Dialog::DeleteKeyword { .. }
+        | Dialog::DeleteKeywordSet { .. }
         | Dialog::DeleteEffects { .. }
         | Dialog::DeleteProfileGroup { .. }
         | Dialog::DeletePresetGroup { .. }

@@ -1057,9 +1057,11 @@ pub(crate) const VARIABLE_LABELS: &[&str] = &[
     "Add to All Selected Photos",
     "Set name",
     "Edit Set…",
+    "New Keyword Set",
     "Edit Keyword Set",
+    "Duplicate Keyword Set",
+    "Delete Keyword Set",
     "A keyword set needs a name",
-    "Save as a new set",
     "Import Keywords…",
     "Export Keywords…",
 ];

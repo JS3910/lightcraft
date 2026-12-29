@@ -211,7 +211,7 @@ Wherever a keyword is typed (the Add keyword box, Edit as Text, Tag Photos by Cl
 Keyword Shortcut), its own name is enough: with `Places|Italy|Rome` in the library, `rome` is that keyword. A whole
 path comes first, then the one keyword with that name, whatever its case. When several keywords have the name, the
 Add keyword box and Tag Photos by Clicking keep their list open to pick one, and the other fields name the paths and
-wait for one of them. A name
+wait for one of them (the places in the keyword set editor have the list too, while their text is typed). A name
 no keyword has is a new keyword, inside the keyword new ones go in if there is one. To make a second keyword of a name
 the library has, take the last line of such a list, New keyword “rome”, with a click or `↓` and
 `Return`. Commands take whole paths and do not look for a keyword by its name; the text of `keyword.setShortcut` is
@@ -227,7 +227,8 @@ added.
 `⌥0` makes the next keyword set current and `⌥⇧0` the previous one (`Alt+0` / `Alt+Shift+0`), in the order of the chooser
 at the top of Your Keyword Set: the saved sets, then No set. After No set comes the first set again, and before the first
 set comes No set; with no saved sets the keys do nothing. The chooser also has New Set…, which starts with nine empty
-places. The shortcut list does not say what happens past either end; wrapping around is LightCraft's choice. The same
+places and can fill them from Recently added, and Edit, Duplicate and Delete for the chosen set; Delete asks first, because
+Undo doesn't bring a set back. The shortcut list does not say what happens past either end; wrapping around is LightCraft's choice. The same
 steps are the Next / Previous Keyword Set commands (`keyword.nextSet`, `keyword.previousSet`), which return what
 `keyword.sets` returns: there No set is still called Recent Keywords. `keyword.useSet` takes both names. Both keys can be
 reassigned in Help → Keyboard Shortcuts.

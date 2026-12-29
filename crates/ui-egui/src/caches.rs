@@ -1005,6 +1005,28 @@ impl Caches {
             }
         }
     }
+    /// What Fill from Recently Added would put on the keyword set editor's places (see [`panels::keywords::fills`]):
+    /// asked for on every frame the editor is open, and reading a typed name can look through every photo's keywords.
+    pub(crate) fn set_fills(
+        &mut self,
+        cat: &lightcraft_catalog::Catalog,
+        slots: &[String],
+        given: &[String],
+        recent: &[String],
+    ) -> std::sync::Arc<panels::keywords::Fills> {
+        let k = key_of((slots, given, recent));
+        match &mut self.set_fills {
+            Some((r, h, v)) if *h == k && still_right(cat, *r, READS_KEYWORDS) => {
+                *r = cat.revision;
+                v.clone()
+            }
+            _ => {
+                let v = std::sync::Arc::new(panels::keywords::fills(cat, slots, given, recent));
+                self.set_fills = Some((cat.revision, k, v.clone()));
+                v
+            }
+        }
+    }
     /// Keyword suggestions for a photo with `current` keywords and the typed `prefix`.
     pub fn suggestions(&mut self, cat: &lightcraft_catalog::Catalog, current: &[String], prefix: &str, n: usize) -> std::sync::Arc<Vec<String>> {
         let k = key_of((current, prefix, n));
@@ -1465,6 +1487,28 @@ mod cache_tests {
         cat.apply(Op::SetKeyword { path: "Italy".into(), info: Some(Default::default()) }).unwrap();
         assert_eq!(c.keyword_chips(&cat, &selection)[0].path, "Rome", "spelled as the keyword list spells it");
         assert!(c.completions(&cat, &[], "Italy").create.is_none(), "a listed keyword is not offered to be created");
+    }
+
+    /// What Fill from Recently Added would do is worked out again only when the places, the keywords added last or the
+    /// library's keywords change.
+    #[test]
+    fn the_set_editors_fills_follow_the_places_and_the_keywords() {
+        let mut cat = Catalog::default();
+        let mut c = super::Caches::default();
+        let mut p = Photo::new(PhotoId(1), Source::Demo { scene: 0 }, "p1.jpg", "JPEG", 60, 40, "2026-01-01T00:00:00");
+        p.meta.keywords = vec!["Italy|Rome".into()];
+        cat.apply(Op::AddPhoto { photo: Box::new(p) }).unwrap();
+        let of = |list: &[&str]| list.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let (slots, given, recent) = (of(&["Italy > Rome", "", ""]), of(&["", "", ""]), of(&["Italy|Rome", "beach"]));
+        let first = c.set_fills(&cat, &slots, &given, &recent);
+        assert_eq!(*first, [(1, "beach".to_string())], "the typed name is the keyword Italy|Rome, which is there then");
+        cat.apply(Op::SetRating { id: PhotoId(1), rating: 4 }).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &c.set_fills(&cat, &slots, &given, &recent)), "a rating changes nothing of it");
+        cat.apply(Op::SetKeyword { path: "Italy > Rome".into(), info: Some(Default::default()) }).unwrap();
+        let both = [(1, "Italy|Rome".to_string()), (2, "beach".to_string())];
+        assert_eq!(*c.set_fills(&cat, &slots, &given, &recent), both, "the library has a keyword spelled as typed now");
+        assert_eq!(*c.set_fills(&cat, &slots, &given, &of(&["dusk"])), [(1, "dusk".to_string())]);
+        assert!(c.set_fills(&cat, &of(&["dusk", "", ""]), &given, &of(&["dusk"])).is_empty());
     }
 
     /// The filter bar's camera and lens pickers read photo metadata besides the keywords: a metadata edit that

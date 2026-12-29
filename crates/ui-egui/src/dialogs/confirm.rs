@@ -129,35 +129,30 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
     .to_string())
 }
 
-/// Saves the keyword set of the dialog: `replaces` is the set it was opened on, kept beside the new one with `as_new`.
+/// Saves the keyword set of the editor. `replaces` is the set it was opened on, `given` what its places were given whole
+/// ([`Dialog::KeywordSet`]).
 fn save_keyword_set(
     app: &mut LightcraftApp,
     replaces: Option<&str>,
     name: &str,
     slots: &[String],
-    as_new: bool,
+    given: &[String],
 ) -> Result<serde_json::Value, String> {
     use lightcraft_catalog::keywords::same;
     let name = name.trim();
     if name.is_empty() {
         return Err(crate::i18n::tr("A keyword set needs a name").to_string());
     }
-    if same(name, lightcraft_engine::cmd::keywords::RECENT) {
-        return Err(crate::i18n::tr("Recent Keywords is built in: choose another name").to_string());
-    }
     if lightcraft_engine::cmd::keywords::reserved_name(&app.session, name) {
-        return Err(crate::i18n::tr_format!("“{name}” means that no keyword set is chosen: choose another name", name = name));
+        return Err(crate::i18n::tr_format!("The name “{name}” is reserved: choose another name", name = name));
     }
-    // the set it renames: none when saving as new, or when it was deleted meanwhile (then it is
-    // saved anew rather than refused)
+    // the set it renames: none for a new one, or when it was deleted meanwhile (then it is saved anew rather than refused)
     let sets = &app.session.keyword_sets;
-    let renames = replaces.filter(|_| !as_new).filter(|old| sets.iter().any(|x| same(&x.name, old)));
+    let renames = replaces.filter(|old| sets.iter().any(|x| same(&x.name, old)));
     if sets.iter().any(|x| same(&x.name, name) && !renames.is_some_and(|old| same(&x.name, old))) {
         return Err(crate::i18n::tr_format!("There is a keyword set “{name}” already", name = name));
     }
-    // (a new set holds none: every name in it was typed)
-    let held = replaces.and_then(|old| sets.iter().find(|x| same(&x.name, old))).map(|x| x.keywords.as_slice()).unwrap_or_default();
-    let slots = crate::panels::keywords::typed_slots(&app.session.catalog, slots, held).map_err(|e| crate::panels::keywords::several(&e))?;
+    let slots = crate::panels::keywords::typed_slots(&app.session.catalog, slots, given).map_err(|e| crate::panels::keywords::several(&e))?;
     let mut params = json!({"name": name, "keywords": slots});
     match renames {
         Some(old) => params["replace"] = json!(old),
@@ -291,7 +286,8 @@ fn confirm_here(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Val
             }
         }
         Dialog::DeleteKeyword { keyword, .. } => app.run("keyword.delete", json!({"keyword": keyword})),
-        Dialog::KeywordSet { replaces, name, slots, as_new } => save_keyword_set(app, replaces.as_deref(), name, slots, *as_new),
+        Dialog::KeywordSet { replaces, name, slots, given, .. } => save_keyword_set(app, replaces.as_deref(), name, slots, given),
+        Dialog::DeleteKeywordSet { name } => app.run("keyword.deleteSet", json!({"name": name})),
         Dialog::MoveKeyword { keyword, parent } => {
             let r = app.run("keyword.move", json!({"keyword": keyword, "parent": parent, "merge": true}));
             if r.is_ok() {

@@ -77,15 +77,19 @@ pub(super) struct OfferList {
     pass: u64,
     /// The field was scrolled out of sight.
     pub(super) hidden: bool,
+    /// Escape closed them; they come back when the text changes.
+    pub(super) closed: bool,
 }
 
 impl OfferList {
     /// What the field that keeps its offers under `key` has of them, with `typed` in it now.
     pub(super) fn of(ui: &egui::Ui, key: egui::Id, typed: &str) -> OfferList {
         let kept: Option<OfferList> = ui.data(|d| d.get_temp(key));
-        let mut list = kept.unwrap_or(OfferList { typed: String::new(), at: None, drawn: egui::Rect::NOTHING, pass: 0, hidden: false });
+        let mut list =
+            kept.unwrap_or(OfferList { typed: String::new(), at: None, drawn: egui::Rect::NOTHING, pass: 0, hidden: false, closed: false });
         if list.typed != typed {
             list.at = None;
+            list.closed = false;
             list.typed = typed.to_owned();
         }
         list
@@ -102,7 +106,12 @@ impl OfferList {
         let last_frame = self.pass.checked_add(1) == Some(ui.ctx().cumulative_pass_nr());
         let clicking =
             || ui.input(|i| (i.pointer.any_down() || i.pointer.any_released()) && i.pointer.interact_pos().is_some_and(|p| self.drawn.contains(p)));
-        (focused || (last_frame && clicking())) && !(last_frame && self.hidden)
+        !self.closed && (focused || (last_frame && clicking())) && !(last_frame && self.hidden)
+    }
+
+    /// Whether an offer is highlighted.
+    pub(super) fn lit(&self) -> bool {
+        self.at.is_some()
     }
 
     /// Reads the keys that move through `offers` ([`Offers::keys`]); the offer Return takes, if it takes one.
@@ -321,6 +330,11 @@ fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at: Option<&s
     } else {
         area.fixed_pos(below.left_bottom() + vec2(0.0, field_gap))
     };
+    let layer = area.layer();
+    if ui.layer_id().order == layer.order {
+        // (a field in a dialog: egui keeps them over it)
+        ui.ctx().set_sublayer(ui.layer_id(), layer);
+    }
     let shown = area.show(ui.ctx(), |ui| {
         frame.show(ui, |ui| {
             ui.set_width(width);
