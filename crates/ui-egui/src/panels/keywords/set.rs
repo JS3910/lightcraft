@@ -186,7 +186,7 @@ fn places(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId], set: &Key
     let fits = places.iter().all(|p| measure(&p.whole_name()) <= half - NAME_X - MARK_ROOM);
     let (columns, place_w) = if fits { (2, half) } else { (1, width) };
     let (_, area) = ui.allocate_space(vec2(width, PLACES.div_ceil(columns) as f32 * (PLACE_H + GAP) - GAP));
-    let clicked = group::show_at(ui, area, ("set", set.name.as_str()), group::Stand::Columns, |ui, members| {
+    let clicked = group::show_at(ui, area, ("set", set.name.as_str()), |ui, members| {
         let mut clicked = None;
         for (i, place) in places.iter().enumerate() {
             let at = vec2((i % columns) as f32 * (place_w + GAP), (i / columns) as f32 * (PLACE_H + GAP));

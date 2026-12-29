@@ -62,8 +62,8 @@ fn a_group_is_one_tab_stop_with_the_arrows_inside() {
         ("ArrowLeft", "kwSet:4"),
         ("End", "kwSet:5"),
         ("ArrowDown", "kwSet:5"),
-        ("ArrowUp", "kwSet:1"),
-        ("ArrowDown", "kwSet:5"),
+        ("ArrowUp", "kwSet:4"),
+        ("ArrowUp", "kwSet:2"),
     ];
     let suggestions = [
         ("Home", first),

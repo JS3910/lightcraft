@@ -174,7 +174,7 @@ fn show_groups(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
 fn show_placed(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], placed: &[Placed<'_>]) {
     let Some(around) = placed.iter().map(|p| p.at).reduce(|a, b| a.union(b)) else { return };
     let name = ("suggestions", crate::i18n::tr("Suggested keywords"));
-    let clicked = group::show_at(ui, around, name, group::Stand::Columns, |ui, members| {
+    let clicked = group::show_at(ui, around, name, |ui, members| {
         let mut clicked = None;
         for p in placed {
             if p.show(app, ui, selection, members) {

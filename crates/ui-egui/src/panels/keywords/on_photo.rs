@@ -263,7 +263,7 @@ fn place<'a>(ui: &mut egui::Ui, line: impl Iterator<Item = (&'a str, &'a Chip)>,
 fn show_placed(app: &mut LightcraftApp, ui: &mut egui::Ui, placed: &[Placed<'_>]) {
     let Some(around) = placed.iter().map(|p| p.at).reduce(|a, b| a.union(b)) else { return };
     let name = ("applied", crate::i18n::tr("Keywords of the selected photos"));
-    let drawn = group::show_at(ui, around, name, group::Stand::Lines, |ui, members| {
+    let drawn = group::show_at(ui, around, name, |ui, members| {
         placed.iter().map(|p| p.capsule.show(ui, p.at, members, &p.chip.path, told(p.chip))).collect::<Vec<_>>()
     });
     if measuring(ui) {
