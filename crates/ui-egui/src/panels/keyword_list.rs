@@ -28,7 +28,7 @@ mod controls;
 pub(crate) mod pick;
 mod row;
 
-/// Rows are this tall; each level is indented this much.
+/// Rows are this tall; each level is indented this much, or less where the deepest one would not fit (`row::indent`).
 const ROW_H: f32 = 24.0;
 const INDENT: f32 = 14.0;
 
@@ -201,7 +201,8 @@ fn show_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, (flat, rows): (&Flat, &
     built.sort_unstable();
     built.dedup();
     let mut next = Held { used: held.used.clone(), focused: focused_rec(ui.ctx()).map(|rec| rec.stop.id), ..Default::default() };
-    let list = List { selection, ticks: &ticks, can_fold, last: &held };
+    let indent = row::indent(ui, room.width(), flat.layout.deepest, flat.most);
+    let list = List { selection, ticks: &ticks, can_fold, indent, last: &held };
     let step = group::list_at(ui, in_sight(room, ui.clip_rect()), ("all-keywords", crate::i18n::tr("All Keywords")), arrives_at, |ui| {
         let mut step = None;
         for &i in &built {
@@ -246,7 +247,7 @@ fn leads_to(app: &mut LightcraftApp, (flat, rows): (&Flat, &[Shown]), at: usize,
         NavMove::Down => (at + 1 < rows.len()).then_some(at + 1),
         NavMove::Start => Some(0),
         NavMove::End => rows.len().checked_sub(1),
-        NavMove::Forward if r.open => Some(at + 1),
+        NavMove::Forward if r.open && r.has_children => Some(at + 1),
         NavMove::Forward | NavMove::Back if r.has_children && can_fold && r.open == (mv == NavMove::Back) => {
             fold(app, &r);
             None
@@ -288,6 +289,8 @@ struct List<'a> {
     ticks: &'a Ticks,
     /// The triangle opens and closes the level (not while a filter opens it).
     can_fold: bool,
+    /// Each level is indented this much.
+    indent: f32,
     /// What the last pass kept.
     last: &'a Held,
 }
@@ -766,6 +769,8 @@ struct Layout {
     nodes: Vec<Node>,
     /// The place of each keyword, by its path in lower case.
     at: std::collections::HashMap<String, usize>,
+    /// The depth of the deepest keyword.
+    deepest: usize,
 }
 
 /// The keyword tree laid out in the order the list shows it, with each keyword's photo count. A
@@ -780,6 +785,8 @@ pub(crate) struct Flat {
     layout: std::sync::Arc<Layout>,
     /// Photos with each keyword or one inside it, by place.
     counts: Vec<usize>,
+    /// The largest of them.
+    most: usize,
 }
 
 impl Flat {
@@ -801,7 +808,7 @@ impl Flat {
         if let Some(last) = last {
             let mut counts = Vec::with_capacity(last.counts.len());
             if read(tree, &last.layout, &mut counts) && counts.len() == last.layout.nodes.len() {
-                return Flat { layout: last.layout.clone(), counts };
+                return Flat { layout: last.layout.clone(), most: counts.iter().copied().max().unwrap_or(0), counts };
             }
         }
         fn add(nodes: &[KeywordNode], depth: usize, layout: &mut Layout, counts: &mut Vec<usize>) {
@@ -810,6 +817,7 @@ impl Flat {
                 layout.at.insert(n.path.to_lowercase(), at);
                 layout.nodes.push(Node { path: n.path.clone(), name: n.name.clone(), lower: n.name.to_lowercase(), depth, end: at + 1 });
                 counts.push(n.count);
+                layout.deepest = layout.deepest.max(depth);
                 add(&n.children, depth + 1, layout, counts);
                 let end = layout.nodes.len();
                 if let Some(node) = layout.nodes.get_mut(at) {
@@ -819,7 +827,7 @@ impl Flat {
         }
         let (mut layout, mut counts) = (Layout::default(), Vec::new());
         add(tree, 0, &mut layout, &mut counts);
-        Flat { layout: std::sync::Arc::new(layout), counts }
+        Flat { layout: std::sync::Arc::new(layout), most: counts.iter().copied().max().unwrap_or(0), counts }
     }
 
     /// Whether `other` has the same keywords in the same order, so the same rows (their counts aside).

@@ -289,43 +289,88 @@ fn a_rows_menu_shows_its_photos_by_keyboard() {
     assert!(h.app.session.filter.keyword.is_some(), "the photos with it are shown");
 }
 
+/// Given a level that was open when the last keyword in it was deleted, when Right is pressed on its row, then the focus
+/// stays there: there is nothing inside to go into, and the row below is another keyword's.
+#[test]
+fn right_stays_on_a_keyword_that_has_nothing_inside_any_more() {
+    let (mut h, _) = two_selected();
+    for name in ["a", "a|b", "aa"] {
+        ask(&mut h, "engine.execute", json!({"command": "keyword.create", "params": {"name": name}}));
+    }
+    tab_to(&mut h, "keywordRow:");
+    walk(&mut h, &[("ArrowRight", "a"), ("ArrowRight", "a|b"), ("ArrowLeft", "a")]);
+    ask(&mut h, "engine.execute", json!({"command": "keyword.delete", "params": {"keyword": "a|b"}}));
+    assert!(has(&h, "keywordRow:a") && !has(&h, "keywordRow:a|b"));
+    walk(&mut h, &[("ArrowRight", "a"), ("ArrowRight", "a"), ("ArrowDown", "aa")]);
+}
+
 /// At the panel's usual width and at its least, each thing to click on a row, however deep it is, takes clicks in an area
-/// of 24 by 24 points or more, and none of these areas lies over another.
+/// of 24 by 24 points or more, none of these areas lies over another, and the name keeps some room between them. A level
+/// stands further in than the one it is in.
 #[test]
 fn a_rows_controls_are_large_enough_to_hit() {
+    let names: Vec<String> = ('a'..='l').map(String::from).collect();
+    // (every level above the last one, which stays closed: its keyword is ticked, so the row over it has the check too)
+    let paths: Vec<String> = (1..names.len()).map(|n| names[..n].join("|")).collect();
     for width in [250.0, 400.0] {
-        let (mut h, ids) = with_levels();
+        let (mut h, ids) = two_selected();
         ask(&mut h, "ui.set", json!({"rightWidth": width}));
-        h.app.ui.keyword_list_open.extend(["a".to_owned()]);
-        give(&mut h, &ids, &["a|b|c".to_owned()]);
+        give(&mut h, &ids, &[names.join("|")]);
+        h.app.ui.keyword_list_open.extend_from_slice(&paths[..paths.len() - 1]);
         h.settle(SETTLE);
-        for path in ["a", "a|b"] {
+        let mut above = f32::NEG_INFINITY;
+        for path in &paths {
+            ask(&mut h, "ui.revealWidget", json!({"id": format!("keywordRow:{path}")}));
             let areas = ["keywordRowToggle", "keywordCheck", "keywordShow"].map(|control| {
                 let name = format!("{control}:{path}");
                 h.app.widget_hits.iter().find(|(w, _)| *w == name).unwrap_or_else(|| panic!("no {name}")).1.interact_rect
             });
             for (i, area) in areas.iter().enumerate() {
-                assert!(area.width() >= 24.0 && area.height() >= 24.0, "{path} at {width}: {area:?}");
+                assert!(area.width() >= 23.99 && area.height() >= 23.99, "{path} at {width}: {area:?}");
                 assert!(areas.iter().skip(i + 1).all(|other| area.right() <= other.left() + 0.01), "{path} at {width}: {areas:?}");
             }
+            let [toggle, tick, arrow] = areas;
+            assert!(arrow.left() - tick.right() > 24.0, "no room for the name of {path} at {width}: {areas:?}");
+            assert!(toggle.left() > above, "{path} at {width}: {toggle:?} after {above}");
+            above = toggle.left();
         }
+        assert!(has(&h, &format!("keywordInside:{}", paths[paths.len() - 1])), "the deepest row has the check");
     }
 }
 
-/// Given a keyword that new ones go inside and one that the keyword shortcut adds, when the pointer rests on the mark
-/// after its name, then the tooltip says what the mark means, and not the keyword's path too.
+/// Given a keyword that new ones go inside, one that the keyword shortcut adds and a closed level with a ticked keyword in
+/// it, when the pointer rests on the mark on its row, then the tooltip says what the mark means, and not the keyword's path
+/// too, which the rest of the row shows. The same holds for a tick box that waits for a photo.
 #[test]
 fn the_marks_after_a_name_say_what_they_mean() {
-    let (mut h, _) = with_levels();
-    ask(&mut h, "engine.execute", json!({"command": "keyword.setDefaultParent", "params": {"keyword": "a"}}));
-    ask(&mut h, "engine.execute", json!({"command": "keyword.setShortcut", "params": {"keywords": ["aa"]}}));
-    let marks = [("keywordDefault:a", "New keywords go inside this keyword"), ("keywordShortcut:aa", "Part of the keyword shortcut")];
-    for (mark, says) in marks {
-        assert!(!on_screen(&h).contains(says));
-        ask(&mut h, "ui.hoverWidget", json!({"id": mark}));
+    let (mut h, ids) = with_levels();
+    ask(&mut h, "engine.execute", json!({"command": "keyword.create", "params": {"name": "a|d"}}));
+    give(&mut h, &ids, &["a|b|c".to_owned()]);
+    ask(&mut h, "engine.execute", json!({"command": "keyword.setDefaultParent", "params": {"keyword": "a|b"}}));
+    ask(&mut h, "engine.execute", json!({"command": "keyword.setShortcut", "params": {"keywords": ["a|d"]}}));
+    h.app.ui.keyword_list_open.push("a".to_owned());
+    h.settle(SETTLE);
+    let hover = |h: &mut Headless, widget: &str| {
+        ask(h, "ui.hoverWidget", json!({"id": widget}));
         for _ in 0..90 {
             h.step();
         }
-        assert!(on_screen(&h).contains(says), "{mark}: {}", on_screen(&h));
+    };
+    let shows_path = |h: &Headless| h.painted_text().iter().any(|text| text == "a › b" || text == "a › d");
+    let marks = [
+        ("keywordDefault:a|b", "New keywords go inside this keyword"),
+        ("keywordInside:a|b", "Inside: c"),
+        ("keywordShortcut:a|d", "Part of the keyword shortcut"),
+    ];
+    for (mark, says) in marks {
+        assert!(!on_screen(&h).contains(says));
+        hover(&mut h, mark);
+        assert!(on_screen(&h).contains(says) && !shows_path(&h), "{mark}: {}", on_screen(&h));
     }
+    hover(&mut h, "keywordRow:a|b");
+    assert!(shows_path(&h), "the row itself: {}", on_screen(&h));
+    select(&mut h, &[]);
+    ask(&mut h, "ui.revealWidget", json!({"id": "keywordRow:a|b"}));
+    hover(&mut h, "keywordCheck:a|b");
+    assert!(on_screen(&h).contains("Select photos to tick") && !shows_path(&h), "{}", on_screen(&h));
 }

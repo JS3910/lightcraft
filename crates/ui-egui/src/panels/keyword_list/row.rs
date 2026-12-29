@@ -27,10 +27,31 @@ const TARGET: f32 = 24.0;
 /// A mark after the name, with the room before it.
 const DOT_W: f32 = 14.0;
 const KEY_W: f32 = 18.0;
+/// Every row keeps this much for its name: both marks and an ellipsis.
+const NAME_W: f32 = 44.0;
+/// The room beside the name, on both sides.
+const NAME_GAP: f32 = 4.0;
+/// The count's distance from the lit part's edge, and the room before it.
+const COUNT_EDGE: f32 = 6.0;
+const COUNT_GAP: f32 = 4.0;
+/// The check before the number of keywords ticked inside, with the room around both.
+const INSIDE_W: f32 = 21.0;
 
 /// The focus stop of the row of the keyword `path`.
 pub(super) fn id(path: &str) -> egui::Id {
     egui::Id::unique(format!("keywordRow:{path}"))
+}
+
+/// How much each level is indented in rows `width` wide, when the deepest keyword is `deepest` levels down and the largest
+/// count is `most`: less than usual where the controls of the deepest row would otherwise run into each other. Taken from
+/// the whole library, so that no row moves sideways as levels open or the list scrolls.
+pub(super) fn indent(ui: &egui::Ui, width: f32, deepest: usize, most: usize) -> f32 {
+    let number = |n: usize| ui.painter().layout_no_wrap(n.to_string(), Tokens::role(ui, TypeRole::Caption), egui::Color32::WHITE).size().x;
+    let row = Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 0.0));
+    let start = EDGE + 2.0 * TARGET + NAME_GAP + NAME_W + NAME_GAP;
+    // (room for two digits: a longer number takes it from the name)
+    let end = width - face(row).right() + COUNT_EDGE + number(most) + COUNT_GAP + INSIDE_W + number(99) + TARGET;
+    ((width - start - end) / deepest.max(1) as f32).clamp(0.0, INDENT)
 }
 
 /// A row being drawn.
@@ -85,7 +106,8 @@ pub(super) fn show(
         app.ui.dragging_keyword = None;
     }
     drop_target(app, ui, rect, r.path);
-    let part = |n: f32| Rect::from_min_size(pos2(rect.left() + EDGE + r.depth as f32 * INDENT + n * TARGET, rect.top()), vec2(TARGET, rect.height()));
+    let part =
+        |n: f32| Rect::from_min_size(pos2(rect.left() + EDGE + r.depth as f32 * list.indent + n * TARGET, rect.top()), vec2(TARGET, rect.height()));
     let mut step = resp.step;
     if r.has_children {
         step = drawn.triangle(app, ui, part(0.0), next).or(step);
@@ -100,7 +122,7 @@ pub(super) fn show(
     }
     let lit = resp.hovered() || next.focused == Some(resp.id);
     let (right, shows, over_count) = drawn.end(app, ui, lit, next);
-    let name = Rect::from_min_max(pos2(part(2.0).left() + 4.0, rect.top()), pos2(right - 4.0, rect.bottom()));
+    let name = Rect::from_min_max(pos2(part(2.0).left() + NAME_GAP, rect.top()), pos2(right - NAME_GAP, rect.bottom()));
     let over_mark = drawn.name(ui, name, picked);
     let resp = if over_count || over_mark || over_waiting { resp } else { resp.on_hover_text(hover_path(r.path)) };
     if resp.clicked() {
@@ -198,10 +220,10 @@ impl Drawn<'_> {
         let number = |n: usize, ink| ui.painter().layout_no_wrap(n.to_string(), Tokens::role(ui, TypeRole::Caption), ink);
         let count = number(r.count, t.text_dim);
         let ticked = number(inside.len(), t.focus);
-        let count_rect = Rect::from_min_size(pos2(face(*rect).right() - 6.0 - count.size().x, cy - count.size().y / 2.0), count.size());
+        let count_rect = Rect::from_min_size(pos2(face(*rect).right() - COUNT_EDGE - count.size().x, cy - count.size().y / 2.0), count.size());
         register(ui, format!("keywordCount:{}", r.path), count_rect);
         ui.painter().galley(count_rect.min, count, t.text_dim);
-        let mut left = count_rect.left() - 4.0;
+        let mut left = count_rect.left() - COUNT_GAP;
         let mut over = false;
         if let Some(said) = inside_said(inside) {
             let check = Rect::from_center_size(pos2(left - 4.0 - ticked.size().x - 2.0 - 6.0, cy), vec2(12.0, 12.0));
