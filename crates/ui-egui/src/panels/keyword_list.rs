@@ -544,12 +544,12 @@ fn inside_said(inside: &[String]) -> Option<String> {
 
 /// What the tick box does when clicked, as one sentence: it gives the keyword to the selected
 /// photos or, when all of them have it, takes it away. Nothing selected: the box does nothing.
-fn tick_action(state: Tick, path: &str, selected: usize) -> Option<String> {
-    let shown = hover_path(path);
+/// `keyword`: how the sentence writes the keyword.
+fn tick_action(state: Tick, keyword: &str, selected: usize) -> Option<String> {
     match (selected, state) {
         (0, _) => None,
-        (n, Tick::All) => Some(crate::i18n::tr_format!("Take {path} off the selected photos ({n})", path = shown, n = n)),
-        (n, _) => Some(crate::i18n::tr_format!("Add {path} to the selected photos ({n})", path = shown, n = n)),
+        (n, Tick::All) => Some(crate::i18n::tr_format!("Take {path} off the selected photos ({n})", path = keyword, n = n)),
+        (n, _) => Some(crate::i18n::tr_format!("Add {path} to the selected photos ({n})", path = keyword, n = n)),
     }
 }
 
@@ -987,6 +987,8 @@ impl Ticks {
 /// literal search: the translation gaps report (`i18n`) checks them.
 #[cfg(test)]
 pub(crate) const VARIABLE_LABELS: &[&str] = &[
+    "By Keyword",
+    "Keyword Options",
     "Include on Export",
     "Export Containing Keywords",
     "Export Synonyms",

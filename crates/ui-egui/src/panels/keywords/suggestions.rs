@@ -13,13 +13,15 @@ use lightcraft_catalog::keywords::{SEP, Suggested, clean, one_line, same};
 use lightcraft_engine::cmd::keywords::{current_keywords, current_set};
 use serde_json::json;
 
-use super::model::{chip_label, spoken_name};
-use super::{Chip, boxes, group, hold, mouse, note};
+use super::model::{capsule_name, spoken_name};
+use super::{Chip, boxes, group, hold, keys, mouse, note};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::theme::Tokens;
 use crate::widgets::{HitArea, measuring, text_button};
 
+/// The rows' group for the keyboard.
+const GROUP: &str = "suggestions";
 /// This many keywords are suggested…
 const MOST: usize = 12;
 /// …and this many of them shown until Show More.
@@ -172,9 +174,15 @@ fn show_groups(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
 /// Shows the rows where they were placed, those of every caption in one group for the keyboard, and does what a click on
 /// one does.
 fn show_placed(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], placed: &[Placed<'_>]) {
-    let Some(around) = placed.iter().map(|p| p.at).reduce(|a, b| a.union(b)) else { return };
-    let name = ("suggestions", crate::i18n::tr("Suggested keywords"));
-    let clicked = group::show_at(ui, around, name, |ui, members| {
+    let photos = group::photos_key(app, selection);
+    let Some(around) = placed.iter().map(|p| p.at).reduce(|a, b| a.union(b)) else {
+        if group::lost_focus(ui, GROUP, photos) {
+            keys::focus_add_field(app, ui.ctx());
+        }
+        return;
+    };
+    let clicked = group::show_at(ui, around, (GROUP, crate::i18n::tr("Suggested keywords")), |ui, members| {
+        members.keep_focus_for(photos);
         let mut clicked = None;
         for p in placed {
             if p.show(app, ui, selection, members) {
@@ -205,6 +213,8 @@ fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, more: usize) {
     }
     crate::widgets::register_response(if all { "kwSuggestFewer" } else { "kwSuggestMore" }, shown.response.rect, &shown.response);
     if ui.is_enabled() && shown.clicked() && mouse::once(&shown.response) {
+        // (held down, the key would show and leave them out over and over)
+        crate::shortcuts::use_up_held_keys(ui.ctx());
         app.ui.keyword_suggestions_all = !all;
     }
 }
@@ -315,13 +325,11 @@ impl Row {
         let font = Tokens::role(ui, TypeRole::Body);
         let measure = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), t.text).size().x;
         let path = one_line(&self.keyword);
-        let own = own_name(&path);
-        let name = if alone { None } else { with_parents(&path, room, measure) }.unwrap_or_else(|| chip_label(own, false, room.max(1.0), measure));
-        let whole = name == path.replace(SEP, " › ");
-        let (parents, own) = name.strip_suffix(own).map_or(("", name.as_str()), |parents| (parents, own));
+        let (parents, own) = capsule_name(if alone { own_name(&path) } else { &path }, room.max(1.0), measure);
+        let whole = format!("{parents}{own}") == path.replace(SEP, " › ");
         let mut job = LayoutJob::default();
-        job.append(parents, 0.0, TextFormat::simple(font.clone(), t.text_dim));
-        job.append(own, 0.0, TextFormat::simple(font.clone(), t.text));
+        job.append(&parents, 0.0, TextFormat::simple(font.clone(), t.text_dim));
+        job.append(&own, 0.0, TextFormat::simple(font.clone(), t.text));
         let name = ui.painter().layout_job(job);
         ui.painter().galley(pos2(rect.left() + NAME_X, rect.center().y - name.size().y / 2.0), name, t.text);
         ui.painter().galley(pos2(note_x, rect.center().y - note.size().y / 2.0), note, t.text_dim);
@@ -332,18 +340,6 @@ impl Row {
 /// A keyword's own name: its last level.
 pub(super) fn own_name(path: &str) -> &str {
     path.rsplit(SEP).next().unwrap_or(path)
-}
-
-/// The keyword `path` with its parents in at most `room`: as many of them as fit, the ones left out shown as "…". None
-/// when not one fits.
-fn with_parents(path: &str, room: f32, measure: impl Fn(&str) -> f32) -> Option<String> {
-    let whole = path.replace(SEP, " › ");
-    if measure(&whole) <= room {
-        return Some(whole);
-    }
-    path.match_indices(SEP)
-        .map(|(at, sep)| format!("… › {}", path.get(at + sep.len()..).unwrap_or_default().replace(SEP, " › ")))
-        .find(|s| measure(s) <= room)
 }
 
 /// The own names, in lower case, that more than one of the keywords `paths` has: these show their parents, to be told

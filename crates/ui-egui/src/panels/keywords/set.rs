@@ -13,13 +13,15 @@ use serde_json::json;
 
 use super::model::{capsule_name, spoken_name};
 use super::suggestions::{own_name, shared_names};
-use super::{Chip, boxes, group, hold, mouse, note};
+use super::{Chip, boxes, group, hold, keys, mouse, note};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::state::Dialog;
 use crate::theme::Tokens;
 use crate::widgets::{HitArea, measuring, menu_divider, menu_field_with_id, menu_row, register_response, text_button};
 
+/// The places' group for the keyboard.
+const GROUP: &str = "set";
 /// A set has this many places, one for each number key.
 pub(super) const PLACES: usize = 9;
 /// A place is this tall, and this far from the next one: its focus ring fits between them.
@@ -42,6 +44,7 @@ pub(super) fn show(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId]) 
 fn keyword_set(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId]) {
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
     let (first, last) = (key(ui, 1), key(ui, PLACES));
+    let photos = group::photos_key(app, selection);
     if app.session.keyword_sets.is_empty() {
         let what = crate::i18n::tr_format!(
             "Put up to nine keywords of your own on {first} to {last}; until then the keys use the keywords under Recently added.",
@@ -51,21 +54,28 @@ fn keyword_set(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId]) {
         note(ui, what, TypeRole::Body, Shade::Muted);
         ui.add_space(gap.item);
         let new = text_button(ui, "keywordSetNew", crate::i18n::tr("New Set…"), false);
+        if group::lost_focus(ui, GROUP, photos) {
+            keys::move_focus(ui.ctx(), new.response.id);
+        }
         if new.clicked() && !measuring(ui) && mouse::once(&new.response) {
             new_set(app);
         }
         return;
     }
     let set = current_set(&app.session).cloned();
-    chooser(app, ui, set.as_ref());
+    let chooser = chooser(app, ui, set.as_ref());
     ui.add_space(gap.item);
+    let empty = |set: &KeywordSet| set.keywords.iter().all(|k| clean(k).is_empty());
+    if set.as_ref().is_none_or(empty) && group::lost_focus(ui, GROUP, photos) {
+        keys::move_focus(ui.ctx(), chooser);
+    }
     let Some(set) = set else {
         let what =
             crate::i18n::tr_format!("Until you choose a set, {first} to {last} use the keywords under Recently added.", first = first, last = last);
         note(ui, what, TypeRole::Body, Shade::Muted);
         return;
     };
-    if set.keywords.iter().all(|k| clean(k).is_empty()) {
+    if empty(&set) {
         note(ui, crate::i18n::tr("Nothing in this set yet.").to_owned(), TypeRole::Body, Shade::Muted);
         ui.add_space(gap.item);
         let edit = text_button(ui, "keywordSetEdit", crate::i18n::tr("Edit Set…"), false);
@@ -85,8 +95,8 @@ fn key(ui: &Ui, n: usize) -> String {
     crate::shortcuts::keyword_set_key(n, ui.ctx().os() == egui::os::OperatingSystem::Mac)
 }
 
-/// The set chooser, showing the `chosen` set.
-fn chooser(app: &mut LightcraftApp, ui: &mut Ui, chosen: Option<&KeywordSet>) {
+/// The set chooser, showing the `chosen` set. Gives the id of its field.
+fn chooser(app: &mut LightcraftApp, ui: &mut Ui, chosen: Option<&KeywordSet>) -> egui::Id {
     let label = crate::i18n::tr("Keyword Set");
     let shown = chosen.map_or(crate::i18n::tr("No set"), |set| set.name.as_str());
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 24.0));
@@ -104,6 +114,7 @@ fn chooser(app: &mut LightcraftApp, ui: &mut Ui, chosen: Option<&KeywordSet>) {
         .values()
         .opened_by(&face, mouse::opens_menu(&face))
         .show(ui, |ui, _| choices(app, ui, chosen));
+    face.id
 }
 
 /// The chooser's rows: the sets in the order they were made, No set, and what can be done with sets.
@@ -200,7 +211,9 @@ fn places(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId], set: &Key
     let fits = places.iter().all(|p| measure(&p.whole_name()) <= half - NAME_X - MARK_ROOM);
     let (columns, place_w) = if fits { (2, half) } else { (1, width) };
     let (_, area) = ui.allocate_space(vec2(width, PLACES.div_ceil(columns) as f32 * (PLACE_H + GAP) - GAP));
-    let clicked = group::show_at(ui, area, ("set", set.name.as_str()), |ui, members| {
+    let photos = group::photos_key(app, selection);
+    let clicked = group::show_at(ui, area, (GROUP, set.name.as_str()), |ui, members| {
+        members.keep_focus_for(photos);
         let mut clicked = None;
         for (i, place) in places.iter().enumerate() {
             let at = vec2((i % columns) as f32 * (place_w + GAP), (i / columns) as f32 * (PLACE_H + GAP));

@@ -11,7 +11,7 @@ use lightcraft_catalog::keywords::{SeveralKeywords, Typed, same};
 use super::edit_text::levels;
 use super::model::chip_label;
 use crate::theme::Tokens;
-use crate::widgets::measuring;
+use crate::widgets::{elide_end, measuring};
 
 /// The Add keyword box offers at most this many of the library's keywords.
 const OFFERS: usize = 8;
@@ -225,22 +225,22 @@ pub(crate) fn offers(catalog: &Catalog, current: &[String], typed: &str) -> Offe
 const DOT: &str = "   ·   ";
 
 /// The line of the offer `k` within `room` (as `measure` measures text): its own name, then the keywords it is
-/// inside. The place is cut from the front, so the level nearest the keyword stays. Among `offers` of the same name
-/// the place is what tells them apart: it keeps at least half the room, and where the ends left are the same too, the
-/// levels they share are cut from the end.
+/// inside. A name too long by itself is cut at its end, and the place from the front, so the level nearest the keyword
+/// stays. Among `offers` of the same name the place is what tells them apart: it keeps at least half the room, and where
+/// the ends left are the same too, the levels they share are cut from the end.
 fn offer_line(k: &str, offers: &[String], room: f32, measure: impl Fn(&str) -> f32) -> String {
     use lightcraft_catalog::keywords::SEP;
     let split = |k: &str| k.rsplit_once(SEP).map_or((String::new(), k.to_owned()), |(place, name)| (place.to_owned(), name.to_owned()));
     let (place, name) = split(k);
     if place.is_empty() {
-        return chip_label(&name, false, room, &measure);
+        return elide_end(&name, |s| measure(s) <= room);
     }
     let rivals: Vec<String> = offers.iter().filter(|o| !same(o, k)).map(|o| split(o)).filter(|(_, n)| same(n, &name)).map(|(p, _)| p).collect();
     let after = |place: &str| measure(&format!("{DOT}{place}"));
     let kept = if rivals.is_empty() { 0.0 } else { after(&place.replace(SEP, " › ")).min(room / 2.0) };
-    let name = chip_label(&name, false, room - kept, &measure);
+    let name = elide_end(&name, |s| measure(s) <= room - kept);
     let left = room - measure(&name);
-    let mut shown = chip_label(&place, false, left, after);
+    let mut shown = chip_label(&place, left, after);
     if let Some(end) = shown.strip_prefix('…').map(str::to_lowercase) {
         // how many levels it shares at the end with the ones whose end reads the same
         let alike = rivals.iter().filter(|r| r.replace(SEP, " › ").to_lowercase().ends_with(&end));
@@ -248,7 +248,7 @@ fn offer_line(k: &str, offers: &[String], room: f32, measure: impl Fn(&str) -> f
         let differs: Vec<&str> = place.split(SEP).collect();
         let differs = differs.get(..differs.len().saturating_sub(shared)).unwrap_or_default().join("|");
         if shared > 0 && !differs.is_empty() {
-            let head = chip_label(&differs, false, left, |s| after(&format!("{s} › …")));
+            let head = chip_label(&differs, left, |s| after(&format!("{s} › …")));
             if head != "…" {
                 shown = format!("{head} › …");
             }
@@ -391,7 +391,7 @@ fn offers_below(ui: &egui::Ui, below: egui::Rect, offers: &Offers, at: Option<&s
                     (!parent.is_empty()).then(|| said.clone())
                 };
                 let (text, under) = if two_lines {
-                    (title, Some(inside(&chip_label(&parent, false, room, |s| wide(&inside(s), TypeRole::Caption)))))
+                    (title, Some(inside(&chip_label(&parent, room, |s| wide(&inside(s), TypeRole::Caption)))))
                 } else {
                     (one_line, None)
                 };

@@ -33,6 +33,7 @@ pub(crate) use edit_text::{apply_text_before_leaving, give_up_refused_text, sett
 pub(in crate::panels) use hold::{AREA, ENDED, OFFSET, held_offset};
 pub(crate) use keys::handle_delete_key;
 pub(crate) use made_with::MadeWith;
+pub(in crate::panels) use model::spoken_name;
 pub(crate) use model::{Chip, Group, chips, distinct, grouped};
 pub(crate) use offers::{Offers, offers, several};
 pub use on_photo::JustAdded;

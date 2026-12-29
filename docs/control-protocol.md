@@ -336,7 +336,7 @@ skips the photos whose keywords stay the same. Its answer names the others in `c
 `keywordsAdded` and `keywordsRemoved` hold the keywords at least one photo gained or lost, not those that made no difference.
 When no photo changes there is no undo step, Redo stays and the recent keywords keep their order. A call that also gives
 other fields works as before and has none of these three. `keyword.toggleFromSet` and `keyword.toggleShortcut` answer with
-all three too; for an empty slot `keyword.toggleFromSet` answers `{changed: 0, index, set}`.
+all three too; for an empty place `keyword.toggleFromSet` answers `{changed: 0, index, set}`.
 
 While no keyword set is chosen, the number keys (`keyword.toggleFromSet`) and Recently added read one order, which
 `keyword.sets` answers too. A click in the Suggestions box passes `"holdRecent": true` to `photo.setMeta` or

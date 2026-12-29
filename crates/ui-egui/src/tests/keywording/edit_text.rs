@@ -545,14 +545,17 @@ fn another_selection_closes_the_box_and_applies_the_text() {
     }
 }
 
-/// A refused text does not keep the box open for other photos.
+/// A refused text does not keep the box open for other photos, and does not go without a word.
 #[test]
 fn another_selection_closes_a_refused_text() {
     let (mut h, ids) = two_selected();
     enter(&mut h, "beach, sky*");
     key(&mut h, "Enter");
+    h.app.ui.toast = None;
     super::boxes::select(&mut h, &ids[..1]);
     assert!(!has(&h, FIELD) && has(&h, "keywordChip:Weddings"));
+    let said = super::toast(&h);
+    assert!(said.contains("sky*"), "{said}");
     assert_eq!(keywords_of(&h, ids[0]), ["beach", "Weddings"]);
 }
 

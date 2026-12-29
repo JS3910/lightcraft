@@ -2,6 +2,7 @@
 
 use serde_json::json;
 
+use super::clicks::first_box;
 use super::{ask, choose_a_set, give, has, none_has, on_screen, rect, two_selected};
 use crate::headless::Headless;
 
@@ -124,13 +125,39 @@ fn all_keywords_stays_in_place_when_the_selection_goes_and_comes_back() {
     }
 }
 
+// Given the panel at its top,
+// when the photos are deselected, with the pointer on the panel or over the photos,
+// then All Keywords stays where it is until the pointer has been on the panel and left it. Then it is where it is when the
+// panel is opened without a photo.
+#[test]
+fn the_empty_room_goes_when_the_pointer_has_left_the_panel() {
+    let list = |h: &Headless| rect(h, "field:keywordFilter").top();
+    for on_the_panel in [true, false] {
+        let (mut h, ids) = two_selected();
+        let (panel, photo) = (json!({"id": "section:keywordSet"}), json!({"id": format!("thumb:{}", ids[0])}));
+        ask(&mut h, "ui.hoverWidget", if on_the_panel { panel.clone() } else { photo.clone() });
+        let at = list(&h);
+        select(&mut h, &[]);
+        let gone = list(&h);
+        ask(&mut h, "ui.hoverWidget", panel);
+        let visited = list(&h);
+        ask(&mut h, "ui.hoverWidget", photo);
+        let left = list(&h);
+        ask(&mut h, "ui.set", json!({"right": "none"}));
+        ask(&mut h, "ui.set", json!({"right": "keywords"}));
+        let fresh = list(&h);
+        assert!(fresh < at - 1.0, "a photo gives the boxes more: the list at {at}, {fresh} without one");
+        for held in [gone, visited] {
+            assert!((held - at).abs() < 1.0, "on the panel first: {on_the_panel}: the list at {gone}, then {visited}, was {at}");
+        }
+        assert!((left - fresh).abs() < 1.0, "on the panel first: {on_the_panel}: the list at {left}, {fresh} when opened anew");
+    }
+}
 // Given the empty room kept for a deselected photo, or a photo still selected,
 // when a library without photos opens,
 // then its first box is as tall as when the panel is opened there.
 #[test]
 fn another_library_does_not_get_the_room_kept_in_the_one_before() {
-    // from the first box's title to the next box
-    let first_box = |h: &Headless| rect(h, "section:keywordSet").top() - rect(h, "keywordScope").bottom();
     for deselected in [true, false] {
         let (mut h, _) = two_selected();
         if deselected {

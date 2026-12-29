@@ -492,6 +492,41 @@ fn a_long_path_is_cut_before_its_own_name() {
     assert!(name_at.right() < count_at.left() && row.contains_rect(*name_at) && row.contains_rect(*count_at), "{texts:?} in {row:?}");
 }
 
+/// Given the focus on the only suggestion, when the keyword shortcut gives its keyword to the photos and nothing is left to
+/// suggest, then the focus goes to the Add keyword field, and the next Delete is not the photo's.
+#[test]
+fn the_focus_goes_to_the_field_when_the_last_suggestion_goes() {
+    let (mut h, ids) = library(&[&["waves"], &["waves", "dusk"]], 1);
+    // (with a set chosen there is no Recently added)
+    super::choose_a_set(&mut h, &["waves"]);
+    execute(&mut h, "keyword.setShortcut", json!({"keywords": ["dusk"]}));
+    assert_eq!(rows(&h), ["dusk"]);
+    super::keys::tab_to(&mut h, "kwSuggest:dusk");
+    ask(&mut h, "ui.key", json!({"key": "K", "shift": true}));
+    assert!(all_have(&h, &ids[..1], "dusk") && rows(&h).is_empty());
+    assert!(crate::panels::keywords::field_focused(&h.view.ctx));
+    super::keys::key(&mut h, "Delete");
+    assert!(super::keys::photos_are_safe(&h, &ids));
+}
+
+/// A keyword's own name that is too long by itself is cut at its end, without its parents, whichever way the capsules are
+/// shown.
+#[test]
+fn a_name_too_long_by_itself_keeps_its_beginning() {
+    let long = "Places|harbour lights on the water long after the last boat of the evening has come in";
+    let (mut h, _) = library(&[&["waves", long], &["waves"]], 2);
+    added_last(&mut h, &[long]);
+    h.app.ui.right_width = 0.0;
+    h.app.ui = h.app.ui.clone().sanitized();
+    for shown in [crate::state::KeywordChips::Paths, crate::state::KeywordChips::Grouped] {
+        h.app.ui.settings.keyword_chips = shown;
+        h.settle(SETTLE);
+        let texts = painted(&h, long);
+        let (name, _) = texts.first().expect("the name");
+        assert!(name.starts_with("harbour") && name.ends_with('…'), "{shown:?}: {name}");
+    }
+}
+
 /// Resting on a row shows a tooltip only when it says more than the row: it lies over the rows below, which are there to be
 /// clicked one after the other. It says the whole path where the row leaves parents out, and explains "1 of 2".
 #[test]

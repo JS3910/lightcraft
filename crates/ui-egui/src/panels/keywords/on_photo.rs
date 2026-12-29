@@ -295,6 +295,8 @@ fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, line: &Line, select
     if !measuring(ui) {
         crate::widgets::register_response(widget, shown.response.rect, &shown.response);
         if ui.is_enabled() && shown.clicked() && mouse::once(&shown.response) {
+            // (held down, the key would show and leave them out over and over)
+            crate::shortcuts::use_up_held_keys(ui.ctx());
             app.ui.keyword_chips_all = then;
         }
     }
@@ -407,8 +409,8 @@ fn chip_groups(app: &mut LightcraftApp, ui: &mut egui::Ui, groups: &[Group], sel
 mod tests {
     use super::*;
 
-    /// Screen readers hear a chip by its whole keyword (even when cut short on screen) and its ×
-    /// as removing that keyword.
+    /// Screen readers hear a capsule by its keyword's own name first and then where it is (even when cut short on
+    /// screen), and its × as removing that keyword.
     #[test]
     fn chips_describe_themselves() {
         let ctx = egui::Context::default();
@@ -429,7 +431,7 @@ mod tests {
             }
         }
         let has = |role: &str, label: &str| found.iter().any(|(r, l)| r == role && l == label);
-        assert!(has("Button", "Places › Portugal › Lisbon › Belém tower"), "{found:?}");
-        assert!(has("Button", "Remove “Places › Portugal › Lisbon › Belém tower”"), "{found:?}");
+        assert!(has("Button", "Belém tower, in Places, Portugal, Lisbon"), "{found:?}");
+        assert!(has("Button", "Remove “Belém tower, in Places, Portugal, Lisbon”"), "{found:?}");
     }
 }

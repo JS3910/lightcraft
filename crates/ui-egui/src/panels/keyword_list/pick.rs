@@ -53,7 +53,7 @@ pub(crate) fn on_show(app: &mut LightcraftApp, ctx: &egui::Context) -> Option<St
 
 /// Whether the keyboard focus is on the row of the keyword `path` itself, not on its triangle, tick box or arrow.
 pub(crate) fn row_has_focus(ctx: &egui::Context, path: &str) -> bool {
-    craft::ui::runtime::focus::focused_rec(ctx).is_some_and(|rec| rec.stop.id == egui::Id::unique(format!("keywordRow:{path}")))
+    craft::ui::runtime::focus::focused_rec(ctx).is_some_and(|rec| rec.stop.id == super::row::id(path))
 }
 
 /// Opens the Delete Keyword question for `path`, the keyword [`on_show`], and scrolls its row into view behind it.

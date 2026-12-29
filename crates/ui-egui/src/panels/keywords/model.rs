@@ -51,7 +51,7 @@ pub(crate) fn chips(catalog: &Catalog, photos: &[PhotoId]) -> Vec<Chip> {
 }
 
 /// The keyword `path` as a screen reader says it: its own name first, then where it is.
-pub(super) fn spoken_name(path: &str) -> String {
+pub(in crate::panels) fn spoken_name(path: &str) -> String {
     use lightcraft_catalog::keywords::{SEP, one_line};
     let path = one_line(path);
     match path.rsplit_once(SEP) {
@@ -101,22 +101,20 @@ pub(crate) fn grouped(chips: &[Chip]) -> Vec<Group> {
     groups.into_values().collect()
 }
 
-/// A chip's label within `room` (as `measure` measures text): the keyword's path with " › "
-/// between its levels, and an asterisk when it is `partial`. Too long, it is cut from the front so
-/// that the keyword's own name and the asterisk stay ("…Lisbon › Belém tower *").
-pub(super) fn chip_label(path: &str, partial: bool, room: f32, measure: impl Fn(&str) -> f32) -> String {
+/// A keyword's label within `room` (as `measure` measures text): its path with " › " between its
+/// levels. Too long, it is cut from the front so that the keyword's own name stays ("…Lisbon ›
+/// Belém tower").
+pub(super) fn chip_label(path: &str, room: f32, measure: impl Fn(&str) -> f32) -> String {
     let full = path.replace('|', " › ");
-    let marker = if partial { " *" } else { "" };
-    let whole = format!("{full}{marker}");
-    if measure(&whole) <= room {
-        return whole;
+    if measure(&full) <= room {
+        return full;
     }
     // the longest end of the path that fits after "…"
     let chars: Vec<char> = full.chars().collect();
-    let mut best = format!("…{marker}");
+    let mut best = "…".to_owned();
     for start in (0..chars.len()).rev() {
         let tail: String = chars.get(start..).map(|c| c.iter().collect()).unwrap_or_default();
-        let candidate = format!("…{}{marker}", tail.trim_start());
+        let candidate = format!("…{}", tail.trim_start());
         if measure(&candidate) > room {
             break;
         }
@@ -141,20 +139,7 @@ pub(super) fn capsule_name(name: &str, room: f32, measure: impl Fn(&str) -> f32)
             }
         }
     }
-    if measure(own) <= room {
-        return (String::new(), own.to_owned());
-    }
-    let mut best = "…".to_owned();
-    let mut start = String::new();
-    for c in own.chars() {
-        start.push(c);
-        let cut = format!("{}…", start.trim_end());
-        if measure(&cut) > room {
-            break;
-        }
-        best = cut;
-    }
-    (String::new(), best)
+    (String::new(), crate::widgets::elide_end(own, |s| measure(s) <= room))
 }
 
 /// When a list is shortened, only this many chips are measured for it: more than the lines it
@@ -283,17 +268,15 @@ mod tests {
         assert_eq!(shown(&chips(&c, &ids)), [("Beach", 3, 3)]);
     }
 
-    /// A chip too long for its row is cut from the front: the keyword's own name and the asterisk
-    /// of a partial one stay.
+    /// A label too long for its room is cut from the front: the keyword's own name stays.
     #[test]
-    fn a_long_chip_keeps_its_name_and_asterisk() {
+    fn a_long_chip_keeps_its_name() {
         let chars = |s: &str| s.chars().count() as f32;
-        assert_eq!(chip_label("travel|Lisbon", false, 40.0, chars), "travel › Lisbon");
-        assert_eq!(chip_label("travel|Lisbon", true, 40.0, chars), "travel › Lisbon *");
-        let cut = chip_label("Places|Portugal|Lisbon|Belém tower", true, 24.0, chars);
-        assert_eq!(cut, "…Lisbon › Belém tower *");
+        assert_eq!(chip_label("travel|Lisbon", 40.0, chars), "travel › Lisbon");
+        let cut = chip_label("Places|Portugal|Lisbon|Belém tower", 24.0, chars);
+        assert!(cut.starts_with('…') && cut.ends_with("Belém tower"), "{cut}");
         assert!(chars(&cut) <= 24.0);
-        assert!(chip_label("Places|Lisbon", false, 4.0, chars).starts_with('…'), "even with hardly any room");
+        assert!(chip_label("Places|Lisbon", 4.0, chars).starts_with('…'), "even with hardly any room");
     }
 
     /// A keyword too long for its row loses its upper levels first; its own name is cut only when it is too long by itself.

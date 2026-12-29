@@ -299,7 +299,7 @@ fn a_click_on_a_closed_stack_fills_it_up_first() {
 fn a_long_keyword_leaves_the_number_in_the_hint() {
     let (mut h, ids) = two_selected();
     run(&mut h, "stack.group", json!({"ids": ids, "top": ids[0]}));
-    start(&mut h, &"harbour ".repeat(40).trim_end().to_owned());
+    start(&mut h, "harbour ".repeat(40).trim_end());
     ask(&mut h, "ui.hoverWidget", json!({"id": thumb(ids[0])}));
     let hint = h.painted_text().into_iter().find(|l| l.starts_with("Add “harbour")).expect("the hint");
     assert!(hint.ends_with("…” · 2 photos"), "{hint}");
@@ -673,6 +673,21 @@ fn stop_gives_the_focus_to_start_only_from_the_keyboard() {
         }
         assert_eq!((h.app.session.tagging(), focused(&h)), (None, None), "{at}");
     }
+}
+
+/// Return held on Stop ends tagging and does not start it again, though the focus goes to Start; held on Start it begins
+/// tagging, and opens no photo once the keys are the photos'.
+#[test]
+fn a_held_return_stops_or_starts_once() {
+    let (mut h, _) = two_selected();
+    start(&mut h, "Weddings");
+    tab_to(&mut h, "button:keywordPaint");
+    super::keys::hold(&mut h, egui::Key::Enter, None);
+    assert_eq!(h.app.session.tagging(), None);
+    assert_eq!(focused(&h).as_deref(), Some("button:keywordPaint"), "Start has the focus");
+    super::keys::hold(&mut h, egui::Key::Enter, None);
+    assert_eq!(h.app.session.tagging(), Some("Weddings"));
+    assert!(h.app.ui.view.is_grid() && has(&h, "taggingBar"));
 }
 
 /// A screen reader finds the field and Start by name while tagging is off. While it is on it finds the bar's whole

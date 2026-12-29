@@ -15,7 +15,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, Galley, Rect, Response, Shape, Stroke, Ui, Vec2, pos2, vec2};
 
 use super::group::Members;
-use super::model::capsule_name;
+use super::model::{capsule_name, spoken_name};
 use super::on_photo::{chip_id, cross_id};
 use crate::theme::Tokens;
 use crate::widgets::{measuring, member_keys, take_arrow};
@@ -211,12 +211,13 @@ impl Capsule {
 
     /// Shows the capsule of the keyword `path` in `rect`, its name and its × as two of the group's `members`. `tip` is the
     /// name's tooltip, and `count` what a screen reader hears of the photos that have it, when not all do. The two answer
-    /// under ids of their keyword, so an open menu stays with it when the capsules change.
+    /// under ids of their keyword, so an open menu stays with it when the capsules change. A screen reader says the
+    /// keyword's own name first, however much of the path the capsule shows.
     pub(super) fn show(&self, ui: &mut Ui, rect: Rect, members: &mut Members, path: &str, (tip, count): (String, Option<String>)) -> Drawn {
         let part = |face, texts| Part { common: Common::new(), palette: self.palette, face, texts, opacity: ui.opacity(), arrow: None };
         let (name, cross) = (part(Face::Name, self.texts.clone()), part(Face::Cross, Vec::new()));
-        let full = path.replace('|', " › ");
-        let mut name = name.id(chip_id(path)).label(full.clone()).tooltip(tip);
+        let spoken = spoken_name(path);
+        let mut name = name.id(chip_id(path)).label(spoken.clone()).tooltip(tip);
         if let Some(count) = count {
             name = name.description(count);
         }
@@ -231,7 +232,7 @@ impl Capsule {
         body.interact_rect = body.interact_rect.intersect(body.rect);
         let cross = cross
             .id(cross_id(path))
-            .label(crate::i18n::tr_format!("Remove “{name}”", name = full))
+            .label(crate::i18n::tr_format!("Remove “{name}”", name = spoken))
             .tooltip(crate::i18n::tr("Remove from Selected Photos").to_owned())
             .show_at(ui, Rect::from_min_max(pos2(split, rect.top()), rect.max));
         let key = path.to_lowercase();

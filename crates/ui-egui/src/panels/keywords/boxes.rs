@@ -92,6 +92,8 @@ pub(in crate::panels) fn fold_title(app: &mut LightcraftApp, ui: &mut Ui, fold: 
     paint(ui.painter(), chevron, if open { Icon::ChevronDown } else { Icon::ChevronRight }, t.icon);
     shown.face_under_ring();
     if !measuring(ui) && shown.clicked() && super::mouse::once(&shown.response) {
+        // (held down, the key would open and fold it over and over)
+        crate::shortcuts::use_up_held_keys(ui.ctx());
         app.ui.toggle_folded(fold);
     }
     Title { open, rect }
@@ -138,9 +140,10 @@ fn paint_mode(ui: &Ui, rect: Rect, title: &str, path: &str) {
     let beside = rect.right() - left - cut_title(f32::INFINITY).size().x - gap - around;
     let name = path.rsplit(" › ").next().unwrap_or(path);
     let shown = if width(name) <= beside {
-        chip_label(path, false, beside, width)
+        chip_label(path, beside, width)
     } else {
-        chip_label(name, false, ((rect.right() - left) / 2.0 - around).max(0.0), width)
+        let room = ((rect.right() - left) / 2.0 - around).max(0.0);
+        crate::widgets::elide_end(name, |s| width(s) <= room)
     };
     let rect = Rect::from_x_y_ranges(rect.right() - around - width(&shown)..=rect.right(), middle - 10.0..=middle + 10.0);
     let titled = cut_title(rect.left() - gap - left);

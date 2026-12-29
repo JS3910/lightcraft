@@ -81,8 +81,10 @@ struct Above {
     pass: u64,
     of: Of,
     /// The empty room at the end of the first box, which stands in for a slide back past the panel's top
-    /// ([`kept_room`]). With a photo it goes when the pointer leaves the panel.
+    /// ([`kept_room`]). It goes when the pointer leaves the panel.
     room: f32,
+    /// Without a photo: the pointer has been on the panel since the selection went.
+    visited: bool,
     /// Without a photo: the panel slid back to hold the list as the selection went.
     slid: bool,
     /// A click slid the panel: until the pointer leaves it, a panel too short to stay there gets room at its end
@@ -160,8 +162,9 @@ fn place(offset: f32) -> (f32, f32) {
 /// same row. The panel slides by as much as what is above the part grew. Where it can't slide back that far, the first box
 /// keeps its height until the pointer leaves the panel.
 ///
-/// When the last photo is deselected or one is selected again, All Keywords always holds. Going to no photo the boxes
-/// shrink: the panel slides back as far as it can, and the first box keeps the rest as empty room. Coming back it slides
+/// When the last photo is deselected or one is selected again, All Keywords holds. Going to no photo the boxes shrink: the
+/// panel slides back as far as it can, and the first box keeps the rest as empty room, until the pointer has been on the
+/// panel and left it (a photo deselected in the grid has the pointer elsewhere already). Coming back the panel slides
 /// forward again, except at the very top of a panel that never slid, where the boxes grow in sight.
 ///
 /// Another library than on the pass before has another list, with no place to hold.
@@ -182,7 +185,7 @@ pub(super) fn hold_in_place(ui: &egui::Ui, top: f32, tops: Tops, of: Of) {
     // (as drawn on the pass before: a height from an earlier visit to the panel says nothing)
     let before = Above::get(ctx).filter(|a| a.of.library == of.library && a.pass.checked_add(1) == Some(pass));
     let tops = tops.without(drawn);
-    let mut now = Above { tops, pass, of, room: drawn, slid: false, clicked: false };
+    let mut now = Above { tops, pass, of, room: drawn, visited: false, slid: false, clicked: false };
     let at = offset(ctx).unwrap_or(0.0);
     let mut to = at;
     if let Some(before) = before {
@@ -196,8 +199,10 @@ pub(super) fn hold_in_place(ui: &egui::Ui, top: f32, tops: Tops, of: Of) {
             } else {
                 (to, now.room) = place(at + list_moved);
                 now.slid = at - to > 0.5;
+                now.visited = pointer_in(ui);
             }
         } else {
+            now.visited = before.visited || pointer_in(ui);
             now.slid = before.slid;
             now.clicked = before.clicked;
             let part = clicked_part(ctx).and_then(|part| Some(tops.of(part)? - before.tops.of(part)?));
@@ -207,7 +212,11 @@ pub(super) fn hold_in_place(ui: &egui::Ui, top: f32, tops: Tops, of: Of) {
                     now.clicked = true;
                 }
             } else {
-                if of.photo && !pointer_in(ui) {
+                if !pointer_in(ui) && (of.photo || before.visited) {
+                    if !of.photo && drawn > 0.0 {
+                        // (the list has moved up with the boxes: coming back, they grow in sight again)
+                        now.slid = false;
+                    }
                     now.room = 0.0;
                     now.clicked = false;
                 } else if let (Some(is), Some(was)) = (tops.set, before.tops.set) {

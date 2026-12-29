@@ -77,7 +77,7 @@ Keyword changes and Paste Metadata confirm themselves in the same toast, from a 
 channel: "Added Museum", "Removed Museum", "Added 3 keywords", "Changed keywords" when one edit does both, and "Pasted
 metadata", each with "· 12 photos" for several. A keyword shows by its own name, without the keywords it is inside.
 One that every photo had already is not counted as added, nor one that none had as removed.
-`Shift+K` names all its keywords, `Alt+0` says "Keyword set: Travel", and the number of an empty slot says "Place 8 of
+`Shift+K` names all its keywords, `Alt+0` says "Keyword set: Travel", and the number of an empty place says "Place 8 of
 Travel is empty". Adding a keyword every selected photo has says "Harbour is already on this photo"; it makes no Undo
 step and leaves Redo as it was. A held `Alt+1`–`9`, `Alt+0`, `Shift+K` or Paste Metadata key acts once.
 Labelled thumbnails have a translucent matching colour on the square-grid surround, photo-grid
@@ -213,7 +213,7 @@ reassigned in Help → Keyboard Shortcuts.
 
 ## Typing a keyword
 
-Wherever a keyword is typed (the Add keyword box, Edit as Text, Tag Photos by Clicking, the slots of a keyword set and Set
+Wherever a keyword is typed (the Add keyword box, Edit as Text, Tag Photos by Clicking, the places of a keyword set and Set
 Keyword Shortcut), its own name is enough: with `Places|Italy|Rome` in the library, `rome` is that keyword. A whole
 path comes first, then the one keyword with that name, whatever its case. When several keywords have the name, the
 Add keyword box and Tag Photos by Clicking keep their list open to pick one, and the other fields name the paths and
@@ -232,7 +232,7 @@ added.
 
 `⌥0` makes the next keyword set current and `⌥⇧0` the previous one (`Alt+0` / `Alt+Shift+0`), in the order of the chooser
 at the top of Your Keyword Set: the saved sets, then No set. After No set comes the first set again, and before the first
-set comes No set; with no saved sets the keys do nothing. The chooser also has New Set…, which starts with nine empty
+set comes No set; with no saved sets the keys only say "Keyword set: No set". The chooser also has New Set…, which starts with nine empty
 places and can fill them from Recently added, and Edit, Duplicate and Delete for the chosen set; Delete asks first, because
 Undo doesn't bring a set back. The shortcut list does not say what happens past either end; wrapping around is LightCraft's choice. The same
 steps are the Next / Previous Keyword Set commands (`keyword.nextSet`, `keyword.previousSet`), which return what

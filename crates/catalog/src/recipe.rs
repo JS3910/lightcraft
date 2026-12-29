@@ -23,9 +23,6 @@ pub enum RecipeKind {
 }
 
 impl RecipeKind {
-    /// In the order a recipe lists them.
-    pub const ALL: [RecipeKind; 5] = [Self::Model, Self::Refiner, Self::Lora, Self::Embedding, Self::NegativeEmbedding];
-
     /// The keyword the names of this kind go inside.
     pub fn parent(self) -> &'static str {
         match self {

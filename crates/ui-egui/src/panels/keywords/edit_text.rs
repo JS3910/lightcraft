@@ -137,8 +137,9 @@ fn close_by_hand(ctx: &egui::Context) {
 
 /// The end of a pass: an open box that was not drawn (its panel hidden or folded) is left, and one whose photos are no
 /// longer the selection closes, whether it is drawn or not. Either way the text is applied to the photos it was opened on.
-/// A refused one waits for the box to be shown again, unless its photos are gone from the selection. With another library
-/// open the text is given up: its photos are not there.
+/// A refused one waits for the box to be shown again. When its photos are no longer the selection it is tried once more, and
+/// the reason it is refused is said again as the box goes. With another library open the text is given up: its photos are
+/// not there.
 pub(crate) fn settle_text_edit(app: &mut LightcraftApp, ctx: &egui::Context) {
     // (a pass to be drawn again may leave the panel out, and an offscreen frame has only a copy of the box)
     if app.drawing_offscreen || ctx.will_discard() {
@@ -152,7 +153,7 @@ pub(crate) fn settle_text_edit(app: &mut LightcraftApp, ctx: &egui::Context) {
         return;
     }
     let gone = edit.library != app.session.library_generation();
-    let done = gone || (edit.refused.is_none() && edit.apply(app, ctx));
+    let done = gone || edit.apply(app, ctx);
     close(ctx);
     if !done && !others {
         ctx.data_mut(|d| d.insert_temp(enter_id(), edit));

@@ -237,6 +237,24 @@ fn space_ticks_the_focused_row_and_return_picks_it() {
     assert!(h.app.ui.view.is_grid(), "neither key is the photos'");
 }
 
+/// A keyword inside another is called by its own name first, on its row and on its tick box, however the capsules are
+/// shown.
+#[test]
+fn a_row_and_its_tick_say_the_keywords_own_name_first() {
+    use egui::accesskit::Role;
+    let (mut h, _) = with_levels();
+    tab_to(&mut h, "keywordRow:");
+    walk(&mut h, &[("ArrowRight", "a"), ("ArrowRight", "a|b")]);
+    for shown in [crate::state::KeywordChips::Paths, crate::state::KeywordChips::Grouped] {
+        h.app.ui.settings.keyword_chips = shown;
+        h.settle(SETTLE);
+        let tree = tree(&mut h);
+        for (role, name) in [(Role::ListItem, "b, in a"), (Role::CheckBox, "Add b, in a to the selected photos (2)")] {
+            assert!(tree.iter().any(|n| n.role() == role && n.label() == Some(name)), "{shown:?}: no {name}");
+        }
+    }
+}
+
 /// Given no photo selected, when the list is shown, then its tick boxes are unavailable, to a screen reader too, and the
 /// row says why; Space on a row changes nothing. With a photo the row says whether its keyword is ticked.
 #[test]

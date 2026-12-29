@@ -199,8 +199,8 @@ fn delete_does_nothing_on_a_name() {
     }
 }
 
-// The names are one Tab stop with the arrow keys inside: Left and Right go through them in order, Up and Down from line to
-// line.
+// The names are one Tab stop with the arrow keys inside, as the panel's other groups: Left and Right stay on the line, Up
+// and Down go from line to line, Home and End to the first and the last.
 #[test]
 fn the_names_are_one_tab_stop() {
     let (mut h, ids) = two_generated();
@@ -210,9 +210,11 @@ fn the_names_are_one_tab_stop() {
     for (press, on) in [
         ("ArrowDown", "LORA|harbour"),
         ("ArrowDown", "LORA|waves"),
-        ("ArrowRight", "Embedding|clear"),
+        ("ArrowRight", "LORA|waves"),
+        ("End", "Embedding|grain"),
         ("ArrowRight", "Embedding|grain"),
-        ("ArrowRight", "Embedding|grain"),
+        ("ArrowLeft", "Embedding|clear"),
+        ("ArrowLeft", "Embedding|clear"),
         ("ArrowUp", "LORA|waves"),
         ("Home", "Model|dusk"),
     ] {
@@ -241,7 +243,7 @@ fn up_and_down_go_from_line_to_line() {
         key(h, name);
         focused(h, "madeWith:").unwrap_or_default()
     };
-    press(&mut h, "ArrowRight");
+    press(&mut h, "ArrowDown");
     for beside in ["clear", "grain"] {
         assert_eq!(focused(&h, "madeWith:"), Some(format!("madeWith:Embedding|{beside}")));
         assert_eq!(press(&mut h, "ArrowDown"), "madeWith:Embedding|soft-evening-light", "from {beside}");
@@ -249,7 +251,7 @@ fn up_and_down_go_from_line_to_line() {
         let above = press(&mut h, "ArrowUp");
         assert_eq!(rect(&h, &above).top(), top(&h, "clear"), "{above}");
         assert_eq!(press(&mut h, "ArrowUp"), "madeWith:Model|dusk");
-        press(&mut h, "ArrowRight");
+        press(&mut h, "ArrowDown");
         press(&mut h, "ArrowRight");
     }
 }
@@ -280,7 +282,7 @@ fn the_focus_goes_on_when_a_name_goes() {
             tab_to(&mut h, "madeWith:");
             while focused(&h, "madeWith:").as_deref() != Some(WAVES) {
                 let before = focused(&h, "madeWith:");
-                key(&mut h, "ArrowRight");
+                key(&mut h, "ArrowDown");
                 assert_ne!(focused(&h, "madeWith:"), before, "{press}: waves is not reached");
             }
             ask(&mut h, "ui.key", params.clone());

@@ -13,6 +13,7 @@ use craft::ui::runtime::focus::{FocusTarget, focused_rec, request};
 use craft::ui::style::{ComponentStyle, StyleCx};
 use egui::{Id, Rect, Response, Ui};
 
+use crate::LightcraftApp;
 use crate::widgets::measuring;
 
 /// A member drawn in this pass.
@@ -26,34 +27,93 @@ struct Member {
 
 /// The members of a group in the order they are drawn, which is the order of Home and End.
 #[derive(Default)]
-pub(super) struct Members(Vec<Member>);
+pub(super) struct Members {
+    drawn: Vec<Member>,
+    /// See [`Self::keep_focus_for`].
+    of: Option<u64>,
+}
+
+/// The member of a group that had the focus.
+#[derive(Clone, Copy)]
+struct Focused {
+    id: Id,
+    key: Id,
+    /// Its place among the members.
+    at: usize,
+    /// What the members were of.
+    of: u64,
+}
+
+/// The photos of `selection`, which the members of a group act on, for [`Members::keep_focus_for`] and [`lost_focus`].
+pub(super) fn photos_key(app: &LightcraftApp, selection: &[lightcraft_catalog::PhotoId]) -> u64 {
+    crate::key_of((app.session.library_generation(), app.session.active(), selection))
+}
+
+/// The group `name` is not drawn, because it has no members left, and one of them had the focus while they were of the same
+/// `of`. The caller moves the focus on to a control that stays. Not after a mouse click in the panel, which leaves the keys
+/// with the photos.
+pub(super) fn lost_focus(ui: &Ui, name: &str, of: u64) -> bool {
+    if measuring(ui) || super::mouse::clicked(ui.ctx()) {
+        return false;
+    }
+    let was = ui.data(|d| d.get_temp::<Focused>(Id::unique(("kw-group", name)).with("focused")));
+    was.is_some_and(|was| was.of == of && focused_rec(ui.ctx()).is_some_and(|rec| rec.stop.id == was.id))
+}
 
 impl Members {
+    /// The members are of `of`. When the one with the focus goes while that stays the same, the focus goes on to what is
+    /// in its place now. (The capsules and Made with have [`super::keys::keep_focus`] for it.)
+    pub(super) fn keep_focus_for(&mut self, of: u64) {
+        self.of = Some(of);
+    }
+
     /// Adds the member drawn as `response` in `rect`, on which the key `arrow` was pressed. `key` names it for good: Tab
     /// comes back to it by that.
     pub(super) fn add(&mut self, key: impl std::hash::Hash + std::fmt::Debug, response: &Response, rect: Rect, arrow: Option<NavMove>) {
         if response.enabled() {
-            self.0.push(Member { key: Id::unique(("kw-group-member", key)), id: response.id, rect, arrow });
+            self.drawn.push(Member { key: Id::unique(("kw-group-member", key)), id: response.id, rect, arrow });
         }
     }
 
-    /// Moves the focus where the arrow key leads, and notes in the group `group` where Tab comes back to.
-    fn settle(&self, ctx: &egui::Context, group: Id) {
-        let rects: Vec<Rect> = self.0.iter().map(|m| m.rect).collect();
-        let pressed = self.0.iter().enumerate().find_map(|(at, m)| Some((at, m.arrow?)));
-        let to = pressed.and_then(|(at, arrow)| self.0.get(next(&rects, at, arrow)?));
-        if let Some(to) = to {
-            request(ctx, FocusTarget::Id(to.id));
+    /// The member in the place of the one that had the focus (`focused`) and is gone: the one of the same key, else the
+    /// one that moved up, else the last. None after a mouse click in the panel, which leaves the keys with the photos.
+    fn in_its_place(&self, ctx: &egui::Context, group: Id, focused: Option<Id>) -> Option<usize> {
+        let was = ctx.data(|d| d.get_temp::<Focused>(group.with("focused")))?;
+        let gone = self.of == Some(was.of) && focused == Some(was.id) && self.drawn.iter().all(|m| m.id != was.id);
+        if !gone || super::mouse::clicked(ctx) {
+            return None;
         }
+        let same = self.drawn.iter().position(|m| m.key == was.key);
+        same.or_else(|| self.drawn.len().checked_sub(1).map(|last| was.at.min(last)))
+    }
+
+    /// Moves the focus where the arrow key leads, or on from a member that is gone, and notes in the group `group` where
+    /// Tab comes back to.
+    fn settle(&self, ctx: &egui::Context, group: Id) {
+        let rects: Vec<Rect> = self.drawn.iter().map(|m| m.rect).collect();
         let focused = focused_rec(ctx).map(|rec| rec.stop.id);
-        let used = to.or_else(|| self.0.iter().find(|m| Some(m.id) == focused));
+        let pressed = self.drawn.iter().enumerate().find_map(|(at, m)| Some((at, m.arrow?)));
+        let mut to = pressed.and_then(|(at, arrow)| next(&rects, at, arrow));
+        if let Some(to) = to.and_then(|at| self.drawn.get(at)) {
+            request(ctx, FocusTarget::Id(to.id));
+        } else {
+            to = self.in_its_place(ctx, group, focused);
+            if let Some(to) = to.and_then(|at| self.drawn.get(at)) {
+                super::keys::move_focus(ctx, to.id);
+            }
+        }
+        let used = to.or_else(|| self.drawn.iter().position(|m| Some(m.id) == focused));
+        let used = used.and_then(|at| Some((at, self.drawn.get(at)?)));
         ctx.data_mut(|d| {
             let last = group.with("last");
-            if let Some(used) = used {
+            if let Some((at, used)) = used {
                 d.insert_temp(last, used.key);
+                if let Some(of) = self.of {
+                    d.insert_temp(group.with("focused"), Focused { id: used.id, key: used.key, at, of });
+                }
             }
             let last = d.get_temp::<Id>(last);
-            match self.0.iter().find(|m| Some(m.key) == last) {
+            match self.drawn.iter().find(|m| Some(m.key) == last) {
                 Some(back) => {
                     d.insert_temp(arrival(group), back.id);
                 }
@@ -91,8 +151,9 @@ fn next(members: &[Rect], at: usize, arrow: NavMove) -> Option<usize> {
         _ => return None,
     };
     let by = |r: &Rect| (r.center().y - from.center().y) * ahead;
-    let line = others().map(|(_, r)| by(r)).filter(|by| *by > half).min_by(f32::total_cmp)?;
-    nearest(&mut others().filter(|(_, r)| (by(r) - line).abs() < half).map(|(i, r)| (i, across(r))))
+    // (as high as what stands on it, which `from` may be higher than)
+    let (_, line) = others().filter(|(_, r)| by(r) > half).min_by(|(_, a), (_, b)| by(a).total_cmp(&by(b)))?;
+    nearest(&mut others().filter(|(_, r)| (by(r) - by(line)).abs() < line.height() / 2.0).map(|(i, r)| (i, across(r))))
 }
 
 /// Shows the group `name` in `rect`, which the caller reserved: `add` draws the members in it, each a
@@ -240,5 +301,14 @@ mod tests {
         let members =
             [capsule(0.0, 0.0, 60.0), capsule(66.0, 0.0, 120.0), capsule(0.0, 1.0, 50.0), capsule(0.0, 2.0, 70.0), capsule(76.0, 2.0, 100.0)];
         assert_eq!(ways(&members), ["- 1 - 2", "0 - - 2", "- - 0 3", "- 4 2 -", "3 - 2 -"]);
+    }
+
+    /// A name of several lines, as in Made with: Down goes to the line right under it, not past it to one that stands
+    /// closer to the middle.
+    #[test]
+    fn arrows_pass_no_line_from_a_tall_member() {
+        let name = |top: f32, width: f32, height: f32| Rect::from_min_size(pos2(0.0, top), vec2(width, height));
+        let members = [name(0.0, 40.0, 72.0), name(72.0, 200.0, 24.0), name(96.0, 40.0, 24.0)];
+        assert_eq!(ways(&members), ["- - - 1", "- - 0 2", "- - 1 -"]);
     }
 }

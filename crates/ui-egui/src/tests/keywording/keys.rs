@@ -263,6 +263,47 @@ fn the_focus_goes_on_when_another_key_takes_the_keyword_off() {
     }
 }
 
+// Given the focus on a suggestion,
+// when the keyword shortcut gives its keyword to the photos, so that it is suggested no more,
+// then the focus goes to the suggestion in its place, and the next Delete is not the photo's.
+#[test]
+fn the_focus_goes_on_when_a_suggestion_goes() {
+    let (mut h, ids) = three_keywords();
+    // (with a set chosen there is no Recently added: every row is a suggestion)
+    choose_a_set(&mut h, &["dusk"]);
+    let row = h.app.widgets.iter().map(|(name, _)| name).find(|name| name.starts_with("kwSuggest:")).cloned().expect("a suggestion");
+    let keyword = row.trim_start_matches("kwSuggest:").to_owned();
+    ask(&mut h, "engine.execute", json!({"command": "keyword.setShortcut", "params": {"keywords": [keyword]}}));
+    assert_eq!(tab_to(&mut h, &row), row);
+    ask(&mut h, "ui.key", json!({"key": "K", "shift": true}));
+    assert!(all_have(&h, &ids, &keyword) && !has(&h, &row), "{row} is no suggestion any more");
+    assert!(focused(&h, "kwSuggest:").is_some(), "the focus is on {:?}", focused(&h, ""));
+    key(&mut h, "Delete");
+    assert!(photos_are_safe(&h, &ids));
+}
+
+// Given the focus on a place of the keyword set,
+// when a key chooses No set or a set without keywords, so that there are no places,
+// then the focus goes to the set chooser, and the next Delete is not the photo's.
+#[test]
+fn the_focus_goes_to_the_chooser_when_the_places_go() {
+    for empty_set in [false, true] {
+        let (mut h, ids) = three_keywords();
+        choose_a_set(&mut h, &["dusk"]);
+        if empty_set {
+            for (command, params) in [("keyword.saveSet", json!({"name": "Empty", "keywords": []})), ("keyword.useSet", json!({"name": "Coast"}))] {
+                ask(&mut h, "engine.execute", json!({"command": command, "params": params}));
+            }
+        }
+        tab_to(&mut h, "kwSet:1");
+        ask(&mut h, "ui.key", json!({"key": "0", "alt": true}));
+        assert!(!has(&h, "kwSet:1") && has(&h, "button:keywordSetEdit") == empty_set);
+        assert_eq!(focused(&h, "keywordSet").as_deref(), Some("keywordSetCombo"), "an empty set: {empty_set}");
+        key(&mut h, "Delete");
+        assert!(photos_are_safe(&h, &ids));
+    }
+}
+
 // Given the focus on a keyword the newly selected photo does not have, the focus doesn't jump to another control.
 #[test]
 fn another_selection_takes_the_focus_nowhere() {

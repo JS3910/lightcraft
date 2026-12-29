@@ -171,19 +171,30 @@ pub(super) fn keep_focus(app: &mut LightcraftApp, ui: &egui::Ui, selection: &[Ph
         return;
     }
     let next = place.order.iter().skip(place.at.saturating_add(1)).find(shown);
-    let pass = ctx.cumulative_pass_nr();
     match next.or_else(|| place.order.iter().take(place.at).rev().find(shown)) {
-        Some(path) => {
-            request(ctx, FocusTarget::Id(place.part.id(path)));
-            crate::panels::scroll_focus::follow_focus(ctx);
-        }
-        None => {
-            super::add::focus_field(ctx);
-            // (the field scrolls itself into sight in the next pass, as for Add Keywords)
-            app.ui.focus_keywords = Some(pass);
-            ctx.request_repaint();
-        }
+        Some(path) => move_focus(ctx, place.part.id(path)),
+        None => focus_add_field(app, ctx),
     }
+}
+
+/// Moves the focus from a control that is gone to the control `to`, and the panel follows it.
+pub(super) fn move_focus(ctx: &egui::Context, to: egui::Id) {
+    request(ctx, FocusTarget::Id(to));
+    crate::panels::scroll_focus::follow_focus(ctx);
+    note_moved(ctx);
+}
+
+/// Moves the focus from a control that is gone to the Add keyword field.
+pub(super) fn focus_add_field(app: &mut LightcraftApp, ctx: &egui::Context) {
+    super::add::focus_field(ctx);
+    // (the field scrolls itself into sight in the next pass, as for Add Keywords)
+    app.ui.focus_keywords = Some(ctx.cumulative_pass_nr());
+    ctx.request_repaint();
+    note_moved(ctx);
+}
+
+fn note_moved(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| d.insert_temp(moved_key(), pass));
 }
 
@@ -191,7 +202,7 @@ fn moved_key() -> egui::Id {
     egui::Id::unique("kw-focus-moved")
 }
 
-/// Whether [`keep_focus`] moved the focus in this pass.
+/// Whether the focus was moved on in this pass, from a control that is gone.
 pub(super) fn focus_moved(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<u64>(moved_key())) == Some(ctx.cumulative_pass_nr())
 }

@@ -187,6 +187,8 @@ fn while_off(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
         None => return,
     }
+    // (Stop comes where Start was: held down, the key would stop what it started)
+    crate::shortcuts::use_up_held_keys(ui.ctx());
     if app.session.tagging().is_some()
         && let Some(rec) = focused_rec(ui.ctx())
     {
@@ -228,6 +230,8 @@ fn while_on(app: &mut LightcraftApp, ui: &mut egui::Ui, keyword: &str) {
 fn stop_button(app: &mut LightcraftApp, ui: &mut egui::Ui, id: &str) {
     let stop = text_button_named(ui, id, "Stop", crate::i18n::tr("Stop tagging photos"), false);
     if stop.clicked() && super::mouse::once(&stop.response) {
+        // (the focus goes to Start: held down, the key would start again)
+        crate::shortcuts::use_up_held_keys(ui.ctx());
         let _ = app.run("tool.keywordPainter", json!({"keyword": null}));
     }
 }

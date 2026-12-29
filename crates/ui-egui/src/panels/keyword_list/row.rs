@@ -11,11 +11,11 @@ use lightcraft_catalog::keywords::same;
 use serde_json::json;
 
 use super::controls::{self, Face};
-use super::{Held, INDENT, List, Row, Tick, drop_target, face, fold, hover_path, inside_said, menu, row_clicked, spoken_path, tick_action};
+use super::{Held, INDENT, List, Row, Tick, drop_target, face, fold, hover_path, inside_said, menu, row_clicked, tick_action};
 use crate::LightcraftApp;
 use crate::i18n::tr;
 use crate::icons::{Icon, paint};
-use crate::panels::keywords::{hold, mouse};
+use crate::panels::keywords::{hold, mouse, spoken_name};
 use crate::panels::left::{browse_all_photos, disclosure_name};
 use crate::theme::Tokens;
 use crate::widgets::{measuring, register, register_with_tooltip};
@@ -82,7 +82,7 @@ pub(super) fn show(
     let picked = app.ui.keyword_list_selected.as_deref().is_some_and(|k| same(k, r.path));
     let state = list.ticks.tick(r.path);
     let place = place.level(r.depth + 1);
-    let resp = controls::show(ui, &format!("keywordRow:{}", r.path), rect, Face::Row { selected: picked, place, state }, spoken_path(r.path), true);
+    let resp = controls::show(ui, &format!("keywordRow:{}", r.path), rect, Face::Row { selected: picked, place, state }, spoken_name(r.path), true);
     if measuring(ui) {
         return None;
     }
@@ -172,6 +172,8 @@ impl Drawn<'_> {
         let shown = controls::show(ui, &format!("keywordRowToggle:{}", r.path), rect, face, disclosure_name(r.open, r.name), true);
         next.note(list.last, &shown, r.path);
         if shown.clicked() && list.can_fold && mouse::once(&shown.response) {
+            // (held down, the key would open and close it over and over)
+            crate::shortcuts::use_up_held_keys(ui.ctx());
             fold(app, r);
         }
         shown.step
@@ -181,17 +183,14 @@ impl Drawn<'_> {
     fn tick(&self, app: &mut LightcraftApp, ui: &mut egui::Ui, rect: Rect, next: &mut Held) -> Option<NavMove> {
         let Self { r, list, state, .. } = self;
         let on = list.can_tick();
-        let action = tick_action(*state, r.path, list.ticks.photos());
+        let photos = list.ticks.photos();
+        // (the tooltip has the whole path; a screen reader says the keyword's own name first, as on its row)
+        let action = tick_action(*state, &hover_path(r.path), photos);
+        let spoken = spoken_name(r.path);
+        let said = tick_action(*state, &spoken, photos).unwrap_or_else(|| format!("{} {spoken}", tr("Keyword")));
         // The actual SDK tick owns CLICK|DRAG|FOCUS when enabled, so moving a press
         // on it cannot become a drag on the row underneath. No photo selection: no member of the list's group.
-        let shown = controls::show(
-            ui,
-            &format!("keywordCheck:{}", r.path),
-            rect,
-            Face::Check { state: *state, on },
-            action.clone().unwrap_or_else(|| format!("{} {}", tr("Keyword"), spoken_path(r.path))),
-            on,
-        );
+        let shown = controls::show(ui, &format!("keywordCheck:{}", r.path), rect, Face::Check { state: *state, on }, said, on);
         next.note(list.last, &shown, r.path);
         let shown = match action {
             Some(action) => shown.on_hover_text(action),
@@ -238,6 +237,8 @@ impl Drawn<'_> {
         next.note(list.last, &shown, r.path);
         let shown = shown.on_hover_text(tr("Show Photos with Keyword"));
         if shown.clicked() && mouse::once(&shown.response) {
+            // (a held key does it once)
+            crate::shortcuts::use_up_held_keys(ui.ctx());
             browse_all_photos(app, true);
             let _ = app.run("library.filter", json!({"keyword": r.path}));
         }

@@ -44,7 +44,7 @@ pub(in crate::panels) fn bar(app: &mut LightcraftApp, ui: &mut egui::Ui, rect: R
     } else if width(&short(&named)) <= room - esc_w {
         (short(&named), true)
     } else {
-        let path = chip_label(keyword, false, room, |path| width(&short(&named.replace(&keyword.replace('|', " › "), path))));
+        let path = chip_label(keyword, room, |path| width(&short(&named.replace(&keyword.replace('|', " › "), path))));
         (short(&named.replace(&keyword.replace('|', " › "), &path)), false)
     };
     let edge = Stroke::new(1.0, t.tagging_border);

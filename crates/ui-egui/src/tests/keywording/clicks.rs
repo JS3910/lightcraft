@@ -65,7 +65,7 @@ fn leave(h: &mut Headless) {
 }
 
 /// How tall the first box is under its title.
-fn first_box(h: &Headless) -> f32 {
+pub(super) fn first_box(h: &Headless) -> f32 {
     rect(h, "section:keywordSet").top() - rect(h, "keywordScope").bottom()
 }
 

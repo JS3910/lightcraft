@@ -7,13 +7,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use craft::behavior::{Arrows, Metrics, NavMove, NavShape, Roving};
+use craft::behavior::{Metrics, NavMove};
 use craft::theme::TypeRole;
-use craft::ui::contract::{Common, Component, Container, ContainerProps, Cx, Input, MeasureCx, NoValue, Outcome, PaintUi};
-use craft::ui::contract::{Focus as _, Props as _, Role, Show as _, ShowContainer as _};
+use craft::ui::contract::{Common, Component, Cx, MeasureCx, NoValue, Outcome, PaintUi, Props as _, Role, Show as _, ShowContainer as _};
 use craft::ui::display::{Divider, Shade};
 use craft::ui::menu::{Menu, MenuItem};
-use craft::ui::runtime::focus::{FocusTarget, KeyUse, request};
+use craft::ui::runtime::focus::KeyUse;
 use craft::ui::style::{ComponentStyle, FocusLook, StyleCx};
 use egui::epaint::TextShape;
 use egui::{Color32, Galley, Rect, Response, Shape, Stroke, Ui, Vec2, pos2, vec2};
@@ -23,13 +22,13 @@ use lightcraft_catalog::{Catalog, PhotoId, RecipeKind};
 
 use super::keys::{Part, keep_focus, saw};
 use super::model::{Chip, distinct};
-use super::note;
 use super::on_photo::show_photos;
+use super::{group, note};
 use crate::LightcraftApp;
 use crate::i18n::{tr, tr_format};
 use crate::panels::right::lora_strength;
 use crate::theme::Tokens;
-use crate::widgets::{elide_end, measuring};
+use crate::widgets::{elide_end, measuring, member_keys, take_arrow};
 
 /// A keyword the recipe of a selected photo names.
 #[derive(Clone, Debug, PartialEq)]
@@ -243,15 +242,6 @@ impl Plan {
         }
         plan
     }
-
-    /// The name that Up or Down (`arrow`) leads to from the one at `from`: the nearest on the next line. None at the edge.
-    fn next_line(&self, from: usize, arrow: NavMove) -> Option<usize> {
-        let from = self.names.get(from)?.at;
-        let ahead = |r: &Rect| if arrow == NavMove::Up { from.top() - r.top() } else { r.top() - from.top() };
-        let across = |r: &Rect| (r.center().x - from.center().x).abs();
-        let others = self.names.iter().map(|name| name.at).enumerate().filter(|(_, r)| ahead(r) > 0.0);
-        others.min_by(|(_, a), (_, b)| ahead(a).total_cmp(&ahead(b)).then(across(a).total_cmp(&across(b)))).map(|(i, _)| i)
-    }
 }
 
 /// Made with, for the selected photos: nothing without a name to show.
@@ -277,21 +267,21 @@ fn names(app: &mut LightcraftApp, ui: &mut Ui, with: &MadeWith) {
     for (y, kind) in &plan.kinds {
         ui.painter().galley(pos2(area.left(), area.top() + y), Arc::clone(kind), Color32::PLACEHOLDER);
     }
-    let shown = Names::new(tr("Made with")).show_at(ui, area, |ui, _| {
+    let shown = group::show_at(ui, area, ("made-with", tr("Made with")), |ui, members| {
         let each = with.made.iter().zip(&plan.names);
-        each.map(|(made, placed)| name(ui, made, placed, area)).collect::<Vec<_>>()
+        each.map(|(made, placed)| {
+            let shown = name(ui, made, placed, area);
+            members.add(made.chip.path.to_lowercase(), &shown.response, shown.response.rect, shown.arrow);
+            shown
+        })
+        .collect::<Vec<_>>()
     });
     if measuring(ui) {
         return;
     }
-    crate::widgets::register_response("madeWith", area, &shown.output);
-    for (at, (made, name)) in with.made.iter().zip(shown.inner.unwrap_or_default()).enumerate() {
+    crate::widgets::register(ui, "madeWith", area);
+    for (made, name) in with.made.iter().zip(shown.unwrap_or_default()) {
         saw(ui.ctx(), Part::MadeWith, &made.chip.path);
-        let to = name.arrow.and_then(|arrow| with.made.get(plan.next_line(at, arrow)?));
-        if let Some(to) = to {
-            request(ui.ctx(), FocusTarget::Id(made_id(&to.chip.path)));
-            ui.ctx().request_repaint();
-        }
         act(app, ui, &made.chip.path, &name);
     }
 }
@@ -354,51 +344,6 @@ fn act(app: &mut LightcraftApp, ui: &mut Ui, path: &str, name: &NameOutput) {
 }
 
 #[derive(Clone, Debug, PartialEq, ComponentStyle)]
-struct NamesStyle {
-    #[style(metrics)]
-    metrics: Metrics,
-}
-
-/// The names together: one Tab stop. Left, Right, Home and End go through them in order. The framework doesn't know where
-/// they stand, so Up and Down come from the name that has the focus ([`Name::arrow`]) and [`Plan::next_line`] has the way.
-#[derive(Component)]
-#[component(container)]
-struct Names {
-    #[common]
-    common: Common,
-    #[container]
-    props: ContainerProps,
-}
-
-impl Names {
-    fn new(label: &str) -> Self {
-        let roving = Roving::new(NavShape::Flat).arrows(Arrows::Horizontal);
-        Self { common: Common::new(), props: ContainerProps::new().roving(roving) }.label(label.to_owned())
-    }
-}
-
-impl Component for Names {
-    const ROLE: Role = Role::GROUP;
-    const PARTS: bool = false;
-    type Style = NamesStyle;
-    type Output = Response;
-
-    fn style(_: &StyleCx<'_>, _: NamesStyleKey) -> NamesStyle {
-        NamesStyle { metrics: Metrics::new() }
-    }
-
-    fn sense(&self) -> craft::behavior::Sense {
-        craft::behavior::Sense::empty()
-    }
-
-    fn finish(self, cx: Cx<'_, Self>) -> Response {
-        cx.response.clone()
-    }
-}
-
-impl Container for Names {}
-
-#[derive(Clone, Debug, PartialEq, ComponentStyle)]
 struct NameStyle {
     #[style(focus)]
     focus: FocusLook,
@@ -417,7 +362,7 @@ struct Name {
     texts: Vec<(Vec2, Arc<Galley>)>,
     underline: (f32, f32),
     opacity: f32,
-    /// Up or Down, pressed on it in this pass.
+    /// The arrow key pressed on it in this pass.
     arrow: Option<NavMove>,
 }
 
@@ -425,7 +370,6 @@ impl Component for Name {
     const ROLE: Role = Role::BUTTON;
     const OVERLAYS: bool = false;
     const PARTS: bool = false;
-    const KEYS: KeyUse = KeyUse::of(Input::Pointer).with_moves();
     type Style = NameStyle;
     type Output = NameOutput;
 
@@ -438,11 +382,13 @@ impl Component for Name {
         Vec2::splat(LINE)
     }
 
+    fn keys(&self) -> KeyUse {
+        member_keys(Self::KEYS)
+    }
+
     fn update(&mut self, cx: &mut Cx<'_, Self>) {
         cx.join_roving();
-        while let Some((arrow, _)) = cx.intents().take_move_where(|mv, _| matches!(mv, NavMove::Up | NavMove::Down)) {
-            self.arrow = Some(arrow);
-        }
+        self.arrow = take_arrow(cx);
     }
 
     fn paint(&mut self, ui: &mut PaintUi<'_>, cx: &Cx<'_, Self>) {
