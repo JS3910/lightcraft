@@ -625,6 +625,38 @@ fn unnamed_faces_come_with_look_alikes_together_and_the_name_the_named_ones_sugg
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The best match comes first however many faces are before it in the library, whether it is there from the first order
+/// on or found after one was made.
+#[test]
+fn a_clear_match_past_more_weak_ones_than_are_put_by_likeness_is_listed_first() {
+    let d = temp("unnamed-past-cap");
+    let (mut s, _) = setup(&d, 64);
+    s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
+    let (a, b) = two_photos(&s);
+    set_regions(&mut s, a, vec![region(0.1, Some("Ann"))]);
+    s.faces.index.insert(a.0, &region(0.1, None).rect, unit64(&[(0, 1.0)]));
+    let weak = crate::faces_arrange::MAX_ARRANGED;
+    let mut regions: Vec<Region> = (0..=weak).map(|i| region(i as f64 * 0.0002, None)).collect();
+    for (i, r) in regions.iter().enumerate() {
+        let like_ann = if i == weak { 1.0 } else { 0.2 };
+        s.faces.index.insert(b.0, &r.rect, unit64(&[(0, like_ann), (1, 1.0 - like_ann)]));
+    }
+    let clear = regions.pop().unwrap();
+    set_regions(&mut s, b, regions.clone());
+    let first = |s: &mut Session| {
+        let r = s.execute("faces.unnamed", &json!({"limit": 1})).unwrap();
+        (r["total"].clone(), r["faces"][0]["index"].clone(), r["faces"][0]["suggestion"]["name"].clone())
+    };
+    assert_eq!(first(&mut s), (json!(weak), json!(0), json!(null)), "nobody is suggested for the weak ones");
+    regions.push(clear);
+    set_regions(&mut s, b, regions);
+    let found = (json!(weak + 1), json!(weak), json!("Ann"));
+    assert_eq!(first(&mut s), found, "added to the order made before");
+    s.faces.arrange = Default::default();
+    assert_eq!(first(&mut s), found, "in a first order");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn naming_a_face_does_not_wait_for_the_unnamed_faces_to_be_put_in_order_again() {
     let d = temp("unnamed-bg");
