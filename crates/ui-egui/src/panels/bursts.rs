@@ -280,12 +280,9 @@ fn photo_cell(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId, r: Rect) 
         badge
     });
     if photo.flag == Flag::Pick {
-        crate::icons::paint(
-            p,
-            Rect::from_min_size(pos2(r.right() - 16.0, r.bottom() - 16.0), vec2(13.0, 13.0)),
-            crate::icons::Icon::FlagPick,
-            t.pick,
-        );
+        let at = Rect::from_min_size(pos2(r.right() - 16.0, r.bottom() - 16.0), vec2(13.0, 13.0));
+        p.rect_filled(at.expand(1.0), 3.0, t.shade(120));
+        crate::icons::paint(p, at, crate::icons::Icon::FlagPick, t.photo_mark);
     }
     let focus = photo.analysis.map(|a| a.sharpness.round() as i32).unwrap_or_default();
     let resp = resp.on_hover_text(format!("{} · {} {focus}", photo.file_name, crate::i18n::tr("Focus")));

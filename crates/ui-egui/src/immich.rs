@@ -1477,8 +1477,10 @@ fn asset_cell(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &mut ImmichDialog, 
         p.line_segment([cb.center_bottom() + vec2(-1.0, -4.0), cb.right_top() + vec2(-3.5, 4.0)], Stroke::new(2.0, Color32::WHITE));
     }
     if a.is_favorite {
-        let g = p.layout_no_wrap("★".to_string(), t.font(12.0), t.star);
-        p.galley(pos2(img.right() - g.size().x - 6.0, img.top() + 4.0), g, Color32::WHITE);
+        let g = p.layout_no_wrap("★".to_string(), t.font(12.0), t.photo_mark);
+        let at = Rect::from_min_size(pos2(img.right() - g.size().x - 6.0, img.top() + 4.0), g.size());
+        p.rect_filled(at.expand(1.0), 3.0, t.shade(120));
+        p.galley(at.min, g, t.photo_mark);
     }
     let name: String = a.file_name.chars().take(18).collect();
     let name = if a.file_name.chars().count() > 18 { format!("{name}…") } else { name };

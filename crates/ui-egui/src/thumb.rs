@@ -874,13 +874,13 @@ fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thu
     match layout.stars {
         Stars::None => {}
         Stars::Row(n) => {
-            let width = crate::rating::paint_stars(p, pos2(x, y), n, (m.star, m.star_pitch), t.star);
+            let width = crate::rating::paint_stars(p, pos2(x, y), n, (m.star, m.star_pitch), t.photo_mark);
             mark("stars", Rect::from_min_size(pos2(x, y - m.star / 2.0), vec2(width, m.star)));
             x += width;
         }
         Stars::Compact(n) => {
-            paint(p, Rect::from_min_size(pos2(x, y - m.star / 2.0), vec2(m.star, m.star)), Icon::StarFilled, t.star);
-            p.text(pos2(x + m.star + 1.0, y), Align2::LEFT_CENTER, n.to_string(), t.semibold(m.font), t.star);
+            paint(p, Rect::from_min_size(pos2(x, y - m.star / 2.0), vec2(m.star, m.star)), Icon::StarFilled, t.photo_mark);
+            p.text(pos2(x + m.star + 1.0, y), Align2::LEFT_CENTER, n.to_string(), t.semibold(m.font), t.photo_mark);
             mark("stars", Rect::from_min_size(pos2(x, y - m.star / 2.0), vec2(m.star + 1.0 + m.digit, m.star)));
             x += m.star + 1.0 + m.digit;
         }
@@ -888,7 +888,7 @@ fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thu
     if layout.flag {
         let at = Rect::from_min_size(pos2(x + m.flag - m.flag_icon, y - m.flag_icon / 2.0), vec2(m.flag_icon, m.flag_icon));
         match photo.flag {
-            Flag::Pick => paint(p, at, Icon::FlagPickFilled, t.pick),
+            Flag::Pick => paint(p, at, Icon::FlagPickFilled, t.photo_mark),
             Flag::Reject => paint(p, at, Icon::FlagReject, t.photo_reject),
             Flag::None => {}
         }
@@ -904,7 +904,7 @@ fn marks_row(ctx: &egui::Context, p: &Painter, t: &Tokens, m: &Metrics, th: &Thu
     }
     if layout.edited {
         let at = Rect::from_center_size(pos2(right - m.edited / 2.0, y), vec2(m.edited_icon, m.edited_icon));
-        paint(p, at, Icon::Sliders, t.text_label);
+        paint(p, at, Icon::Sliders, t.photo_mark);
         mark("edited", at);
     }
 }
