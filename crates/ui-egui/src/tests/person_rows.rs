@@ -166,3 +166,23 @@ fn a_face_confirmed_during_the_visit_takes_a_place_in_the_three_rows_before_the_
     assert_eq!(open.iter().take(3 * per).map(|t| (t.0, t.1)).collect::<Vec<_>>(), after.iter().map(|t| (t.0, t.1)).collect::<Vec<_>>());
     assert_eq!((open[3 * per].0, open[3 * per].1), (ids[0].0, 3 * per - 2), "the rest as before: {:?}", &open[3 * per..]);
 }
+
+/// Removing a box renumbers the later ones of its photo: the place of a face confirmed during the visit stays with that
+/// face, and does not go to the one that has its number now.
+#[test]
+fn a_face_confirmed_during_the_visit_stays_first_when_an_earlier_box_of_its_photo_is_removed() {
+    let (mut h, ids) = ann_with(0);
+    set_regions(&mut h, ids[0], vec![region(0.1, Some("Ann Lee")), region(0.3, Some("Ann Lee")), region(0.5, None), region(0.7, Some("Ann Lee"))]);
+    // the visit starts with these three
+    run(&mut h, "view.people", json!({}));
+    for _ in 0..3 {
+        h.step();
+    }
+    run(&mut h, "view.person", json!({"name": "Ann Lee"}));
+    let shown = |h: &mut Headless| tiles(h).iter().map(|t| t.1).collect::<Vec<_>>();
+    assert_eq!(shown(&mut h), [0, 1, 3]);
+    run(&mut h, "faces.nameFaces", json!({"faces": [{"photo": ids[0].0, "index": 2}], "name": "Ann Lee"}));
+    assert_eq!(shown(&mut h), [2, 0, 1, 3]);
+    run(&mut h, "photo.removeRegion", json!({"id": ids[0].0, "index": 0}));
+    assert_eq!(shown(&mut h), [1, 0, 2], "the confirmed face is number 1 now, and still first");
+}

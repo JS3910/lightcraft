@@ -24,8 +24,22 @@ const SECTION_H: f32 = 56.0;
 pub struct Face {
     pub photo: u64,
     pub index: usize,
+    /// The face's own box: what tells it apart. Not its index: removing a box renumbers the later ones of the photo.
+    pub region: lightcraft_geom::Rect,
+    /// The box it is shown by, which faces of a photo can share.
     pub rect: lightcraft_geom::Rect,
     pub score: f32,
+}
+
+/// A face by its photo and its own box (as bits).
+type OwnBox = (u64, [u64; 4]);
+
+impl Face {
+    /// What a face is remembered by while boxes of its photo come and go.
+    fn own_box(&self) -> OwnBox {
+        let r = &self.region;
+        (self.photo, [r.x0.to_bits(), r.y0.to_bits(), r.x1.to_bits(), r.y1.to_bits()])
+    }
 }
 
 /// What `faces.person` said about one person.
@@ -69,9 +83,9 @@ pub struct ConfirmedRows {
     /// Tiles in a row as of the last frame drawn (0: none yet).
     cols: usize,
     /// The confirmed faces the page has had since it was opened (`None` until the first list comes).
-    known: Option<std::collections::HashSet<(u64, usize)>>,
+    known: Option<std::collections::HashSet<OwnBox>>,
     /// Faces confirmed since, the latest first.
-    fresh: Vec<(u64, usize)>,
+    fresh: Vec<OwnBox>,
     /// The list [`Self::see`] was last given: the page asks every frame, and the same list needs no second look.
     seen: Option<Arc<[Face]>>,
     /// That list as it is shown.
@@ -94,9 +108,9 @@ impl ConfirmedRows {
             return;
         }
         self.seen = Some(faces.clone());
-        let present: std::collections::HashSet<(u64, usize)> = faces.iter().map(|f| (f.photo, f.index)).collect();
+        let present: std::collections::HashSet<OwnBox> = faces.iter().map(Face::own_box).collect();
         if let Some(known) = self.known.as_mut() {
-            let new: Vec<(u64, usize)> = faces.iter().map(|f| (f.photo, f.index)).filter(|k| !known.contains(k)).collect();
+            let new: Vec<OwnBox> = faces.iter().map(Face::own_box).filter(|k| !known.contains(k)).collect();
             self.fresh.splice(0..0, new);
             *known = present.clone();
         } else {
@@ -106,10 +120,10 @@ impl ConfirmedRows {
         self.ordered = if self.fresh.is_empty() {
             faces.clone()
         } else {
-            let place: std::collections::HashMap<(u64, usize), usize> = self.fresh.iter().enumerate().map(|(i, k)| (*k, i)).collect();
+            let place: std::collections::HashMap<OwnBox, usize> = self.fresh.iter().enumerate().map(|(i, k)| (*k, i)).collect();
             let mut out: Vec<Face> = faces.to_vec();
             // (a stable sort: the others keep their order)
-            out.sort_by_key(|f| place.get(&(f.photo, f.index)).copied().unwrap_or(usize::MAX));
+            out.sort_by_key(|f| place.get(&f.own_box()).copied().unwrap_or(usize::MAX));
             out.into()
         };
     }
@@ -135,6 +149,7 @@ fn face_of(v: &Value) -> Option<Face> {
     Some(Face {
         photo: v["photo"].as_u64()?,
         index: usize::try_from(v["index"].as_u64()?).ok()?,
+        region: rect(&v["rect"]).or_else(|| rect(&v["view"]))?,
         // shown by the detector's box when the scan has one: every face equally close
         rect: rect(&v["view"]).or_else(|| rect(&v["rect"]))?,
         score: v["score"].as_f64().unwrap_or(0.0) as f32,
@@ -179,7 +194,8 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
         // every confirmed face: "Show all" reaches them all, and one just confirmed is found wherever its photo is
         let person = app.session.person_faces(name, varied_wanted());
         let faces = person.faces.into_iter();
-        let faces = faces.map(|(photo, index, rect)| Face { photo: photo.0, index, rect: app.session.face_view(photo, rect), score: 0.0 });
+        let faces =
+            faces.map(|(photo, index, region)| Face { photo: photo.0, index, region, rect: app.session.face_view(photo, region), score: 0.0 });
         (indexed, person.name, faces.collect())
     };
     let v = if confirmed.is_empty() {
@@ -565,7 +581,8 @@ mod tests {
 
     #[test]
     fn all_above_uses_score_including_later_ties_and_only_visible_faces() {
-        let face = |photo, score| Face { photo, index: 0, rect: lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 }, score };
+        let whole = lightcraft_geom::Rect { x0: 0.0, y0: 0.0, x1: 1.0, y1: 1.0 };
+        let face = |photo, score| Face { photo, index: 0, region: whole, rect: whole, score };
         // The tie is deliberately after a lower-score tile: an index slice would miss it.
         let candidates = [face(1, 0.95), face(2, 0.80), face(3, 0.70), face(4, 0.80), face(5, 0.60)];
         let dismissed = (2_u64, 0_usize);
