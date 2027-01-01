@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lightcraft_meta::{Lora, Recipe};
 
+use crate::keywords::same;
 use crate::recipe::{RecipeTagger, keyword_names};
 use crate::{Catalog, Meta, Op, Photo, PhotoId};
 
@@ -123,6 +124,11 @@ impl Names {
     }
 }
 
+/// The hash of each file [`keyword_names`] names first, in its order: the model, the refiner and the LoRAs.
+fn hashes(r: &Recipe) -> impl Iterator<Item = &str> {
+    [&r.model_hash, &r.refiner_hash].into_iter().chain(r.loras.iter().map(|l| &l.hash)).map(String::as_str)
+}
+
 /// The name a picture records.
 fn written<'a>(name: &'a str, recorded: &'a str) -> &'a str {
     if recorded.is_empty() { name } else { recorded }
@@ -176,30 +182,87 @@ impl Catalog {
         let mut ops = Vec::new();
         // keywords taken off photos for a new name
         let mut left: BTreeSet<String> = BTreeSet::new();
-        for p in self.photos() {
+        let mut followed = Vec::new();
+        // (those read last: by then it is known what the keywords of the others stand for)
+        for (is_new, p) in [false, true].into_iter().flat_map(|is_new| self.photos().map(move |p| (is_new, p))) {
+            if read.contains_key(&p.id) != is_new {
+                continue;
+            }
             let new = read.remove(&p.id);
-            let is_new = new.is_some();
             let Some(mut recipe) = new.or_else(|| p.meta.recipe.clone().filter(|_| !p.local)) else { continue };
             names.rename(&mut recipe);
             if !is_new && p.meta.recipe.as_ref() == Some(&recipe) {
                 continue;
             }
             let mut meta = Meta { recipe: Some(recipe), ..p.meta.clone() };
-            if let (Some(before), Some(after)) = (p.meta.recipe.as_deref(), meta.recipe.as_deref()) {
-                let renamed = keyword_names(before).into_iter().zip(keyword_names(after)).filter(|(b, a)| b != a);
-                let renamed: Vec<_> = if is_new { Vec::new() } else { renamed.collect() };
-                tagger.rename(&mut meta.keywords, &renamed, &mut left);
-            }
             if is_new {
                 tagger.tag(&mut meta);
+            } else if let (Some(before), Some(after)) = (p.meta.recipe.as_deref(), meta.recipe.as_deref()) {
+                for ((from, to), hash) in keyword_names(before).iter().zip(keyword_names(after)).zip(hashes(after)) {
+                    let (Some(from), Some(to)) = (from, to) else { continue };
+                    if *from != to {
+                        if tagger.follow(from, &to) {
+                            followed.push((to.clone(), hash.to_owned()));
+                        }
+                        tagger.rename(&mut meta.keywords, from, &to, &mut left);
+                    }
+                }
             }
             if meta != p.meta {
                 ops.push(Op::SetMeta { id: p.id, meta: Box::new(meta) });
             }
         }
+        self.follow_on_photos(&followed, &tagger, &mut ops, &mut left);
         ops.splice(0..0, tagger.listing_ops());
         ops.extend(self.unlist_ops(left, &ops));
         ops
+    }
+
+    /// A picture whose new name for a file is `followed` by a keyword that goes by another name came in with the plain
+    /// keyword of that name: an import tags its photos before it is known which file is which. Give it the keyword that
+    /// stands for the name instead. `followed`: each such name as the recipes' keyword, and the file's hash, for another
+    /// file may be called the same.
+    fn follow_on_photos(&self, followed: &[(String, String)], tagger: &RecipeTagger, ops: &mut Vec<Op>, left: &mut BTreeSet<String>) {
+        if followed.is_empty() {
+            return;
+        }
+        let changed: HashMap<PhotoId, usize> =
+            ops.iter().enumerate().filter_map(|(at, op)| if let Op::SetMeta { id, .. } = op { Some((*id, at)) } else { None }).collect();
+        // (the same hash can be written with fewer digits)
+        let same_file = |a: &str, b: &str| !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a));
+        for p in self.photos().filter(|p| !p.local) {
+            let at = changed.get(&p.id).copied();
+            let meta = match at.and_then(|at| ops.get(at)) {
+                Some(Op::SetMeta { meta, .. }) => &**meta,
+                _ => &p.meta,
+            };
+            let Some(recipe) = meta.recipe.as_deref() else { continue };
+            let mut keywords = None;
+            for (name, hash) in keyword_names(recipe).into_iter().zip(hashes(recipe)) {
+                let Some(name) = name.filter(|name| followed.iter().any(|(to, file)| same(to, name) && same_file(file, hash))) else { continue };
+                let Some(stands) = tagger.followed(&name) else { continue };
+                if !meta.keywords.iter().any(|k| same(k, &name)) {
+                    continue;
+                }
+                let keywords: &mut Vec<String> = keywords.get_or_insert_with(|| meta.keywords.clone());
+                keywords.retain(|k| !same(k, &name));
+                if !keywords.iter().any(|k| same(k, stands)) {
+                    keywords.push(stands.clone());
+                }
+                left.insert(name.to_lowercase());
+                // (the import lists what the plain keyword is inside too; one changed by hand stays)
+                let parent = name.split(crate::keywords::SEP).next().unwrap_or(&name);
+                if self.keyword_info(parent).is_some_and(|info| *info == crate::recipe::new_keyword()) {
+                    left.insert(parent.to_lowercase());
+                }
+            }
+            let Some(keywords) = keywords else { continue };
+            let meta = Box::new(Meta { keywords, ..meta.clone() });
+            match at.and_then(|at| ops.get_mut(at)) {
+                Some(op) => *op = Op::SetMeta { id: p.id, meta },
+                None => ops.push(Op::SetMeta { id: p.id, meta }),
+            }
+        }
     }
 
     /// Take the keywords `left` off the keyword list where no photo has them, or one below them, once `ops` are done.
@@ -209,10 +272,25 @@ impl Catalog {
         }
         let changed: HashMap<PhotoId, &Meta> =
             ops.iter().filter_map(|op| if let Op::SetMeta { id, meta } = op { Some((*id, &**meta)) } else { None }).collect();
+        // a keyword that stays keeps those it is inside
+        let stay = |left: &mut BTreeSet<String>, keyword: &str| {
+            let mut path = keyword;
+            loop {
+                left.remove(path);
+                match path.rsplit_once(crate::keywords::SEP) {
+                    Some((parent, _)) => path = parent,
+                    None => break,
+                }
+            }
+        };
         for p in self.photos() {
             for k in &changed.get(&p.id).copied().unwrap_or(&p.meta).keywords {
-                left.remove(&k.to_lowercase());
+                stay(&mut left, &k.to_lowercase());
             }
+        }
+        let listed: Vec<String> = self.listed_keywords().map(|l| l.path.to_lowercase()).filter(|path| !left.contains(path)).collect();
+        for path in listed {
+            stay(&mut left, &path);
         }
         self.listed_keywords()
             .filter(|l| left.contains(&l.path.to_lowercase()))
@@ -225,6 +303,7 @@ impl Catalog {
 mod tests {
     use super::*;
     use crate::Source;
+    use crate::keywords::KeywordInfo;
 
     /// A picture of day `day`: its model and its LoRA, each as (name, hash).
     type Made<'a> = (u8, (&'a str, &'a str), (&'a str, &'a str));
@@ -300,5 +379,73 @@ mod tests {
         let recipe = c.photo(a).unwrap().meta.recipe.clone().unwrap();
         assert_eq!((recipe.model.as_str(), recipe.model_recorded.as_str()), ("noon", "dusk"));
         assert!(c.recipe_ops(Vec::new()).is_empty(), "nothing is left to change");
+    }
+
+    /// Given a LoRA's keyword the photographer renamed, a picture made with it that comes in gets that keyword and not the
+    /// recipe's again, also once the file has another name; and the keyword stands for both names.
+    #[test]
+    fn a_keyword_renamed_by_hand_is_the_one_new_pictures_get() {
+        let mut c = Catalog::new();
+        let a = add(&mut c, (1, NONE, ("waves", SWARM)));
+        c.apply(c.rename_keyword_ops("LORA|waves", "Looks|Sea").unwrap()).unwrap();
+        let b = add(&mut c, (2, NONE, ("waves", SWARM)));
+        let renamed = add(&mut c, (3, NONE, ("waves v2", SWARM)));
+        for id in [a, b, renamed] {
+            assert_eq!(c.photo(id).unwrap().meta.keywords, ["Looks|Sea"]);
+        }
+        assert!(!c.has_keyword("LORA|waves") && !c.has_keyword("LORA|waves v2"));
+        for name in ["LORA|waves", "LORA|waves v2"] {
+            assert!(c.keywords_for_recipe(name).contains(&"looks|sea".to_owned()), "{name}");
+        }
+        assert!(c.recipe_ops(Vec::new()).is_empty(), "nothing is left to change");
+    }
+
+    /// Given two LoRAs' keywords merged into the one of them, when a picture brings that one's file another name, then the
+    /// merged keyword stays on the photos of both.
+    #[test]
+    fn a_merged_keyword_stays_whole_when_a_file_gets_another_name() {
+        let mut c = Catalog::new();
+        let a = add(&mut c, (1, NONE, ("waves", SWARM)));
+        let b = add(&mut c, (1, NONE, ("fog", "dddddddddddd")));
+        c.apply(c.merge_keywords_ops(&["LORA|fog".into()], "LORA|waves").unwrap()).unwrap();
+        let newest = add(&mut c, (2, NONE, ("waves v2", SWARM)));
+        for id in [a, b, newest] {
+            assert_eq!(c.photo(id).unwrap().meta.keywords, ["LORA|waves"]);
+        }
+        assert!(!c.has_keyword("LORA|waves v2"));
+    }
+
+    /// A keyword a recipe names stands for it wherever it is renamed, moved or merged to, also with its parent, and is not
+    /// suggested; with the recipe's own name back it needs no note. Merged into a keyword of the photographer's own it
+    /// becomes that one.
+    #[test]
+    fn a_renamed_keyword_says_what_photos_were_made_with() {
+        let mut c = Catalog::new();
+        add(&mut c, (1, ("dusk", ""), ("waves", "")));
+        add(&mut c, (1, ("noon", ""), ("fog", "")));
+        let own = add(&mut c, (1, NONE, NONE));
+        c.apply(Op::SetMeta { id: own, meta: Box::new(Meta { keywords: vec!["Harbour".into()], ..Meta::default() }) }).unwrap();
+        let start = c.clone();
+        let notes = |c: &Catalog| c.listed_keywords().flat_map(|l| l.info.made_with.iter().map(|n| (l.path.clone(), n.clone()))).collect::<Vec<_>>();
+        let note = |k: &str, n: &str| (k.to_owned(), n.to_owned());
+        let mut undo = Vec::new();
+        undo.push(c.apply(c.rename_keyword_ops("LORA", "Looks").unwrap()).unwrap());
+        assert_eq!(notes(&c), [note("Looks|fog", "LORA|fog"), note("Looks|waves", "LORA|waves")]);
+        undo.push(c.apply(c.edit_keyword_ops("Looks|waves", "Sea", KeywordInfo::default()).unwrap()).unwrap());
+        undo.push(c.apply(c.merge_keywords_ops(&["Looks|fog".into()], "Looks|Sea").unwrap()).unwrap());
+        assert_eq!(notes(&c), [note("Looks|Sea", "LORA|waves"), note("Looks|Sea", "LORA|fog")]);
+        assert_eq!(c.keyword_suggestions(&[], "", 9), ["Harbour"]);
+        undo.push(c.apply(c.rename_keyword_ops("Looks|Sea", "LORA|waves").unwrap()).unwrap());
+        assert_eq!(notes(&c), [note("LORA|waves", "LORA|fog")]);
+        undo.push(c.apply(c.merge_keywords_ops(&["Model|dusk".into()], "Harbour").unwrap()).unwrap());
+        assert_eq!(notes(&c).len(), 1);
+        // ("Looks" is an empty keyword of the photographer's by now)
+        assert_eq!(c.keyword_suggestions(&[], "", 9), ["Harbour", "Looks"]);
+        for op in undo.into_iter().rev() {
+            c.apply(op).unwrap();
+        }
+        // (an undo is a change too)
+        c.revision = start.revision;
+        assert!(c == start, "all undone");
     }
 }

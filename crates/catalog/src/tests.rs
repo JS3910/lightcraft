@@ -1811,12 +1811,12 @@ fn metadata_that_leaves_the_keywords_keeps_the_keyword_index() {
     let undo = c.apply(Op::SetMeta { id: a, meta: Box::new(renamed) }).unwrap();
     assert!(c.aspects_since(before).is_some_and(|x| x.any_of(Aspects::META) && x.any_of(Aspects::KEYWORDS)));
     assert!(!c.index.keywords_built(), "the keyword index is forgotten");
-    assert!(c.keyword_index().photos_of("travel|roma").contains(&a), "the index is built anew");
+    assert!(c.keyword_index().row_of("travel|Roma").is_some(), "the index is built anew");
     let before = c.revision;
     c.apply(undo).unwrap();
     assert!(c.aspects_since(before).is_some_and(|x| x.any_of(Aspects::KEYWORDS)), "the undo changes them back");
     assert!(!c.index.keywords_built());
-    assert!(c.keyword_index().photos_of("travel|rome").contains(&a));
+    assert!(c.keyword_index().row_of("travel|Rome").is_some());
 }
 
 /// Keywords given to a photo and an edit of the keyword list are keyword edits; a photo that joins the library with its

@@ -66,6 +66,7 @@ fn info_from(p: &Value, base: KeywordInfo) -> KeywordInfo {
         person: bool_or(p, "person", base.person),
         new_keywords_inside: base.new_keywords_inside,
         keyword_shortcut: base.keyword_shortcut,
+        made_with: base.made_with,
     }
 }
 
@@ -198,9 +199,11 @@ impl Session {
         let seen = &self.keyword_rows.seen;
         let (library, revision) = (self.library_generation(), self.catalog.revision);
         let edited = revision != seen.revision && self.catalog.keywords_edited_since(seen.revision);
-        // (worked out only when it can differ: it looks at every selected photo)
+        // (worked out only when it can differ: it looks at every selected photo, and this is asked after every command, a
+        // slider's steps included. The selection leaves out photos that are gone and holds what is in a closed stack.)
         let view = self.visible_gen;
-        let same = library == seen.library && revision == seen.revision && view == seen.view && self.selection == seen.selection;
+        let there = self.catalog.unchanged_for(seen.revision, lightcraft_catalog::Aspects::PRESENCE);
+        let same = library == seen.library && there && view == seen.view && self.selection == seen.selection;
         let photos = (!same).then(|| {
             let mut photos = self.selected();
             photos.sort_unstable();

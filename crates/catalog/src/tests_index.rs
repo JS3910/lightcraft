@@ -114,6 +114,75 @@ proptest! {
     }
 }
 
+/// Everything the library's keywords are asked for.
+fn keywords_told(c: &Catalog) -> impl PartialEq + std::fmt::Debug + use<> {
+    let index = c.keyword_index();
+    let entries: Vec<_> = index.entries().iter().map(|e| (e.name.clone(), e.count, index.total_of(e.group), e.generated)).collect();
+    let photos: Vec<_> = index.entries().iter().map(|e| c.keyword_tally().photos_of(&e.name).to_vec()).collect();
+    let paths: Vec<_> = entries.iter().map(|(name, ..)| c.keyword_names().path(name).map(str::to_owned)).collect();
+    (entries, photos, paths, c.keyword_tree())
+}
+
+/// An op on the keywords: one photo's own (spelled in several ways, one twice, inside others), its recipe, the photo itself,
+/// the keyword list, or a batch of these that can fail at its end.
+fn keyword_op(c: &Catalog, kind: u8, n: u64, bits: u16) -> Op {
+    const WORDS: [&str; 9] = ["sea", "Sea", "travel|Rome", "Travel|rome", "travel", "travel|Oslo", "LORA|waves", "lora|Waves", " travel | Rome "];
+    let id = PhotoId(n % (PHOTOS + 1) + 1);
+    let words = || WORDS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, k)| k.to_string());
+    match kind % 7 {
+        0 | 1 => {
+            let mut meta = c.photo(id).map(|p| p.meta.clone()).unwrap_or_default();
+            meta.keywords = words().collect();
+            Op::SetMeta { id, meta: Box::new(meta) }
+        }
+        2 => {
+            let mut meta = c.photo(id).map(|p| p.meta.clone()).unwrap_or_default();
+            let lora = lightcraft_meta::Lora { name: if bits & 1 == 0 { "waves" } else { "fog" }.into(), ..Default::default() };
+            meta.recipe = (bits & 2 == 0).then(|| Box::new(lightcraft_meta::Recipe { loras: vec![lora.clone(), lora], ..Default::default() }));
+            Op::SetMeta { id, meta: Box::new(meta) }
+        }
+        3 => Op::SetDeleted { id, deleted: bits & 1 == 0 },
+        4 => match c.photo(id) {
+            Some(_) => c.delete_permanently_ops(id),
+            None => {
+                let mut p = Photo::new(id, Source::Demo { scene: 1 }, "new.jpg", "JPEG", 60, 40, "2026-01-01T00:00:00");
+                p.meta.keywords = words().collect();
+                Op::AddPhoto { photo: Box::new(p) }
+            }
+        },
+        5 => {
+            let made_with = if bits & 2 == 0 { vec!["LORA|fog".to_owned()] } else { Vec::new() };
+            let info = (bits & 1 == 0).then(|| crate::keywords::KeywordInfo { made_with, ..Default::default() });
+            Op::SetKeyword { path: WORDS[usize::from(bits) % WORDS.len()].to_owned(), info }
+        }
+        _ => Op::Batch { ops: vec![keyword_op(c, 0, n, bits), keyword_op(c, 2, n + 1, bits >> 2), keyword_op(c, 3, n + 5, bits >> 1)] },
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// The keywords counted on with every op are those counted anew (a clone starts without).
+    #[test]
+    fn keywords_agree_with_a_new_count(steps in proptest::collection::vec((0u8..7, 0u64..16, 0u16..512), 1..40)) {
+        let mut c = library();
+        let start = keywords_told(&c);
+        let mut inverses = Vec::new();
+        for (kind, n, bits) in steps {
+            let op = keyword_op(&c, kind, n, bits);
+            if let Ok(inverse) = c.apply(op) {
+                inverses.push(inverse);
+            }
+            prop_assert!(c.index.keyword_tally.get().is_some(), "counted on, not anew");
+            prop_assert_eq!(keywords_told(&c), keywords_told(&c.clone()));
+        }
+        for inverse in inverses.into_iter().rev() {
+            c.apply(inverse).unwrap();
+        }
+        prop_assert!(keywords_told(&c) == start, "all undone");
+    }
+}
+
 #[test]
 fn a_photo_in_another_stack_is_refused_by_the_index() {
     let mut c = library();

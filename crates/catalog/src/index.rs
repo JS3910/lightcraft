@@ -12,7 +12,8 @@
 //! another file (`AddPhoto`, `RemovePhoto`, `Relink`, `SetFile`) update them as they apply,
 //! inverses and the rollback of a failed batch included, as those are ops too. An op that can
 //! change a photo's keywords, or the names in its recipe, forgets the keyword index; the next ask
-//! builds it anew. The contents index is kept up to date, and the photos with a photo's content touched, by the ops that change a
+//! makes it anew from the keyword tally ([`crate::keyword_tally`]), which follows the photos the op changed.
+//! The contents index is kept up to date, and the photos with a photo's content touched, by the ops that change a
 //! photo's content as the library sees it, once a rule has built it or while a smart album asks
 //! about contents ([`Catalog::follows_contents`], [`Catalog::content_moved`]).
 //! The two texts follow every op that changes a photo's fields, and the photo moving to another place in memory.
@@ -20,8 +21,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
-use crate::keywords::{MAX_LEVELS, SEP};
-use crate::recipe::{RecipeKind, named_things};
+use crate::keyword_tally::{KeywordTally, levels};
+use crate::keywords::SEP;
 use crate::{AlbumId, Catalog, Photo, PhotoId, Source, StackId};
 
 #[derive(Default)]
@@ -42,10 +43,15 @@ pub(crate) struct Indexes {
     /// File name, lower-cased ([`file_name_index_key`]) → the photos whose file has it (same
     /// states as `folders`).
     names: OnceLock<HashMap<String, HashSet<PhotoId>>>,
-    /// The library's keywords, and the photos that have them.
+    /// What the next ones are made from.
+    pub(crate) keyword_tally: OnceLock<KeywordTally>,
+    /// The library's keywords and how often they are used.
     keywords: OnceLock<KeywordIndex>,
     /// The library's keywords by path and by their own name, for a name being typed.
     keyword_names: OnceLock<KeywordNames>,
+    /// The keyword a recipe has for something, in lower case → the keywords that one was renamed to
+    /// ([`crate::keywords::KeywordInfo::made_with`]).
+    renamed: OnceLock<HashMap<String, Vec<String>>>,
     /// Deepest listed keyword with synonyms. Zero avoids any work per photo
     /// on the common path where the library has no aliases.
     synonym_depth: OnceLock<usize>,
@@ -188,6 +194,7 @@ impl Indexes {
     pub(crate) fn keywords_changed(&mut self) {
         self.keywords.take();
         self.keyword_names.take();
+        self.renamed.take();
         self.synonym_depth.take();
     }
 
@@ -199,7 +206,7 @@ impl Indexes {
 }
 
 /// A map from photos, for a pass over the library that asks about each one in id order.
-type ByPhoto<T> = HashMap<PhotoId, T, std::hash::BuildHasherDefault<IdHasher>>;
+pub(crate) type ByPhoto<T> = HashMap<PhotoId, T, std::hash::BuildHasherDefault<IdHasher>>;
 
 /// Hashes a photo id as itself in the table's low bits, which is where the table looks first, so
 /// ids that follow each other sit next to each other and a pass in id order walks it in order
@@ -422,43 +429,23 @@ pub(crate) struct KeywordIndex {
     /// Lower-case keyword → the row of the first spelling (by name) that folds to it; a keyword
     /// the list holds alone, its own row.
     by_lower: HashMap<String, usize>,
-    /// Lower-case keyword → the photos that have it, however it is capitalized.
-    photos: HashMap<String, Vec<PhotoId>>,
 }
 
 impl KeywordIndex {
     /// The keywords of the library `c` holds.
     fn of(c: &Catalog) -> Self {
-        let mut count_of: BTreeMap<String, usize> = Default::default();
-        let mut photos: HashMap<String, Vec<PhotoId>> = Default::default();
-        for p in c.photos().filter(|p| p.in_library()) {
-            for k in &p.meta.keywords {
-                if let Some(count) = count_of.get_mut(k) {
-                    *count += 1;
-                } else {
-                    count_of.insert(k.clone(), 1);
-                }
-                // a photo's keywords are applied together, so its id is the last one the key
-                // holds: it lands once however many times the photo applies the keyword, and
-                // whatever spellings it uses
-                let l = k.to_lowercase();
-                if !photos.get(&l).is_some_and(|ids| ids.last() == Some(&p.id)) {
-                    photos.entry(l).or_default().push(p.id);
-                }
-            }
-        }
-        let listed = c.keyword_list.iter().filter(|(key, _)| !photos.contains_key(key.as_str()));
+        let tally = c.keyword_tally();
         let mut entries: Vec<Entry> = Vec::new();
         let mut by_name: HashMap<String, usize> = HashMap::new();
         let mut by_lower: HashMap<String, usize> = HashMap::new();
-        for (name, count) in count_of {
-            let lower = name.to_lowercase();
+        for (name, count) in tally.words() {
+            let (name, lower) = (name.to_string(), name.to_lowercase());
             let group = *by_lower.entry(lower.clone()).or_insert(entries.len());
             by_name.insert(name.clone(), entries.len());
             entries.push(Entry { name, lower, count, group, generated: false });
         }
         let used = entries.len();
-        for (key, l) in listed {
+        for (key, l) in c.keyword_list.iter().filter(|(key, _)| tally.photos_of(key).is_empty()) {
             let name = l.path.clone();
             let group = entries.len();
             by_name.insert(name.clone(), group);
@@ -472,7 +459,7 @@ impl KeywordIndex {
             }
         }
         mark_generated(c, &mut entries);
-        KeywordIndex { entries, used, by_name, by_lower, total, photos }
+        KeywordIndex { entries, used, by_name, by_lower, total }
     }
 
     /// Every keyword a photo has, as it was first written, with its application count; sorted by name.
@@ -483,11 +470,6 @@ impl KeywordIndex {
     /// The vocabulary suggestions score: every keyword a photo has, then the keyword list's.
     pub(crate) fn entries(&self) -> &[Entry] {
         &self.entries
-    }
-
-    /// The photos that have `keyword`, however it is capitalized; empty for one no photo has.
-    pub(crate) fn photos_of(&self, keyword: &str) -> &[PhotoId] {
-        self.photos.get(&keyword.to_lowercase()).map_or(&[], Vec::as_slice)
     }
 
     /// The row of `keyword` spelled exactly so; every keyword on a library photo has one.
@@ -519,31 +501,9 @@ pub(crate) struct KeywordNames {
 impl KeywordNames {
     fn of(c: &Catalog) -> Self {
         // the keyword list spells a keyword, else the first photo that has it or one below it
-        let mut on_photos: Vec<(PhotoId, usize, &str)> = c
-            .keyword_index()
-            .photos
-            .iter()
-            .filter_map(|(lower, ids)| {
-                let id = *ids.first()?;
-                let (at, k) = c.photo(id)?.meta.keywords.iter().enumerate().find(|(_, k)| k.to_lowercase() == *lower)?;
-                Some((id, at, k.as_str()))
-            })
-            .collect();
-        on_photos.sort_unstable();
         let mut paths: BTreeMap<String, String> = BTreeMap::new();
-        for k in c.keyword_list.values().map(|l| l.path.as_str()).chain(on_photos.into_iter().map(|(_, _, k)| k)) {
-            let (mut path, mut lower) = (String::new(), String::new());
-            for level in k.split(SEP).map(str::trim).filter(|s| !s.is_empty()).take(MAX_LEVELS) {
-                if !path.is_empty() {
-                    path.push(SEP);
-                    lower.push(SEP);
-                }
-                path.push_str(level);
-                lower.push_str(&level.to_lowercase());
-                if !paths.contains_key(&lower) {
-                    paths.insert(lower.clone(), path.clone());
-                }
-            }
+        for (path, lower) in c.spellings().flat_map(levels) {
+            paths.entry(lower).or_insert(path);
         }
         let mut named: HashMap<String, Vec<String>> = HashMap::new();
         for (lower, path) in &paths {
@@ -563,24 +523,27 @@ impl KeywordNames {
     }
 }
 
-/// Marks the keywords that photos' recipes name, and of the keywords such names go inside (`Model`, `LORA`) those that
+/// Marks the keywords that photos' recipes name, also those that go by another name since
+/// ([`crate::keywords::KeywordInfo::made_with`]), and of the keywords such names go inside (`Model`, `LORA`) those that
 /// are only listed, on no photo themselves, and hold nothing else. Every photo's recipe counts, one in Recently Deleted
 /// too: its names stay in the keyword list.
 fn mark_generated(c: &Catalog, entries: &mut [Entry]) {
-    // each name once: a library has far fewer than photos that use them
-    let things: HashSet<(RecipeKind, &str)> =
-        c.photos().filter_map(|p| p.meta.recipe.as_deref()).flat_map(named_things).map(|(kind, name, _)| (kind, name)).collect();
-    if things.is_empty() {
+    let named: HashSet<String> = c.keyword_tally().recipe_keywords().map(str::to_lowercase).collect();
+    if named.is_empty() {
         return;
     }
-    let named: HashMap<String, RecipeKind> =
-        things.into_iter().filter_map(|(kind, name)| kind.keyword(name).map(|(_, path)| (path.to_lowercase(), kind))).collect();
+    let renamed = |lower: &str| {
+        let was = c.keyword_list.get(lower).map_or(&[][..], |l| &l.info.made_with);
+        was.iter().any(|name| named.contains(&name.to_lowercase()))
+    };
     for e in entries.iter_mut() {
-        e.generated = named.contains_key(&e.lower);
+        e.generated = named.contains(&e.lower) || renamed(&e.lower);
     }
-    let kinds: HashSet<RecipeKind> = named.into_values().collect();
-    for kind in kinds {
-        let parent = kind.parent().to_lowercase();
+    let shown = entries.iter().filter(|e| e.generated).map(|e| e.lower.as_str());
+    let parents: BTreeSet<String> =
+        named.iter().map(String::as_str).chain(shown).filter_map(|k| k.rsplit_once(SEP)).map(|(parent, _)| parent.to_string()).collect();
+    // (a keyword comes after those it is inside: backwards, what a parent holds is known before the parent)
+    for parent in parents.into_iter().rev() {
         let inside = format!("{parent}{SEP}");
         if entries.iter().all(|e| e.generated || !e.lower.starts_with(&inside))
             && let Some(e) = entries.iter_mut().find(|e| e.count == 0 && e.lower == parent)
@@ -762,6 +725,23 @@ impl Catalog {
     /// The library's keywords, by the index (built on first use).
     pub(crate) fn keyword_index(&self) -> &KeywordIndex {
         self.index.keywords.get_or_init(|| KeywordIndex::of(self))
+    }
+
+    /// The keywords that stand for what a recipe has the keyword `name` for ([`crate::RecipeKeyword::path`]), in lower
+    /// case: that one, then those it was renamed, moved or merged to.
+    pub fn keywords_for_recipe(&self, name: &str) -> Vec<String> {
+        let renamed = self.index.renamed.get_or_init(|| {
+            let mut renamed: HashMap<String, Vec<String>> = HashMap::new();
+            for (keyword, l) in &self.keyword_list {
+                for name in &l.info.made_with {
+                    renamed.entry(name.to_lowercase()).or_default().push(keyword.clone());
+                }
+            }
+            renamed
+        });
+        let name = name.to_lowercase();
+        let others = renamed.get(&name).cloned().unwrap_or_default();
+        std::iter::once(name).chain(others).collect()
     }
 
     /// The library's keywords by path and by their own name, by the index (built on first use).

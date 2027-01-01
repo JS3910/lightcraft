@@ -652,6 +652,32 @@ fn a_bokeh_shape_is_protected_while_the_library_is_in_its_old_format() {
     assert_eq!(reopened.photo(id).unwrap().develop.lens_blur.bokeh, Bokeh::CatEye);
 }
 
+/// As a bokeh shape: what a renamed keyword stands for is in the log under a tag that older builds refuse, and read back.
+#[test]
+fn what_a_keyword_was_made_with_is_protected_while_the_library_is_in_its_old_format() {
+    let files = MemStore::new();
+    let (base, old_log, _) = legacy_parts();
+    let old_snap = format!("{{\"format\":\"lightcraft-catalog\",\"version\":36,\"seq\":2,\"catalog\":{}}}\n", base.to_snapshot());
+    files.set(SNAPSHOT, old_snap.into_bytes());
+    files.set(LOG, old_log.into_bytes());
+    let store = Refusing { files: files.clone(), refuse: |name| name == SNAPSHOT };
+    let (mut journal, mut catalog, _) = Journal::open(Box::new(store)).unwrap();
+    let info = crate::keywords::KeywordInfo { made_with: vec!["LORA|waves".into()], ..Default::default() };
+    let op = Op::Batch { ops: vec![Op::SetKeyword { path: "Sea".into(), info: Some(info) }] };
+    catalog.apply(op.clone()).unwrap();
+    journal.append(&[op]).unwrap();
+    let log = String::from_utf8(files.get(LOG).unwrap()).unwrap();
+    let body = log.lines().last().unwrap().split_once(",\"op\":").unwrap().1.strip_suffix('}').unwrap();
+    assert!(serde_json::from_str::<Op>(body).is_err(), "an older build refuses it");
+
+    // a crash before the upgrade replays it
+    let crashed = MemStore::new();
+    crashed.set(SNAPSHOT, files.get(SNAPSHOT).unwrap());
+    crashed.set(LOG, log.into_bytes());
+    let (_, reopened, _) = Journal::open(Box::new(crashed)).unwrap();
+    assert!(reopened.keywords_for_recipe("LORA|waves").contains(&"sea".to_owned()));
+}
+
 #[test]
 fn a_bokeh_shape_beside_older_protected_fields_is_refused_by_format_33() {
     use lightcraft_develop::Bokeh;
@@ -1044,9 +1070,9 @@ fn a_format_number_means_one_format() {
     assert_eq!(here, (1..=VERSION).collect::<Vec<_>>(), "this build has every format up to the one it writes, and none after");
 }
 
-/// The formats this build has that carry no fixture: 10 to 36 came with main, from builds whose libraries are not kept
+/// The formats this build has that carry no fixture: 10 to 37 came with main, from builds whose libraries are not kept
 /// here (a fixture is what that build wrote, so none is made up).
-const WITHOUT_FIXTURE: std::ops::RangeInclusive<u32> = 10..=36;
+const WITHOUT_FIXTURE: std::ops::RangeInclusive<u32> = 10..=37;
 
 /// The library `fixtures/v<N>-catalog.*` holds, in format `N` (see the module docs of `journal` → *Format versions*).
 fn fixture(version: u32) -> Option<(&'static str, &'static str)> {

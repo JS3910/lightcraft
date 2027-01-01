@@ -164,6 +164,42 @@ fn generated(n: u64) -> Catalog {
     c
 }
 
+/// What the panels wait for after a keyword is given to one photo: the keyword tree, the index and the names, followed from
+/// before the edit, against counted anew (by a clone, which starts without)
+/// (`cargo test --release -p lightcraft-catalog --lib scale_keyword_edit -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn scale_keyword_edit() {
+    let mut c = generated(170_000);
+    let ask = |c: &Catalog| {
+        let t = Instant::now();
+        let told = (c.keyword_tree().len(), c.keyword_index().entries().len(), c.keyword_names().named("own1").len());
+        (told, t.elapsed().as_secs_f64() * 1e3)
+    };
+    ask(&c);
+    for round in 0..5u64 {
+        let id = PhotoId(1 + round * 30_011);
+        let mut meta = c.photo(id).unwrap().meta.clone();
+        meta.keywords.push("own1".into());
+        let t = Instant::now();
+        c.apply(Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+        let edit = t.elapsed().as_secs_f64() * 1e3;
+        let (followed, (anew, all)) = (ask(&c), ask(&c.clone()));
+        assert_eq!(followed.0, anew);
+        eprintln!("one photo's keywords: edit {edit:.2} ms, then followed {:.1} ms, counted anew {all:.1} ms", followed.1);
+    }
+    // what a panel pays to know a selection of every photo again: a key made of all of it, or a comparison with a copy
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    let all: Vec<PhotoId> = c.photos().map(|p| p.id).collect();
+    let copy = all.clone();
+    let t = Instant::now();
+    let key = BuildHasherDefault::<DefaultHasher>::default().hash_one(std::hint::black_box(&all));
+    let hashed = t.elapsed().as_secs_f64() * 1e3;
+    let t = Instant::now();
+    let same = std::hint::black_box(&all) == std::hint::black_box(&copy);
+    eprintln!("every photo selected: key {hashed:.2} ms, comparison {:.3} ms ({key:x}, {same})", t.elapsed().as_secs_f64() * 1e3);
+}
+
 /// What keyword suggestions cost in a library of generated pictures: after an edit of the keywords (cold), and for
 /// another selection (warm)
 /// (`cargo test --release -p lightcraft-catalog --lib scale_generated_suggestions -- --ignored --nocapture`).

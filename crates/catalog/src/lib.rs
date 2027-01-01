@@ -21,6 +21,7 @@ pub mod fault;
 pub mod folders;
 mod index;
 pub mod journal;
+mod keyword_tally;
 pub mod keywords;
 pub mod local;
 pub mod lock;
@@ -991,13 +992,9 @@ impl Catalog {
     }
 
     fn touched_after(&self, revision: u64, reads: Aspects) -> Vec<PhotoId> {
-        let mut ids: Vec<PhotoId> = self
-            .changes
-            .touched
-            .iter()
-            .filter(|(r, _, a)| *r > revision && (reads == Aspects::ALL || a.any_of(reads)))
-            .map(|(_, id, _)| *id)
-            .collect();
+        // (they are in the order of their revisions: asked after every op about the last one, it doesn't walk them all)
+        let latest = self.changes.touched.iter().rev().take_while(|(r, _, _)| *r > revision);
+        let mut ids: Vec<PhotoId> = latest.filter(|(_, _, a)| reads == Aspects::ALL || a.any_of(reads)).map(|(_, id, _)| *id).collect();
         ids.sort_unstable();
         ids.dedup();
         ids
@@ -1041,13 +1038,21 @@ impl Catalog {
                 self.revision = made;
                 self.changes.seen = made;
                 self.index.keywords_changed();
+                self.index.keyword_tally.take();
                 return Err(CatalogError::PartlyApplied { cause: Box::new(cause), remaining: Box::new(Op::Batch { ops: left }) });
             }
         };
         self.revision += 1;
         self.changes.seen = self.revision;
-        if self.aspects_since(before).is_none_or(|a| a.any_of(Aspects::KEYWORDS.with(Aspects::PRESENCE).with(Aspects::KEYWORD_LIST))) {
+        let photos = Aspects::KEYWORDS.with(Aspects::PRESENCE);
+        if self.aspects_since(before).is_none_or(|a| a.any_of(photos.with(Aspects::KEYWORD_LIST))) {
             self.index.keywords_changed();
+        }
+        if let Some(mut tally) = self.index.keyword_tally.take()
+            && let Some(changed) = self.photos_changed_since(before, photos).filter(|p| p.len() <= keyword_tally::MAX_FOLLOWED)
+        {
+            tally.follow(self, &changed);
+            let _ = self.index.keyword_tally.set(tally);
         }
         Ok(inv)
     }

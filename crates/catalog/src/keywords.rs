@@ -335,6 +335,10 @@ pub struct KeywordInfo {
     /// selected photos: see [`Catalog::keyword_shortcut`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keyword_shortcut: bool,
+    /// The keywords of a recipe ([`crate::RecipeKeyword::path`]) this one was before it was renamed, moved or merged: the
+    /// photos' recipes still name them so, and it says what those photos were made with all the same. Not its own path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub made_with: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -351,6 +355,7 @@ impl Default for KeywordInfo {
             person: false,
             new_keywords_inside: false,
             keyword_shortcut: false,
+            made_with: Vec::new(),
         }
     }
 }
@@ -410,73 +415,35 @@ impl Catalog {
     pub fn keyword_tree(&self) -> Vec<KeywordNode> {
         use std::collections::HashMap;
         // every keyword level (`travel`, `travel|italy`…), one per lower-case path: the name and
-        // path as first written, and the photos counted (once per photo, even when two of its
-        // keywords share a parent: `seen` is the last photo counted)
+        // path as first written, and the photos that have it or one below it
         struct Level {
             name: String,
             path: String,
             count: usize,
-            seen: usize,
         }
+        let tally = self.keyword_tally();
         let mut levels: Vec<Level> = Vec::new();
         let mut by_lower: HashMap<String, usize> = HashMap::new();
         // each level's children (by index), and the top level
         let mut kids: Vec<Vec<usize>> = Vec::new();
         let mut roots: Vec<usize> = Vec::new();
-        // the keyword list first (no photos counted): a listed keyword is there without photos
-        let listed: Vec<String> = self.listed_keywords().map(|k| k.path.clone()).collect();
-        // each keyword as written → its levels (its own and those above it), worked out once: a
-        // large library repeats a few thousand keywords tens of thousands of times (issue #1011)
-        let mut chains: HashMap<&str, Vec<usize>> = HashMap::new();
-        let photos = self.photos().filter(|p| p.in_library()).map(|p| (true, p.meta.keywords.as_slice()));
-        for (photo, (counts, keywords)) in std::iter::once((false, listed.as_slice())).chain(photos).enumerate() {
-            for k in keywords {
-                let chain = chains.entry(k.as_str()).or_insert_with(|| {
-                    let mut chain: Vec<usize> = Vec::new();
-                    let mut path = String::new();
-                    let mut lower = String::new();
-                    // Level paths hold their every prefix (`path` and `lower` both), so a photo's XMP
-                    // keyword split far more levels than a list file accepts (`MAX_LEVELS`) made the
-                    // stored prefixes quadratic in the level count: a keyword nests [MAX_LEVELS]
-                    // levels here, as a list file would, and what lies below is left out (CWE-400).
-                    for (part_n, part) in (1..).zip(k.split(SEP).map(str::trim).filter(|s| !s.is_empty())) {
-                        if part_n > MAX_LEVELS {
-                            break;
-                        }
-                        if !path.is_empty() {
-                            path.push(SEP);
-                            lower.push(SEP);
-                        }
-                        path.push_str(part);
-                        lower.push_str(&part.to_lowercase());
-                        let i = match by_lower.get(&lower) {
-                            Some(&i) => i,
-                            None => {
-                                let i = levels.len();
-                                match chain.last().and_then(|&p| kids.get_mut(p)) {
-                                    Some(k) => k.push(i),
-                                    None => roots.push(i),
-                                }
-                                levels.push(Level { name: part.to_string(), path: path.clone(), count: 0, seen: 0 });
-                                kids.push(Vec::new());
-                                by_lower.insert(lower.clone(), i);
-                                i
-                            }
-                        };
-                        chain.push(i);
+        // (a listed keyword is there without photos)
+        for keyword in self.spellings() {
+            let mut above: Option<usize> = None;
+            for (path, lower) in crate::keyword_tally::levels(keyword) {
+                let i = by_lower.get(&lower).copied().unwrap_or_else(|| {
+                    let i = levels.len();
+                    match above.and_then(|p| kids.get_mut(p)) {
+                        Some(k) => k.push(i),
+                        None => roots.push(i),
                     }
-                    chain
+                    let name = path.rsplit(SEP).next().unwrap_or(&path).to_string();
+                    levels.push(Level { name, path, count: tally.photos_at(&lower) });
+                    kids.push(Vec::new());
+                    by_lower.insert(lower, i);
+                    i
                 });
-                if counts {
-                    for &i in chain.iter() {
-                        let Some(l) = levels.get_mut(i) else { continue };
-                        // photo 0 is the keyword list, which counts nothing
-                        if l.seen != photo {
-                            l.seen = photo;
-                            l.count += 1;
-                        }
-                    }
-                }
+                above = Some(i);
             }
         }
         fn build(mut list: Vec<usize>, levels: &[Level], kids: &mut [Vec<usize>], order: &craft_i18n::Collator) -> Vec<KeywordNode> {
@@ -523,16 +490,19 @@ impl Catalog {
     }
 
     /// The keyword list once the keywords under each of `from` move to `to`: a listing landing on
-    /// one already there merges into it (that one's attributes stay, the synonyms gather).
+    /// one already there merges into it (that one's attributes stay, the synonyms gather). One that says what photos were
+    /// made with goes on saying it ([`Self::ties_moved`]).
     fn list_move_ops(&self, from: &[String], to: &str) -> Vec<Op> {
+        let ties = self.ties_moved(from, to);
         self.list_ops(|list| {
             // every moving listing leaves first, then each lands: one landing where another is
             // about to leave isn't merged into it
             let moving: Vec<String> = list.iter().filter(|(_, l)| closest(&l.path, from).is_some()).map(|(k, _)| k.clone()).collect();
             let left: Vec<ListedKeyword> = moving.iter().filter_map(|key| list.remove(key)).collect();
-            for l in left {
+            for mut l in left {
                 let Some(f) = closest(&l.path, from) else { continue };
                 let path = reparent(&l.path, f, to);
+                l.info.made_with.clear();
                 match list.get_mut(&path.to_lowercase()) {
                     Some(there) => {
                         there.info.new_keywords_inside |= l.info.new_keywords_inside;
@@ -544,7 +514,31 @@ impl Catalog {
                     }
                 }
             }
+            for (path, name) in ties {
+                let l = list.entry(path.to_lowercase()).or_insert_with(|| ListedKeyword { path, info: KeywordInfo::default() });
+                if !l.info.made_with.iter().any(|n| same(n, &name)) {
+                    l.info.made_with.push(name);
+                }
+            }
         })
+    }
+
+    /// When the keywords under each of `from` move to `to`: where those end up that say what photos were made with, each
+    /// with the keyword the photos' recipes have for it ([`KeywordInfo::made_with`]). One that merges into a keyword of the
+    /// photographer's own is not among them: that one goes on as it was. Nor is one that gets the recipes' name back.
+    fn ties_moved(&self, from: &[String], to: &str) -> Vec<(String, String)> {
+        let index = self.keyword_index();
+        let entry = |path: &str| index.group_of(path).and_then(|group| index.entries().get(group));
+        let named = self.keyword_tally().recipe_keywords().filter_map(|name| Some((entry(name)?.name.as_str(), name)));
+        let renamed = self.keyword_list.values().flat_map(|l| l.info.made_with.iter().map(|name| (l.path.as_str(), name.as_str())));
+        named
+            .chain(renamed)
+            .filter_map(|(path, name)| {
+                let moved = reparent(path, closest(path, from)?, to);
+                let joins_own = !same(&moved, path) && entry(&moved).is_some_and(|there| !there.generated);
+                (!joins_own && !same(&moved, name)).then(|| (moved, name.to_string()))
+            })
+            .collect()
     }
 
     /// Rename `from` (and the keywords below it) to `to` on every photo and in the keyword list —
@@ -1117,6 +1111,15 @@ impl Catalog {
             None => info != KeywordInfo::default(),
         };
         if changed {
+            // (what it was made with is told by the new name, not by `info`, which is from before)
+            let mut info = info;
+            if to != from {
+                let renamed = ops.iter().rev().find_map(|op| match op {
+                    Op::SetKeyword { path, info: Some(info) } if same(path, &to) => Some(info.made_with.clone()),
+                    _ => None,
+                });
+                info.made_with = renamed.unwrap_or_default();
+            }
             ops.push(Op::SetKeyword { path: to, info: Some(info) });
         }
         Ok(Op::Batch { ops })
@@ -1204,7 +1207,7 @@ impl Catalog {
                     if let Some(group) = index.group_of(c)
                         && walked.insert(group)
                     {
-                        for id in index.photos_of(c) {
+                        for id in self.keyword_tally().photos_of(c) {
                             if seen.insert(*id)
                                 && let Some(p) = self.photo(*id)
                             {

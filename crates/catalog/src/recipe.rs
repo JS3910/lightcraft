@@ -2,7 +2,7 @@
 //! models, LoRAs and embeddings, and a filter and an order by a LoRA's strength. A strength is never a keyword: it is
 //! kept with the photo ([`crate::Meta::recipe`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lightcraft_meta::{Lora, Recipe};
 use serde::{Deserialize, Serialize};
@@ -83,12 +83,23 @@ pub(crate) fn named_things(r: &Recipe) -> impl Iterator<Item = (RecipeKind, &str
         .chain(r.negative_embeddings.iter().map(|n| (RecipeKind::NegativeEmbedding, n.as_str(), None)))
 }
 
+/// The options a keyword of a recipe is listed with.
+pub(crate) fn new_keyword() -> KeywordInfo {
+    KeywordInfo { include_on_export: false, ..KeywordInfo::default() }
+}
+
 /// Gives photos the keywords of their recipes. Keywords the library has keep their spelling and their options; new ones
 /// are listed as left out of exported files, for they are about how the photo was made, not what it shows.
 pub struct RecipeTagger {
     /// Every keyword of the library by its lower-case path, as spelled there.
     spelled: HashMap<String, String>,
     new: Vec<String>,
+    /// The listed keywords that go by another name than the recipes' ([`KeywordInfo::made_with`]).
+    renamed: BTreeMap<String, KeywordInfo>,
+    /// Those of `renamed` to list again.
+    changed: BTreeSet<String>,
+    /// The recipes' new names (lower-case keywords) that one of `renamed` stands for since [`RecipeTagger::follow`].
+    followed: HashMap<String, String>,
 }
 
 impl RecipeTagger {
@@ -101,7 +112,30 @@ impl RecipeTagger {
         }
         let mut spelled = HashMap::new();
         walk(cat.keyword_tree(), &mut spelled);
-        RecipeTagger { spelled, new: Vec::new() }
+        let renamed = cat.listed_keywords().filter(|l| !l.info.made_with.is_empty()).map(|l| (l.path.clone(), l.info.clone())).collect();
+        RecipeTagger { spelled, new: Vec::new(), renamed, changed: BTreeSet::new(), followed: HashMap::new() }
+    }
+
+    /// The recipes' name for something changed `from` one keyword `to` another: a keyword that goes by another name than
+    /// the recipes' and stood for the first stands for the second too. True when it does so from now on.
+    pub(crate) fn follow(&mut self, from: &str, to: &str) -> bool {
+        use crate::keywords::same;
+        let mut follows = false;
+        for (path, info) in &mut self.renamed {
+            let has = |name: &str| same(path, name) || info.made_with.iter().any(|n| same(n, name));
+            if has(from) && !has(to) {
+                info.made_with.push(to.to_owned());
+                self.changed.insert(path.clone());
+                self.followed.insert(to.to_lowercase(), path.clone());
+                follows = true;
+            }
+        }
+        follows
+    }
+
+    /// The keyword that stands for the recipes' `keyword` since [`RecipeTagger::follow`].
+    pub(crate) fn followed(&self, keyword: &str) -> Option<&String> {
+        self.followed.get(&keyword.to_lowercase())
     }
 
     /// Add the keywords of `meta`'s recipe to its keywords.
@@ -114,29 +148,31 @@ impl RecipeTagger {
         }
     }
 
-    /// Change those of `keywords` that are the first of a `renamed` pair to the second, each once. `left` gets the ones
+    /// Change the one of `keywords` that is `from` to the library's keyword for the recipes' `to`. `left` gets the one
     /// changed (lower-case).
-    pub(crate) fn rename(
-        &mut self,
-        keywords: &mut Vec<String>,
-        renamed: &[(Option<String>, Option<String>)],
-        left: &mut std::collections::BTreeSet<String>,
-    ) {
-        for (from, to) in renamed.iter().filter_map(|(from, to)| Some((from.as_ref()?, to.as_ref()?))) {
-            let to = self.spell(to);
-            let Some(at) = keywords.iter().position(|k| crate::keywords::same(k, from)).filter(|_| !crate::keywords::same(from, &to)) else {
-                continue;
-            };
-            left.insert(from.to_lowercase());
-            if keywords.iter().any(|k| crate::keywords::same(k, &to)) {
-                keywords.remove(at);
-            } else if let Some(k) = keywords.get_mut(at) {
-                *k = to;
-            }
+    pub(crate) fn rename(&mut self, keywords: &mut Vec<String>, from: &str, to: &str, left: &mut BTreeSet<String>) {
+        // (the keyword for the new name is asked for only when a photo needs it: that makes it)
+        let Some(at) = keywords.iter().position(|k| crate::keywords::same(k, from)) else { return };
+        let to = self.followed(to).cloned().unwrap_or_else(|| self.spell(to));
+        if crate::keywords::same(from, &to) {
+            return;
+        }
+        left.insert(from.to_lowercase());
+        if keywords.iter().any(|k| crate::keywords::same(k, &to)) {
+            keywords.remove(at);
+        } else if let Some(k) = keywords.get_mut(at) {
+            *k = to;
         }
     }
 
+    /// The library's keyword for the recipes' `keyword`: that one as it is spelled there, else the one it was renamed to,
+    /// else a new one.
     fn spell(&mut self, keyword: &str) -> String {
+        if !self.spelled.contains_key(&keyword.to_lowercase())
+            && let Some((path, _)) = self.renamed.iter().find(|(_, info)| info.made_with.iter().any(|n| crate::keywords::same(n, keyword)))
+        {
+            return path.clone();
+        }
         let parent = keyword.split(SEP).next().unwrap_or(keyword).to_string();
         for path in [parent.as_str(), keyword] {
             if !self.spelled.contains_key(&path.to_lowercase()) {
@@ -150,10 +186,11 @@ impl RecipeTagger {
         self.spelled.get(&keyword.to_lowercase()).cloned().unwrap_or_else(|| keyword.to_string())
     }
 
-    /// The ops that list the keywords that are new since the last call.
+    /// The ops that list the keywords that are new, or stand for another name of the recipes, since the last call.
     pub fn listing_ops(&mut self) -> Vec<Op> {
-        let info = KeywordInfo { include_on_export: false, ..KeywordInfo::default() };
-        self.new.drain(..).map(|path| Op::SetKeyword { path, info: Some(info.clone()) }).collect()
+        let new = self.new.drain(..).map(|path| (path, new_keyword()));
+        let changed = std::mem::take(&mut self.changed).into_iter().filter_map(|path| self.renamed.get(&path).cloned().map(|info| (path, info)));
+        new.chain(changed).map(|(path, info)| Op::SetKeyword { path, info: Some(info) }).collect()
     }
 }
 

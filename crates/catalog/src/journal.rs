@@ -91,7 +91,7 @@
 //!   every later build must open as it was. Formats 6 and 7 have the files that build wrote; those
 //!   of 8 and 9 are format 7's library under their own number plus a record of what the format
 //!   added (the History cursor; the preview-only recheck stamp) added by hand in that build's
-//!   form; formats 10 to 36 have none.
+//!   form; formats 10 to 37 have none.
 //! - **Opening an older format upgrades it**: right after loading, [`Journal::open`] writes a
 //!   snapshot in this build's format (also for a new library), before anything is appended — so a
 //!   library is never a mix, and older builds refuse it from then on instead of reading part of it.
@@ -241,6 +241,12 @@ pub const FORMATS: &[Format] = &[
     format(35, "Lens Blur bokeh shapes", FIELDS, "`LensBlur.bokeh` (develop settings, left out while Circle)"),
     // (stamped 16, then 21, then 28, by earlier builds of the fork: a library in any of those formats can hold them)
     format(PERSON_FOLDER_FORMAT_VERSION, "folders of people", NEW_OP, "`Op::SetPersonFolder`, `Catalog.person_folders`"),
+    format(
+        MADE_WITH_FORMAT_VERSION,
+        "a renamed keyword of an image generator's still says what photos were made with",
+        FIELDS,
+        "`KeywordInfo.made_with`",
+    ),
 ];
 
 /// The catalog format this build writes (and the newest it reads): the newest of [`FORMATS`]
@@ -294,6 +300,9 @@ pub(crate) const STATED_DEFAULTS_FORMAT_VERSION: u32 = 34;
 const BOKEH_FORMAT_VERSION: u32 = 35;
 /// The format that records and replays folders of people (`Op::SetPersonFolder`); an older reader refuses the op.
 const PERSON_FOLDER_FORMAT_VERSION: u32 = 36;
+/// The format that records and replays the recipes' names a keyword stands for (`KeywordInfo.made_with`); an older reader
+/// silently drops them.
+const MADE_WITH_FORMAT_VERSION: u32 = 37;
 
 /// When [`Journal::wants_snapshot`] says it's time to compact the log.
 ///
@@ -558,6 +567,9 @@ enum ProtectedOp<T> {
     /// Develop settings with a Lens Blur bokeh shape other than Circle (format 35): a build from format 15 to 34
     /// reads the tags above and would keep the settings and drop the shape, so this tag is new.
     BokehShape { change: T },
+    /// A keyword that stands for names of the recipes (format 37): a build from format 15 to 36 reads the tags above and
+    /// would keep the keyword and drop the names, so this tag is new.
+    KeywordMadeWith { change: T },
 }
 
 impl<T> ProtectedOp<T> {
@@ -566,7 +578,8 @@ impl<T> ProtectedOp<T> {
             ProtectedOp::PinnedDenoise { change }
             | ProtectedOp::StartStep { change }
             | ProtectedOp::PinnedAlbumOrder { change }
-            | ProtectedOp::BokehShape { change } => change,
+            | ProtectedOp::BokehShape { change }
+            | ProtectedOp::KeywordMadeWith { change } => change,
         }
     }
 }
@@ -643,6 +656,14 @@ fn has_album_order(op: &Op) -> bool {
     match op {
         Op::AddAlbum { album } => !album.photo_order.is_empty(),
         Op::Batch { ops } => ops.iter().any(has_album_order),
+        _ => false,
+    }
+}
+
+fn has_made_with(op: &Op) -> bool {
+    match op {
+        Op::SetKeyword { info: Some(info), .. } => !info.made_with.is_empty(),
+        Op::Batch { ops } => ops.iter().any(has_made_with),
         _ => false,
     }
 }
@@ -1658,7 +1679,9 @@ impl Journal {
             seq = seq.checked_add(1).ok_or_else(|| CatalogError::Corrupt(format!("{LOG}: op counter overflow")))?;
             // newest format first: an op can hold several of these, and its one tag must be refused by every build
             // that would drop any of them
-            let line = if self.behind.is_some_and(|version| version < BOKEH_FORMAT_VERSION) && has_bokeh_shape(op) {
+            let line = if self.behind.is_some_and(|version| version < MADE_WITH_FORMAT_VERSION) && has_made_with(op) {
+                record(seq, serde_json::to_string(&ProtectedOp::KeywordMadeWith { change: op }).unwrap_or_default())
+            } else if self.behind.is_some_and(|version| version < BOKEH_FORMAT_VERSION) && has_bokeh_shape(op) {
                 record(seq, serde_json::to_string(&ProtectedOp::BokehShape { change: op }).unwrap_or_default())
             } else if self.behind.is_some_and(|version| version < ALBUM_ORDER_FORMAT_VERSION) && has_album_order(op) {
                 record(seq, serde_json::to_string(&ProtectedOp::PinnedAlbumOrder { change: op }).unwrap_or_default())

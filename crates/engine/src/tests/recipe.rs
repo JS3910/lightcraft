@@ -85,6 +85,36 @@ fn an_import_renames_the_model_on_the_photos_already_there() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Given a LoRA's keyword the photographer renamed, when a picture comes in made with the same file under a newer name,
+/// then it gets that keyword and the recipe's own is not left behind. Another file of that name keeps its own.
+#[test]
+fn an_import_gives_a_renamed_keyword_to_a_picture_with_a_newer_name() {
+    let dir = folder("followed");
+    let text =
+        |name: &str, hash: &str| format!("a lighthouse <lora:{name}:0.8>\nSteps: 20, Sampler: Euler a, Seed: 2, Lora hashes: \"{name}: {hash}\"");
+    let mut s = Session::new().with_fs();
+    s.catalog = Catalog::new();
+    let add = |s: &mut Session, name: &str, hours: u8, text: &str| {
+        png(&dir.join(name), hours, text);
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600 * u64::from(hours));
+        std::fs::File::options().write(true).open(dir.join(name)).unwrap().set_modified(later).unwrap();
+        import(s, &[dir.join(name).to_string_lossy().to_string()], ImportMode::Add).unwrap();
+    };
+    add(&mut s, "a.png", 1, &text("waves", "0a1b2c3d4e5f"));
+    s.execute("keyword.rename", &json!({"from": "LORA", "to": "Looks"})).unwrap();
+    s.execute("keyword.rename", &json!({"from": "Looks|waves", "to": "Looks|Sea"})).unwrap();
+    add(&mut s, "b.png", 2, &text("waves v2", "0a1b2c3d4e5f"));
+    assert_eq!([keywords(&s, "a.png"), keywords(&s, "b.png")], [["Looks|Sea"], ["Looks|Sea"]]);
+    assert!(!s.catalog.has_keyword("LORA|waves v2") && !s.catalog.has_keyword("LORA"), "nor what it would be inside");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(s.catalog.photos().count() == 1 && !s.catalog.has_keyword("LORA"), "one step back");
+    // (a name two files have is no reason to take it from the other)
+    add(&mut s, "c.png", 3, &text("waves v3", "ffffffffffff"));
+    add(&mut s, "d.png", 4, &text("waves v3", "0a1b2c3d4e5f"));
+    assert_eq!([keywords(&s, "a.png"), keywords(&s, "c.png"), keywords(&s, "d.png")], [["Looks|Sea"], ["LORA|waves v3"], ["Looks|Sea"]]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn photos_imported_before_are_read_and_tagged() {
     let dir = folder("command");
