@@ -542,10 +542,14 @@ impl crate::Session {
     /// photo's edits do not matter, and the camera's own JPEG (oriented, display-ready) costs a fraction of decoding the
     /// raw. A picture file that needs no developing (anything but a raw or a video) is read as it is
     /// ([`crate::files::fs_plain_loader`]); the last value says so: that picture is the whole photo, however small it
-    /// is. `None` where the host installed no loader.
+    /// is. `None` where the host installed no loader, and for an original known to be offline: trying to read it can take
+    /// long on a network drive, and the render job has its smart preview.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn scan_preview_of(&self, p: &Photo) -> Option<(String, PreviewLoader, bool)> {
         let Source::File { path } = &p.source else { return None };
+        if self.media.availability.is_offline(path) {
+            return None;
+        }
         match p.kind {
             MediaKind::Raw => self.media.preview_loader.as_ref().map(|l| (path.clone(), l.clone(), false)),
             MediaKind::Image => self.media.plain_loader.as_ref().map(|l| (path.clone(), l.clone(), true)),

@@ -892,3 +892,40 @@ fn a_picture_file_read_for_the_scan_is_the_picture_default_settings_develop() {
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// With the original known to be offline, the scan reads its smart preview and does not try the original first: on a
+/// network drive that is away, each try can take long.
+#[test]
+fn the_scan_does_not_open_an_offline_original_that_has_a_smart_preview() {
+    let d = temp("offline-scan");
+    let (mut s, _) = fresh_library(&d, 64);
+    let (a, _, _) = import_three_photos(&mut s, &d);
+    let r = s.execute("library.smartPreviews", &json!({"ids": [a.0]})).unwrap();
+    assert_eq!(r["built"], 1, "{r}");
+    set_regions(&mut s, a, vec![region(0.1, Some("Ann"))]);
+    s.media.forget(a);
+    let lightcraft_catalog::Source::File { path: original } = s.catalog.photo(a).unwrap().source.clone() else { panic!("a file") };
+    let away = original.clone();
+    s.media.availability.set_probe(std::sync::Arc::new(move |path| path != away && std::path::Path::new(path).exists()));
+    let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = opened.clone();
+    s.media.plain_loader = Some(std::sync::Arc::new(move |path: &str, _| {
+        seen.lock().unwrap().push(path.to_string());
+        None
+    }));
+    let seen = opened.clone();
+    s.media.file_loader = Some(std::sync::Arc::new(move |path: &str, _, _| {
+        seen.lock().unwrap().push(path.to_string());
+        Err("offline".into())
+    }));
+    let face = region(0.1, None).rect;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while std::time::Instant::now() < deadline && !s.faces.index.contains(a.0, &face) {
+        s.execute("faces.pump", &json!({})).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(s.faces.index.contains(a.0, &face), "the face is read from the smart preview");
+    assert!(!opened.lock().unwrap().contains(&original), "{:?}", opened.lock().unwrap());
+    drop(s);
+    let _ = std::fs::remove_dir_all(&d);
+}
