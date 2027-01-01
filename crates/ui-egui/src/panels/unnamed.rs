@@ -140,12 +140,13 @@ pub fn faces(app: &mut LightcraftApp, now: f64) -> Arc<Unnamed> {
     {
         return list.clone();
     }
-    let v = app.session.execute("faces.unnamed", &json!({"wait": false})).unwrap_or(Value::Null);
+    let at = |f: &UnnamedFace| (f.photo, f.rect);
+    let on_screen = app.caches.unnamed.as_ref().map(|(_, old)| old.clone()).filter(|old| !old.is_waiting()).zip(app.caches.unnamed_seen.shown);
+    let keep = on_screen.as_ref().map(|(old, shown)| super::keep_places::needed(&old.faces, at, *shown, &app.caches.unnamed_seen.left));
+    let v = app.session.execute("faces.unnamed", &json!({"wait": false, "keep": keep})).unwrap_or(Value::Null);
     let mut list = parse(&v);
-    let on_screen = app.caches.unnamed.as_ref().map(|(_, old)| old).filter(|old| !old.is_waiting());
-    match on_screen.zip(app.caches.unnamed_seen.shown) {
+    match on_screen {
         Some((old, shown)) => {
-            let at = |f: &UnnamedFace| (f.photo, f.rect);
             list.faces = super::keep_places::keep_places(&old.faces, std::mem::take(&mut list.faces), at, shown, &mut app.caches.unnamed_seen.left);
             app.caches.unnamed_seen.kept = true;
         }

@@ -119,19 +119,21 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
     }
     let previous = app.caches.person_page.as_ref().filter(|(n, r, i, _, page)| n == name && *r == rev && (page.updating || *i == indexed));
     let retained = previous.map(|(_, _, i, _, page)| (*i, page.clone()));
-    let v = app.session.execute("faces.person", &json!({"name": name, "budgetMs": 4, "moreOnly": retained.is_some()})).unwrap_or(Value::Null);
+    // the tiles of More on the screen
+    let on_screen = app.caches.person_page.as_ref().filter(|(n, ..)| n == name).zip(app.caches.more_seen.shown).map(|((.., old), shown)| {
+        let tiles: Vec<Face> = old.more.iter().filter(|f| !app.ui.dismissed_faces.contains(&f.own_box())).cloned().collect();
+        (tiles, shown)
+    });
+    let keep = on_screen.as_ref().map(|(old, shown)| super::keep_places::needed(old, Face::place_key, *shown, &app.caches.more_seen.left));
+    let params = json!({"name": name, "budgetMs": 4, "moreOnly": retained.is_some(), "keep": keep});
+    let v = app.session.execute("faces.person", &params).unwrap_or(Value::Null);
     let mut page = parse(&v);
     // More on the screen keeps its tiles in their places: each confirmation changes how alike every face is, and the
     // engine's order with it (the faces hidden with × are no tiles)
-    if let Some((n, _, _, _, old)) = &app.caches.person_page
-        && n == name
-        && let Some(shown) = app.caches.more_seen.shown
-    {
+    if let Some((old, shown)) = on_screen {
         let hidden = &app.ui.dismissed_faces;
-        let is_tile = |f: &Face| !hidden.contains(&f.own_box());
-        let on_screen: Vec<Face> = old.more.iter().filter(|f| is_tile(f)).cloned().collect();
-        let (tiles, rest): (Vec<Face>, Vec<Face>) = std::mem::take(&mut page.more).into_iter().partition(is_tile);
-        page.more = super::keep_places::keep_places(&on_screen, tiles, Face::place_key, shown, &mut app.caches.more_seen.left);
+        let (tiles, rest): (Vec<Face>, Vec<Face>) = std::mem::take(&mut page.more).into_iter().partition(|f| !hidden.contains(&f.own_box()));
+        page.more = super::keep_places::keep_places(&old, tiles, Face::place_key, shown, &mut app.caches.more_seen.left);
         page.more.extend(rest);
         app.caches.more_seen.kept = true;
     }

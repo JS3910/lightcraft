@@ -670,6 +670,63 @@ fn naming_a_face_does_not_wait_for_the_unnamed_faces_to_be_put_in_order_again() 
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// The faces on someone's screen can be put past the end of the list by a new order: asked for, they are listed, in the
+/// last finished order and in the new one, and by their box, whatever their number is by now.
+#[test]
+fn a_face_asked_for_is_listed_whatever_its_place_in_the_order() {
+    let d = temp("keep");
+    let (mut s, _) = setup(&d, 64);
+    s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
+    let (a, b) = two_photos(&s);
+    set_regions(&mut s, a, vec![region(0.1, Some("Ann")), region(0.5, None)]);
+    set_regions(&mut s, b, vec![region(0.1, None), region(0.3, None), region(0.5, None), region(0.7, None)]);
+    for (id, x, v) in [
+        (a, 0.1, vec![(0, 1.0)]),
+        (a, 0.5, vec![(1, 1.0)]),
+        (b, 0.1, vec![(0, 0.99), (2, 0.1)]),
+        (b, 0.3, vec![(0, 0.95), (2, 0.3)]),
+        (b, 0.5, vec![(0, 0.9), (2, 0.4)]),
+        (b, 0.7, vec![(0, 0.8), (2, 0.5)]),
+    ] {
+        s.faces.index.insert(id.0, &region(x, None).rect, unit64(&v));
+    }
+    let faces = |r: &Value, list: &str| -> Vec<(u64, Value)> {
+        r[list].as_array().unwrap().iter().map(|f| (f["photo"].as_u64().unwrap(), f["rect"].clone())).collect()
+    };
+    let asked = |f: &(u64, Value)| json!([{"photo": f.0, "rect": f.1}, {"photo": 987_654, "rect": f.1}, {"photo": f.0}, 7]);
+    let all = faces(&s.execute("faces.unnamed", &json!({})).unwrap(), "faces");
+    assert_eq!(all.len(), 5);
+    let last = all[4].clone();
+    let params = json!({"limit": 2, "wait": false, "keep": asked(&last)});
+    assert_eq!(faces(&s.execute("faces.unnamed", &params).unwrap(), "faces"), [all[0].clone(), last.clone()], "in place of the second");
+    // a box of each photo is removed, which renumbers the others, and the new order is held back
+    let hold = s.faces.arrange.hold.clone();
+    let held = hold.lock().unwrap();
+    s.execute("photo.removeRegion", &json!({"id": a.0, "index": 1})).unwrap();
+    s.execute("photo.removeRegion", &json!({"id": b.0, "index": 0})).unwrap();
+    let last = (b.0, rect_value(&region(0.7, None).rect));
+    let params = |wait: bool| json!({"limit": 1, "wait": wait, "keep": asked(&last)});
+    let meanwhile = s.execute("faces.unnamed", &params(false)).unwrap();
+    assert_eq!((meanwhile["ordering"].clone(), faces(&meanwhile, "faces")), (json!(true), vec![last.clone()]));
+    drop(held);
+    let after = s.execute("faces.unnamed", &params(true)).unwrap();
+    assert_eq!((after["ordering"].clone(), faces(&after, "faces")), (json!(false), vec![last.clone()]));
+    // and so are those that look like a person
+    let more = faces(&s.execute("faces.person", &json!({"name": "Ann"})).unwrap(), "more");
+    assert_eq!((more.len(), &more[2]), (3, &last), "the least alike");
+    let r = s.execute("faces.person", &json!({"name": "Ann", "more": 2, "keep": asked(&last)})).unwrap();
+    assert_eq!(faces(&r, "more"), [more[0].clone(), last.clone()]);
+    // a face that got a name is not unnamed, asked for or not
+    s.execute("faces.setName", &json!({"id": b.0, "index": 2, "name": "Bob"})).unwrap();
+    let named = faces(&s.execute("faces.unnamed", &params(true)).unwrap(), "faces");
+    assert!(named.len() == 1 && named[0] != last, "{named:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+fn rect_value(r: &Rect) -> Value {
+    json!({"x0": r.x0, "y0": r.y0, "x1": r.x1, "y1": r.y1})
+}
+
 #[test]
 fn an_order_kept_after_a_failed_run_does_not_offer_a_name_nobody_has_any_more() {
     let d = temp("unnamed-failed");

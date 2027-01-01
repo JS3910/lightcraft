@@ -187,6 +187,46 @@ fn rename_person(s: &mut Session, p: &Value) -> Result<Value> {
 /// Most faces `faces.unnamed` lists.
 const MAX_UNNAMED: usize = 3000;
 
+/// The faces a caller asks a list to have whatever its limit (`keep: [{photo, rect}]`), by their photo and own box (as
+/// bits): the ones on its screen, which the order can have put past the end of the list. Not by index: removing a box
+/// renumbers the later ones of the photo.
+struct Kept(std::collections::HashSet<(u64, [u64; 4])>);
+
+impl Kept {
+    fn key(photo: u64, r: &lightcraft_geom::Rect) -> (u64, [u64; 4]) {
+        (photo, [r.x0.to_bits(), r.y0.to_bits(), r.x1.to_bits(), r.y1.to_bits()])
+    }
+
+    /// What `p` asks for, at most [`MAX_UNNAMED`] faces (an entry that makes no sense is no face of the library).
+    fn asked(p: &Value) -> Kept {
+        let face = |v: &Value| {
+            let side = |k: &str| v["rect"][k].as_f64();
+            Some(Self::key(v["photo"].as_u64()?, &lightcraft_geom::Rect { x0: side("x0")?, y0: side("y0")?, x1: side("x1")?, y1: side("y1")? }))
+        };
+        Kept(p["keep"].as_array().into_iter().flatten().take(MAX_UNNAMED).filter_map(face).collect())
+    }
+
+    /// Cut `list` to `limit`. The kept faces stay in it, in their places in its order, and the first others fill the room
+    /// they leave.
+    fn cut<T>(&self, list: &mut Vec<T>, limit: usize, at: impl Fn(&T) -> (u64, lightcraft_geom::Rect)) {
+        if list.len() <= limit {
+            return;
+        }
+        let kept = |face: &T| {
+            let (photo, rect) = at(face);
+            self.0.contains(&Self::key(photo, &rect))
+        };
+        let mut room = limit.saturating_sub(list.iter().filter(|face| kept(face)).count());
+        list.retain(|face| {
+            let stays = kept(face) || room > 0;
+            if stays && !kept(face) {
+                room -= 1;
+            }
+            stays
+        });
+    }
+}
+
 /// How the unnamed faces were laid out.
 struct Arranged {
     /// Faces that look alike are next to each other (only the ones already embedded can be).
@@ -201,10 +241,11 @@ struct Arranged {
     suggestions: std::collections::HashMap<(u64, usize), (String, f32)>,
 }
 
-/// `faces.unnamed {limit?: 600, wait?: true}`: the faces nobody has named, to be named a group at a time. With recognition
+/// `faces.unnamed {limit?: 600, wait?: true, keep?}`: the faces nobody has named, to be named a group at a time. With recognition
 /// running, faces that look alike are next to each other, and a face the named faces recognise carries the name they
 /// suggest. With `wait: false` the answer is the last finished order, and `ordering` says when a newer one is on its way.
-/// `outdated` says that the last try to work one out failed, so that the order and the names are from before it.
+/// `outdated` says that the last try to work one out failed, so that the order and the names are from before it. The
+/// faces of `keep` are listed whatever the limit ([`Kept`]).
 fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
     let limit = p.get("limit").and_then(Value::as_u64).map_or(600, |n| usize::try_from(n).unwrap_or(600)).clamp(1, MAX_UNNAMED);
     let mut all: Vec<(u64, usize, lightcraft_geom::Rect)> = Vec::new();
@@ -218,8 +259,8 @@ fn unnamed(s: &mut Session, p: &Value) -> Result<Value> {
     all.sort_by_key(|(photo, index, _)| (*photo, *index));
     let total = all.len();
     let wait = p.get("wait").and_then(Value::as_bool).unwrap_or(true);
-    let arranged = imp::arrange_unnamed(s, &mut all, limit, wait);
-    all.truncate(limit);
+    let arranged = imp::arrange_unnamed(s, &mut all, wait);
+    Kept::asked(p).cut(&mut all, limit, |(photo, _, rect)| (*photo, *rect));
     let faces: Vec<Value> = all
         .iter()
         .map(|(photo, index, rect)| {
@@ -252,18 +293,20 @@ fn rect_json(r: &lightcraft_geom::Rect) -> Value {
 /// Most confirmed faces `faces.person` lists.
 const MAX_CONFIRMED: usize = 5000;
 
-/// `faces.person {name, more?}`: the faces named `name` (case-insensitively) across the library, and, when recognition is
-/// running, the unnamed faces that look most like them, to be confirmed one by one.
+/// `faces.person {name, more?, keep?}`: the faces named `name` (case-insensitively) across the library, and, when recognition is
+/// running, the unnamed faces that look most like them, to be confirmed one by one. Those of `keep` that look like them
+/// are listed whatever the limit `more` ([`Kept`]).
 fn person(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "faces.person";
     let name = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad(C, "missing `name`"))?;
     let key = name.to_lowercase();
     let limit = p.get("more").and_then(Value::as_u64).map_or(120, |n| usize::try_from(n).unwrap_or(120)).min(1000);
     let budget = p.get("budgetMs").and_then(Value::as_u64).map(|ms| std::time::Duration::from_millis(ms.clamp(1, 20)));
+    let keep = Kept::asked(p);
     // The UI already holds the confirmed list. Polling the matcher must not rebuild thousands
     // of JSON objects and parse them again on every animation frame.
     if p["moreOnly"] == true {
-        let similar = imp::similar(s, &key, limit, budget);
+        let similar = imp::similar(s, &key, limit, &keep, budget);
         return Ok(
             json!({"more": similar.items, "ready": similar.ready, "pendingPhotos": similar.pending, "complete": similar.complete, "matching": {"done": similar.matching.0, "total": similar.matching.1}}),
         );
@@ -284,7 +327,7 @@ fn person(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     let similar = if total > 0 {
-        imp::similar(s, &key, limit, budget)
+        imp::similar(s, &key, limit, &keep, budget)
     } else {
         Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0) }
     };
@@ -309,7 +352,7 @@ mod imp {
     use super::super::bad;
     use super::super::face_detect::{LABEL, MARK};
     use super::super::face_models::{finish_downloads, installed_models, read_settings};
-    use super::Similar;
+    use super::{Kept, Similar};
     use crate::faces_arrange::{Embedding, Input, MAX_ARRANGED, Person};
     use crate::faces_worker::{Done, EDGE, PREFETCH, Pace, Prepared, Worker, max_workers, process, target_workers};
     use crate::{Result, Session};
@@ -756,11 +799,11 @@ mod imp {
         }))
     }
 
-    /// The unnamed faces that look most like the person whose lower-cased name is `key`, best first, at most `limit`: each
-    /// is scored like a suggestion (the mean of its two closest faces of theirs) and kept above four fifths of the
+    /// The unnamed faces that look most like the person whose lower-cased name is `key`, best first, at most `limit` and
+    /// those of `keep`: each is scored like a suggestion (the mean of its two closest faces of theirs) and kept above four fifths of the
     /// model's suggestion bar, since a person looks at these before anything is named. Only faces already embedded can be
     /// found; `ready` says whether recognition is running at all.
-    pub fn similar(s: &mut Session, key: &str, limit: usize, budget: Option<Duration>) -> Similar {
+    pub fn similar(s: &mut Session, key: &str, limit: usize, keep: &Kept, budget: Option<Duration>) -> Similar {
         let none = Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0) };
         let Some(dir) = s.face_models_dir.clone() else { return none };
         if !enabled_cached(s, &dir) {
@@ -810,7 +853,9 @@ mod imp {
         let Some(job) = &mut s.faces.suggestions else { return none };
         job.step(budget);
         let bar = embedder.manifest().thresholds.match_cosine.unwrap_or(DEFAULT_THRESHOLD) * 0.8;
-        let items = job.results(bar, limit)
+        let mut found = job.results(bar, usize::MAX);
+        keep.cut(&mut found, limit, |(face, _)| (face.key.0, face.rect));
+        let items = found
             .into_iter()
             .map(|(face, score)| {
                 json!({"photo": face.key.0, "index": face.key.1, "rect": super::rect_json(&face.rect), "view": super::rect_json(&face.view), "score": score})
@@ -841,12 +886,12 @@ mod imp {
     }
 
     /// Put the unnamed faces `all` in order of likeness (the ones already embedded; the rest follow in photo order) and
-    /// find a name for those the named faces recognise, for the first `limit` of them.
+    /// find a name for those the named faces recognise.
     ///
     /// That is worked out on a thread of its own ([`crate::faces_arrange`]). With `wait` this waits for it; without, the
     /// faces are put as the last finished run had them, those it did not know after them, and `ordering` says that a run
     /// is at work (`faces.pump` takes its result in).
-    pub fn arrange_unnamed(s: &mut Session, all: &mut Vec<(u64, usize, Rect)>, limit: usize, wait: bool) -> super::Arranged {
+    pub fn arrange_unnamed(s: &mut Session, all: &mut Vec<(u64, usize, Rect)>, wait: bool) -> super::Arranged {
         let none = super::Arranged { ordered: false, ready: false, ordering: false, outdated: false, suggestions: Default::default() };
         let Some(dir) = s.face_models_dir.clone() else { return none };
         if !enabled_cached(s, &dir) {
@@ -897,7 +942,6 @@ mod imp {
         };
         let suggestions = placed
             .iter()
-            .take(limit)
             .filter(|((group, _), _)| *group == 0)
             .filter_map(|((_, place), (photo, index, _))| Some(((*photo, *index), last.suggestion(*place)?.clone())))
             .filter(|(_, (name, _))| !older || named.contains(name.as_str()))
@@ -1192,13 +1236,14 @@ mod imp {
             put(&mut s, b, 0.1, unit(&[(0, 0.95), (1, 0.05)])); // looks just like Ann
             put(&mut s, b, 0.5, unit(&[(1, 1.0)])); // looks like Bob, not Ann
             put(&mut s, c, 0.3, unit(&[(0, 0.8), (1, 0.6)])); // somewhat like Ann
-            let r = similar(&mut s, "ann", 10, None);
+            let keep = Kept(Default::default());
+            let r = similar(&mut s, "ann", 10, &keep, None);
             assert!(r.ready);
             let found: Vec<(u64, u64)> = r.items.iter().map(|i| (i["photo"].as_u64().unwrap(), i["index"].as_u64().unwrap())).collect();
             assert_eq!(found, vec![(b.0, 0), (c.0, 0)], "best first; the face that looks like Bob is left out");
             assert!(r.items[0]["score"].as_f64().unwrap() > r.items[1]["score"].as_f64().unwrap());
-            assert_eq!(similar(&mut s, "ann", 1, None).items.len(), 1, "capped");
-            assert!(similar(&mut s, "nobody", 10, None).items.is_empty());
+            assert_eq!(similar(&mut s, "ann", 1, &keep, None).items.len(), 1, "capped");
+            assert!(similar(&mut s, "nobody", 10, &keep, None).items.is_empty());
             let _ = std::fs::remove_dir_all(&d);
         }
     }
@@ -1227,11 +1272,11 @@ mod imp {
         Ok(serde_json::json!({"active": false}))
     }
 
-    pub fn similar(_: &mut Session, _: &str, _: usize, _: Option<std::time::Duration>) -> super::Similar {
+    pub fn similar(_: &mut Session, _: &str, _: usize, _: &super::Kept, _: Option<std::time::Duration>) -> super::Similar {
         super::Similar { items: Vec::new(), ready: false, pending: 0, complete: true, matching: (0, 0) }
     }
 
-    pub fn arrange_unnamed(_: &mut Session, _: &mut Vec<(u64, usize, lightcraft_geom::Rect)>, _: usize, _: bool) -> super::Arranged {
+    pub fn arrange_unnamed(_: &mut Session, _: &mut Vec<(u64, usize, lightcraft_geom::Rect)>, _: bool) -> super::Arranged {
         super::Arranged { ordered: false, ready: false, ordering: false, outdated: false, suggestions: Default::default() }
     }
 }
@@ -1279,7 +1324,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Unnamed Faces",
             [],
             None,
-            "{limit?: 600, wait?: true} → {total, faces: [{photo, index, rect, view, suggestion: {name, score} | null}], ordered, ready, ordering, outdated} — the faces nobody has named; with recognition running, look-alikes are next to each other and a face the named ones recognise carries the name they suggest. The order is worked out on a background thread. With `wait: false` the answer comes at once, in the last finished order (faces it did not know come after it), and `ordering: true` says a newer one is being worked out: `faces.pump` takes it in, then ask again. `outdated: true` says that working one out failed, so the order and the names are from before that. `view` is the box to show the face by. Name them with `faces.nameFaces`",
+            "{limit?: 600, wait?: true, keep?: [{photo, rect}]} → {total, faces: [{photo, index, rect, view, suggestion: {name, score} | null}], ordered, ready, ordering, outdated} — the faces nobody has named; with recognition running, look-alikes are next to each other and a face the named ones recognise carries the name they suggest. The order is worked out on a background thread. With `wait: false` the answer comes at once, in the last finished order (faces it did not know come after it), and `ordering: true` says a newer one is being worked out: `faces.pump` takes it in, then ask again. `outdated: true` says that working one out failed, so the order and the names are from before that. The faces of `keep` (by their photo and own box) are listed while they are unnamed, also when the order puts them past `limit`. `view` is the box to show the face by. Name them with `faces.nameFaces`",
             super::always,
             unnamed
         ),
@@ -1297,7 +1342,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Faces of a Person",
             [],
             None,
-            "{name, more?: 120, budgetMs?: 1..20, moreOnly?: false} → {name, total, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}} — the faces named `name` across the library, and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on). With budgetMs, poll until complete; fully scored suggestions appear during matching, with checked-face progress. New scan arrivals wait for the active pass to finish. moreOnly omits name, total and confirmed for lightweight continuation queries. Without budgetMs, waits for all matches. Confirm with `faces.setName` or `faces.nameFaces`",
+            "{name, more?: 120, budgetMs?: 1..20, moreOnly?: false, keep?: [{photo, rect}]} → {name, total, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}} — the faces named `name` across the library, and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on). With budgetMs, poll until complete; fully scored suggestions appear during matching, with checked-face progress. New scan arrivals wait for the active pass to finish. moreOnly omits name, total and confirmed for lightweight continuation queries. Without budgetMs, waits for all matches. The faces of `keep` (by their photo and own box) that look like them are listed also when there are `more` better ones. Confirm with `faces.setName` or `faces.nameFaces`",
             super::always,
             person
         ),

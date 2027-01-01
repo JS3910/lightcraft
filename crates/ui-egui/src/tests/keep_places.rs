@@ -46,23 +46,7 @@ fn reversed() -> Headless {
 }
 
 fn reversed_in(size: [f32; 2]) -> Headless {
-    let services = Services { png: None, write_shared: Some(Arc::new(|_: &str, _: &[u8]| Ok(()))), ..Default::default() };
-    let mut h = Headless::new(LightcraftApp::new(lightcraft_engine::Session::with_demo(), services), size, 1.0);
-    h.settle(T);
-    let ids: Vec<PhotoId> = h.app.session.catalog.photos().map(|p| p.id).take(6).collect();
-    for id in ids {
-        let mut meta = h.app.session.catalog.photo(id).unwrap().meta.clone();
-        meta.regions = (0..4)
-            .map(|i| lightcraft_meta::Region {
-                rect: lightcraft_geom::Rect { x0: 0.1 + 0.2 * f64::from(i), y0: 0.2, x1: 0.25 + 0.2 * f64::from(i), y1: 0.6 },
-                kind: lightcraft_meta::RegionKind::Face,
-                name: None,
-                description: None,
-            })
-            .collect();
-        h.app.session.commit("setup", Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
-    }
-    run(&mut h, "view.people", json!({}));
+    let mut h = with_faces(size, 4);
     let (asked, list) = h.app.caches.unnamed.clone().expect("the list was asked for");
     let mut list = (*list).clone();
     assert_eq!(list.faces.len(), 24);
@@ -71,6 +55,58 @@ fn reversed_in(size: [f32; 2]) -> Headless {
     h.step();
     h.step();
     h
+}
+
+/// The People view of the demo library with `per_photo` unnamed faces in each of six photos.
+fn with_faces(size: [f32; 2], per_photo: u32) -> Headless {
+    let services = Services { png: None, write_shared: Some(Arc::new(|_: &str, _: &[u8]| Ok(()))), ..Default::default() };
+    let mut h = Headless::new(LightcraftApp::new(lightcraft_engine::Session::with_demo(), services), size, 1.0);
+    h.settle(T);
+    let ids: Vec<PhotoId> = h.app.session.catalog.photos().map(|p| p.id).take(6).collect();
+    for id in ids {
+        let mut meta = h.app.session.catalog.photo(id).unwrap().meta.clone();
+        let apart = 0.8 / f64::from(per_photo);
+        meta.regions = (0..per_photo)
+            .map(|i| unnamed_region(lightcraft_geom::Rect { x0: 0.1 + apart * f64::from(i), y0: 0.2, x1: 0.2 + apart * f64::from(i), y1: 0.6 }))
+            .collect();
+        h.app.session.commit("setup", Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    }
+    run(&mut h, "view.people", json!({}));
+    h
+}
+
+fn unnamed_region(rect: lightcraft_geom::Rect) -> lightcraft_meta::Region {
+    lightcraft_meta::Region { rect, kind: lightcraft_meta::RegionKind::Face, name: None, description: None }
+}
+
+/// With more unnamed faces than are listed, a new order can put the ones on the screen past the end of the list.
+#[test]
+fn faces_on_the_screen_stay_when_the_new_order_has_them_past_the_end_of_the_list() {
+    use crate::panels::unnamed::UnnamedFace;
+    let mut h = with_faces([1000.0, 420.0], 110);
+    let (asked, list) = h.app.caches.unnamed.clone().unwrap();
+    assert_eq!((list.total, list.faces.len()), (660, 600));
+    // the order shown has the last faces of the engine's order first, those it does not list among them
+    let mut all: Vec<UnnamedFace> = Vec::new();
+    for photo in h.app.session.catalog.photos() {
+        let faces = photo.meta.regions.iter().enumerate().filter(|(_, r)| r.name.is_none());
+        all.extend(faces.map(|(index, r)| UnnamedFace { photo: photo.id.0, index, rect: r.rect, view: r.rect, suggestion: None }));
+    }
+    all.sort_by_key(|f| std::cmp::Reverse((f.photo, f.index)));
+    all.truncate(600);
+    h.app.caches.unnamed = Some((asked, Arc::new(crate::panels::unnamed::Unnamed { faces: all, ..(*list).clone() })));
+    h.step();
+    h.step();
+    let (before, _) = tiles(&mut h);
+    assert!(before.len() >= 6 && before.iter().all(|f| !list.faces.iter().any(|l| (l.photo, l.index) == *f)), "{before:?}");
+    let named = before[1];
+    run(&mut h, "faces.nameFaces", json!({"faces": [{"photo": named.0, "index": named.1}], "name": "Ann Lee"}));
+    let (after, _) = tiles(&mut h);
+    let mut expected = before.clone();
+    expected.remove(1);
+    assert_eq!(after.get(..expected.len()), Some(&expected[..]), "the next face took its place and nothing else moved");
+    run(&mut h, "edit.undo", json!({}));
+    assert_eq!(tiles(&mut h).0.get(..before.len()), Some(&before[..]), "the face is back where it was");
 }
 
 #[test]

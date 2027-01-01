@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use lightcraft_geom::Rect;
+use serde_json::{Value, json};
 
 /// Where a list lies on the screen, as last drawn: how many tiles are wholly above the window and how many are at least
 /// partly in it.
@@ -107,6 +108,18 @@ fn spots<T>(faces: &[T], at: &impl Fn(&T) -> (u64, Rect)) -> Vec<Spot> {
             (key.0, key.1, *nth - 1)
         })
         .collect()
+}
+
+/// The faces the engine is asked to list whatever its limit (`keep`), since [`keep_places`] can need them: of the list
+/// `faces` shown now those in view and as many after them, which move up when faces in view leave, and the faces that
+/// left, for an undo. Without that a new order could put one past the end of the list, as if it had left.
+pub fn needed<T>(faces: &[T], at: impl Fn(&T) -> (u64, Rect), shown: Shown, left: &[Left]) -> Value {
+    let near = faces.iter().skip(shown.above).take(shown.on_screen.saturating_mul(2)).map(at);
+    let gone = left.iter().map(|Left { face: (photo, [x0, y0, x1, y1], _), .. }| {
+        let side = |bits: &u64| f64::from_bits(*bits);
+        (*photo, Rect { x0: side(x0), y0: side(y0), x1: side(x1), y1: side(y1) })
+    });
+    near.chain(gone).map(|(photo, r)| json!({"photo": photo, "rect": {"x0": r.x0, "y0": r.y0, "x1": r.x1, "y1": r.y1}})).collect()
 }
 
 /// The list `new` (in the engine's order) as it is put on the screen over `old`, the list shown now, of which `shown`
