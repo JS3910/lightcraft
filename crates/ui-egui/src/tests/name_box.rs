@@ -572,6 +572,30 @@ fn the_box_stays_with_its_face_when_the_photos_faces_change() {
 }
 
 #[test]
+fn the_box_closes_when_its_face_is_removed_and_never_goes_to_a_region_with_the_same_box() {
+    let pet = || lightcraft_meta::Region { kind: lightcraft_meta::RegionKind::Pet, ..region(0.4, Some("Rex")) };
+    // (the regions, which one is being named, and the name of the other one)
+    for (regions, at, other) in [
+        (vec![pet(), region(0.4, None)], 1, "Rex"),
+        (vec![region(0.4, None), pet()], 0, "Rex"),
+        (vec![region(0.4, None), region(0.4, Some("Bob Ray"))], 0, "Bob Ray"),
+        (vec![region(0.4, Some("Bob Ray")), region(0.4, None)], 1, "Bob Ray"),
+    ] {
+        let (mut h, id) = loupe([None, None, None]);
+        set_regions(&mut h, id, regions);
+        step(&mut h);
+        ok(&mut h, "ui.pointer", json!({"events": [{"kind": "move", "x": 0.5, "y": 0.4}]}));
+        ok(&mut h, "ui.clickWidget", json!({"id": format!("regionLabel:{at}")}));
+        type_text(&mut h, "Cy");
+        assert_eq!(h.app.ui.name_edit.as_ref().map(|e| e.index), Some(at), "open on its own face while both are there");
+        ok(&mut h, "engine.execute", json!({"command": "photo.removeRegion", "params": {"id": id.0, "index": at}}));
+        assert!(h.app.ui.name_edit.is_none(), "{other}: the face is gone, so the box closes");
+        key(&mut h, "enter");
+        assert_eq!(names(&h, id), [n(other)], "the other region keeps its name");
+    }
+}
+
+#[test]
 fn a_screenshot_drawn_off_screen_leaves_the_open_box_alone() {
     let (mut h, _) = loupe([None, None, None]);
     open(&mut h, 0);
