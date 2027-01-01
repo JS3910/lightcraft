@@ -6,6 +6,7 @@
 //! scan decodes each photo once. The session thread only prepares the job (which needs the catalog) and later ingests
 //! the result, so the window never waits for a model.
 
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -257,7 +258,15 @@ pub(crate) fn process(p: Prepared, embedder: &Embedder) -> Done {
     Done { tag, epoch, id, content, results, detect_wanted: detect, found }
 }
 
-type Job = (Arc<Embedder>, Prepared);
+/// A photo to work on, and its number in [`Waiting`].
+type Job = (u64, Arc<Embedder>, Prepared);
+
+/// The jobs handed over that no thread has started, by number: they can still be taken back ([`Worker::take_back`]).
+#[derive(Default)]
+struct Waiting {
+    handed_over: u64,
+    photos: HashMap<u64, PhotoId>,
+}
 
 /// How many photos may be worked on at once, changed at any moment by the pace: a thread that has a job waits here until
 /// fewer than that are running. A pace of zero holds every job where it is, with nothing decoded.
@@ -344,6 +353,7 @@ pub(crate) struct Worker {
     jobs: Sender<Job>,
     done: Receiver<Done>,
     limit: Arc<Limit>,
+    waiting: Arc<Mutex<Waiting>>,
 }
 
 impl Worker {
@@ -352,16 +362,22 @@ impl Worker {
         let (done_tx, done) = channel::<Done>();
         let job_rx = Arc::new(Mutex::new(job_rx));
         let limit = Arc::new(Limit::new());
+        let waiting = Arc::new(Mutex::new(Waiting::default()));
         let mut started = 0;
         for i in 0..threads.clamp(1, MAX_WORKERS) {
-            let (rx, tx, limit) = (job_rx.clone(), done_tx.clone(), limit.clone());
+            let (rx, tx, limit, waiting) = (job_rx.clone(), done_tx.clone(), limit.clone(), waiting.clone());
             let spawned = std::thread::Builder::new().name(format!("lightcraft-faces-{i}")).spawn(move || {
                 loop {
                     // the lock is held only while waiting for a job, never while working on one; the threads end when
                     // the session (the only sender) is dropped
                     let next = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
-                    let Ok((embedder, prepared)) = next else { break };
+                    let Ok((number, embedder, prepared)) = next else { break };
                     limit.enter();
+                    // taken back while it waited for its place
+                    if waiting.lock().unwrap_or_else(PoisonError::into_inner).photos.remove(&number).is_none() {
+                        limit.leave();
+                        continue;
+                    }
                     let done = process_in_background(prepared, &embedder, limit.pace());
                     limit.leave();
                     if tx.send(done).is_err() {
@@ -373,7 +389,7 @@ impl Worker {
                 started += 1;
             }
         }
-        (started > 0).then_some(Worker { jobs, done, limit })
+        (started > 0).then_some(Worker { jobs, done, limit, waiting })
     }
 
     /// How many photos may be worked on at once from now on (what is running is not interrupted).
@@ -382,7 +398,16 @@ impl Worker {
     }
 
     pub fn submit(&self, embedder: Arc<Embedder>, prepared: Prepared) -> bool {
-        self.jobs.send((embedder, prepared)).is_ok()
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = waiting.handed_over;
+        waiting.handed_over += 1;
+        waiting.photos.insert(number, prepared.id);
+        self.jobs.send((number, embedder, prepared)).is_ok()
+    }
+
+    /// Take back the photos no thread has started, so others can go before them. What is running goes on.
+    pub fn take_back(&self) -> Vec<PhotoId> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner).photos.drain().map(|(_, id)| id).collect()
     }
 
     /// Everything finished since the last call.

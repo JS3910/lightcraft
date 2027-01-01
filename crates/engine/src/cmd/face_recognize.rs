@@ -540,14 +540,19 @@ mod imp {
 
     /// Make the scan's queue: when it ran dry with the catalog changed since, and, while photos are waiting in it, when
     /// the grid's source, filters or smart album rules changed since it was made ([`view_asked`]). The grid's photos
-    /// that need work come first, then the rest of the library ([`pending`]). The photos a worker is busy with are not
-    /// queued twice.
+    /// that need work come first, then the rest of the library ([`pending`]). The photos handed to the worker that it has
+    /// not started go back into the queue with the others; those it is busy with are not queued twice.
     fn fill_queue(s: &mut Session) {
         let asked = view_asked(s);
         let view_changed = !s.faces.queue.is_empty() && s.faces.queue_view.as_ref() != Some(&asked);
         let ran_dry = s.faces.in_flight.is_empty() && s.faces.queue.is_empty() && s.faces.queue_stamp != Some(s.catalog.revision);
         if !view_changed && !ran_dry {
             return;
+        }
+        if let Some(w) = &s.faces.worker {
+            for id in w.take_back() {
+                s.faces.in_flight.remove(&id);
+            }
         }
         let view = view_photos(s);
         let mut queue = pending(s, &[], &view, true);
@@ -1195,6 +1200,61 @@ mod imp {
             s.filter.person = Some("Bob".into());
             fill_queue(&mut s);
             assert!(next_up(&s).first() == Some(&p[3]) && !next_up(&s).contains(&p[1]));
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn photos_handed_over_but_not_started_wait_behind_the_ones_of_a_new_view() {
+            let (mut s, d) = loaded("scan-view-handed-over");
+            let p = five_photos(&mut s);
+            let (_, embedder) = s.faces.embedder.clone().unwrap();
+            // the worker says which photo it starts, and holds it until the test lets go
+            let (started, starts) = std::sync::mpsc::channel::<String>();
+            let (go, gate) = std::sync::mpsc::channel::<()>();
+            let gate = std::sync::Mutex::new(gate);
+            let load: crate::media::PreviewLoader = Arc::new(move |photo: &str, _| {
+                let _ = started.send(photo.to_string());
+                let _ = gate.lock().unwrap().recv();
+                Some(lightcraft_raster::Rgba8 { width: 1000, height: 750, data: vec![[90, 120, 150, 255]; 1000 * 750] })
+            });
+            let next_start = || starts.recv_timeout(Duration::from_secs(60)).expect("a photo is started");
+            let hand_over = |s: &mut Session, id: PhotoId| {
+                let mut job = prepare(s, id, true).unwrap();
+                job.preview = Some((id.0.to_string(), load.clone()));
+                assert!(s.faces.worker.as_ref().unwrap().submit(embedder.clone(), job));
+                s.faces.in_flight.insert(id);
+            };
+            s.source = album_of(&mut s, "First", &[p[0], p[1], p[2]]);
+            fill_queue(&mut s);
+            let worker = Worker::start(3).unwrap();
+            worker.allow(1, Pace::Light);
+            s.faces.worker = Some(worker);
+            for (i, want) in [p[1], p[0], p[2]].into_iter().enumerate() {
+                let id = s.faces.queue.pop().unwrap();
+                assert_eq!(id, want);
+                hand_over(&mut s, id);
+                if i == 0 {
+                    assert_eq!(next_start(), id.0.to_string());
+                }
+            }
+            // one photo is running and two wait; the new view shows another one, and one of those that wait
+            s.source = album_of(&mut s, "Second", &[p[3], p[2]]);
+            fill_queue(&mut s);
+            assert_eq!(s.faces.in_flight, [p[1]].into(), "the running one goes on");
+            let queue = next_up(&s);
+            assert_eq!(&queue[..3], &[p[3], p[2], p[0]], "{queue:?}");
+            let id = s.faces.queue.pop().unwrap();
+            hand_over(&mut s, id);
+            drop(go);
+            assert_eq!(next_start(), p[3].0.to_string(), "the photos taken back are not started");
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !s.faces.in_flight.is_empty() && Instant::now() < deadline {
+                collect(&mut s);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let face = region(0.1, None).rect;
+            assert_eq!([p[0], p[1], p[2], p[3]].map(|id| s.faces.index.contains(id.0, &face)), [false, true, false, true]);
+            assert!(starts.try_recv().is_err());
             let _ = std::fs::remove_dir_all(&d);
         }
 
