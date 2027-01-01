@@ -383,7 +383,7 @@ impl LightcraftApp {
         // `ViewportInfo::visible()`: minimized or fully occluded is `Some(false)`; `None`
         // (headless, `RawInput::default()`) is normal and must not be treated as hidden.
         let hidden = ctx.input(|i| i.viewport().visible() == Some(false));
-        if hidden && self.needs_ui_pass_while_hidden() {
+        if hidden && (self.needs_ui_pass_while_hidden() || crate::access_tree::is_waiting(ctx)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         }
     }

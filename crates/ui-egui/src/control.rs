@@ -749,6 +749,13 @@ pub fn handle(app: &mut LightcraftApp, ctx: &egui::Context, req: &ControlRequest
                 app.widgets.iter().filter(|(id, _)| id.contains(filter)).map(|(id, r)| json!({"id": id, "rect": rect_json(*r)})).collect(),
             ))
         }
+        "ui.accessibility" => {
+            if crate::access_tree::ask(ctx, req.reply.clone(), s("filter").unwrap_or("").to_owned()) {
+                Outcome::Later
+            } else {
+                err("ui.accessibility: this window does not give its accessibility tree")
+            }
+        }
         "ui.revealWidget" => {
             let Some(id) = s("id") else { return err("missing `id`") };
             match crate::panels::keyword_list::reveal(app, ctx, id) {

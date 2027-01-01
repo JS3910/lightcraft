@@ -19,6 +19,7 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
 // callers' commits made in the same window (kept by the engine, whose outputs never show it).
 pub(crate) use lightcraft_engine::{auto_import_undo_tag, strip_auto_import_undo_tag, undo_label_text};
 
+mod access_tree;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
 pub mod brush_live;
@@ -813,6 +814,8 @@ pub struct Caches {
     /// Every burst of the library (pick first), by the view's generation: what a drag in the
     /// Bursts panel compares with, so a frame of the drag builds no index of its own.
     burst_index: Option<(u64, panels::bursts::All)>,
+    /// The selection its key was last made of ([`Caches::selection_key`]).
+    selection_key: Option<(Vec<lightcraft_catalog::PhotoId>, u64)>,
     /// The selection's keywords, by library revision and selection.
     keyword_chips: Option<(u64, u64, std::sync::Arc<Vec<panels::keywords::Chip>>)>,
     /// The Info panel's shown metadata and edit targets.
