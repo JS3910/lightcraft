@@ -282,3 +282,31 @@ fn unnamed_port_not_rejects_each_selected_faces_own_suggestion_in_one_undo() {
     p.frame(vec![], Pass::Real);
     assert!(!p.rects.iter().any(|(id, _)| id == "unnamed:reject"));
 }
+
+/// A rejection that is refused (one of the faces has as many rejected names as it can keep) changes nothing, so the
+/// selection, the typed name and the start of a Shift-click range stay too.
+#[test]
+fn unnamed_port_a_refused_rejection_keeps_the_selection() {
+    let mut p = Panel::new();
+    let id = lightcraft_catalog::PhotoId(p.list.faces[0].photo);
+    let mut meta = p.app.session.catalog.photo(id).unwrap().meta.clone();
+    meta.regions[1].rejected = (0..200).map(|i| format!("Person {i}")).collect();
+    p.app.session.commit("setup", lightcraft_catalog::Op::SetMeta { id, meta: Box::new(meta) }).unwrap();
+    for face in &mut p.list.faces {
+        face.suggestion = Some("Ann".into());
+    }
+    let scope = p.app.caches.people_scope(&p.app.session);
+    p.app.caches.unnamed = Some((p.app.session.catalog.revision, scope, p.app.caches.faces_indexed, 0.0, Arc::new(p.list.clone())));
+    p.app.ui.unnamed_selected.extend([(id.0, 0), (id.0, 1)]);
+    p.app.ui.unnamed_anchor = Some(1);
+    p.app.ui.unnamed_name = "Draft".into();
+    p.frame(vec![], Pass::Real);
+    p.frame(vec![], Pass::Real);
+    let (undo, selected) = (p.app.session.undo.len(), p.app.ui.unnamed_selected.clone());
+    assert_eq!(selected.len(), 2);
+    p.click("unnamed:reject");
+    assert_eq!(p.app.session.undo.len(), undo, "nothing was rejected");
+    assert!(p.app.session.catalog.photo(id).unwrap().meta.regions[0].rejected.is_empty());
+    assert_eq!(p.app.ui.unnamed_selected, selected);
+    assert_eq!((p.app.ui.unnamed_name.as_str(), p.app.ui.unnamed_anchor), ("Draft", Some(1)));
+}

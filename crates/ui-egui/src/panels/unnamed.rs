@@ -217,12 +217,15 @@ pub fn naming_bar(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         }
     }
     if reject {
-        if let Err(error) = app.run("faces.reject", json!({"faces": suggestions})) {
-            app.toast(ui.ctx(), error);
+        match app.run("faces.reject", json!({"faces": suggestions})) {
+            Ok(_) => {
+                app.ui.unnamed_selected.clear();
+                app.ui.unnamed_name.clear();
+                app.ui.unnamed_anchor = None;
+            }
+            // (refused as a whole: the selection stays, to try again with)
+            Err(error) => app.toast(ui.ctx(), error),
         }
-        app.ui.unnamed_selected.clear();
-        app.ui.unnamed_name.clear();
-        app.ui.unnamed_anchor = None;
     } else if let Some(who) = submit {
         name(app, &selected, &who);
         app.ui.unnamed_selected.clear();
