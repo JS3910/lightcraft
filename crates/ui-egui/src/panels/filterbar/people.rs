@@ -30,18 +30,21 @@ struct State {
     first: Vec<String>,
 }
 
-/// The people to list as (name, photos): those in `first`, then `people`, as far as their name holds every word of `query`.
+/// The people to list as (name, photos): those in `first`, then `people`, as far as their name holds every word of `query`;
+/// before them the one whose whole name it is, whom busier people with longer names would push off a list cut at [`MOST`].
 fn listed(people: &[lightcraft_catalog::Person], first: &[String], query: &str) -> Vec<(String, usize)> {
-    let query = query.to_lowercase();
+    let query = query.trim().to_lowercase();
     let key = |name: &str| name.trim().to_lowercase();
     let firsts: std::collections::HashSet<String> = first.iter().map(|n| key(n)).collect();
     let counts: std::collections::HashMap<String, &lightcraft_catalog::Person> = people.iter().map(|p| (key(&p.name), p)).collect();
-    first
+    let mut rows: Vec<(String, usize)> = first
         .iter()
         .map(|name| counts.get(&key(name)).map_or_else(|| (name.clone(), 0), |p| (p.name.clone(), p.count)))
         .chain(people.iter().filter(|p| !firsts.contains(&key(&p.name))).map(|p| (p.name.clone(), p.count)))
         .filter(|(name, _)| query.split_whitespace().all(|word| name.to_lowercase().contains(word)))
-        .collect()
+        .collect();
+    rows.sort_by_cached_key(|(name, _)| key(name) != query);
+    rows
 }
 
 /// Filter by these people, any or `all` of them.

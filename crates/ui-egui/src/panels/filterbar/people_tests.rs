@@ -91,6 +91,30 @@ fn the_list_is_searched_by_typing_and_follows_the_other_filters() {
     assert!(text.contains("Bob (1)"), "one of Bob's two photos has five stars: {text}");
 }
 
+/// The list is cut at 200 people, most photos first. Someone whose whole name is typed is on it all the same.
+#[test]
+fn a_whole_name_finds_its_person_among_more_busier_people_than_are_listed() {
+    let mut h = app(1900.0);
+    let busier: Vec<String> = (1..=200).map(|n| format!("Ann {n:03}")).collect();
+    for (id, names) in [(11, busier.clone()), (12, busier), (13, vec!["Ann".to_string()])] {
+        let mut p = Photo::new(PhotoId(id), Source::Demo { scene: 0 }, &format!("p{id}.jpg"), "JPEG", 64, 64, "2026-11-19T00:00:00");
+        for (i, name) in names.into_iter().enumerate() {
+            let x0 = 0.001 * i as f64;
+            p.meta.regions.push(lightcraft_meta::Region {
+                rect: lightcraft_meta::Rect { x0, y0: 0.2, x1: x0 + 0.2, y1: 0.5 },
+                kind: lightcraft_meta::RegionKind::Face,
+                name: Some(name),
+                description: None,
+            });
+        }
+        h.app.session.commit("setup", Op::AddPhoto { photo: Box::new(p) }).unwrap();
+    }
+    click(&mut h, "dropdown:filter-people");
+    ask(&mut h, "ui.text", json!({"text": "ann"}));
+    click(&mut h, "filter:person:Ann");
+    assert_eq!(shown(&mut h), [13]);
+}
+
 #[test]
 fn the_list_has_only_the_people_of_the_album_shown() {
     let mut h = app(1900.0);
