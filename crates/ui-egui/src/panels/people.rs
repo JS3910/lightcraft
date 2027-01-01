@@ -276,33 +276,32 @@ fn name_box(app: &mut LightcraftApp, ui: &egui::Ui, person: &Person, at: egui::P
     use crate::name_box::Outcome;
     match crate::name_box::show(ui.ctx(), at, &mut edit.input, &spec) {
         Outcome::Open => {}
-        Outcome::Save(name) => {
+        Outcome::Save(name) | Outcome::Move { save: Some(name), .. } => {
             app.ui.card_name = None;
-            rename_to(app, ui.ctx(), &person.name, &name);
-        }
-        Outcome::Move { save, .. } => {
-            app.ui.card_name = None;
-            if let Some(name) = save {
-                rename_to(app, ui.ctx(), &person.name, &name);
+            if let Err(why) = rename_to(app, &person.name, &name) {
+                // the box comes back on the name that was refused (too long, say), to be corrected
+                app.toast_error(ui.ctx(), why);
+                let input = crate::name_box::NameBoxState::refused(name, ui.ctx().cumulative_pass_nr());
+                app.ui.card_name = Some(crate::state::CardNameEdit { from: person.name.clone(), input });
             }
         }
-        Outcome::Cancel | Outcome::Untouched | Outcome::Setup => app.ui.card_name = None,
+        Outcome::Move { save: None, .. } | Outcome::Cancel | Outcome::Untouched | Outcome::Setup => app.ui.card_name = None,
     }
 }
 
 /// A name typed for a person: a new name renames every face; another person's asks before combining. An empty name or
-/// the name the card shows changes nothing.
-fn rename_to(app: &mut LightcraftApp, ctx: &egui::Context, from: &str, to: &str) {
+/// the name the card shows changes nothing. The error says why the name can't be used.
+fn rename_to(app: &mut LightcraftApp, from: &str, to: &str) -> Result<(), String> {
     let to = to.trim();
     if to.is_empty() || to == from {
-        return;
+        return Ok(());
     }
     let other = from.to_lowercase() != to.to_lowercase() && app.session.catalog.people().iter().any(|p| p.name.to_lowercase() == to.to_lowercase());
     if other {
         app.ui.dialog = Some(crate::state::Dialog::CombinePeople { from: from.to_string(), to: to.to_string() });
-    } else if let Err(error) = app.run("faces.renamePerson", json!({"from": from, "to": to})) {
-        app.toast_error(ctx, error);
+        return Ok(());
     }
+    app.run("faces.renamePerson", json!({"from": from, "to": to})).map(|_| ())
 }
 
 /// The Rename Person dialog, prefilled with the name the card shows.

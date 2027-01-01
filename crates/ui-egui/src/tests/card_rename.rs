@@ -172,6 +172,23 @@ fn the_rename_person_dialog_from_the_cards_menu_still_works() {
     assert!(matches!(&h.app.ui.dialog, Some(Dialog::RenamePerson { from, .. }) if from == "Jane Doe"));
 }
 
+#[test]
+fn a_name_that_cannot_be_used_stays_in_the_box() {
+    let (mut h, ids) = people();
+    ok(&mut h, "ui.clickWidget", json!({"id": "personName:Jane Doe"}));
+    let long = "x".repeat(201);
+    ok(&mut h, "ui.text", json!({"text": long}));
+    for leave in ["enter", "tab"] {
+        ok(&mut h, "ui.key", json!({"key": leave}));
+        assert_eq!(h.app.ui.card_name.as_ref().map(|e| (e.from.as_str(), e.input.text.as_str())), Some(("Jane Doe", long.as_str())), "{leave}");
+        assert_eq!(names(&h, ids[0]), vec![n("Jane Doe"), n("jane doe")]);
+    }
+    // and it can be corrected there
+    typed(&mut h, "Ada Lovelace");
+    assert!(h.app.ui.card_name.is_none());
+    assert_eq!(names(&h, ids[0]), vec![n("Ada Lovelace"), n("Ada Lovelace")]);
+}
+
 /// The name box opens ready to type every time, also right after it closed.
 #[test]
 fn a_box_closed_with_escape_opens_again_ready_to_type() {
