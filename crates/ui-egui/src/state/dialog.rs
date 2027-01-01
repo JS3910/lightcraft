@@ -35,6 +35,8 @@ pub struct NameEdit {
     pub index: usize,
     /// The face's box in the photo, which tells the face apart when the photo's list of faces changes under an open box.
     pub rect: lightcraft_geom::Rect,
+    /// How many faces of the photo had exactly that box when the name box opened (more than one look the same here).
+    pub alike: usize,
     pub input: crate::name_box::NameBoxState,
 }
 
@@ -44,6 +46,32 @@ pub struct CardNameEdit {
     /// The name the card had when the box opened.
     pub from: String,
     pub input: crate::name_box::NameBoxState,
+}
+
+impl NameEdit {
+    /// The name box `input` on face `index` of `photo`, whose regions are `regions`.
+    pub(crate) fn on(photo: u64, index: usize, regions: &[lightcraft_meta::Region], input: crate::name_box::NameBoxState) -> Self {
+        let rect = regions.get(index).map(|r| r.rect).unwrap_or_default();
+        NameEdit { photo, index, rect, alike: regions.iter().filter(|r| is_face_at(r, rect)).count(), input }
+    }
+
+    /// The photo's regions can change under an open box (a command removes one): stay with the same face. False when it
+    /// is gone, or can no longer be told from another face with the same box: the name box then closes.
+    pub(crate) fn follow(&mut self, regions: &[lightcraft_meta::Region]) -> bool {
+        let faces: Vec<usize> = regions.iter().enumerate().filter(|(_, r)| is_face_at(r, self.rect)).map(|(i, _)| i).collect();
+        if faces.len() != self.alike {
+            return false;
+        }
+        if let [only] = faces[..] {
+            self.index = only;
+        }
+        faces.contains(&self.index)
+    }
+}
+
+/// A face with exactly the box `rect` (a pet can have the same box as a face).
+fn is_face_at(region: &lightcraft_meta::Region, rect: lightcraft_geom::Rect) -> bool {
+    region.kind == lightcraft_meta::RegionKind::Face && region.rect == rect
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
