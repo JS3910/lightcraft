@@ -193,6 +193,52 @@ fn saving_a_smart_album_in_the_rule_editor_keeps_its_people() {
     }
 }
 
+/// People the editor did not change are saved as they were, whatever else changed: only a rule on a whole name needs the
+/// newer catalog format, and a smart album by one person had none.
+#[test]
+fn saving_a_smart_album_in_the_rule_editor_makes_rules_of_changed_people_only() {
+    use lightcraft_catalog::{Filter, Match, Rule};
+    let mut h = app(1900.0);
+    let mut save = |rules: &Value, edit: &dyn Fn(&mut lightcraft_catalog::RuleSet)| {
+        let id = h.app.run("album.createSmart", json!({"name": "People", "rules": rules})).unwrap()["id"].as_u64().unwrap();
+        let filter = |h: &Headless| h.app.session.catalog.album(lightcraft_catalog::AlbumId(id)).unwrap().smart.as_deref().cloned().unwrap();
+        let before = filter(&h);
+        h.app.run("dialog.smartAlbum", json!({"id": id})).unwrap();
+        let mut dialog = h.app.ui.dialog.take().unwrap();
+        let crate::state::Dialog::SmartRules { rules, .. } = &mut dialog else { panic!("no rule editor") };
+        edit(rules);
+        crate::dialogs::confirm_dialog(&mut h.app, &dialog).unwrap();
+        (before, filter(&h))
+    };
+    let unrated = json!({"match": "none", "rules": [{"field": "rating", "op": "is", "value": 5}]});
+    for rules in [
+        json!({"person": "Bob"}),
+        json!({"person": "Bob", "ruleSet": unrated}),
+        json!({"people": ["Ann Lee", "Cid"]}),
+        json!({"person": "Cid", "people": ["Ann Lee", "Bob"], "peopleAll": true}),
+    ] {
+        let (before, after) = save(&rules, &|_| {});
+        assert_eq!(after, before, "{rules}");
+    }
+    // another rule beside the person: the person stays as it was
+    let five: Rule = serde_json::from_value(json!({"field": "rating", "op": "is", "value": 5})).unwrap();
+    let (_, after) = save(&json!({"person": "Bob"}), &|rules| rules.rules.insert(0, five.clone()));
+    assert_eq!(after.person.as_deref(), Some("Bob"));
+    assert_eq!(after.rule_set.unwrap().rules, std::slice::from_ref(&five));
+    // another name, or "any" of the rules: the person is a rule now
+    let (_, after) = save(&json!({"person": "Bob"}), &|rules| {
+        let Rule::Field { value, .. } = &mut rules.rules[0] else { panic!("no person rule") };
+        *value = "Cid".into();
+    });
+    assert!(after.person.is_none() && after.rule_set.as_ref().unwrap().tests_exact_names(), "{after:?}");
+    let (_, after) = save(&json!({"person": "Bob"}), &|rules| {
+        rules.mode = Match::Any;
+        rules.rules.push(five.clone());
+    });
+    assert_eq!(after, Filter { rule_set: after.rule_set.clone(), ..Default::default() });
+    assert_eq!(after.rule_set.unwrap().rules.len(), 2);
+}
+
 /// However wide the window and however long the names, the last control of the filter bar is on the bar.
 #[test]
 fn the_filter_bar_never_runs_off_its_end() {

@@ -424,6 +424,37 @@ impl Filter {
         crate::RuleSet::all_of(rules)
     }
 
+    /// The people and rules to save after the editor made `rules` of [`Filter::rules_with_people`]. People whose rules are
+    /// still there as they were stay in `person` and `people`, so a filter by one person stays readable to an earlier version;
+    /// changed ones stay rules.
+    pub fn with_edited_rules(&self, mut rules: crate::RuleSet) -> Filter {
+        let person = Filter { person: self.person.clone(), ..Default::default() };
+        let several = Filter { people: self.people.clone(), people_all: self.people_all, ..Default::default() };
+        let mut saved = Filter::default();
+        let mut found = false;
+        for asked in [person, several] {
+            let own = asked.people_rules();
+            let mut others = rules.rules.clone();
+            let all_there = own.iter().all(|rule| others.iter().rposition(|r| r == rule).map(|at| others.remove(at)).is_some());
+            if own.is_empty() || rules.mode != crate::Match::All || !all_there {
+                continue;
+            }
+            rules.rules = others;
+            found = true;
+            saved.person = saved.person.or(asked.person);
+            (saved.people, saved.people_all) = (asked.people, asked.people_all);
+        }
+        // the album's own "any" or "none" was put in a group to stand beside the people
+        if found
+            && self.rule_set.as_ref().is_some_and(|own| own.mode != crate::Match::All)
+            && let [crate::Rule::Group { group }] = rules.rules.as_slice()
+        {
+            rules = group.clone();
+        }
+        saved.rule_set = (!found || !rules.rules.is_empty()).then_some(rules);
+        saved
+    }
+
     /// Human-readable summary of the active rules (smart album tooltips, `album.list`).
     pub fn describe(&self) -> String {
         self.describe_in(None)

@@ -227,7 +227,17 @@ pub fn confirm_dialog(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_jso
             match id {
                 // the name and the rules together: one undo step, both or neither
                 Some(id) => {
-                    let mut criteria = json!({"ruleSet": rules});
+                    // people whose rules were not changed are saved as the album had them
+                    let album = app.session.catalog.album(lightcraft_catalog::AlbumId(*id)).and_then(|a| a.smart.as_deref());
+                    let edited = album.cloned().unwrap_or_default().with_edited_rules(rules.clone());
+                    let mut criteria = json!({"ruleSet": edited.rule_set});
+                    if let Some(person) = edited.person {
+                        criteria["person"] = person.into();
+                    }
+                    if !edited.people.is_empty() {
+                        criteria["people"] = edited.people.into();
+                        criteria["peopleAll"] = edited.people_all.into();
+                    }
                     if *remove_missing {
                         criteria["missing"] = serde_json::Value::Null;
                     }
