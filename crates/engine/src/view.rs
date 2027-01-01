@@ -148,20 +148,31 @@ impl Selection {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilterChip {
     pub label: String,
-    /// `library.filter` patch that clears just this filter.
+    /// `library.filter` patch that clears just this filter; null for one of several people ([`FilterChip::removal`]).
     pub clear: serde_json::Value,
+    /// Which of [`Filter::people`] the chip is for.
+    pub person: Option<usize>,
 }
 
-/// A chip for each of several people, so one of them can be taken out: its label, and the patch that leaves the others.
-fn people_chips(f: &Filter) -> impl Iterator<Item = (String, serde_json::Value)> + '_ {
-    f.people.iter().enumerate().map(move |(i, name)| {
+impl FilterChip {
+    /// The `library.filter` patch that takes the chip out of `f`, the filter it was made from. For one of several people it
+    /// names all the others, so it is made when it is needed and not for every chip drawn.
+    pub fn removal(&self, f: &Filter) -> serde_json::Value {
+        let Some(i) = self.person else { return self.clear.clone() };
         let others: Vec<&String> = f.people.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, n)| n).collect();
+        serde_json::json!({"people": others})
+    }
+}
+
+/// A chip for each of several people, so one of them can be taken out.
+fn people_chips(f: &Filter) -> impl Iterator<Item = FilterChip> + '_ {
+    f.people.iter().enumerate().map(move |(i, name)| {
         let before = match (i, f.people_all) {
             (0, _) => "Person:",
             (_, true) => "and",
             (_, false) => "or",
         };
-        (format!("{before} {name}"), serde_json::json!({"people": others}))
+        FilterChip { label: format!("{before} {name}"), clear: serde_json::Value::Null, person: Some(i) }
     })
 }
 
@@ -170,7 +181,7 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
     use lightcraft_catalog::{MediaKind, RatingOp};
     use serde_json::{Value::Null, json};
     let mut v = Vec::new();
-    let mut add = |label: String, clear: serde_json::Value| v.push(FilterChip { label, clear });
+    let mut add = |label: String, clear: serde_json::Value| v.push(FilterChip { label, clear, person: None });
     if !f.text.trim().is_empty() {
         add(format!("Search: “{}”", f.text.trim()), json!({"text": ""}));
     }
@@ -248,7 +259,8 @@ pub fn filter_chips(f: &Filter, cat: &Catalog) -> Vec<FilterChip> {
             add(format!("{name}: {x}"), json!({key: Null}));
         }
     }
-    people_chips(f).for_each(|(label, clear)| add(label, clear));
+    v.extend(people_chips(f));
+    let mut add = |label: String, clear: serde_json::Value| v.push(FilterChip { label, clear, person: None });
     if let Some(d) = &f.date {
         add(format!("Date: {}", date_label(d)), json!({"date": Null}));
     }

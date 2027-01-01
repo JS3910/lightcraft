@@ -420,8 +420,9 @@ fn actual_chip_overflow_popup_opens_on_framework_release_and_escape_dismisses_it
     let mut frames = Frames::new();
     frames.size = vec2(520.0, 300.0);
     let mut app = crate::LightcraftApp::new(lightcraft_engine::Session::with_demo(), crate::Services::default());
-    let chips: Vec<_> =
-        (0..6).map(|i| lightcraft_engine::FilterChip { label: format!("Fixture filter {i}"), clear: serde_json::json!({"text": ""}) }).collect();
+    let chips: Vec<_> = (0..6)
+        .map(|i| lightcraft_engine::FilterChip { label: format!("Fixture filter {i}"), clear: serde_json::json!({"text": ""}), person: None })
+        .collect();
     let mut draw = |ui: &mut Ui| crate::panels::chips::show(&mut app, ui, &chips);
     frames.settle(&mut draw);
     let at = frames.rect("button:chipsMore").center();

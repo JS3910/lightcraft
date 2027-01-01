@@ -50,12 +50,29 @@ fn several_people_are_chips_to_remove_one_by_one_and_follow_a_rename() {
     s.execute("faces.renamePerson", &json!({"from": "bob", "to": "Robert"})).unwrap();
     assert_eq!((shown(&mut s), chips(&s).len()), (vec![2], 3), "{:?}", chips(&s));
     let of_ann = crate::filter_chips(&s.filter, &s.catalog).into_iter().find(|c| c.label.ends_with("Ann")).unwrap();
-    assert_eq!(filter(&mut s, of_ann.clear), [2, 3], "Robert is left, and the search too: {:?}", chips(&s));
+    let patch = of_ann.removal(&s.filter);
+    assert_eq!(filter(&mut s, patch), [2, 3], "Robert is left, and the search too: {:?}", chips(&s));
     assert_eq!(chips(&s).len(), 2);
     // the old form of the command does what it did
     s.execute("library.clearFilter", &json!({})).unwrap();
     assert_eq!(filter(&mut s, json!({"person": "Ann"})), [1, 2]);
     assert_eq!(filter(&mut s, json!({"person": null})).len(), 5);
+}
+
+/// A chip holds its own name only (with the others in each, a thousand people were a million names on every redraw), and
+/// removing it leaves the others, "all of them" and the rest of the filter.
+#[test]
+fn removing_one_of_several_people_leaves_the_others_and_the_rest_of_the_filter() {
+    let mut s = Session::new();
+    add_photos(&mut s);
+    filter(&mut s, json!({"people": ["Ann", "Bob", "Cid"], "peopleAll": true, "text": "jpg"}));
+    let of_bob = crate::filter_chips(&s.filter, &s.catalog).into_iter().find(|c| c.label.ends_with("Bob")).unwrap();
+    let held = format!("{of_bob:?}");
+    assert!(!held.contains("Ann") && !held.contains("Cid"), "{held}");
+    let before = s.filter.clone();
+    let patch = of_bob.removal(&s.filter);
+    filter(&mut s, patch);
+    assert_eq!(s.filter, lightcraft_catalog::Filter { people: vec!["Ann".into(), "Cid".into()], ..before });
 }
 
 #[test]
