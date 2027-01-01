@@ -436,24 +436,30 @@ impl LightcraftApp {
         } else {
             params
         };
+        // the photo the command edits: it can take it out of the view, and the next one is active then
+        let edited = self.session.active();
         let r = self.session.execute(id, &params).map_err(CommandError::from);
+        if r.is_ok() && matches!(id, "crop.aspect" | "crop.rotateAspect") {
+            self.remember_crop_aspect(id, &params, edited);
+        }
         self.after_command(id, &params, &r);
         r
     }
 
-    /// Brings the UI in line with a command's result: crop/filter/mask controls, completion toasts, the
+    /// The ratio a crop command left on the photo it edited is the one the crop tool offers on the next.
+    fn remember_crop_aspect(&mut self, id: &str, params: &Value, edited: Option<lightcraft_catalog::PhotoId>) {
+        self.ui.crop_default_aspect = if id == "crop.aspect" && params.get("aspect").and_then(Value::as_str) == Some("original") {
+            Some(serde_json::json!("original"))
+        } else {
+            edited
+                .and_then(|photo| self.session.develop_of(photo))
+                .map(|d| d.crop.aspect.map_or(serde_json::json!("free"), |(w, h)| serde_json::json!([w as f64 / 100.0, h as f64 / 100.0])))
+        };
+    }
+
+    /// Brings the UI in line with a command's result: filter/mask controls, completion toasts, the
     /// kept Auto white balance warning, the unmeasured-negative notice, and status or follow-up on errors.
     pub(crate) fn after_command(&mut self, id: &str, params: &Value, r: &Result<Value, CommandError>) {
-        if r.is_ok() && matches!(id, "crop.aspect" | "crop.rotateAspect") {
-            self.ui.crop_default_aspect = if id == "crop.aspect" && params.get("aspect").and_then(Value::as_str) == Some("original") {
-                Some(serde_json::json!("original"))
-            } else {
-                self.session
-                    .active()
-                    .and_then(|photo| self.session.develop_of(photo))
-                    .map(|d| d.crop.aspect.map_or(serde_json::json!("free"), |(w, h)| serde_json::json!([w as f64 / 100.0, h as f64 / 100.0])))
-            };
-        }
         if r.is_ok() && id == "library.toggleFilters" {
             // the search field shows the text filter: empty while the filters are off, back with them
             self.ui.search = self.session.filter.text.clone();

@@ -2869,6 +2869,27 @@ fn crop_default_browsing_is_read_only_and_drag_is_one_edit() {
     assert_eq!(h.app.session.develop_of(photo).unwrap(), before);
 }
 
+/// A crop takes the photo out of an Unedited view, and the next photo is active then, or none: the ratio remembered is
+/// still the one chosen.
+#[test]
+fn the_remembered_ratio_is_the_one_chosen_when_the_crop_takes_the_photo_out_of_the_view() {
+    for alone in [false, true] {
+        let mut h = demo([1200.0, 800.0]);
+        h.app.run("library.filter", json!({"edited": false})).unwrap();
+        let view = h.app.session.visible_cloned();
+        let photo = *view.iter().find(|id| h.app.session.catalog.photo(**id).is_some_and(|p| p.width != p.height)).unwrap();
+        h.app.run("library.select", json!({"ids": [photo.0]})).unwrap();
+        if alone {
+            let name = h.app.session.catalog.photo(photo).unwrap().file_name.clone();
+            h.app.run("library.filter", json!({"edited": false, "text": name})).unwrap();
+            assert_eq!(h.app.session.visible_cloned(), [photo]);
+        }
+        h.app.run("crop.aspect", json!({"aspect": "1x1"})).unwrap();
+        assert_ne!(h.app.session.active(), Some(photo), "the crop took it out of the view");
+        assert_eq!(h.app.ui.crop_default_aspect, Some(json!([1.0, 1.0])));
+    }
+}
+
 /// Issue #3029: a ratio picked on one photo is the one the crop tool offers on the next. The box
 /// drawn on an untouched photo has that ratio too (not the photo's full frame), browsing still
 /// doesn't edit the photo, and Return crops it to the box shown.
