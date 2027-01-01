@@ -17,8 +17,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use lightcraft_faces::matching;
 use rayon::prelude::*;
 
-/// Most faces put in order of likeness, of those no name is suggested for (that order is a pass over every pair).
-pub(crate) const MAX_ARRANGED: usize = 1500;
+/// Most faces put in order of likeness, of those no name is suggested for (that order is a pass over every pair). As many
+/// as `faces.unnamed` lists. Every face is compared with the named people, however many there are.
+pub(crate) const MAX_ARRANGED: usize = 3000;
 
 /// How many of the best people are kept for each face. Two are enough to suggest a name; the others let a person whose
 /// score falls be replaced without comparing the face with everybody again.

@@ -306,7 +306,7 @@ does a person's page.
 a line, the **Unnamed faces**: every face nobody has named, as cropped pictures. With recognition running, the faces
 the named ones recognise come first, the most certain suggestion first (different names mixed), each carrying the name
 they suggest along its bottom edge; click that name to accept it for that face. Then come the faces nothing is suggested
-for, with faces that look alike next to each other (put in order by looking at every pair, for up to the first 1,500 of
+for, with faces that look alike next to each other (put in order by looking at every pair, for up to the first 3,000 of
 them), and last the faces not embedded yet. Every embedded unnamed face is compared with the named people for this, not
 only the ones listed, so a face that clearly matches someone is at the top however many unnamed faces there are.
 To name a group: click faces to select them (Shift-click selects a range, **Select all** takes every one listed), type a
@@ -318,7 +318,7 @@ order stays on screen, without the faces just named, until the new one comes in;
 says "Putting the faces in order…" until the first one is ready. A run compares only what changed since the last one:
 after a naming, the unnamed faces are compared with that person again and with nobody else. For each face the run keeps
 its four best people and a bound that everybody else is under, so what it keeps grows with the number of faces, not with
-faces times people; a face is compared with everybody again only when fewer than two of those are left above the bound. The look-alike order is worked out again only when one of the (up to 1,500) faces in it changes, not when a face past them is found. While the scan runs, the list
+faces times people; a face is compared with everybody again only when fewer than two of those are left above the bound. The look-alike order is worked out again only when one of the (up to 3,000) faces in it changes, not when a face past them is found. While the scan runs, the list
 takes in what the scan found at most every ten seconds, and at once when the scan is done.
 
 Right-click a person's card, or use **Rename Person…** on their page, to rename every face of that person in the library
