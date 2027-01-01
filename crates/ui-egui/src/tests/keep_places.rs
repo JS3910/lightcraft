@@ -109,6 +109,72 @@ fn faces_on_the_screen_stay_when_the_new_order_has_them_past_the_end_of_the_list
     assert_eq!(tiles(&mut h).0.get(..before.len()), Some(&before[..]), "the face is back where it was");
 }
 
+/// After a confirmation the engine lists the faces of More again as it is done with them: one it has not come to yet keeps
+/// its tile, and only the finished list says who left.
+#[test]
+fn a_face_of_more_that_is_not_compared_again_yet_keeps_its_place() {
+    use crate::panels::person::{Face, PersonPage, place_more};
+    let mut h = on_her_page();
+    let photo = h.app.session.catalog.photos().nth(1).unwrap().id;
+    let own = |i: usize| lightcraft_geom::Rect { x0: 0.1 * i as f64, y0: 0.2, x1: 0.1 * i as f64 + 0.1, y1: 0.6 };
+    let mut meta = h.app.session.catalog.photo(photo).unwrap().meta.clone();
+    meta.regions = (0..4).map(|i| unnamed_region(own(i))).collect();
+    h.app.session.commit("setup", Op::SetMeta { id: photo, meta: Box::new(meta) }).unwrap();
+    show_page(&mut h, 1, 0);
+    let page = (*h.app.caches.person_page.as_ref().unwrap().4).clone();
+    let answer = |more: &[usize], done: usize| PersonPage {
+        more: more.iter().map(|i| Face { photo: photo.0, index: *i, region: own(*i), rect: own(*i), score: 0.9 }).collect(),
+        matching: (done, 3),
+        ..page.clone()
+    };
+    let put = |h: &mut Headless, page: PersonPage| {
+        let (revision, indexed) = (h.app.session.catalog.revision, h.app.session.face_index_generation());
+        h.app.caches.person_page = Some(("Ann Lee".into(), revision, indexed, 0.0, Arc::new(page)));
+        h.step();
+        h.step();
+    };
+    let take_in = |h: &mut Headless, mut page: PersonPage| {
+        let old = h.app.caches.person_page.as_ref().unwrap().4.clone();
+        let shown = h.app.caches.more_seen.shown.unwrap();
+        place_more(&mut h.app, &mut page, &old.more, shown);
+        put(h, page);
+    };
+    let left = |h: &mut Headless| -> Vec<(String, i64)> {
+        let r = h.request("ui.widgets", json!({"filter": "more-face:"}), T);
+        let tile = |w: &Value| Some((w["id"].as_str()?.to_string(), w["rect"][0].as_f64()? as i64));
+        let mut out: Vec<(String, i64)> = r["result"].as_array().unwrap().iter().filter_map(tile).collect();
+        out.sort_by_key(|t| t.1);
+        out
+    };
+    let id = |i: usize| format!("more-face:{}:{i}", photo.0);
+    put(&mut h, answer(&[0, 1, 2, 3], 3));
+    let at: Vec<i64> = left(&mut h).iter().map(|t| t.1).collect();
+    assert_eq!(at.len(), 4);
+    h.app.session.execute("faces.setName", &json!({"id": photo.0, "index": 0, "name": "Ann Lee"})).unwrap();
+    // the engine is done with the last two
+    take_in(&mut h, answer(&[3, 2], 2));
+    let partly = [(id(1), at[0]), (id(2), at[1]), (id(3), at[2])];
+    assert_eq!(left(&mut h), partly, "the face after the confirmed one is in its place");
+    // its score is an old one, so ↑ on it confirms nothing
+    gesture(&mut h, "ui.clickWidget", json!({"id": format!("more-face-above:{}:1", photo.0)}));
+    h.step();
+    assert!((1..4).all(|i| region(&h, (photo.0, i)).1.is_none()), "nothing was named");
+    assert_eq!(left(&mut h), partly);
+    // and then with all of them
+    take_in(&mut h, answer(&[3, 2, 1], 3));
+    assert_eq!(left(&mut h), partly);
+    assert!(h.app.caches.person_page.as_ref().unwrap().4.uncompared.is_empty());
+    // a finished list without a face says that it left
+    take_in(&mut h, answer(&[3, 1], 3));
+    assert_eq!(left(&mut h), [(id(1), at[0]), (id(3), at[1])]);
+    // ↑ on a face with a new score leaves out one with an old score, though that is as high
+    take_in(&mut h, answer(&[3], 2));
+    assert_eq!(left(&mut h), [(id(1), at[0]), (id(3), at[1])]);
+    gesture(&mut h, "ui.clickWidget", json!({"id": format!("more-face-above:{}:3", photo.0)}));
+    h.step();
+    assert_eq!((region(&h, (photo.0, 1)).1, region(&h, (photo.0, 3)).1), (None, Some("Ann Lee".into())));
+}
+
 #[test]
 fn a_named_face_leaves_and_the_others_stay_where_they_are_and_undo_puts_it_back() {
     let mut h = reversed();

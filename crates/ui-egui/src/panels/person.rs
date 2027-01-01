@@ -55,6 +55,16 @@ pub struct PersonPage {
     pub pending: usize,
     pub updating: bool,
     pub matching: (usize, usize),
+    /// Faces of `more` (photo, index) that the engine has still to compare with the person's faces as they are now: they
+    /// keep their tiles, with what was said of them before ([`keep_uncompared`]).
+    pub uncompared: std::collections::HashSet<(u64, usize)>,
+}
+
+impl PersonPage {
+    /// Those of `more` whose scores are of the person's faces as they are now.
+    fn compared<'a>(&self, more: &[&'a Face]) -> Vec<&'a Face> {
+        more.iter().copied().filter(|f| !self.uncompared.contains(&(f.photo, f.index))).collect()
+    }
 }
 
 /// How a person's page lay in the window when it was last drawn.
@@ -102,7 +112,43 @@ pub fn parse(v: &Value) -> PersonPage {
             v["matching"]["done"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0),
             v["matching"]["total"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0),
         ),
+        uncompared: Default::default(),
     }
+}
+
+/// After each confirmation the engine compares every face with the person again, a few milliseconds at a time, and until
+/// that is done it lists only the faces it is done with. A face of `old` that is missing from such a list has not left: it
+/// is put in `page` as it was, as long as it is in the catalog without a name.
+fn keep_uncompared(page: &mut PersonPage, old: &[Face], catalog: &lightcraft_catalog::Catalog) {
+    if page.matching.0 >= page.matching.1 {
+        return;
+    }
+    let mut listed: std::collections::HashSet<(u64, usize)> = page.more.iter().map(|f| (f.photo, f.index)).collect();
+    for f in old {
+        let Some(photo) = catalog.photo(lightcraft_catalog::PhotoId(f.photo)).filter(|photo| photo.in_library()) else { continue };
+        // (by its box: its index can be another one now)
+        let index = photo.meta.regions.iter().enumerate().position(|(i, r)| {
+            r.kind == lightcraft_meta::RegionKind::Face && r.name.is_none() && r.rect == f.region && !listed.contains(&(f.photo, i))
+        });
+        if let Some(index) = index {
+            listed.insert((f.photo, index));
+            page.uncompared.insert((f.photo, index));
+            page.more.push(Face { index, ..f.clone() });
+        }
+    }
+}
+
+/// Put More of `page`, the engine's new answer, on the screen over `old`, its tiles there now, of which `shown` is in
+/// view: each confirmation changes how alike every face is, and the engine's order with it, and the tiles keep their
+/// places.
+pub(crate) fn place_more(app: &mut LightcraftApp, page: &mut PersonPage, old: &[Face], shown: super::keep_places::Shown) {
+    keep_uncompared(page, old, &app.session.catalog);
+    // (the faces hidden with × are no tiles)
+    let hidden = &app.ui.dismissed_faces;
+    let (tiles, rest): (Vec<Face>, Vec<Face>) = std::mem::take(&mut page.more).into_iter().partition(|f| !hidden.contains(&f.own_box()));
+    page.more = super::keep_places::keep_places(old, tiles, Face::place_key, shown, &mut app.caches.more_seen.left);
+    page.more.extend(rest);
+    app.caches.more_seen.kept = true;
 }
 
 /// The page for `name`, asked for again only when the catalog changed, or (while the scan runs) at most once a second
@@ -128,14 +174,8 @@ fn page_for(app: &mut LightcraftApp, name: &str, now: f64) -> Arc<PersonPage> {
     let params = json!({"name": name, "budgetMs": 4, "moreOnly": retained.is_some(), "keep": keep});
     let v = app.session.execute("faces.person", &params).unwrap_or(Value::Null);
     let mut page = parse(&v);
-    // More on the screen keeps its tiles in their places: each confirmation changes how alike every face is, and the
-    // engine's order with it (the faces hidden with × are no tiles)
     if let Some((old, shown)) = on_screen {
-        let hidden = &app.ui.dismissed_faces;
-        let (tiles, rest): (Vec<Face>, Vec<Face>) = std::mem::take(&mut page.more).into_iter().partition(|f| !hidden.contains(&f.own_box()));
-        page.more = super::keep_places::keep_places(&old, tiles, Face::place_key, shown, &mut app.caches.more_seen.left);
-        page.more.extend(rest);
-        app.caches.more_seen.kept = true;
+        place_more(app, &mut page, &old, shown);
     }
     let confirmed_indexed = if let Some((i, previous)) = retained {
         page.name = previous.name.clone();
@@ -160,7 +200,8 @@ enum Hit {
 }
 
 /// The current, session-visible candidates at or above the selected score. The score, not the tile position, is the
-/// boundary: a later tile with an equal score belongs to the batch too.
+/// boundary: a later tile with an equal score belongs to the batch too. The faces of [`PersonPage::uncompared`] are not
+/// passed here: their scores are not of the same comparison.
 fn at_or_above(more: &[&Face], score: f32) -> Vec<(u64, usize)> {
     more.iter().filter(|f| f.score >= score).map(|f| (f.photo, f.index)).collect()
 }
@@ -208,8 +249,11 @@ pub(crate) fn handle_bulk_key(app: &mut LightcraftApp, ctx: &egui::Context) -> b
             })
         });
     let Some(target) = target else { return false };
-    let more: Vec<&Face> = page.more.iter().filter(|f| !app.ui.dismissed_faces.contains(&f.own_box())).collect();
-    confirm_above(app, ctx, &name, &more, target.score);
+    // (a face whose score is being worked out again has no "above" yet: the key does nothing)
+    if !page.uncompared.contains(&(target.photo, target.index)) {
+        let more: Vec<&Face> = page.more.iter().filter(|f| !app.ui.dismissed_faces.contains(&f.own_box())).collect();
+        confirm_above(app, ctx, &name, &page.compared(&more), target.score);
+    }
     true
 }
 
@@ -284,6 +328,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     }
     let dismissed = &app.ui.dismissed_faces;
     let more: Vec<&Face> = page.more.iter().filter(|f| !dismissed.contains(&f.own_box())).collect();
+    let compared = page.compared(&more);
     // what the "More" section says when it has no faces to show
     let recognising = app.caches.faces_active || page.ready;
     // with a model installed the button switches recognition on; without one it opens Settings ▸ Faces
@@ -351,9 +396,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 let Some(f) = page.confirmed.get(row * cols + col) else { break };
                 shown += 1;
                 let min = area.min + vec2(PAD + col as f32 * (edge + super::people::TILE_GAP), PAD + row as f32 * row_h);
-                if let Hit::Open =
-                    tile(app, ui, &TileSpec { r: Rect::from_min_size(min, vec2(edge, edge)), f, ppp, more: false, name: &shown_name, above_count: 0 })
-                {
+                if let Hit::Open = tile(
+                    app,
+                    ui,
+                    &TileSpec { r: Rect::from_min_size(min, vec2(edge, edge)), f, ppp, more: false, name: &shown_name, above_count: None },
+                ) {
                     hit = Some((Hit::Open, f.clone()));
                 }
             }
@@ -393,7 +440,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
                 let Some(f) = more.get(row * cols + col) else { break };
                 shown += 1;
                 let min = area.min + vec2(PAD + col as f32 * (edge + super::people::TILE_GAP), grid_top + row as f32 * row_h);
-                let above_count = more.iter().filter(|candidate| candidate.score >= f.score).count();
+                let above_count =
+                    (!page.uncompared.contains(&(f.photo, f.index))).then(|| compared.iter().filter(|candidate| candidate.score >= f.score).count());
                 match tile(app, ui, &TileSpec { r: Rect::from_min_size(min, vec2(edge, edge)), f, ppp, more: true, name: &shown_name, above_count }) {
                     Hit::Confirm => hit = Some((Hit::Confirm, (*f).clone())),
                     Hit::ConfirmAbove => hit = Some((Hit::ConfirmAbove, (*f).clone())),
@@ -418,7 +466,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
             Hit::Confirm => {
                 let _ = app.run("faces.setName", json!({"id": f.photo, "index": f.index, "name": shown_name}));
             }
-            Hit::ConfirmAbove => confirm_above(app, ui.ctx(), &shown_name, &more, f.score),
+            Hit::ConfirmAbove => confirm_above(app, ui.ctx(), &shown_name, &compared, f.score),
             Hit::Dismiss => {
                 app.ui.dismissed_faces.insert(f.own_box());
             }
@@ -438,8 +486,8 @@ struct TileSpec<'a> {
     more: bool,
     /// the person's name
     name: &'a str,
-    /// how many shown faces look at least as much like the person (for a "More" tile)
-    above_count: usize,
+    /// how many shown faces look at least as much like the person (for a "More" tile; none while that is worked out again)
+    above_count: Option<usize>,
 }
 
 /// One face tile. A confirmed one opens its photo when clicked; a "More" one is confirmed when clicked, and has a × that
@@ -465,8 +513,10 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
         more.then(|| super::detail::host::target(ui, ("more-face-x", f.photo, f.index), x_rect, host(crate::i18n::tr("Hide this face").to_string())));
     let above_rect = Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 4.0), vec2(24.0, 20.0));
     let above_resp = more.then(|| {
-        let tip =
-            format!("All above: confirm {above_count} faces as {name} (this face and every shown face with equal or higher similarity). Press A.");
+        let tip = match above_count {
+            Some(n) => format!("All above: confirm {n} faces as {name} (this face and every shown face with equal or higher similarity). Press A."),
+            None => crate::i18n::tr("Finding faces").to_string(),
+        };
         super::detail::host::target(
             ui,
             ("more-face-above", f.photo, f.index),
@@ -506,7 +556,7 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
         p.line_segment([pos2(xc.x - 3.5, xc.y + 3.5), pos2(xc.x + 3.5, xc.y - 3.5)], Stroke::new(1.6, Color32::WHITE));
         p.rect_filled(above_rect, 4.0, Color32::from_rgba_unmultiplied(30, 30, 30, 220));
         let ac = above_rect.center();
-        let arrow = Stroke::new(2.0, Color32::WHITE);
+        let arrow = Stroke::new(2.0, if above_count.is_some() { Color32::WHITE } else { Color32::from_gray(110) });
         p.line_segment([pos2(ac.x, ac.y + 5.0), pos2(ac.x, ac.y - 5.0)], arrow);
         p.line_segment([pos2(ac.x - 4.0, ac.y - 1.0), pos2(ac.x, ac.y - 5.0)], arrow);
         p.line_segment([pos2(ac.x, ac.y - 5.0), pos2(ac.x + 4.0, ac.y - 1.0)], arrow);
@@ -515,7 +565,9 @@ fn tile(app: &mut LightcraftApp, ui: &mut egui::Ui, spec: &TileSpec) -> Hit {
         if x_resp.as_ref().is_some_and(|x| x.clicked()) {
             hit = Hit::Dismiss;
         } else if above_resp.as_ref().is_some_and(|x| x.clicked()) {
-            hit = Hit::ConfirmAbove;
+            if above_count.is_some() {
+                hit = Hit::ConfirmAbove;
+            }
         } else if resp.clicked() {
             hit = Hit::Confirm;
         }

@@ -328,7 +328,9 @@ scrolled away from it meanwhile. When naming adds or removes a row of person car
 that row so the faces stay at the same height, and so it does when the naming bar above them comes, grows by the row of
 matching names, or goes. (Only a view scrolled all the way up while the bar is open cannot follow: the faces move up when
 the bar goes.) Opening People again shows the list in the engine's order. **More** on a
-person's page works the same way while faces are confirmed, also when they start a new row above it. A face is followed
+person's page works the same way while faces are confirmed, also when they start a new row above it. After each
+confirmation the faces are compared with the person again, and until that is done a face not yet compared keeps its tile;
+it can be confirmed, but **↑** and A wait for its new score and leave it out on other faces. A face is followed
 by its photo and its own box, not its number among the photo's boxes, which changes when a box is removed, and not the
 detector's box it is shown by, which two faces can share (`crates/ui-egui/src/panels/keep_places.rs`). The faces you
 selected, the start of a Shift-click range and the faces hidden with × are followed by their own box too.
