@@ -189,6 +189,18 @@ fn a_name_that_cannot_be_used_stays_in_the_box() {
     assert_eq!(names(&h, ids[0]), vec![n("Ada Lovelace"), n("Ada Lovelace")]);
 }
 
+#[test]
+fn a_screenshot_drawn_off_screen_leaves_the_open_box_alone() {
+    let (mut h, _) = people();
+    ok(&mut h, "ui.clickWidget", json!({"id": "personName:Jane Doe"}));
+    ok(&mut h, "ui.text", json!({"text": "Ada"}));
+    let main = h.view.ctx.clone();
+    h.app.headless_screenshot(&main, false);
+    h.step();
+    h.step();
+    assert_eq!(h.app.ui.card_name.as_ref().map(|e| e.input.text.as_str()), Some("Ada"), "the box is still open on what was typed");
+}
+
 /// The name box opens ready to type every time, also right after it closed.
 #[test]
 fn a_box_closed_with_escape_opens_again_ready_to_type() {

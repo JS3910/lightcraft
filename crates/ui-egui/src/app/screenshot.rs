@@ -294,11 +294,11 @@ impl LightcraftApp {
         super::shell::prepare(self, &view.ctx);
         // An open name box is drawn here too, and notes the pass it was drawn in to tell when its face is gone. This
         // context counts its own passes, so the box keeps what it noted in the window.
-        let name_edit = self.ui.name_edit.clone();
+        let (name_edit, card_name) = (self.ui.name_edit.clone(), self.ui.card_name.clone());
         self.drawing_offscreen = true;
         view.run(headless::HeadlessView::raw_input(size, ppp, time, vec![]), |ui| self.draw_window(ui));
         self.drawing_offscreen = false;
-        self.ui.name_edit = name_edit;
+        (self.ui.name_edit, self.ui.card_name) = (name_edit, card_name);
         let img = capture.then(|| {
             let mut tex = self.renderer.cpu_textures();
             if let (Some((t, ..)), Some(px)) = (&self.merge.preview, &self.merge.preview_pixels) {
