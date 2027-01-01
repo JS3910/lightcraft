@@ -255,7 +255,8 @@ struct Similar {
     items: Vec<serde_json::Value>,
     /// Recognition is on and a model is loaded, so an empty list means "none yet" rather than "not looking".
     ready: bool,
-    /// Photos the background scan has still to do.
+    /// Photos the background scan has still to do that can bring a face here: those looked in, and those with faces of the
+    /// person to compare with.
     pending: usize,
     complete: bool,
     matching: (usize, usize),
@@ -853,7 +854,6 @@ mod imp {
             return none;
         }
         let Ok(embedder) = current_with(s, "faces.person", false) else { return none };
-        let pending = s.faces.queue.len() + s.faces.in_flight.len();
         let stamp = (s.catalog.revision, s.faces.index.generation);
         // (which photos an "in the last…" rule lets through changes with the clock's minute)
         let scope = scope.map(|f| {
@@ -885,6 +885,7 @@ mod imp {
                     }
                 }
             }
+            job.within = within;
             job.index_edits = s.faces.index.edit_generation;
             if budget.is_some() {
                 job.refresh_incremental(gallery, candidates, stamp);
@@ -893,6 +894,17 @@ mod imp {
             }
         }
         job.step(budget);
+        // With no photo to look in nothing can come; else a face in one of them, or one of the person's to compare with.
+        let named = |id: &PhotoId| {
+            let is_person = |r: &Region| r.kind == RegionKind::Face && r.name.as_deref().is_some_and(|n| n.trim().to_lowercase() == key);
+            s.catalog.photo(*id).is_some_and(|ph| ph.meta.regions.iter().any(is_person))
+        };
+        let waiting = s.faces.queue.iter().chain(&s.faces.in_flight);
+        let pending = match &job.within {
+            Some(within) if within.is_empty() => 0,
+            Some(within) => waiting.filter(|&id| within.contains(id) || named(id)).count(),
+            None => waiting.count(),
+        };
         let bar = embedder.manifest().thresholds.match_cosine.unwrap_or(DEFAULT_THRESHOLD) * 0.8;
         let items = job.results(bar, limit)
             .into_iter()
@@ -1439,7 +1451,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Faces of a Person",
             [],
             None,
-            "{name, more?: 120, scope?: \"view\", budgetMs?: 1..20, moreOnly?: false} → {name, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}} — the faces named `name` across the library, and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on). `scope: \"view\"` keeps both to the photos the view shows, as `faces.unnamed` does, except that `more` leaves out a person filter for this same person (it selects only photos where they are named); the scores still compare with all their named faces in the library. `total` counts the faces in those photos, `inLibrary` all of theirs. With budgetMs, poll until complete; fully scored suggestions appear during matching, with checked-face progress. New scan arrivals wait for the active pass to finish. moreOnly omits name, total, inLibrary and confirmed for lightweight continuation queries. Without budgetMs, waits for all matches. Confirm with `faces.setName` or `faces.nameFaces`",
+            "{name, more?: 120, scope?: \"view\", budgetMs?: 1..20, moreOnly?: false} → {name, total, inLibrary, confirmed: [{photo, index, rect, view}], more: [{photo, index, rect, view, score}], ready, pendingPhotos, complete, matching: {done, total}} — the faces named `name` across the library, and the unnamed faces that look most like them (best first, already embedded ones only, once recognition is on). `scope: \"view\"` keeps both to the photos the view shows, as `faces.unnamed` does, except that `more` leaves out a person filter for this same person (it selects only photos where they are named); the scores still compare with all their named faces in the library. `total` counts the faces in those photos, `inLibrary` all of theirs. `pendingPhotos` counts the photos still to be scanned that can add to `more`: those it looks in, and those with faces of theirs. With budgetMs, poll until complete; fully scored suggestions appear during matching, with checked-face progress. New scan arrivals wait for the active pass to finish. moreOnly omits name, total, inLibrary and confirmed for lightweight continuation queries. Without budgetMs, waits for all matches. Confirm with `faces.setName` or `faces.nameFaces`",
             super::always,
             person
         ),

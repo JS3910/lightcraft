@@ -872,6 +872,35 @@ fn a_persons_faces_can_be_those_of_the_photos_the_view_shows() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A person's page says how much of the scan is left, so photos that cannot add to its More don't count: an empty album has
+/// nothing to wait for, whatever is scanned elsewhere.
+#[test]
+fn a_persons_page_waits_only_for_photos_that_can_add_to_it() {
+    let d = temp("person-pending");
+    let (mut s, _) = setup(&d, 64);
+    s.execute("faces.index", &json!({"budgetMs": 0})).unwrap();
+    let ids: Vec<PhotoId> = s.catalog.photos().map(|p| p.id).collect();
+    let (named, shown) = (ids[0], ids[1]);
+    set_regions(&mut s, named, vec![region(0.1, Some("Ann"))]);
+    s.faces.queue = ids.clone();
+    let pending = |s: &mut Session, scope: Value| {
+        let whole = s.execute("faces.person", &json!({"name": "Ann", "scope": scope})).unwrap();
+        let more = s.execute("faces.person", &json!({"name": "Ann", "scope": scope, "moreOnly": true})).unwrap();
+        assert_eq!(whole["pendingPhotos"], more["pendingPhotos"]);
+        whole["pendingPhotos"].as_u64().unwrap() as usize
+    };
+    assert_eq!(pending(&mut s, json!("view")), ids.len());
+    let album = s.execute("album.create", &json!({"name": "Shoot"})).unwrap()["id"].clone();
+    s.execute("library.source", &json!({"kind": "album", "id": album})).unwrap();
+    assert_eq!(pending(&mut s, json!("view")), 0, "the album is empty");
+    assert_eq!(pending(&mut s, Value::Null), ids.len(), "the whole library");
+    s.execute("album.addPhotos", &json!({"id": album, "ids": [shown.0]})).unwrap();
+    assert_eq!(pending(&mut s, json!("view")), 2, "the album's photo, and the one with her face to compare with");
+    s.faces.queue.retain(|id| *id != shown && *id != named);
+    assert_eq!(pending(&mut s, json!("view")), 0, "the photos left to scan are all elsewhere");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Two callers who take turns polling for the same person, one in the album shown and one in the whole library, both get
 /// to the end, each with what its scope gives alone. A change of scope used to drop the scores of the faces outside the
 /// other one, so with more of those than one budget compares the library's caller never finished.

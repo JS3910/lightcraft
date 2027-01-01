@@ -110,6 +110,8 @@ pub(crate) struct Suggestions {
     pub index_edits: u64,
     pub stamp: Option<(u64, u64)>,
     pub scope: Scope,
+    /// The photos `scope` let through at the last refresh.
+    pub within: Option<HashSet<lightcraft_catalog::PhotoId>>,
     gallery: Vec<Face>,
     candidates: Vec<Candidate>,
     next: usize,
@@ -127,6 +129,7 @@ impl Suggestions {
             index_edits: 0,
             stamp: None,
             scope: None,
+            within: None,
             gallery: Vec::new(),
             candidates: Vec::new(),
             next: 0,
