@@ -333,7 +333,8 @@ offers the people already named (a card has no face to rank them by, so they com
 renames every face of that person at once, as one undo step; a change of capitalization alone counts. The name of
 another person asks first: a question that states both names and how many faces each has, with **Combine** and
 **Cancel**. Combine makes one person in one undo step (Undo separates them again); Cancel and Esc leave everything as it
-was. A click on the picture still opens the person's page.
+was. When the card is scrolled out of view, the open box stays at the edge of the view with what you typed. A click on
+the picture still opens the person's page.
 
 Right-click a person's card, or use **Rename Person…** on their page, to rename every face of that person in the library
 at once (`faces.renamePerson`). The name is matched the way the cards are grouped (trimmed, ignoring capitalization) and

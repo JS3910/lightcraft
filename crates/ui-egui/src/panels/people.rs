@@ -155,6 +155,14 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                 card(app, ui, person, Rect::from_min_size(min, vec2(edge, edge + NAME_H)), edge, ppp, selected);
             }
         }
+        // the card being renamed was scrolled out of view: its box stays at the edge of the view, with what was typed
+        if let Some((i, person)) = app.ui.card_name.as_ref().and_then(|e| people.iter().enumerate().find(|(_, p)| p.name == e.from))
+            && !visible(PAD, rows, row_h).contains(&(i / cols))
+        {
+            let card = area.min + vec2(PAD + (i % cols) as f32 * (edge + GAP), PAD + (i / cols) as f32 * row_h);
+            let (under, clip) = (card.y + edge + NAME_H + 2.0, ui.clip_rect());
+            name_box(app, ui, person, pos2(card.x, under.clamp(clip.top(), clip.bottom().max(clip.top()))));
+        }
         // the faces nobody has named
         let top = area.top() + section_top;
         ui.painter().line_segment([pos2(area.left() + PAD, top), pos2(area.right() - PAD, top)], Stroke::new(1.0, t.button_border));

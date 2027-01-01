@@ -201,6 +201,36 @@ fn a_screenshot_drawn_off_screen_leaves_the_open_box_alone() {
     assert_eq!(h.app.ui.card_name.as_ref().map(|e| e.input.text.as_str()), Some("Ada"), "the box is still open on what was typed");
 }
 
+#[test]
+fn a_card_scrolled_out_of_view_keeps_its_open_box_in_the_window() {
+    let (mut h, ids) = people();
+    let third = h.app.session.catalog.photos().map(|p| p.id).find(|p| !ids.contains(p)).unwrap();
+    set(&mut h, third, (0..90).map(|i| face(0.008 * f64::from(i), &format!("Person {i:02}"))).collect());
+    h.settle(T);
+    ok(&mut h, "ui.clickWidget", json!({"id": "personName:Jane Doe"}));
+    ok(&mut h, "ui.text", json!({"text": "Ada"}));
+    // (the pointer rests on the last card of a row, away from the box)
+    let last =
+        h.app.widgets.iter().filter(|(w, _)| w.starts_with("person:")).max_by(|a, b| a.1.left().total_cmp(&b.1.left())).map(|(w, _)| w.clone());
+    ok(&mut h, "ui.hoverWidget", json!({"id": last}));
+    let drawn = |h: &Headless, id: &str| h.app.widgets.iter().find(|(w, _)| w == id).map(|(_, r)| *r);
+    let scroll = |h: &mut Headless, dy: f64| {
+        for _ in 0..4 {
+            ok(h, "ui.scroll", json!({"dy": dy}));
+        }
+    };
+    scroll(&mut h, -300.0);
+    assert!(drawn(&h, "personName:Jane Doe").is_none(), "the card is out of view");
+    let field = drawn(&h, "field:cardName").expect("the box is still there");
+    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0)).contains_rect(field), "{field:?}");
+    ok(&mut h, "ui.text", json!({"text": " Lovelace"}));
+    scroll(&mut h, 300.0);
+    assert!(drawn(&h, "personName:Jane Doe").is_some(), "the card is back");
+    assert_eq!(h.app.ui.card_name.as_ref().map(|e| e.input.text.as_str()), Some("Ada Lovelace"));
+    ok(&mut h, "ui.key", json!({"key": "enter"}));
+    assert_eq!(names(&h, ids[0]), vec![n("Ada Lovelace"), n("Ada Lovelace")]);
+}
+
 /// The name box opens ready to type every time, also right after it closed.
 #[test]
 fn a_box_closed_with_escape_opens_again_ready_to_type() {
