@@ -109,6 +109,46 @@ fn faces_on_the_screen_stay_when_the_new_order_has_them_past_the_end_of_the_list
     assert_eq!(tiles(&mut h).0.get(..before.len()), Some(&before[..]), "the face is back where it was");
 }
 
+/// The last row of the grid has one face, and the view is scrolled to the end: a face named higher up empties that row,
+/// and the page keeps its length, or the view would jump up.
+#[test]
+fn a_last_row_that_emptied_at_the_end_of_the_page_does_not_move_the_unnamed_faces() {
+    let mut h = reversed();
+    let name = |h: &mut Headless, ids: &[(String, [i64; 2])]| {
+        let faces: Vec<Value> = ids
+            .iter()
+            .map(|(id, _)| {
+                let (photo, index) = id.strip_prefix("unnamed-face:").unwrap().split_once(':').unwrap();
+                json!({"photo": photo.parse::<u64>().unwrap(), "index": index.parse::<usize>().unwrap()})
+            })
+            .collect();
+        run(h, "faces.nameFaces", json!({"faces": faces, "name": "Ann Lee"}));
+    };
+    let at_top = places(&mut h);
+    let cols = at_top.iter().take_while(|p| p.1[1] == at_top[0].1[1]).count();
+    assert!(cols >= 3, "{at_top:?}");
+    // (at least one, so that she has a card before the faces are looked at)
+    let over = (24 - 1) % cols;
+    name(&mut h, &at_top[..if over == 0 { cols } else { over }]);
+    let start = places(&mut h);
+    to_the_end(&mut h, "unnamed-face:");
+    let before = places(&mut h);
+    assert_ne!(before, start, "the view scrolled");
+    let last = before.len() - 1;
+    assert!(before[last].1[1] > before[last - 1].1[1], "one face in the last row: {before:?}");
+    name(&mut h, &before[last - 2..last - 1]);
+    for _ in 0..6 {
+        let after = places(&mut h);
+        assert_eq!(after.len(), last, "the last row is gone");
+        for (i, (id, at)) in after.iter().enumerate() {
+            let was = &before[if i < last - 2 { i } else { i + 1 }].0;
+            assert_eq!(id, was);
+            assert!(at[0] == before[i].1[0] && (at[1] - before[i].1[1]).abs() <= 1, "{id}: {at:?}, place {i} was at {:?}", before[i].1);
+        }
+        h.step();
+    }
+}
+
 /// After a confirmation the engine lists the faces of More again as it is done with them: one it has not come to yet keeps
 /// its tile, and only the finished list says who left.
 #[test]
