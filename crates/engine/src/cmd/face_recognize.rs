@@ -508,8 +508,10 @@ mod imp {
     fn view_photos(s: &mut Session) -> HashSet<PhotoId> {
         let (_, shown) = s.visible_base_shared();
         let mut view: HashSet<PhotoId> = shown.iter().copied().collect();
+        // (an expanded stack is met once for each of its photos)
+        let mut stacks = HashSet::new();
         for id in shown.iter() {
-            if let Some(stack) = s.catalog.stack_of(*id) {
+            if let Some(stack) = s.catalog.stack_of(*id).filter(|stack| stacks.insert(stack.id)) {
                 view.extend(stack.photos.iter().copied());
             }
         }
