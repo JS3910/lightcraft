@@ -60,8 +60,9 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
                     second_window_button(app, ui);
                     // Keep the rating/flag pill and its gap beside the full view/sort row;
                     // otherwise the compact View menu preserves those culling controls.
-                    // (in the loupe the face boxes switch and its rule need their room beside the view buttons)
-                    let wide = ui.available_width() >= 291.0 + 12.0 + PILL_W + if app.ui.view == ViewMode::Detail { 90.0 } else { 0.0 };
+                    // (in the loupe the face boxes switch and its rule, drawn below, need their room too)
+                    let faces = if app.ui.view == ViewMode::Detail { 10.0 + 1.0 + 10.0 + 30.0 + 2.0 * gap.tight } else { 0.0 };
+                    let wide = ui.available_width() >= 291.0 + 12.0 + PILL_W + faces;
                     if wide {
                         for &(id, icon, mode, tip) in VIEW_MODES {
                             if icon_button(ui, id, icon, vec2(32.0, 32.0), app.ui.view == mode, true, tip).clicked() {
@@ -816,6 +817,30 @@ mod visual_regressions {
             }
         }
     }
+
+    /// In the loupe the view buttons show as soon as they, the face boxes button and the rating controls fit side by
+    /// side: no narrower, where they would push the rating controls out, and not only when there is room to spare.
+    #[test]
+    fn the_loupes_view_buttons_show_as_soon_as_the_face_boxes_button_leaves_room() {
+        let controls = |width: f32| {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx);
+            crate::theme::apply(&ctx);
+            let mut app = LightcraftApp::new(lightcraft_engine::Session::new(), Default::default());
+            app.ui.view = ViewMode::Detail;
+            let mut output = ctx.run_ui(scaled_input(vec2(width, 100.0), 1.0), |ui| show(&mut app, ui));
+            output.textures_delta.clear();
+            crate::widgets::take_registry(&ctx)
+        };
+        let find = |controls: &[(String, Rect)], id: &str| controls.iter().find(|(name, _)| name == id).map(|(_, rect)| *rect);
+        let first = (500..1200).map(|width| controls(width as f32)).find(|c| find(c, "icon:sort").is_some()).expect("the view buttons show");
+        let faces = find(&first, "icon:faceBoxes").expect("the face boxes button shows");
+        let star = find(&first, "star:bottom:1").expect("the rating controls stay beside the view buttons");
+        let space = star.left() - faces.right();
+        assert!(space > 0.0, "the rating controls are clear of the face boxes button");
+        assert!(space < faces.width(), "no room is left unused before the view buttons show: {space}");
+    }
+
     #[test]
     fn rating_and_flags_remain_visible_when_the_view_row_crowds_them() {
         // These widths fit the pill beside the view row before Second Window was added.

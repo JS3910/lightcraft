@@ -6,8 +6,8 @@
 - The loupe's toolbar lists the people in the photo from left to right, then how many faces have no name, without
   turning on the face boxes. The line shortens when there is little room, with all of it in its tooltip. A click on it
   shows or hides the face boxes. The Face boxes button moved beside it, from the right end of the toolbar to the left.
-  To make room for it, the loupe's view buttons and Sort fold into the View menu when the toolbar's left part has
-  90 px less room than the other views need to show them.
+  In a narrow window the loupe's view buttons and Sort fold into the View menu a little sooner than in the other
+  views, because the button needs its room beside them.
 
 ### A converted negative keeps its highlights for the Edit panel
 - Tones that Convert Negative puts above white are no longer lost: lowering Exposure or Highlights in Edit brings them
