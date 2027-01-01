@@ -80,7 +80,7 @@ fn boxes_and_list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         tagging::show(app, ui);
     }
     tops.list = ui.cursor().top() - top;
-    let of = hold::Of { library: app.session.library_generation(), selection: crate::key_of(&*selection), photo };
+    let of = hold::Of { library: app.session.library_generation(), selection: app.caches.selection_key(&selection), photo };
     hold_in_place(ui, top, tops, of);
     crate::panels::keyword_list::show(app, ui);
     hold::room_below(ui, top);

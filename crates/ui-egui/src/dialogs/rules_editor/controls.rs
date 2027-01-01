@@ -67,7 +67,7 @@ pub(super) fn number(ui: &mut egui::Ui, id: &str, label: &str, value: f64, span:
         .range(lo..=hi)
         .step(if whole { step.max(1.0) } else { step })
         .commit_decimals(if whole { 0 } else { 2 });
-    let field = if whole { field.fixed_decimals(0) } else { field };
+    let field = if whole { field.fixed_decimals(0) } else { field.codec(crate::widgets::decimal_codec(ui, 2, false)) };
     let shown = field.show_at(ui, rect);
     register(ui, id, &shown.response);
     // A malformed or out-of-range stored rule remains visible and invalid until a real edit.

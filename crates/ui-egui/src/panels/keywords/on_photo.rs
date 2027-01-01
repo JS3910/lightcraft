@@ -150,10 +150,12 @@ fn selection_chips(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[Phot
     }
     if app.ui.settings.keyword_chips == crate::state::KeywordChips::Grouped {
         let groups = app.caches.keyword_groups(&app.session.catalog, selection);
-        chip_groups(app, ui, &groups, crate::key_of(selection));
+        let selection = app.caches.selection_key(selection);
+        chip_groups(app, ui, &groups, selection);
         return;
     }
-    chip_paths(app, ui, chips, crate::key_of(selection));
+    let selection = app.caches.selection_key(selection);
+    chip_paths(app, ui, chips, selection);
 }
 
 /// The keywords the last command added to photos of the selection: its list opens when one would be hidden.
@@ -183,13 +185,13 @@ pub(crate) fn before_adding(app: &mut LightcraftApp, id: &str, params: &serde_js
         return None;
     }
     let selection = app.session.selected();
-    Some(Before { selection: crate::key_of(&*selection), chips: app.caches.keyword_chips(&app.session.catalog, &selection) })
+    Some(Before { selection: app.caches.selection_key(&selection), chips: app.caches.keyword_chips(&app.session.catalog, &selection) })
 }
 
 /// Notes the keywords that more photos of the selection have than `before` the command, if it is still the same selection.
 pub(crate) fn note_added(app: &mut LightcraftApp, before: &Before) {
     let selection = app.session.selected();
-    if crate::key_of(&*selection) != before.selection {
+    if app.caches.selection_key(&selection) != before.selection {
         return;
     }
     let had: std::collections::HashMap<String, usize> = before.chips.iter().map(|c| (c.path.to_lowercase(), c.have)).collect();
@@ -279,27 +281,35 @@ fn show_placed(app: &mut LightcraftApp, ui: &mut egui::Ui, placed: &[Placed<'_>]
 /// "Show N More" under a shortened list (it shows the whole list, for this selection), or "Show Fewer"
 /// under a list shown whole. The two are one button, so the keyboard focus stays on it.
 fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, line: &Line, selection: u64) {
-    let (widget, label, tip, then) = match line {
-        Line::More(n) => {
-            let label = crate::i18n::tr_format!("Show {n} More", n = n);
-            ("keywordChipsMore", label, Some(crate::i18n::tr("Show every keyword of the selected photos")), Some(selection))
-        }
-        Line::Fewer => ("keywordChipsFewer", crate::i18n::tr("Show Fewer").to_owned(), None, None),
+    let (widget, more, tip) = match line {
+        Line::More(n) => ("keywordChipsMore", Some(*n), Some(crate::i18n::tr("Show every keyword of the selected photos"))),
+        Line::Fewer => ("keywordChipsFewer", None, None),
         Line::Heading(_) | Line::Chips(..) => return,
     };
     ui.add_space(craft::ui::runtime::env::Env::of(ui).tokens.space.gap.stack);
-    let mut shown = text_button(ui, "keywordChipsAll", &label, false);
+    if fold_button(ui, "keywordChipsAll", widget, more, tip) {
+        app.ui.keyword_chips_all = more.map(|_| selection);
+    }
+}
+
+/// The button `id` under a list that stops before its end: "Show N More" with so many left `more`, "Show Fewer" under one
+/// shown whole. `widget` names it for automation. True when it is clicked.
+pub(super) fn fold_button(ui: &mut egui::Ui, id: &str, widget: &str, more: Option<usize>, tip: Option<&str>) -> bool {
+    let label = more.map_or_else(|| crate::i18n::tr("Show Fewer").to_owned(), |n| crate::i18n::tr_format!("Show {n} More", n = n));
+    let mut shown = text_button(ui, id, &label, false);
     if let Some(tip) = tip {
         shown = shown.on_hover_text(tip);
     }
-    if !measuring(ui) {
-        crate::widgets::register_response(widget, shown.response.rect, &shown.response);
-        if ui.is_enabled() && shown.clicked() && mouse::once(&shown.response) {
-            // (held down, the key would show and leave them out over and over)
-            crate::shortcuts::use_up_held_keys(ui.ctx());
-            app.ui.keyword_chips_all = then;
-        }
+    if measuring(ui) {
+        return false;
     }
+    crate::widgets::register_response(widget, shown.response.rect, &shown.response);
+    let clicked = ui.is_enabled() && shown.clicked() && mouse::once(&shown.response);
+    if clicked {
+        // (held down, the key would show and leave them out over and over)
+        crate::shortcuts::use_up_held_keys(ui.ctx());
+    }
+    clicked
 }
 
 /// The tooltip of the capsule of `c`, the whole name, which may be cut short, and how many photos have it; and that count

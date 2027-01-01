@@ -175,7 +175,8 @@ fn header_rect(ui: &mut egui::Ui, title: &str) -> Rect {
 pub fn fold_header(app: &mut LightcraftApp, ui: &mut egui::Ui, id: &str, title: &str) -> bool {
     let (_, r) = ui.allocate_space(vec2(ui.available_width(), 46.0));
     let title = crate::i18n::tr(title);
-    let resp = crate::panels::detail::host::target(ui, ("fold-header", id), r, crate::panels::detail::host::Target::new(title));
+    let mut heading = crate::widgets::heading(ui, r, 2, title);
+    let resp = crate::panels::detail::host::target(&mut heading, ("fold-header", id), r, crate::panels::detail::host::Target::new(title));
     let t = Tokens::get(ui.ctx());
     let open = !app.ui.section_folded(id);
     crate::widgets::announce_disclosure(&resp, true, open, title);

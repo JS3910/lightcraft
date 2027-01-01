@@ -1,9 +1,9 @@
 # Long-running tasks and the activity stack
 
 Everything that takes a while runs off the UI thread and shows up in **one** place: the activity stack in the
-top-left corner under the top bar (issue #345). Each task has a row with its name, a progress bar (a sweep while
-the amount of work isn't known), the count and what it's working on, and ✕ if it can stop. Quitting asks first while
-a task that can stop is running. Agents see the same list through `activity.list` / `activity.cancel`, and
+top-left corner under the top bar, in the grid under its title (issue #345). Each task has a row with its name, a
+progress bar (a sweep while the amount of work isn't known), the count and what it's working on, and ✕ if it can
+stop. Quitting asks first while a task that can stop is running. Agents see the same list through `activity.list` / `activity.cancel`, and
 `ui.inspect` reports it as `activity`.
 
 On macOS a running job the person started also keeps the Mac awake: `Activity::wake_reason` names the oldest such job

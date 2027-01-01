@@ -1,6 +1,6 @@
 //! The activity stack (issue #345): every long-running task in one place, floating in the top-left corner under the
-//! top bar while something runs — a row each with its name, a progress bar, what it is working on, and ✕ for the ones
-//! that can be cancelled. The tasks come from the engine's registry ([`lightcraft_engine::activity`]); ✕ runs
+//! grid's title while something runs — a row each with its name, a progress bar, what it is working on, and ✕ for the
+//! ones that can be cancelled. The tasks come from the engine's registry ([`lightcraft_engine::activity`]); ✕ runs
 //! `activity.cancel` like any other frontend would.
 
 use craft::ui::buttons::{IconButton, Link};
@@ -67,6 +67,26 @@ fn detail_line(t: &TaskInfo) -> String {
     }
 }
 
+/// Where the stack opens.
+#[derive(Clone, Copy, Default)]
+struct Home {
+    /// The bottom of the grid's title, or of the bar in its place, when it was last drawn.
+    title_bottom: Option<f32>,
+    /// The height the stack was last placed at.
+    placed: Option<f32>,
+    /// The user has dragged the stack: it stays where they put it.
+    moved: bool,
+}
+
+fn home_id() -> egui::Id {
+    egui::Id::unique("activity-stack-home")
+}
+
+/// The stack opens below `bottom`, where the grid's title ends, so that it doesn't cover what the title says.
+pub(crate) fn keep_below(ctx: &egui::Context, bottom: f32) {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Home>(home_id()).title_bottom = Some(bottom));
+}
+
 /// Draw the stack (called every frame, after the panels and dialogs).
 pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
     if craft::ui::runtime::measure::active(ctx) {
@@ -90,62 +110,66 @@ pub fn show(app: &mut LightcraftApp, ctx: &egui::Context) {
     let mut cancel = None;
     let mut toggle = false;
     let frame = egui::Frame::NONE.fill(t.chrome).stroke(Stroke::new(1.0, t.field_border)).corner_radius(6).inner_margin(Margin::same(MARGIN));
-    let area_resp = egui::Area::new(egui::Id::unique("activity-stack"))
-        .order(egui::Order::Middle)
-        .default_pos(pos2(8.0, t.top_bar_h + 8.0))
-        .movable(true)
-        .constrain(true)
-        .show(ctx, |ui| {
-            // An area lays out in the size it had last frame, and the scroll area would take that as all the room there
-            // is: the stack would never grow when rows are added. Give it the whole height below its position instead
-            // (the scroll area keeps to `max_scroll_h`).
-            let has_footer = hidden > 0 || (app.activity_expanded && tasks.len() > MAX_ROWS);
-            // the footer (or the frame's margins alone) and the grip strip with its spacing
-            let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
-            let footer_reserve = if has_footer { 44.0 } else { 20.0 } + HANDLE_H + gap.tight;
-            let space_below = (ctx.content_rect().bottom() - ui.cursor().top() - 16.0).max(0.0);
-            // Cap at the true viewport capacity so the stack never claims more height
-            // than the viewport can provide, even when it is shorter than `footer_reserve`.
-            let max_stack_h = (ctx.content_rect().height() - 16.0).max(0.0);
-            let available_h = space_below.clamp(max_stack_h.min(footer_reserve), max_stack_h);
-            ui.set_max_height(available_h);
-            let frame_resp = frame.show(ui, |ui| {
-                let inner = WIDTH - 2.0 * (f32::from(MARGIN) + 1.0);
-                ui.set_width(inner);
-                ui.spacing_mut().item_spacing.y = gap.tight;
-                let mut interactive_hovered = false;
-                // the grip: not a widget, so a drag on it is the area's (moves the stack), never the list's
-                let (grip, _) = ui.allocate_exact_size(vec2(inner, HANDLE_H), Sense::hover());
-                register(ui, "activity:handle", grip);
-                for dy in [-1.5, 1.5] {
-                    let y = grip.center().y + dy;
-                    ui.painter().line_segment([pos2(grip.center().x - 12.0, y), pos2(grip.center().x + 12.0, y)], Stroke::new(1.0, t.text_dim));
-                }
-                let max_scroll_h = (available_h - footer_reserve).max(0.0);
-                egui::ScrollArea::vertical().max_height(max_scroll_h).min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for (i, task) in tasks.iter().take(shown).enumerate() {
-                        if i > 0 {
-                            ui.add_space(gap.stack);
-                        }
-                        let (clicked, hovered) = row_with_hover(ui, &t, task, inner);
-                        if clicked {
-                            cancel = Some(task.id);
-                        }
-                        interactive_hovered |= hovered;
+    let mut home = ctx.data(|d| d.get_temp::<Home>(home_id())).unwrap_or_default();
+    let top = home.title_bottom.unwrap_or_default().max(t.top_bar_h) + 8.0;
+    let mut area = egui::Area::new(egui::Id::unique("activity-stack")).order(egui::Order::Middle).movable(true).constrain(true);
+    if !home.moved && home.placed != Some(top) {
+        area = area.current_pos(pos2(8.0, top));
+        home.placed = Some(top);
+    }
+    let area_resp = area.show(ctx, |ui| {
+        // An area lays out in the size it had last frame, and the scroll area would take that as all the room there
+        // is: the stack would never grow when rows are added. Give it the whole height below its position instead
+        // (the scroll area keeps to `max_scroll_h`).
+        let has_footer = hidden > 0 || (app.activity_expanded && tasks.len() > MAX_ROWS);
+        // the footer (or the frame's margins alone) and the grip strip with its spacing
+        let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
+        let footer_reserve = if has_footer { 44.0 } else { 20.0 } + HANDLE_H + gap.tight;
+        let space_below = (ctx.content_rect().bottom() - ui.cursor().top() - 16.0).max(0.0);
+        // Cap at the true viewport capacity so the stack never claims more height
+        // than the viewport can provide, even when it is shorter than `footer_reserve`.
+        let max_stack_h = (ctx.content_rect().height() - 16.0).max(0.0);
+        let available_h = space_below.clamp(max_stack_h.min(footer_reserve), max_stack_h);
+        ui.set_max_height(available_h);
+        let frame_resp = frame.show(ui, |ui| {
+            let inner = WIDTH - 2.0 * (f32::from(MARGIN) + 1.0);
+            ui.set_width(inner);
+            ui.spacing_mut().item_spacing.y = gap.tight;
+            let mut interactive_hovered = false;
+            // the grip: not a widget, so a drag on it is the area's (moves the stack), never the list's
+            let (grip, _) = ui.allocate_exact_size(vec2(inner, HANDLE_H), Sense::hover());
+            register(ui, "activity:handle", grip);
+            for dy in [-1.5, 1.5] {
+                let y = grip.center().y + dy;
+                ui.painter().line_segment([pos2(grip.center().x - 12.0, y), pos2(grip.center().x + 12.0, y)], Stroke::new(1.0, t.text_dim));
+            }
+            let max_scroll_h = (available_h - footer_reserve).max(0.0);
+            egui::ScrollArea::vertical().max_height(max_scroll_h).min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
+                for (i, task) in tasks.iter().take(shown).enumerate() {
+                    if i > 0 {
+                        ui.add_space(gap.stack);
                     }
-                });
-                if has_footer {
-                    ui.add_space(gap.row);
-                    let text = if hidden > 0 { tr_format!("+{n} more", n = hidden) } else { tr("Show less").to_string() };
-                    let (clicked, hovered) = more_control_with_hover(ui, &t, &text);
-                    toggle = clicked;
+                    let (clicked, hovered) = row_with_hover(ui, &t, task, inner);
+                    if clicked {
+                        cancel = Some(task.id);
+                    }
                     interactive_hovered |= hovered;
                 }
-                interactive_hovered
             });
-            frame_resp.inner
+            if has_footer {
+                ui.add_space(gap.row);
+                let text = if hidden > 0 { tr_format!("+{n} more", n = hidden) } else { tr("Show less").to_string() };
+                let (clicked, hovered) = more_control_with_hover(ui, &t, &text);
+                toggle = clicked;
+                interactive_hovered |= hovered;
+            }
+            interactive_hovered
         });
+        frame_resp.inner
+    });
     let interactive_hovered = area_resp.inner;
+    home.moved |= area_resp.response.dragged();
+    ctx.data_mut(|d| d.insert_temp(home_id(), home));
     if area_resp.response.dragged() {
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
     } else if interactive_hovered {

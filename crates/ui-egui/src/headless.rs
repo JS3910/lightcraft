@@ -357,7 +357,8 @@ pub(crate) fn coverage_run() -> bool {
 }
 
 /// `text`, a number with a decimal point, as a user types it on this machine. The number fields read the
-/// decimal mark of the system's region, so a test that types `12.5` as it stands is refused in Prague or Berlin.
+/// decimal mark of the system's region, and some of them no other, so a test that types `12.5` as it stands can be refused
+/// in Prague or Berlin.
 #[cfg(test)]
 pub(crate) fn typed_decimal(text: &str) -> String {
     let format = craft::i18n::Format::new(&craft::i18n::Region::system(), craft::i18n::Digits::Locale);

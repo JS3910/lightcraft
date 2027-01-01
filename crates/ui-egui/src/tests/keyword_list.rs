@@ -912,7 +912,7 @@ fn each_row_tells_screen_readers_its_place_in_the_whole_list() {
     }
     let tree = h.view.accesskit.as_ref().expect("AccessKit is on");
     let place = |name: &str| {
-        let node = tree.nodes.iter().map(|(_, n)| n).find(|n| n.role() == egui::accesskit::Role::ListItem && n.label() == Some(name));
+        let node = tree.nodes.iter().map(|(_, n)| n).find(|n| n.role() == egui::accesskit::Role::TreeItem && n.label() == Some(name));
         node.map(|n| (n.position_in_set(), n.size_of_set()))
     };
     assert!(keyword_rows(&h).len() < KEYWORDS / 10, "only the rows near the view are built");

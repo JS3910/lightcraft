@@ -18,7 +18,7 @@ use super::{Chip, boxes, group, hold, keys, mouse, note};
 use crate::LightcraftApp;
 use crate::icons::{Icon, paint};
 use crate::theme::Tokens;
-use crate::widgets::{HitArea, measuring, text_button};
+use crate::widgets::{HitArea, measuring};
 
 /// The rows' group for the keyboard.
 const GROUP: &str = "suggestions";
@@ -185,7 +185,7 @@ fn show_placed(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
         members.keep_focus_for(photos);
         let mut clicked = None;
         for p in placed {
-            if p.show(app, ui, selection, members) {
+            if p.show(app, ui, (photos, selection), members) {
                 clicked = Some(p);
             }
         }
@@ -205,16 +205,8 @@ fn show_placed(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId]
 /// photo.
 fn more_or_fewer(app: &mut LightcraftApp, ui: &mut egui::Ui, more: usize) {
     let all = app.ui.keyword_suggestions_all;
-    let label = if all { crate::i18n::tr("Show Fewer").to_owned() } else { crate::i18n::tr_format!("Show {n} More", n = more) };
-    // (one id for both, so the keyboard focus stays on it)
-    let shown = text_button(ui, "keywordSuggestMore", &label, false);
-    if measuring(ui) {
-        return;
-    }
-    crate::widgets::register_response(if all { "kwSuggestFewer" } else { "kwSuggestMore" }, shown.response.rect, &shown.response);
-    if ui.is_enabled() && shown.clicked() && mouse::once(&shown.response) {
-        // (held down, the key would show and leave them out over and over)
-        crate::shortcuts::use_up_held_keys(ui.ctx());
+    let (widget, more) = if all { ("kwSuggestFewer", None) } else { ("kwSuggestMore", Some(more)) };
+    if super::on_photo::fold_button(ui, "keywordSuggestMore", widget, more, None) {
         app.ui.keyword_suggestions_all = !all;
     }
 }
@@ -233,7 +225,8 @@ impl Placed<'_> {
     /// Shows the row as one of `members`: a plus, or a check when every photo of `selection` has the keyword, its name, on
     /// how many photos it is when only on some, and the number key it answers to. True when it is clicked: that gives the
     /// keyword to the photos, or takes it off when they all have it, off those the click before gave it to, else off all.
-    fn show(&self, app: &LightcraftApp, ui: &mut egui::Ui, selection: &[PhotoId], members: &mut group::Members) -> bool {
+    /// `photos` is [`group::photos_key`] of `selection`.
+    fn show(&self, app: &LightcraftApp, ui: &mut egui::Ui, (photos, selection): (u64, &[PhotoId]), members: &mut group::Members) -> bool {
         let Self { row, chip, alone, at: rect } = *self;
         let real = !measuring(ui);
         let generation = app.session.library_generation();
@@ -241,7 +234,7 @@ impl Placed<'_> {
         let area_rect = rect.expand2(vec2(SIDE, 0.0));
         // A different library, selection or active photo is a different input owner: a press begun on this row never lands
         // on the one that takes its place.
-        let owner = egui::Id::unique(("lc-keyword-suggestion", generation, active, selection, &row.keyword));
+        let owner = egui::Id::unique(("lc-keyword-suggestion", photos, &row.keyword));
         let on = chip.is_some_and(Chip::on_all);
         let some = chip.filter(|c| !c.on_all());
         let key = row.key.map(|n| crate::shortcuts::keyword_set_key(n, ui.ctx().os() == egui::os::OperatingSystem::Mac));

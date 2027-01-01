@@ -107,6 +107,18 @@ fn a_name_counts_the_photos_that_have_it() {
     assert!(!has(&h, WAVES) && has(&h, "madeWith:Model|dusk"));
 }
 
+// A LoRA's keyword that is renamed stays in Made with under its new name, with its strength, and is no capsule.
+#[test]
+fn a_renamed_name_stays_in_made_with() {
+    let (mut h, ids) = two_generated();
+    select(&mut h, &ids[..1]);
+    let own = count(&h, "keywordChip:");
+    ask(&mut h, "engine.execute", json!({"command": "keyword.edit", "params": {"keyword": "LORA|waves", "name": "Sea"}}));
+    assert!(has(&h, "madeWith:LORA|Sea") && !has(&h, WAVES));
+    assert_eq!(count(&h, "keywordChip:"), own);
+    assert!(on_screen(&h).contains("(0.5, 0.8)"), "{}", on_screen(&h));
+}
+
 // Edit as Text shows the photographer's own keywords, and emptied it takes only those off. Made with stays under it.
 #[test]
 fn edit_as_text_leaves_the_names_alone() {
@@ -374,6 +386,40 @@ fn strengths_wider_than_the_line_go_under_the_name() {
         assert!(part.expand(0.5).contains_rect(r), "{r:?} is inside {part:?}");
     }
     assert!(harbour.height() > waves.height() && harbour.bottom() <= rome.top() + 0.5 && rome.bottom() <= waves.top() + 0.5);
+}
+
+// Given a photo made with many LoRAs, Made with stops after some lines and says how many names it leaves out; that shows
+// them all for this selection, by keyboard too, and Show Fewer leaves them out again. Another selection's list is short.
+// A few names are all shown.
+#[test]
+fn a_long_list_of_names_stops_after_some_lines() {
+    const MANY: usize = 40;
+    const FEW: usize = 3;
+    let (mut h, ids) = two_selected();
+    let loras = |n: usize| (0..n).map(|i| lora(&format!("style{i:02}"), Some(0.5))).collect::<Vec<_>>();
+    generated(&mut h, ids[0], Recipe { model: "dusk".into(), loras: loras(MANY), ..Recipe::default() });
+    generated(&mut h, ids[1], Recipe { loras: loras(FEW), ..Recipe::default() });
+    select(&mut h, &ids[..1]);
+    let names = |h: &Headless| count(h, "madeWith:");
+    let list = |h: &Headless| rect(h, "field:keywordFilter").top();
+    let (short, at) = (names(&h), list(&h));
+    assert!(short > 1 && short < MANY / 2, "{short} names");
+    assert!(on_screen(&h).contains(&format!("Show {} More", MANY + 1 - short)), "{}", on_screen(&h));
+    click(&mut h, "madeWithMore");
+    assert_eq!(names(&h), MANY + 1);
+    assert!(list(&h) > at && has(&h, "madeWithFewer"));
+    select(&mut h, &ids);
+    assert!(has(&h, "madeWithMore"), "another selection");
+    select(&mut h, &ids[..1]);
+    click(&mut h, "madeWithFewer");
+    assert_eq!((names(&h), list(&h)), (short, at));
+    tab_to(&mut h, "madeWithMore");
+    key(&mut h, "Enter");
+    assert_eq!(names(&h), MANY + 1);
+    assert!(focused(&h, "madeWithFewer").is_some(), "the focus stays on the button");
+    select(&mut h, &ids[1..]);
+    assert_eq!(names(&h), FEW);
+    assert!(!has(&h, "madeWithMore") && !has(&h, "madeWithFewer"));
 }
 
 // A name is underlined under the pointer, and only there.

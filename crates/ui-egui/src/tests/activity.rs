@@ -963,6 +963,35 @@ fn rows_added_later_grow_the_stack() {
     }
 }
 
+/// The stack opens below the grid's title and stays below it when the title grows. Once dragged, it stays where it was put.
+#[test]
+fn the_stack_opens_below_the_grids_title() {
+    let mut h = demo();
+    h.request("engine.execute", json!({"command": "view.squareGrid", "params": {}}), T);
+    let _task = h.app.session.activity.start("export", "Exporting", Cancel::Yes);
+    wait_visible(&mut h);
+    let top = |h: &Headless| h.view.ctx.memory(|m| m.area_rect(egui::Id::unique("activity-stack"))).expect("the stack is drawn").top();
+    assert!(top(&h) >= rect(&h, "grid:title").bottom(), "the title is covered");
+    let opened = top(&h);
+    h.request("engine.execute", json!({"command": "tool.keywordPainter", "params": {"keyword": "beach"}}), T);
+    for _ in 0..3 {
+        h.step();
+    }
+    assert!(top(&h) >= rect(&h, "taggingBar").bottom(), "the tagging bar is covered");
+    let grip = rect(&h, "activity:handle").center();
+    let r = h.request("ui.drag", json!({"x": grip.x, "y": grip.y, "toX": grip.x, "toY": grip.y + 90.0, "steps": 6}), T);
+    assert_eq!(r["ok"], true, "{r}");
+    for _ in 0..4 {
+        h.step();
+    }
+    let dragged = top(&h);
+    assert!(dragged > opened, "{opened} -> {dragged}");
+    crate::panels::activity::keep_below(&h.view.ctx, 1.0);
+    h.step();
+    h.step();
+    assert_eq!(top(&h), dragged, "it left the place it was dragged to");
+}
+
 /// Verify that dragging the activity stack moves the panel across frames and respects viewport constraints.
 #[test]
 fn activity_stack_area_is_movable() {

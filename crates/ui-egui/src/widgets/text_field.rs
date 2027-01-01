@@ -176,6 +176,15 @@ pub(crate) fn typing(ctx: &egui::Context) -> bool {
     }
 }
 
+/// Esc in the field `widget` that answered `r`: also when its text was left as it was, which the field reports as no ending
+/// (the runtime holds the Esc for the focused stop).
+pub(crate) fn escaped(ctx: &egui::Context, r: &TextFieldResponse, widget: &str) -> bool {
+    r.cancelled() || {
+        let field = id(widget);
+        crate::shortcuts::take_focused_cancel(ctx, |rec| rec.stop.id == field || rec.stop.root == field)
+    }
+}
+
 /// Whether the field registered as `widget` has the keyboard focus now.
 pub(crate) fn focused(ctx: &egui::Context, widget: &str) -> bool {
     has_focus(ctx, id(widget))

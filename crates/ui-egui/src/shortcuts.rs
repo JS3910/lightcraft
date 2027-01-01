@@ -1220,11 +1220,20 @@ pub(crate) fn finish_deferred(app: &mut LightcraftApp, ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-/// While photos are tagged by clicking, an Escape that the text field with the cursor had no use for, with nothing changed
-/// in it to give back, leaves the field: the next one ends tagging. The field has read its keys by now.
+/// An Escape that the text field with the cursor had no use for, with nothing changed in it to give back, leaves the field,
+/// and does nothing else: the next one is the window's. The field has read its keys by now. Dialogs, prompts and menus, and
+/// the box a face is named in, have an Escape of their own.
 fn leave_unchanged_field(app: &LightcraftApp, ctx: &egui::Context) {
     use craft::ui::runtime::keys::{Intent, intents_of};
-    if crate::panels::keywords::tagging::clicking(app).is_none() || app.ui.dialog.is_some() || menu_open(ctx) {
+    if app.ui.dialog.is_some()
+        || app.ui.name_edit.is_some()
+        || app.ui.card_name.is_some()
+        || app.recording_shortcut.is_some()
+        || crate::panels::notices::blocks_input(app)
+        || crate::panels::library_problem::blocks_dialog_input(app)
+        || crate::library_open::blocks_input(app)
+        || menu_open(ctx)
+    {
         return;
     }
     if let Some(rec) = craft::ui::runtime::focus::focused_rec(ctx).filter(|rec| rec.stop.text)

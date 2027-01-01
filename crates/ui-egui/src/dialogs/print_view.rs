@@ -149,7 +149,7 @@ fn number(ui: &mut Ui, spec: NumberSpec<'_>, value: f64) -> Option<f64> {
         .range(range)
         .step(step)
         .commit_decimals(decimals)
-        .fixed_decimals(decimals)
+        .codec(crate::widgets::decimal_codec(ui, decimals, true))
         .unit(unit.to_owned())
         .show_at(ui, rect);
     if measuring(ui) {

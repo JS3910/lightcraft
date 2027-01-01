@@ -909,6 +909,9 @@ pub struct UiState {
     /// many lines that takes (Show N More was clicked, or a keyword just added would be hidden). Another selection's list is short again.
     #[serde(skip)]
     pub keyword_chips_all: Option<u64>,
+    /// The same for Made with: every name of this selection is shown.
+    #[serde(skip)]
+    pub keyword_made_with_all: Option<u64>,
     /// The keywords just added to the selection, until its list is drawn: it opens when one would be hidden.
     #[serde(skip)]
     pub keywords_just_added: Option<crate::panels::keywords::JustAdded>,
@@ -940,6 +943,10 @@ pub struct UiState {
     /// A keyword All Keywords scrolls to next frame (`ui.revealWidget`), once.
     #[serde(skip)]
     pub keyword_list_reveal: Option<String>,
+    /// The keyword the Delete Keyword question, asked from All Keywords, has just deleted, until the list is drawn: it
+    /// moves the focus on when that was on the keyword's row.
+    #[serde(skip)]
+    pub keyword_list_deleted: Option<String>,
     /// A keyword being dragged in All Keywords (onto another to nest it).
     #[serde(skip)]
     pub dragging_keyword: Option<String>,
@@ -1377,6 +1384,7 @@ impl Default for UiState {
             keyword_painter_text: String::new(),
             keyword_painter_started: String::new(),
             keyword_chips_all: None,
+            keyword_made_with_all: None,
             keywords_just_added: None,
             folded_sections: Vec::new(),
             keyword_suggestions_all: false,
@@ -1386,6 +1394,7 @@ impl Default for UiState {
             keyword_list_open: Vec::new(),
             keyword_list_selected: None,
             keyword_list_reveal: None,
+            keyword_list_deleted: None,
             dragging_keyword: None,
             info_overlay: InfoOverlay::Off,
             brief_info: BriefInfo::default(),

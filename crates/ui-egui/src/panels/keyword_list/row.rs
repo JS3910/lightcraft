@@ -106,13 +106,16 @@ pub(super) fn show(
         app.ui.dragging_keyword = None;
     }
     drop_target(app, ui, rect, r.path);
+    // (the other controls are inside the row's item for a screen reader, not items of the tree themselves)
+    let parts = egui::UiBuilder::new().id_salt(("keyword-row-parts", r.path)).max_rect(rect).accessibility_parent(resp.id);
+    let parts = &mut ui.new_child(parts);
     let part =
         |n: f32| Rect::from_min_size(pos2(rect.left() + EDGE + r.depth as f32 * list.indent + n * TARGET, rect.top()), vec2(TARGET, rect.height()));
     let mut step = resp.step;
     if r.has_children {
-        step = drawn.triangle(app, ui, part(0.0), next).or(step);
+        step = drawn.triangle(app, parts, part(0.0), next).or(step);
     }
-    step = drawn.tick(app, ui, part(1.0), next).or(step);
+    step = drawn.tick(app, parts, part(1.0), next).or(step);
     // (a tick box that waits for a photo lets the pointer through to the row)
     let over_waiting = !list.can_tick() && ui.rect_contains_pointer(part(1.0));
     if resp.space && list.can_tick() {
@@ -121,7 +124,7 @@ pub(super) fn show(
         drawn.give_or_take(app);
     }
     let lit = resp.hovered() || next.focused == Some(resp.id);
-    let (right, shows, over_count) = drawn.end(app, ui, lit, next);
+    let (right, shows, over_count) = drawn.end(app, parts, lit, next);
     let name = Rect::from_min_max(pos2(part(2.0).left() + NAME_GAP, rect.top()), pos2(right - NAME_GAP, rect.bottom()));
     let over_mark = drawn.name(ui, name, picked);
     let resp = if over_count || over_mark || over_waiting { resp } else { resp.on_hover_text(hover_path(r.path)) };

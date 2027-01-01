@@ -627,13 +627,25 @@ impl Caches {
             }
         }
     }
+    /// A key for `selection`, which the callers compare and make ids from. They ask for it many times a frame: it is made
+    /// of all the photos once, and then kept with them.
+    pub(crate) fn selection_key(&mut self, selection: &[lightcraft_catalog::PhotoId]) -> u64 {
+        match &self.selection_key {
+            Some((photos, key)) if photos == selection => *key,
+            _ => {
+                let key = key_of(selection);
+                self.selection_key = Some((selection.to_vec(), key));
+                key
+            }
+        }
+    }
     /// The selection's keywords, its own and those of Made with.
     pub(crate) fn keyword_chips(
         &mut self,
         cat: &lightcraft_catalog::Catalog,
         selection: &[lightcraft_catalog::PhotoId],
     ) -> std::sync::Arc<Vec<panels::keywords::Chip>> {
-        let key = key_of(selection);
+        let key = self.selection_key(selection);
         match &mut self.keyword_chips {
             Some((r, k, c)) if *k == key && still_right(cat, *r, READS_KEYWORDS) => {
                 *r = cat.revision;
@@ -652,7 +664,7 @@ impl Caches {
         cat: &lightcraft_catalog::Catalog,
         selection: &[lightcraft_catalog::PhotoId],
     ) -> std::sync::Arc<panels::keywords::MadeWith> {
-        let key = key_of(selection);
+        let key = self.selection_key(selection);
         match &mut self.made_with {
             // (GEAR: the strengths of the LoRAs)
             Some((r, k, m)) if *k == key && still_right(cat, *r, READS_FILTER_VALUES) => {
@@ -670,7 +682,7 @@ impl Caches {
     /// How many photos the selection is: each once, those the library has (what the Keywording
     /// box's "N of M" counts).
     pub(crate) fn selected_photos(&mut self, cat: &lightcraft_catalog::Catalog, selection: &[lightcraft_catalog::PhotoId]) -> usize {
-        let key = key_of(selection);
+        let key = self.selection_key(selection);
         match &mut self.selected_photos {
             Some((r, k, n)) if *k == key && still_right(cat, *r, READS_NO_DEVELOP) => {
                 *r = cat.revision;
@@ -689,7 +701,7 @@ impl Caches {
         cat: &lightcraft_catalog::Catalog,
         selection: &[lightcraft_catalog::PhotoId],
     ) -> std::sync::Arc<Vec<panels::keywords::Group>> {
-        let key = key_of(selection);
+        let key = self.selection_key(selection);
         match &mut self.keyword_groups {
             Some((r, k, g)) if *k == key && still_right(cat, *r, READS_KEYWORDS) => {
                 *r = cat.revision;
@@ -709,7 +721,7 @@ impl Caches {
         cat: &lightcraft_catalog::Catalog,
         selection: &[lightcraft_catalog::PhotoId],
     ) -> std::sync::Arc<panels::keyword_list::Ticks> {
-        let key = key_of(selection);
+        let key = self.selection_key(selection);
         match &mut self.keyword_ticks {
             Some((r, k, t)) if *k == key && still_right(cat, *r, READS_KEYWORDS) => {
                 *r = cat.revision;

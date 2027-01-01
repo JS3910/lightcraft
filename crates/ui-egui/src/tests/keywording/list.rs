@@ -249,9 +249,34 @@ fn a_row_and_its_tick_say_the_keywords_own_name_first() {
         h.app.ui.settings.keyword_chips = shown;
         h.settle(SETTLE);
         let tree = tree(&mut h);
-        for (role, name) in [(Role::ListItem, "b, in a"), (Role::CheckBox, "Add b, in a to the selected photos (2)")] {
+        for (role, name) in [(Role::TreeItem, "b, in a"), (Role::CheckBox, "Add b, in a to the selected photos (2)")] {
             assert!(tree.iter().any(|n| n.role() == role && n.label() == Some(name)), "{shown:?}: no {name}");
         }
+    }
+}
+
+/// A screen reader gets a tree called All Keywords: each row is an item of it, with its level and, when it holds keywords,
+/// whether it is open, and the row's triangle, tick box and arrow are inside that item.
+#[test]
+fn the_list_is_a_tree_to_a_screen_reader() {
+    let (mut h, _) = with_levels();
+    h.app.ui.keyword_list_open.push("a".to_owned());
+    h.settle(SETTLE);
+    tab_to(&mut h, "keywordRow:");
+    let said = h.request("ui.accessibility", json!({}), SETTLE)["result"].clone();
+    let nodes = said["nodes"].as_array().expect("the tree");
+    assert_eq!(nodes[said["focus"].as_u64().unwrap() as usize]["name"], "a", "the row with the focus");
+    let found = h.request("ui.accessibility", json!({"filter": "B, in"}), SETTLE)["result"]["nodes"].clone();
+    assert!(found.as_array().unwrap().iter().all(|n| n.to_string().contains("b, in a")) && found[0]["role"] == "TreeItem", "{found}");
+    let inside = |node: &serde_json::Value| node["parent"].as_u64().map(|at| &nodes[at as usize]);
+    let item = |name: &str| nodes.iter().find(|n| n["role"] == "TreeItem" && n["name"] == name).unwrap_or_else(|| panic!("no row {name}"));
+    for (name, level, open) in [("a", 1, json!(true)), ("b, in a", 2, json!(false)), ("aa", 1, json!(null))] {
+        let row = item(name);
+        assert_eq!((&row["level"], &row["expanded"]), (&json!(level), &open), "{name}");
+        let tree = inside(row).unwrap();
+        assert_eq!((&tree["role"], &tree["name"]), (&json!("Tree"), &json!("All Keywords")), "{name}");
+        let controls = nodes.iter().filter(|n| inside(n).is_some_and(|p| p["id"] == row["id"])).count();
+        assert_eq!(controls, if open.is_null() { 2 } else { 3 }, "{name}");
     }
 }
 
@@ -269,14 +294,14 @@ fn without_a_photo_the_ticks_are_unavailable() {
             .find(|n| n.role() == role && n.label() == Some(name) && (role == Role::CheckBox || n.level().is_some()))
             .unwrap_or_else(|| panic!("no {name}"))
     };
-    assert_eq!(node(&mut h, Role::ListItem, "beach").toggled(), Some(Toggled::True));
-    assert_eq!(node(&mut h, Role::ListItem, "Weddings").toggled(), Some(Toggled::Mixed));
-    assert_eq!(node(&mut h, Role::ListItem, "aa").toggled(), Some(Toggled::False));
-    assert_eq!(node(&mut h, Role::ListItem, "a").is_expanded(), Some(false));
+    assert_eq!(node(&mut h, Role::TreeItem, "beach").toggled(), Some(Toggled::True));
+    assert_eq!(node(&mut h, Role::TreeItem, "Weddings").toggled(), Some(Toggled::Mixed));
+    assert_eq!(node(&mut h, Role::TreeItem, "aa").toggled(), Some(Toggled::False));
+    assert_eq!(node(&mut h, Role::TreeItem, "a").is_expanded(), Some(false));
     assert!(!node(&mut h, Role::CheckBox, "Add aa to the selected photos (2)").is_disabled());
     select(&mut h, &[]);
     assert!(node(&mut h, Role::CheckBox, "Keyword aa").is_disabled());
-    let row = node(&mut h, Role::ListItem, "aa");
+    let row = node(&mut h, Role::TreeItem, "aa");
     assert_eq!((row.toggled(), row.description()), (None, Some("Select photos to use the tick boxes")));
     // (from the filter past New Keyword; Delete Keyword waits for a picked one)
     ask(&mut h, "ui.clickWidget", json!({"id": "field:keywordFilter"}));

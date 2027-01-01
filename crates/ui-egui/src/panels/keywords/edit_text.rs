@@ -146,7 +146,7 @@ pub(crate) fn settle_text_edit(app: &mut LightcraftApp, ctx: &egui::Context) {
         return;
     }
     let Some(mut edit) = ctx.data(|d| d.get_temp::<EnterEdit>(enter_id())) else { return };
-    let selection = crate::key_of(app.session.selected());
+    let selection = app.caches.selection_key(&app.session.selected());
     let others = !edit.is_for(app, selection);
     let hidden = edit.drawn != ctx.cumulative_frame_nr();
     if !others && (!hidden || edit.refused.is_some()) {
@@ -218,7 +218,7 @@ pub(super) fn open_button(app: &mut LightcraftApp, ui: &mut egui::Ui, selection:
         edited: false,
         start,
         ids: selection.iter().filter(|id| seen.insert(**id)).map(|id| id.0).collect(),
-        selection: crate::key_of(selection),
+        selection: app.caches.selection_key(selection),
         changes: app.selection_changes(),
         library: app.session.library_generation(),
         refused: None,
@@ -265,7 +265,8 @@ pub(super) fn edit_box(app: &mut LightcraftApp, ui: &mut egui::Ui, selection: &[
     let Some(mut edit) = ui.data(|d| d.get_temp::<EnterEdit>(enter_id())) else { return };
     // (a box of other photos is only drawn: the end of the pass closes it; so is the copy in an offscreen frame, which has
     // no cursor in it)
-    let live = !measuring(ui) && !app.drawing_offscreen && edit.is_for(app, crate::key_of(selection));
+    let of = app.caches.selection_key(selection);
+    let live = !measuring(ui) && !app.drawing_offscreen && edit.is_for(app, of);
     if live && !edit.edited {
         let now = std::sync::Arc::clone(&app.caches.made_with(&app.session.catalog, selection).own);
         if !std::sync::Arc::ptr_eq(&now, &edit.start) {
@@ -347,11 +348,7 @@ fn draw(ui: &mut egui::Ui, edit: &mut EnterEdit, photos: usize, live: bool) -> D
         .begin_edit(live && !edit.begun)
         .show(ui);
     // (an Esc with nothing typed is one the field leaves)
-    let cancelled = live
-        && (r.cancelled() || {
-            let field = crate::text_field::id(ENTER_FIELD);
-            crate::shortcuts::take_focused_cancel(ui.ctx(), |rec| rec.stop.id == field || rec.stop.root == field)
-        });
+    let cancelled = live && crate::text_field::escaped(ui.ctx(), &r, ENTER_FIELD);
     if live {
         if edit.text != before {
             edit.edited = true;

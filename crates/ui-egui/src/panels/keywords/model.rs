@@ -201,9 +201,9 @@ pub(super) enum Line {
 }
 
 /// The box shows this many lines of a long list (then "Show N More")…
-const LINES: usize = 8;
+pub(super) const LINES: usize = 8;
 /// …but a list only this many lines longer is shown whole: "Show 1 More" saves nothing.
-const SLACK: usize = 2;
+pub(super) const SLACK: usize = 2;
 
 /// Whether the chip at `at` of group `group` is on one of `lines`.
 pub(super) fn is_shown(lines: &[Line], group: usize, at: usize) -> bool {

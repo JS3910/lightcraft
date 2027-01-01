@@ -580,11 +580,15 @@ fn a_held_escape_ends_one_thing() {
     assert_eq!((h.app.session.tagging(), focused(&h).as_deref()), (None, Some("button:keywordPaint")), "tagging");
 }
 
-/// With the cursor in a field where nothing was typed, the first Esc leaves the field and the next ends tagging.
+/// With the cursor in a field where nothing was typed, the first Esc leaves the field and does nothing else. The next ends
+/// tagging.
 #[test]
 fn escape_leaves_an_unchanged_field_and_then_ends_tagging() {
     for field in ["field:keyword", "field:keywordFilter"] {
         let (mut h, _) = two_selected();
+        click(&mut h, field);
+        key(&mut h, "Escape");
+        assert_eq!((focused(&h), h.app.session.selection.ids.len()), (None, 2), "{field}, not tagging");
         start(&mut h, "Weddings");
         click(&mut h, field);
         assert_eq!(focused(&h).as_deref(), Some(field));

@@ -69,7 +69,7 @@ struct KeywordControl {
 
 impl Component for KeywordControl {
     const ROLE: Role = Role::BUTTON;
-    const ALT_ROLES: &'static [Role] = &[Role::LIST_ITEM, Role::CHECK_BOX];
+    const ALT_ROLES: &'static [Role] = &[Role::TREE_ITEM, Role::CHECK_BOX];
     const PARTS: bool = false;
     type Style = ControlStyle;
     type Output = ControlOutput;
@@ -121,7 +121,7 @@ impl Component for KeywordControl {
     fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
         match self.face {
             Face::Row { place, .. } => {
-                access.role(Role::LIST_ITEM).position(place);
+                access.role(Role::TREE_ITEM).position(place);
                 if let Some(level) = place.level {
                     access.level(level);
                 }

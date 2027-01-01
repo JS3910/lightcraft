@@ -21,7 +21,8 @@
 - Suggestions stay where they are while you click them, and a second click takes back the first. They no longer offer the
   names of models, LoRAs and embeddings read from generated pictures.
 - What an image generator made a picture with stands apart from your own keywords, under **Made with**: the model, each LoRA
-  with its strength and the embeddings. A click on a name shows all photos with it.
+  with its strength and the embeddings. A click on a name shows all photos with it, and a long list is shortened with
+  **Show More**. A name you rename stays there under its new name, and new pictures made with it get that one.
 - **Tag Photos by Clicking** is the former keyword painter: choose a keyword, press **Start**, and every photo you click in
   the grid gets it, or loses it when it has it. A bar above the grid says that tagging is on, and photos that have the
   keyword carry a check. Tagging waits while you are outside the grid; **Stop** or Esc in the grid ends it.
@@ -36,6 +37,15 @@
 - After a mouse click in the panel the arrow keys still move between photos, a double-click counts as one click, and what
   you clicked stays under the pointer. With the keyboard, Tab goes from group to group and the arrow keys move inside one.
 - Holding Esc down ends one thing, as a short press does, anywhere in the app.
+- After a keyword is deleted in All Keywords by keyboard, the keyboard focus goes to the next one; Return picks it.
+  **Delete Keyword…** in the left sidebar asks first, as the one in All Keywords does.
+- A screen reader reads All Keywords as a tree, and the titles of the panels and their sections as headings.
+- In the light themes the stars, the pick flag and the edited mark on thumbnails are light, as the other marks on photos are,
+  and can be read.
+- Esc in a text field you have not changed leaves the field.
+- The list of running tasks opens under the grid's title and no longer covers it.
+- Number fields in dialogs take a comma or a point as the decimal mark, whatever your system writes.
+- In a big library, giving a photo a keyword no longer makes the app count all keywords again.
 
 ### Delete from Disk no longer erases very large files on Windows
 - A file larger than the Recycle Bin of its drive may hold was erased for good and reported as moved to the bin. It

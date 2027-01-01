@@ -124,7 +124,7 @@ pub(super) fn num(ui: &mut egui::Ui, spec: &lightcraft_develop::ControlSpec, val
         .step(spec.step)
         .snap_typed(true)
         .commit_decimals(spec.decimals as usize)
-        .fixed_decimals(spec.decimals as usize)
+        .codec(crate::widgets::decimal_codec(ui, spec.decimals as usize, true))
         .show_at(ui, number_rect);
     register(format!("sliderValue:{}", spec.id), &field.response);
     register(format!("sliderField:{}", spec.id), &field.response);

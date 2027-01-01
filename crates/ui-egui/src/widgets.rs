@@ -513,6 +513,28 @@ pub fn typed_value(spec: &ControlSpec, text: &str) -> Option<f64> {
     Some(((v / step).round() * step).clamp(spec.min, spec.max))
 }
 
+/// How a number field with `decimals` places reads and writes: in the region's format, every place written when `fixed`.
+/// In a field with decimals a single `,` or `.` is the decimal mark whatever the region's is, as the sliders take it
+/// ([`typed_value`]); more of them are read as the region groups digits.
+pub(crate) fn decimal_codec(ui: &Ui, decimals: usize, fixed: bool) -> craft::behavior::NumberCodec {
+    decimals_as_in(craft::ui::runtime::env::Env::of(ui).units().reader(None), decimals, fixed)
+}
+
+/// [`decimal_codec`] for the region `region` reads.
+fn decimals_as_in(region: craft::behavior::Reader, decimals: usize, fixed: bool) -> craft::behavior::NumberCodec {
+    use craft::behavior::{NumberCodec, Reader};
+    let codec = if decimals == 0 {
+        NumberCodec::new(region, 0)
+    } else {
+        NumberCodec::new(Reader::new().decimal(region.decimal_separator()), decimals).or_parse(move |text| {
+            let marks = text.chars().filter(|c| matches!(c, ',' | '.')).count();
+            let number = if marks == 1 { text.trim().replace(',', ".").parse().ok() } else { region.read(text, None).ok() };
+            number.filter(|number: &f64| number.is_finite())
+        })
+    };
+    if fixed { codec.fixed() } else { codec }
+}
+
 /// A slider's value as shown next to its label.
 pub(crate) fn shown_value(spec: &ControlSpec, v: f64) -> String {
     let shown = if spec.id == "wb.temp" { format!("{v:.0}") } else { spec.format(v).replace("+0.00", "0").replace("-0.00", "0") };
@@ -543,6 +565,22 @@ pub(crate) fn announce_disclosure(resp: &egui::Response, enabled: bool, expanded
     resp.ctx.accesskit_node_builder(resp.id, |node| node.set_expanded(expanded));
 }
 
+/// A heading of `level` called `title` (translated) in `rect`, for a title that is a button too: what is shown in the
+/// [`Ui`] it gives is inside the heading for a screen reader, which goes from heading to heading and finds the button.
+pub(crate) fn heading(ui: &mut Ui, rect: Rect, level: usize, title: &str) -> Ui {
+    let heading = egui::UiBuilder::new().id_salt(("heading", title)).max_rect(rect);
+    let heading = ui.new_child(heading.accessibility_role(egui::accesskit::Role::Heading).accessibility_label(title));
+    let shown = rect.intersect(ui.clip_rect());
+    heading.ctx().accesskit_node_builder(heading.unique_id(), |node| {
+        node.set_level(level);
+        if shown.is_positive() {
+            let [x0, y0, x1, y1] = [shown.left(), shown.top(), shown.right(), shown.bottom()].map(f64::from);
+            node.set_bounds(egui::accesskit::Rect { x0, y0, x1, y1 });
+        }
+    });
+    heading
+}
+
 /// Radius of the dot after the title of a section that holds changes.
 pub(crate) const EDITED_DOT_RADIUS: f32 = 3.0;
 
@@ -556,7 +594,8 @@ pub fn section_header(ui: &mut Ui, id: &str, title: &str, open: bool, enabled: O
     let font = Tokens::role(ui, TypeRole::Title);
     let w = ui.available_width();
     let (_, r) = ui.allocate_space(vec2(w, 52.0));
-    let resp = HitArea::new(title.to_string(), ui.scope_id().with(("section", id))).widget(format!("section:{id}")).expanded(open).show_at(ui, r);
+    let owner = ui.scope_id().with(("section", id));
+    let resp = HitArea::new(title.to_string(), owner).widget(format!("section:{id}")).expanded(open).show_at(&mut heading(ui, r, 3, title), r);
     let p = ui.painter();
     if ui.rect_contains_pointer(r) {
         p.rect_filled(r, 0.0, t.chrome.gamma_multiply(1.06));
@@ -637,7 +676,8 @@ pub fn flyout_row(ui: &mut Ui, id: &str, title: &str, icon: Icon, open: bool) ->
     let w = ui.available_width();
     let (_, outer) = ui.allocate_space(vec2(w, 40.0));
     let r = Rect::from_min_max(pos2(outer.left() + 16.0, outer.top() + 4.0), pos2(outer.right() - 16.0, outer.bottom() - 4.0));
-    let resp = HitArea::new(title.to_string(), ui.scope_id().with(("flyout", id))).widget(format!("flyout:{id}")).expanded(open).show_at(ui, r);
+    let owner = ui.scope_id().with(("flyout", id));
+    let resp = HitArea::new(title.to_string(), owner).widget(format!("flyout:{id}")).expanded(open).show_at(&mut heading(ui, r, 4, title), r);
     let p = ui.painter();
     p.rect_filled(r, 4.0, if resp.hovered() { t.hover.gamma_multiply(0.8) } else { t.inset });
     let tile = Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 4.0), vec2(r.height() - 8.0, r.height() - 8.0));
@@ -1042,6 +1082,37 @@ mod tests {
         let damaged = preview_only_explanation("corrupt raw data: bad strip");
         assert_ne!(damaged, preview_only_explanation("bad strip"));
         assert!(damaged.contains("bad strip") && !damaged.contains("variant") && !damaged.contains("corrupt raw data"), "{damaged}");
+    }
+
+    /// Typed numbers mean the same in a region that writes 1,234.5 and in one that writes 1.234,5: one mark in a field
+    /// with decimals is the decimal mark, more are read the region's way, and a whole number's marks group its digits.
+    #[test]
+    fn a_number_is_read_with_either_decimal_mark_and_with_grouped_digits() {
+        use craft::behavior::{Codec, Reader};
+        for (point, group) in [('.', ','), (',', '.')] {
+            let read = |decimals: usize, text: &str| {
+                // (written the first region's way)
+                let text: String = text
+                    .chars()
+                    .map(|c| {
+                        if c == '.' {
+                            point
+                        } else if c == ',' {
+                            group
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                let codec = decimals_as_in(Reader::new().decimal(point).group(group), decimals, true);
+                codec.parse(&text, &None).ok().flatten()
+            };
+            assert_eq!([read(0, "2048"), read(0, "2,048")], [Some(2048.0); 2], "{point}");
+            assert_eq!([read(2, "0.97"), read(2, "0,97")], [Some(0.97); 2], "{point}");
+            assert_eq!([read(2, "1,234.5"), read(2, "1234.5")], [Some(1234.5); 2], "{point}");
+            assert_eq!(read(2, "1,234,567"), Some(1_234_567.0), "{point}");
+            assert_eq!(read(2, "1.2.3"), None, "{point}");
+        }
     }
 
     #[test]

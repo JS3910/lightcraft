@@ -934,8 +934,9 @@ fn manual_block(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &lightcraft_devel
     block(ui, |ui| {
         let title = crate::i18n::tr("Manual Adjustments");
         let (_, row) = ui.allocate_space(egui::vec2(ui.available_width(), 28.0));
-        let fold =
-            crate::widgets::HitArea::new(title, ui.scope_id().with("crop-manual-fold")).widget("section:cropManual").expanded(open).show_at(ui, row);
+        let owner = ui.scope_id().with("crop-manual-fold");
+        let mut heading = crate::widgets::heading(ui, row, 3, title);
+        let fold = crate::widgets::HitArea::new(title, owner).widget("section:cropManual").expanded(open).show_at(&mut heading, row);
         let painter = ui.painter();
         let chevron = egui::Rect::from_center_size(egui::pos2(row.left() + 7.0, row.center().y), egui::vec2(14.0, 14.0));
         crate::icons::paint(painter, chevron, if open { Icon::ChevronDown } else { Icon::ChevronRight }, t.icon);

@@ -72,6 +72,11 @@ fn cull_controls_edit_the_real_draft_then_confirm_and_reopen() {
     h.app.run("dialog.cull", json!({})).unwrap();
     settle(&mut h);
     assert_eq!(draft(&h), (0.0, true, 1800.0, 1.0));
+    // either decimal mark, whatever the region writes
+    for (text, similarity) in [("0.96", 0.96), ("0,97", 0.97), ("1.0", 1.0), ("0,875", 0.875), ("1,0", 1.0)] {
+        type_value(&mut h, "field:cullSimilar", text);
+        assert_eq!(draft(&h).3, similarity, "{text}");
+    }
     click(&mut h, "check:cullPick");
     type_value(&mut h, "field:cullSimilar", "0");
     assert_eq!(draft(&h).3, 0.0);

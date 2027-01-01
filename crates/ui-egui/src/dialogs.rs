@@ -1960,7 +1960,7 @@ fn decimal_number(ui: &mut egui::Ui, name: &str, label: &str, value: &mut f32, r
         .range(range)
         .step(step)
         .commit_decimals(decimals)
-        .fixed_decimals(decimals)
+        .codec(crate::widgets::decimal_codec(ui, decimals, true))
         .show_at(ui, rect);
     if ui.is_sizing_pass() || craft::ui::runtime::measure::active(ui.ctx()) {
         return;
@@ -2440,7 +2440,7 @@ fn move_keyword_body(ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dialog) {
 
 /// The body of the DeleteKeyword dialog.
 fn delete_keyword_body(ui: &mut egui::Ui, t: &Tokens, dlg: &mut Dialog) {
-    let Dialog::DeleteKeyword { keyword, count } = dlg else { return };
+    let Dialog::DeleteKeyword { keyword, count, .. } = dlg else { return };
     let name = keyword.replace('|', " › ");
     ui.label(crate::i18n::tr_format!("Delete the keyword “{name}”?", name = name));
     ui.label(

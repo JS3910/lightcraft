@@ -43,7 +43,7 @@ fn number(ui: &mut egui::Ui, id: &str, label: &str, value: &mut f32, similarity:
             .step(step)
             .snap_typed(true)
             .commit_decimals(decimals)
-            .fixed_decimals(decimals)
+            .codec(crate::widgets::decimal_codec(ui, decimals, true))
             .show_at(ui, rect);
         register(ui, &format!("value:{id}"), &shown.response);
         register(ui, id, &slider.response);

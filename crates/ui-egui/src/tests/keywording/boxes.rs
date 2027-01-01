@@ -398,7 +398,7 @@ fn heading(tree: &[egui::accesskit::Node]) -> &egui::accesskit::Node {
     tree.iter().find(|n| n.role() == egui::accesskit::Role::Heading && n.label().is_some_and(|l| l.starts_with("On "))).expect("the heading")
 }
 
-// Screen readers hear the first box's title as a heading and the others as titles that fold, open or shut.
+// Screen readers hear every box's title as a heading. Those that fold have a button in them that says open or shut.
 #[test]
 fn the_boxes_titles_say_what_they_are() {
     let (mut h, _) = two_selected();
@@ -407,8 +407,9 @@ fn the_boxes_titles_say_what_they_are() {
     let title = heading(&tree);
     assert_eq!((title.label(), title.description()), (Some("On 2 Selected Photos"), None));
     for (title, open) in [("Your Keyword Set", true), ("Suggestions", true), ("Tag Photos by Clicking", false), ("All Keywords", true)] {
-        let node = tree.iter().find(|n| n.label() == Some(title) && n.role() != egui::accesskit::Role::Label);
+        let node = tree.iter().find(|n| n.label() == Some(title) && n.is_expanded().is_some());
         assert_eq!(node.unwrap_or_else(|| panic!("no {title}")).is_expanded(), Some(open), "{title}");
+        assert!(tree.iter().any(|n| n.label() == Some(title) && n.role() == egui::accesskit::Role::Heading), "{title} is a heading");
     }
 }
 

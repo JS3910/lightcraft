@@ -110,12 +110,12 @@ fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     }
     let fid = egui::Id::unique(FILTER);
     let mut filter: String = ui.data(|d| d.get_temp(fid)).unwrap_or_default();
-    ui.horizontal(|ui| {
+    let filter_field = ui.horizontal(|ui| {
         ui.add_space(crate::widgets::PANEL_LEFT);
         // The field and its real neighboring actions share the SDK's focus ownership.
         // Porting the filter alone strands Tab in the SDK before the native buttons.
         let width = ui.available_width() - 82.0;
-        live_filter(ui, &mut filter, width);
+        let field = live_filter(ui, &mut filter, width);
         // a new keyword goes inside the picked one
         if header_action(ui, "keywordList:create", Icon::Plus, "New Keyword…", None) {
             app.ui.dialog = Some(create_dialog(app));
@@ -125,12 +125,16 @@ fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         if header_action(ui, "keywordList:delete", Icon::Trash, "Delete Keyword from Library…", why_not)
             && let Some(k) = picked
         {
-            app.ui.dialog = Some(delete_dialog(app, &k));
+            app.ui.dialog = Some(delete_dialog(app, &k, true));
         }
+        field
     });
     ui.data_mut(|d| d.insert_temp(fid, filter.clone()));
     ui.add_space(gap.stack);
     let (flat, rows) = app.caches.keyword_rows(&app.session.catalog, &filter, &app.ui.keyword_list_open);
+    if !measuring(ui) {
+        focus_after_deletion(app, ui.ctx(), (&flat, &rows), filter_field.inner);
+    }
     if rows.is_empty() {
         let none = if filter.trim().is_empty() { "No keywords yet" } else { "No keywords match" };
         ui.horizontal(|ui| {
@@ -145,6 +149,36 @@ fn list(app: &mut LightcraftApp, ui: &mut egui::Ui) {
         show_rows(app, ui, (&flat, &rows), &selection, can_fold);
     }
     ui.add_space(gap.item);
+}
+
+/// When the keyword of the row used last has just been deleted through the question, moves the focus to the row now in its
+/// place, with no row left to the filter (`filter`). Else the focus would be nowhere, and the next Delete the photo's.
+fn focus_after_deletion(app: &mut LightcraftApp, ctx: &egui::Context, (flat, rows): (&Flat, &[Shown]), filter: egui::Id) {
+    // (the question, as it closes, may take the focus once more after the list was drawn without the row)
+    const PASSES: u8 = 4;
+    let deleted = app.ui.keyword_list_deleted.take();
+    let mut held = Held::get(ctx);
+    let in_time = ctx.cumulative_pass_nr() <= held.pass.saturating_add(u64::from(PASSES));
+    let used = held.used.as_deref().filter(|_| in_time);
+    let left =
+        if deleted.is_some_and(|gone| used.is_some_and(|used| lightcraft_catalog::keywords::is_under(used, &gone))) { PASSES } else { held.moves_on };
+    if left == 0 {
+        return;
+    }
+    let row = held.used_at.min(rows.len().saturating_sub(1));
+    let row = rows.get(row).and_then(|s| flat.row(*s)).map(|r| r.path.to_owned());
+    let to = row.as_deref().map_or(filter, row::id);
+    if left < PASSES && focused_rec(ctx).is_some_and(|rec| rec.stop.id == to) {
+        held.moves_on = 0;
+    } else {
+        held.moves_on = left - 1;
+        if row.is_none() {
+            request(ctx, FocusTarget::Id(to));
+        }
+        held.to = row;
+        ctx.request_repaint();
+    }
+    held.put(ctx);
 }
 
 /// The keywords `rows` of `flat`: one Tab stop, with the arrow keys, Home and End between them.
@@ -200,7 +234,8 @@ fn show_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, (flat, rows): (&Flat, &
     }
     built.sort_unstable();
     built.dedup();
-    let mut next = Held { used: held.used.clone(), focused: focused_rec(ui.ctx()).map(|rec| rec.stop.id), ..Default::default() };
+    let focused = focused_rec(ui.ctx()).map(|rec| rec.stop.id);
+    let mut next = Held { used: held.used.clone(), focused, moves_on: held.moves_on, ..Default::default() };
     let indent = row::indent(ui, room.width(), flat.layout.deepest, flat.most);
     let list = List { selection, ticks: &ticks, can_fold, indent, last: &held };
     let step = group::list_at(ui, in_sight(room, ui.clip_rect()), ("all-keywords", crate::i18n::tr("All Keywords")), arrives_at, |ui| {
@@ -225,6 +260,7 @@ fn show_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, (flat, rows): (&Flat, &
         ui.ctx().request_discard("a key goes between the rows of All Keywords");
         ui.ctx().request_repaint();
     }
+    next.used_at = next.used.as_deref().and_then(at).unwrap_or(held.used_at);
     next.put(ui.ctx());
 }
 
@@ -280,6 +316,13 @@ struct Held {
     to: Option<String>,
     /// The focus stop when the pass began: a row's control that has it newly is scrolled into view.
     focused: Option<egui::Id>,
+    /// Where `used` is among the rows, or was last.
+    used_at: usize,
+    /// The pass that noted this.
+    pass: u64,
+    /// For so many passes more the focus goes to the row at `used_at`, whose keyword was deleted
+    /// ([`focus_after_deletion`]).
+    moves_on: u8,
 }
 
 /// What every row of the list shares in a pass.
@@ -311,7 +354,8 @@ impl Held {
         ctx.data(|d| d.get_temp(Self::key())).unwrap_or_default()
     }
 
-    fn put(self, ctx: &egui::Context) {
+    fn put(mut self, ctx: &egui::Context) {
+        self.pass = ctx.cumulative_pass_nr();
         ctx.data_mut(|d| d.insert_temp(Self::key(), self));
     }
 
@@ -339,7 +383,8 @@ struct FilterLifetime {
     epoch: u64,
 }
 
-fn live_filter(ui: &mut egui::Ui, filter: &mut String, width: f32) {
+/// The filter field. Gives its id.
+fn live_filter(ui: &mut egui::Ui, filter: &mut String, width: f32) -> egui::Id {
     const WIDGET: &str = "field:keywordFilter";
     let key = crate::text_field::id(WIDGET).with("sdk-live-filter");
     let pass = ui.ctx().cumulative_pass_nr();
@@ -357,7 +402,7 @@ fn live_filter(ui: &mut egui::Ui, filter: &mut String, width: f32) {
         TextField::new(label, Bind::bound(filter)).id(field).enabled(enabled).placeholder(label).limit(None).submits().show_at(ui, rect)
     });
     if measuring(ui) {
-        return;
+        return field;
     }
     // Name the SDK's actual menu hit owners, never hover-only stand-ins over a popup.
     if let Some(record) = record.as_deref() {
@@ -389,6 +434,7 @@ fn live_filter(ui: &mut egui::Ui, filter: &mut String, width: f32) {
     }
     lifetime.pass = Some(pass);
     ui.data_mut(|data| data.insert_temp(key, lifetime));
+    field
 }
 
 /// The line over the rows: what a tick does to the photos of `selection`, those in a closed stack too, or that the tick
@@ -670,7 +716,7 @@ fn menu(app: &mut LightcraftApp, ui: &mut egui::Ui, path: &str, selection: &[Pho
         let _ = app.run("keyword.purgeUnused", json!({}));
     }
     if item(ui, "delete", crate::i18n::tr("Delete Keyword…"), true) {
-        app.ui.dialog = Some(delete_dialog(app, path));
+        app.ui.dialog = Some(delete_dialog(app, path, true));
     }
 }
 
@@ -719,8 +765,8 @@ pub(crate) fn edit_dialog(app: &LightcraftApp, path: &str) -> Dialog {
     }
 }
 
-/// Delete Keyword, saying how many photos have it.
-pub(crate) fn delete_dialog(app: &LightcraftApp, path: &str) -> Dialog {
+/// Delete Keyword, saying how many photos have it. `in_list`: asked from All Keywords.
+pub(crate) fn delete_dialog(app: &LightcraftApp, path: &str, in_list: bool) -> Dialog {
     let keyword = app.session.catalog.keyword_path(path).unwrap_or_else(|| path.to_string());
     let count = app
         .session
@@ -728,7 +774,7 @@ pub(crate) fn delete_dialog(app: &LightcraftApp, path: &str) -> Dialog {
         .photos()
         .filter(|p| p.in_library() && p.meta.keywords.iter().any(|k| lightcraft_catalog::keywords::is_under(k, &keyword)))
         .count();
-    Dialog::DeleteKeyword { keyword, count }
+    Dialog::DeleteKeyword { keyword, count, in_list }
 }
 
 /// One row of All Keywords as drawn, borrowing its names from [`Flat`].

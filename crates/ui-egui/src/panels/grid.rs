@@ -389,18 +389,20 @@ fn show_inner(app: &mut LightcraftApp, ui: &mut egui::Ui) {
     let counted = super::chips::count_text(ids.len(), total, !chips.is_empty());
     let cnt = if sel_n > 0 { crate::i18n::tr_format!("{sel_n} selected · {counted}", counted = counted, sel_n = sel_n) } else { counted };
     let browse = app.session.browse.clone().filter(|_| app.session.source == lightcraft_engine::LibrarySource::Folder);
-    match (tagging::clicking(app).map(str::to_owned), browse) {
+    let title = match (tagging::clicking(app).map(str::to_owned), browse) {
         (Some(keyword), b) => {
             let room = header_room(app, ui, b.as_ref(), (&ids, generation), &cnt);
             tagging::bar(app, ui, room, &keyword);
+            room
         }
         (None, Some(b)) => {
             let local = app.caches.grid.local(&app.session.catalog, &ids, generation);
-            folder_header(app, ui, &b, &ids, local, &cnt);
+            folder_header(app, ui, &b, &ids, local, &cnt)
         }
-        (None, None) => {
-            library_header(app, ui, &cnt);
-        }
+        (None, None) => library_header(app, ui, &cnt),
+    };
+    if host::live(ui) {
+        super::activity::keep_below(ui.ctx(), title.bottom());
     }
     super::chips::show(app, ui, &chips);
     if app.ui.filter_bar {

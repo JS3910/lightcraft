@@ -80,7 +80,8 @@ pub(in crate::panels) fn fold_title(app: &mut LightcraftApp, ui: &mut Ui, fold: 
         Some(k) => format!("{title}, {}", crate::i18n::tr_format!("Tagging with {keyword}", keyword = format!("“{k}”"))),
         None => title.to_owned(),
     };
-    let shown = HitArea::new(name, egui::Id::unique(("keyword-box", fold))).widget(format!("section:{fold}")).expanded(open).show_at(ui, rect);
+    let heading = &mut crate::widgets::heading(ui, rect, 3, &name);
+    let shown = HitArea::new(name, egui::Id::unique(("keyword-box", fold))).widget(format!("section:{fold}")).expanded(open).show_at(heading, rect);
     if shown.hovered() {
         ui.painter().rect_filled(rect.shrink(1.0), 3.0, t.hover.gamma_multiply(0.4));
     }

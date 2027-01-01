@@ -128,8 +128,8 @@ fn keyword_menu(app: &mut LightcraftApp, ui: &mut egui::Ui, path: &str) {
     if entry("keyword", crate::i18n::tr("Merge into…")).show(ui) {
         app.ui.dialog = Some(crate::state::Dialog::MergeKeywords { from: vec![path.to_string()], into: String::new() });
     }
-    if entry("keyword", crate::i18n::tr("Delete Keyword")).show(ui) {
-        let _ = app.run("keyword.delete", json!({"keyword": path}));
+    if entry("keyword", crate::i18n::tr("Delete Keyword…")).show(ui) {
+        app.ui.dialog = Some(crate::panels::keyword_list::delete_dialog(app, path, false));
     }
 }
 

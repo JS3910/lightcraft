@@ -1,7 +1,8 @@
 //! Made with: the keywords that name what an image generator made the selected photos with, under the photographer's own.
 //! A click on one shows its photos. They can't be taken off here.
 //!
-//! A keyword belongs here when the recipe of a selected photo that has it names it, whatever keyword it is inside. The
+//! A keyword belongs here when the recipe of a selected photo that has it names it, whatever keyword it is inside, or named
+//! it before it was renamed ([`lightcraft_catalog::keywords::KeywordInfo::made_with`]). The
 //! other keywords are [`MadeWith::own`], which the capsules and Edit as Text show.
 
 use std::collections::BTreeMap;
@@ -21,8 +22,8 @@ use lightcraft_catalog::recipe::named_keywords;
 use lightcraft_catalog::{Catalog, PhotoId, RecipeKind};
 
 use super::keys::{Part, keep_focus, saw};
-use super::model::{Chip, distinct};
-use super::on_photo::show_photos;
+use super::model::{Chip, LINES, SLACK, distinct};
+use super::on_photo::{fold_button, show_photos};
 use super::{group, note};
 use crate::LightcraftApp;
 use crate::i18n::{tr, tr_format};
@@ -69,8 +70,7 @@ impl MadeWith {
             let has: std::collections::HashSet<String> = photo.meta.keywords.iter().map(|k| clean(k).to_lowercase()).collect();
             let mut here: BTreeMap<String, (RecipeKind, Vec<f64>)> = BTreeMap::new();
             for keyword in named_keywords(recipe) {
-                let path = clean(&keyword.path).to_lowercase();
-                if has.contains(&path) {
+                for path in catalog.keywords_for_recipe(&keyword.path).into_iter().filter(|path| has.contains(path)) {
                     here.entry(path).or_insert_with(|| (keyword.kind, Vec::new())).1.extend(keyword.strength);
                 }
             }
@@ -202,7 +202,8 @@ impl Placed {
     }
 }
 
-/// The part laid out in a width: where each name and each word for a kind goes, from its top left corner.
+/// The part laid out in a width: where each name and each word for a kind goes, from its top left corner. It may stop
+/// before the last name.
 struct Plan {
     names: Vec<Placed>,
     kinds: Vec<(f32, Arc<Galley>)>,
@@ -210,8 +211,10 @@ struct Plan {
 }
 
 impl Plan {
-    /// Each LoRA has a line. The names of another kind stand side by side, on more lines when they don't fit one.
-    fn new(ui: &Ui, made: &[Made], width: f32) -> Self {
+    /// Each LoRA has a line. The names of another kind stand side by side, on more lines when they don't fit one. It stops
+    /// where the next name would be below the first `lines` lines, and looks at none after that.
+    fn new(ui: &Ui, made: &[Made], width: f32, lines: Option<usize>) -> Self {
+        let most = lines.map_or(f32::INFINITY, |lines| lines as f32 * LINE + 0.5);
         let t = Tokens::get(ui.ctx());
         let left = COLUMN - PAD;
         let room = (width - left).max(LINE);
@@ -219,6 +222,9 @@ impl Plan {
         for group in made.chunk_by(|a, b| a.kind == b.kind) {
             let Some(first) = group.first() else { continue };
             let top = plan.height;
+            if top + LINE > most {
+                break;
+            }
             let kind = ui.painter().layout(kind_name(first.kind).to_owned(), Tokens::role(ui, TypeRole::Body), t.text_label, left - PAD);
             // (the word's first line is level with the names')
             let line = kind.rows.first().map_or(kind.size().y, |row| row.rect().height());
@@ -234,6 +240,11 @@ impl Plan {
                     (x, y) = (0.0, bottom);
                 }
                 name.at = name.at.translate(vec2(left + x, y));
+                // (the first always shows, for its kind's word stands beside it)
+                if i > 0 && name.at.bottom() > most {
+                    plan.height = bottom.max(top + kind_height);
+                    return plan;
+                }
                 x += name.at.width();
                 bottom = bottom.max(name.at.bottom());
                 plan.names.push(name);
@@ -242,19 +253,32 @@ impl Plan {
         }
         plan
     }
+
+    /// The part as it shows: whole, or where a long one stops, with how many names it leaves out.
+    fn shown(ui: &Ui, made: &[Made], width: f32, all: bool) -> (Self, Option<usize>) {
+        let roomy = Self::new(ui, made, width, Some(LINES + SLACK));
+        if roomy.names.len() == made.len() {
+            return (roomy, None);
+        }
+        let plan = Self::new(ui, made, width, (!all).then_some(LINES));
+        let left_out = made.len() - plan.names.len();
+        (plan, Some(left_out))
+    }
 }
 
 /// Made with, for the selected photos: nothing without a name to show.
 pub(super) fn show(app: &mut LightcraftApp, ui: &mut Ui, selection: &[PhotoId]) {
     let with = app.caches.made_with(&app.session.catalog, selection);
     if !with.made.is_empty() {
-        names(app, ui, &with);
+        let selection = app.caches.selection_key(selection);
+        names(app, ui, &with, selection);
     }
     keep_focus(app, ui, selection, &[Part::MadeWith]);
 }
 
-/// The part's title, and its names under it.
-fn names(app: &mut LightcraftApp, ui: &mut Ui, with: &MadeWith) {
+/// The part's title, and its names under it. A long list stops after eight lines with "Show N More", which shows the whole
+/// one for this `selection`.
+fn names(app: &mut LightcraftApp, ui: &mut Ui, with: &MadeWith, selection: u64) {
     let gap = craft::ui::runtime::env::Env::of(ui).tokens.space.gap;
     ui.add_space(gap.item);
     Divider::horizontal().show(ui);
@@ -262,7 +286,8 @@ fn names(app: &mut LightcraftApp, ui: &mut Ui, with: &MadeWith) {
     note(ui, tr("Made with").to_owned(), TypeRole::Caption, Shade::Muted);
     ui.add_space(gap.row);
     let width = ui.available_width();
-    let plan = Plan::new(ui, &with.made, width);
+    let all = app.ui.keyword_made_with_all == Some(selection);
+    let (plan, left_out) = Plan::shown(ui, &with.made, width, all);
     let (_, area) = ui.allocate_space(vec2(width, plan.height));
     for (y, kind) in &plan.kinds {
         ui.painter().galley(pos2(area.left(), area.top() + y), Arc::clone(kind), Color32::PLACEHOLDER);
@@ -276,6 +301,13 @@ fn names(app: &mut LightcraftApp, ui: &mut Ui, with: &MadeWith) {
         })
         .collect::<Vec<_>>()
     });
+    if let Some(left_out) = left_out {
+        ui.add_space(gap.stack);
+        let (widget, more) = if all { ("madeWithFewer", None) } else { ("madeWithMore", Some(left_out)) };
+        if fold_button(ui, "madeWithAll", widget, more, None) {
+            app.ui.keyword_made_with_all = more.map(|_| selection);
+        }
+    }
     if measuring(ui) {
         return;
     }

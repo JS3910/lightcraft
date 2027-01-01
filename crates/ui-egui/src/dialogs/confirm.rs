@@ -285,7 +285,13 @@ fn confirm_here(app: &mut LightcraftApp, dlg: &Dialog) -> Result<serde_json::Val
                 }
             }
         }
-        Dialog::DeleteKeyword { keyword, .. } => app.run("keyword.delete", json!({"keyword": keyword})),
+        Dialog::DeleteKeyword { keyword, in_list, .. } => {
+            let r = app.run("keyword.delete", json!({"keyword": keyword}));
+            if *in_list && r.is_ok() {
+                app.ui.keyword_list_deleted = Some(keyword.clone());
+            }
+            r
+        }
         Dialog::KeywordSet { replaces, name, slots, given, .. } => save_keyword_set(app, replaces.as_deref(), name, slots, given),
         Dialog::DeleteKeywordSet { name } => app.run("keyword.deleteSet", json!({"name": name})),
         Dialog::MoveKeyword { keyword, parent } => {

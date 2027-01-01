@@ -294,6 +294,8 @@ pub enum Dialog {
         keyword: String,
         /// Photos that have it (or one below it).
         count: usize,
+        /// Asked from All Keywords, whose next row then gets the keyboard focus.
+        in_list: bool,
     },
     /// Merge keywords into another one on every photo.
     MergeKeywords {

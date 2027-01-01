@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use super::keys::{deleted, focused, hold, key, photos_are_safe, tab_to};
-use super::{SETTLE, ask, has, keywords_of, rect, two_selected, typed};
+use super::{SETTLE, ask, has, keywords_of, on_screen, rect, two_selected, typed};
 use crate::headless::Headless;
 use crate::state::Dialog;
 use crate::tests::unnamed_tiles::{people, picture, region, set_regions};
@@ -83,6 +83,56 @@ fn delete_asks_about_the_picked_keyword() {
         assert!(!h.app.session.catalog.has_keyword(&keyword));
         assert!(photos_are_safe(&h, &ids));
     }
+}
+
+// Given the focus on a row of the list,
+// when its keyword is deleted with Delete and the question's answer, again and again,
+// then the focus is on the row that is now in that place, at the end on the last one, and with none left on the filter.
+// The next Delete is never the photo's.
+#[test]
+fn the_focus_goes_on_to_the_next_row_when_its_keyword_is_deleted() {
+    let (mut h, ids) = tall();
+    let rows = |h: &Headless| {
+        let mut rows: Vec<_> = h.app.widgets.iter().filter(|(name, _)| name.starts_with("keywordRow:")).cloned().collect();
+        rows.sort_by(|(_, a), (_, b)| a.top().total_cmp(&b.top()));
+        rows.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    tab_to(&mut h, "keywordRow:");
+    key(&mut h, "ArrowDown");
+    loop {
+        let before = rows(&h);
+        let row = focused(&h, "keywordRow:").unwrap_or_else(|| panic!("no row has the focus: {:?}", focused(&h, "")));
+        let at = before.iter().position(|name| *name == row).unwrap();
+        key(&mut h, "Enter");
+        key(&mut h, "Delete");
+        assert_eq!(asked(&h), row.strip_prefix("keywordRow:"));
+        ask(&mut h, "ui.dialog.confirm", json!({}));
+        let left = rows(&h);
+        assert!(!left.contains(&row));
+        key(&mut h, "Delete");
+        assert!(photos_are_safe(&h, &ids), "after {row}");
+        let Some(last) = left.len().checked_sub(1) else { break };
+        assert_eq!(focused(&h, "keywordRow:").as_ref(), Some(&left[at.min(last)]), "after {row}");
+    }
+    ask(&mut h, "ui.text", json!({"text": "harbour"}));
+    assert!(on_screen(&h).contains("harbour") && on_screen(&h).contains("No keywords match"), "{}", on_screen(&h));
+}
+
+// Given a row of the list used before and the focus elsewhere since,
+// when its keyword is deleted from the sidebar,
+// then the focus does not go to the list.
+#[test]
+fn deleting_from_the_sidebar_leaves_the_focus_out_of_the_list() {
+    let (mut h, _) = tall();
+    tab_to(&mut h, "keywordRow:");
+    let row = focused(&h, "keywordRow:").unwrap();
+    click(&mut h, "field:keywordFilter");
+    let path = row.trim_start_matches("keywordRow:");
+    h.app.ui.dialog = Some(crate::panels::keyword_list::delete_dialog(&h.app, path, false));
+    h.settle(SETTLE);
+    ask(&mut h, "ui.dialog.confirm", json!({}));
+    assert!(!h.app.session.catalog.has_keyword(path));
+    assert_eq!(focused(&h, "keywordRow:"), None);
 }
 
 // Given a keyword picked by keyboard,

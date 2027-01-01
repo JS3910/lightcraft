@@ -38,7 +38,13 @@ fn edge(ui: &mut Ui, id: &str, name: &str, value: f32, range: std::ops::RangeInc
     let mut next = Some(shown);
     Text::new(tr(name).to_owned()).role(TypeRole::Caption).show(ui);
     let rect = ui.allocate_exact_size(egui::vec2(64.0, ui.spacing().interact_size.y), egui::Sense::hover()).0;
-    let field = NumberField::new(tr(name).to_owned(), Bind::bound(&mut next)).id_salt(id).range(range).step(1.0).commit_decimals(2).show_at(ui, rect);
+    let field = NumberField::new(tr(name).to_owned(), Bind::bound(&mut next))
+        .id_salt(id)
+        .range(range)
+        .step(1.0)
+        .commit_decimals(2)
+        .codec(crate::widgets::decimal_codec(ui, 2, false))
+        .show_at(ui, rect);
     if !live(ui) {
         return None;
     }

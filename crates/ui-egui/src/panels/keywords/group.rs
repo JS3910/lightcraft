@@ -44,8 +44,10 @@ struct Focused {
     of: u64,
 }
 
-/// The photos of `selection`, which the members of a group act on, for [`Members::keep_focus_for`] and [`lost_focus`].
-pub(super) fn photos_key(app: &LightcraftApp, selection: &[lightcraft_catalog::PhotoId]) -> u64 {
+/// The photos of `selection`, which the members of a group act on, for their ids, [`Members::keep_focus_for`] and
+/// [`lost_focus`]. Another library, selection or active photo has another one.
+pub(super) fn photos_key(app: &mut LightcraftApp, selection: &[lightcraft_catalog::PhotoId]) -> u64 {
+    let selection = app.caches.selection_key(selection);
     crate::key_of((app.session.library_generation(), app.session.active(), selection))
 }
 
@@ -174,7 +176,7 @@ pub(super) fn show_at<R>(ui: &mut Ui, rect: Rect, (name, label): (&str, &str), m
 
 /// Shows the list `name` in `rect`, which the caller reserved, as one Tab stop: `rows` draws the rows it has built, whose
 /// controls join the group and get every key, Home and End too. Tab arrives at the control `arrival`, which is among them.
-/// `label` is what a screen reader calls the list.
+/// `label` is what a screen reader calls the list: a tree, for its rows have levels that open and close.
 pub(in crate::panels) fn list_at<R>(
     ui: &mut Ui,
     rect: Rect,
@@ -214,7 +216,7 @@ impl Group {
 
 impl Component for Group {
     const ROLE: Role = Role::GROUP;
-    const ALT_ROLES: &'static [Role] = &[Role::LIST];
+    const ALT_ROLES: &'static [Role] = &[Role::TREE];
     const PARTS: bool = false;
     type Style = GroupStyle;
     type Output = Response;
@@ -229,7 +231,7 @@ impl Component for Group {
 
     fn access(&self, access: &mut Access, _: &Cx<'_, Self>) {
         if self.list {
-            access.role(Role::LIST);
+            access.role(Role::TREE);
         }
     }
 

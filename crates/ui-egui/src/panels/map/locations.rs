@@ -725,7 +725,7 @@ impl<'a> Tree<'a> {
                 m.radius_typed |= typing || text != before;
                 if r.ending == Some(crate::text_field::Ending::Return) {
                     done = Some(true);
-                } else if escaped(ui.ctx(), &r, "field:locationRadius") {
+                } else if crate::text_field::escaped(ui.ctx(), &r, "field:locationRadius") {
                     done = Some(false);
                 }
                 if let Some(u) = crate::widgets::menu_dropdown(ui, "map:radiusUnit", "Unit", "", &UNITS, unit) {
@@ -831,15 +831,6 @@ fn give_back_focus(ctx: &egui::Context, row: Moving, by_key: bool) {
     }
 }
 
-/// Esc in the field `widget`: also when its text was left as it was, which the field reports as no ending
-/// (the runtime holds the Esc for the focused stop, as for the search field).
-fn escaped(ctx: &egui::Context, r: &crate::text_field::TextFieldResponse, widget: &str) -> bool {
-    r.cancelled() || {
-        let field = crate::text_field::id(widget);
-        crate::shortcuts::take_focused_cancel(ctx, |rec| rec.stop.id == field || rec.stop.root == field)
-    }
-}
-
 fn row_focus_key() -> egui::Id {
     egui::Id::unique("map-location-row-focused")
 }
@@ -924,7 +915,7 @@ fn rename_field(ui: &mut egui::Ui, widget: &str, label: &str, text: &mut String)
             r.response.scroll_to_me(Some(egui::Align::Center));
         }
     }
-    let escaped = escaped(ui.ctx(), &r, widget);
+    let escaped = crate::text_field::escaped(ui.ctx(), &r, widget);
     // Return or Esc: the row gets the keyboard back (Tab or a click elsewhere took it on)
     if escaped || r.ending == Some(crate::text_field::Ending::Return) {
         ui.data_mut(|d| d.insert_temp(ended_by_key(), true));

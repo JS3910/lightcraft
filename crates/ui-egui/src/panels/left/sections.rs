@@ -286,7 +286,8 @@ fn section_header(app: &mut LightcraftApp, ui: &mut egui::Ui, section: SidebarSe
         row = row.tip(crate::i18n::tr(hint));
     }
     let salt = format!("section-{widget}-{id}");
-    let mut header = ui.new_child(egui::UiBuilder::new().max_rect(list));
+    // (a heading to a screen reader, once: the copy kept at the top is the same section's)
+    let mut header = if pinned { ui.new_child(egui::UiBuilder::new().max_rect(list)) } else { crate::widgets::heading(ui, list, 3, title) };
     let out =
         side_list(&mut header, SideSpec::new(&salt, crate::i18n::tr("Sidebar section"), false).keep_focus().section_drag(section, pinned), vec![row]);
     let live = !measuring(ui) && ui.is_enabled();

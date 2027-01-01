@@ -463,7 +463,7 @@ fn mask_row(
         if !r.editing && r.ending.is_none() {
             crate::text_field::focus_id(ui.ctx(), r.response.id);
         }
-        if r.cancelled() {
+        if crate::text_field::escaped(ui.ctx(), &r, &widget) {
             app.ui.renaming_mask = None;
         } else if r.committed() {
             let name = name.trim().to_string();
@@ -574,7 +574,7 @@ fn component_rows(app: &mut LightcraftApp, ui: &mut egui::Ui, m: &lightcraft_dev
                 if !r.editing && r.ending.is_none() {
                     crate::text_field::focus_id(ui.ctx(), r.response.id);
                 }
-                if r.cancelled() {
+                if crate::text_field::escaped(ui.ctx(), &r, &widget) {
                     app.ui.renaming_component = None;
                 } else if r.committed() {
                     let name = name.trim().to_string();

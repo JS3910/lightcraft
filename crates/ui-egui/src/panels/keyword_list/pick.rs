@@ -58,7 +58,7 @@ pub(crate) fn row_has_focus(ctx: &egui::Context, path: &str) -> bool {
 
 /// Opens the Delete Keyword question for `path`, the keyword [`on_show`], and scrolls its row into view behind it.
 pub(crate) fn ask_to_delete(app: &mut LightcraftApp, ctx: &egui::Context, path: String) {
-    app.ui.dialog = Some(super::delete_dialog(app, &path));
+    app.ui.dialog = Some(super::delete_dialog(app, &path, true));
     if !ctx.data(|d| d.get_temp::<OnShow>(OnShow::key())).is_some_and(|row| row.in_view) {
         app.ui.keyword_list_reveal = Some(path);
     }
