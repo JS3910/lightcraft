@@ -122,7 +122,7 @@ fn unnamed_port_select_all_none_and_clear_keep_exact_face_keys_and_never_name() 
     let mut p = Panel::new();
     let undo = p.app.session.undo.len();
     p.app.ui.unnamed_selected.insert((p.list.faces[0].photo, 1));
-    p.app.ui.unnamed_anchor = Some(1);
+    p.app.ui.unnamed_anchor = Some((p.list.faces[0].photo, 1));
     p.frame(vec![], Pass::Real);
     p.frame(vec![], Pass::Real);
     p.click("unnamed:selectAll");
@@ -130,7 +130,7 @@ fn unnamed_port_select_all_none_and_clear_keep_exact_face_keys_and_never_name() 
     assert!(p.view.painted_text().iter().any(|text| text == "Select none"));
     p.click("unnamed:selectAll");
     assert!(p.app.ui.unnamed_selected.is_empty());
-    assert_eq!(p.app.ui.unnamed_anchor, Some(1), "select-none preserves the existing range anchor");
+    assert_eq!(p.app.ui.unnamed_anchor, Some((p.list.faces[0].photo, 1)), "select-none preserves the existing range anchor");
     p.click("unnamed:selectAll");
     p.app.ui.unnamed_name = "Not submitted".into();
     p.click("unnamed:clear");
@@ -162,6 +162,22 @@ fn unnamed_port_select_all_then_type_and_return_names_exact_keys_in_one_undo() {
     assert_eq!(p.app.session.undo.len(), undo + 1);
     assert!(p.app.ui.unnamed_selected.is_empty() && p.app.ui.unnamed_name.is_empty());
     assert_eq!(p.app.ui.unnamed_anchor, None);
+}
+
+/// The list is put in a new order while faces are selected: a range starts at the face clicked before, not at the place
+/// that face had then.
+#[test]
+fn a_shift_click_selects_from_the_face_clicked_before_wherever_a_new_order_puts_it() {
+    let mut p = Panel::new();
+    let photo = p.list.faces[0].photo;
+    click(&mut p.app, &p.list, 0, false);
+    p.list.faces.swap(0, 1);
+    click(&mut p.app, &p.list, 2, true);
+    assert_eq!(p.app.ui.unnamed_selected, [(photo, 0), (photo, 2)].into(), "not the face that is before it now");
+    // once that face has left the list, a Shift-click is a click
+    p.list.faces.remove(1);
+    click(&mut p.app, &p.list, 0, true);
+    assert_eq!(p.app.ui.unnamed_anchor, Some((photo, 1)));
 }
 
 #[test]
@@ -216,7 +232,7 @@ fn unnamed_port_sizing_never_registers_or_changes_selection_or_settings() {
             } else {
                 p.app.ui.unnamed_selected.insert((p.list.faces[0].photo, 1));
                 p.app.ui.unnamed_name = "Keep draft".into();
-                p.app.ui.unnamed_anchor = Some(1);
+                p.app.ui.unnamed_anchor = Some((p.list.faces[0].photo, 1));
             }
             p.frame(vec![], Pass::Real);
             p.frame(vec![], Pass::Real);
