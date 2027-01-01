@@ -88,6 +88,14 @@ impl Candidate {
     }
 }
 
+/// The finished candidates at or above `threshold` by their place among the candidates, best first, as they were when
+/// the candidates before `next` were done.
+struct Ranked {
+    threshold: f32,
+    next: usize,
+    faces: Vec<(usize, f32)>,
+}
+
 pub(crate) struct Suggestions {
     pub name: String,
     pub tag: String,
@@ -102,6 +110,8 @@ pub(crate) struct Suggestions {
     deferred: bool,
     /// Faces said not to be this person: a candidate more like one of them than like the person comes after the others.
     counter: Vec<(Key, Arc<[f32]>)>,
+    /// The ranking the last call was made from: the calls that go on comparing with the counter-examples need no new one.
+    ranked: Option<Ranked>,
 }
 
 impl Suggestions {
@@ -118,6 +128,7 @@ impl Suggestions {
             published_next: 0,
             deferred: false,
             counter: Vec::new(),
+            ranked: None,
         }
     }
 
@@ -144,15 +155,21 @@ impl Suggestions {
     /// faces compared so far and the answer's second part is false: the next call goes on from there.
     pub fn results_after_counter_examples(&mut self, threshold: f32, limit: usize, until: Option<Instant>) -> (Vec<(&Face, f32, bool)>, bool) {
         let full = self.published.len() >= PUBLISHED && !self.counter.is_empty();
-        let ranked: Vec<(usize, f32)> = if full {
-            self.finished(threshold)
-        } else {
-            let published = self.published.iter().filter(|(_, score)| *score >= threshold);
-            published.filter_map(|(key, score)| Some((self.position(key)?, *score))).collect()
+        let ranked = match self.ranked.take() {
+            Some(last) if full && last.next == self.next && last.threshold == threshold => last,
+            _ => {
+                let faces = if full {
+                    self.finished(threshold)
+                } else {
+                    let published = self.published.iter().filter(|(_, score)| *score >= threshold);
+                    published.filter_map(|(key, score)| Some((self.position(key)?, *score))).collect()
+                };
+                Ranked { threshold, next: self.next, faces }
+            }
         };
         let (mut first, mut after) = (Vec::new(), Vec::new());
         let (mut compared, mut whole) = (false, true);
-        for (index, score) in ranked {
+        for &(index, score) in &ranked.faces {
             if first.len() >= limit {
                 break;
             }
@@ -172,6 +189,7 @@ impl Suggestions {
                 first.push((index, score, false));
             }
         }
+        self.ranked = full.then_some(ranked);
         let faces = first.into_iter().chain(after).take(limit);
         (faces.filter_map(|(index, score, like)| Some((&self.candidates.get(index)?.face, score, like))).collect(), whole)
     }
@@ -213,6 +231,7 @@ impl Suggestions {
     fn refresh_with(&mut self, gallery: Vec<Face>, candidates: Vec<Face>, stamp: (u64, u64), incremental: bool) {
         let freeze_additions = incremental && self.stamp.is_some() && !self.complete();
         self.deferred = false;
+        self.ranked = None;
         let mut examples: HashMap<_, _> = gallery.into_iter().map(|face| (face.key, face)).collect();
         let mut removed = HashSet::new();
         let mut retained_prefix = Vec::with_capacity(self.gallery.len().saturating_add(1));
@@ -498,6 +517,59 @@ mod tests {
         assert!(!shown(&mut job, Some(passed)).1, "a deadline that has passed leaves faces to compare");
         let ends = (0..job.candidates.len()).map(|_| shown(&mut job, Some(passed))).find(|(_, whole)| *whole);
         assert_eq!(ends, Some(at_once), "every call gets further");
+    }
+
+    /// The ranking kept from the last call is not used for another bar, nor once a face is named, the person has another
+    /// face, or more candidates are done.
+    #[test]
+    fn a_kept_ranking_gives_what_a_new_one_gives_after_every_change() {
+        let (person, near, far): (Arc<[f32]>, Arc<[f32]>, Arc<[f32]>) =
+            (Arc::from([1.0, 0.0, 0.0]), Arc::from([0.9, 0.436, 0.0]), Arc::from([0.6, 0.8, 0.0]));
+        let counter: (Key, Arc<[f32]>) = ((9000, 0), Arc::from([0.0, 0.0, 1.0]));
+        let ids = 10..20 + PUBLISHED as u64;
+        // every other face is near; `from` leaves out the first ones, as if they were named
+        let candidates = |from: u64| -> Vec<Face> {
+            ids.clone().filter(|id| *id >= from).map(|id| face(id, if id % 2 == 0 { near.clone() } else { far.clone() })).collect()
+        };
+        let listed = |job: &mut Suggestions, threshold: f32| {
+            let (faces, whole) = job.results_after_counter_examples(threshold, usize::MAX, None);
+            assert!(whole);
+            faces.iter().map(|(f, score, _)| (f.key.0, *score)).collect::<Vec<_>>()
+        };
+        let fresh = |gallery: Vec<Face>, from: u64, threshold: f32| {
+            let mut job = Suggestions::new("person".into(), "model".into());
+            job.set_counter_examples(vec![counter.clone()]);
+            job.refresh(gallery, candidates(from), (1, 1));
+            job.step(None);
+            listed(&mut job, threshold)
+        };
+        let mut job = Suggestions::new("person".into(), "model".into());
+        job.set_counter_examples(vec![counter.clone()]);
+        job.refresh(vec![face(1, person.clone())], candidates(10), (1, 1));
+        job.step(None);
+        assert_eq!(listed(&mut job, 0.5).len(), ids.clone().count());
+        assert_eq!(listed(&mut job, 0.5), fresh(vec![face(1, person.clone())], 10, 0.5), "asked again");
+        assert_eq!(listed(&mut job, 0.8), fresh(vec![face(1, person.clone())], 10, 0.8), "another bar");
+        // five are named: the places of the others among the candidates move
+        job.refresh(vec![face(1, person.clone())], candidates(15), (2, 1));
+        job.step(None);
+        assert_eq!(listed(&mut job, 0.5), fresh(vec![face(1, person.clone())], 15, 0.5), "faces were named");
+        // the person has another face: the far ones are the most alike now
+        let two = || vec![face(1, person.clone()), face(2, far.clone()), face(3, far.clone())];
+        job.refresh(two(), candidates(15), (3, 1));
+        for _ in 0..3 * (PUBLISHED + 2) {
+            job.compare_next();
+        }
+        job.publish_progress();
+        let part = listed(&mut job, 0.5).len();
+        job.step(None);
+        let all = listed(&mut job, 0.5);
+        assert!(part < all.len(), "{part} of {} were done", all.len());
+        assert_eq!(all, fresh(two(), 15, 0.5), "more were done");
+        // and then not: as many candidates are done as at the last call
+        job.refresh(vec![face(1, person.clone())], candidates(15), (4, 1));
+        job.step(None);
+        assert_eq!(listed(&mut job, 0.5), fresh(vec![face(1, person.clone())], 15, 0.5), "the person's faces changed");
     }
 
     #[test]
