@@ -121,7 +121,10 @@ fn memory_workers_for(budget: usize, ram: Option<usize>, budget_is_users: bool) 
 }
 
 fn memory_workers() -> usize {
-    memory_workers_for(crate::memory::budget(), crate::memory::machine_ram(), crate::memory::budget_is_explicit())
+    let budget_is_users = crate::memory::budget_is_explicit();
+    // (not looked up when it makes no difference)
+    let ram = if budget_is_users { None } else { crate::memory::machine_ram() };
+    memory_workers_for(crate::memory::budget(), ram, budget_is_users)
 }
 
 /// Photos to work on at once at `pace` on this machine: by the processor's threads and the pace, and never more than

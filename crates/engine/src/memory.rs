@@ -77,10 +77,12 @@ pub fn set_machine_ram(bytes: usize) {
 }
 
 /// The machine's physical memory: what the host said ([`set_machine_ram`]), else [`total_ram`]. For work that should
-/// grow with the machine (the face scan's photos in progress); the budget does not use it.
+/// grow with the machine (the face scan's photos in progress); the budget does not use it. Cheap to call for every frame:
+/// [`total_ram`], which starts a process on macOS and FreeBSD, is asked once.
 pub(crate) fn machine_ram() -> Option<usize> {
+    static FOUND: OnceLock<Option<usize>> = OnceLock::new();
     match MACHINE_RAM.load(Ordering::Relaxed) {
-        0 => total_ram(),
+        0 => *FOUND.get_or_init(total_ram),
         n => Some(n),
     }
 }
