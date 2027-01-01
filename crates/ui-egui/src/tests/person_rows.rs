@@ -186,3 +186,19 @@ fn a_face_confirmed_during_the_visit_stays_first_when_an_earlier_box_of_its_phot
     run(&mut h, "photo.removeRegion", json!({"id": ids[0].0, "index": 0}));
     assert_eq!(shown(&mut h), [1, 0, 2], "the confirmed face is number 1 now, and still first");
 }
+
+#[test]
+fn an_off_screen_screenshot_keeps_all_faces_shown_and_the_confirmed_one_first() {
+    let (mut h, ids) = ann_with(60);
+    set_regions(&mut h, ids[1], vec![region(0.3, None)]);
+    h.settle(T);
+    run(&mut h, "faces.nameFaces", json!({"faces": [{"photo": ids[1].0, "index": 0}], "name": "Ann Lee"}));
+    click(&mut h, "person:showAll");
+    let before = tiles(&mut h);
+    assert_eq!((before[0].0, rows_on_screen(&mut h) > 3), (ids[1].0, true));
+    let ctx = h.view.ctx.clone();
+    h.app.headless_screenshot(&ctx, false);
+    h.step();
+    h.step();
+    assert_eq!(tiles(&mut h), before);
+}

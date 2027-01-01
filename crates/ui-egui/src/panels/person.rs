@@ -279,7 +279,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, name: &str) {
     if page.updating {
         ui.ctx().request_repaint();
     }
-    let pass = ui.ctx().cumulative_pass_nr();
+    // (an off-screen screenshot counts its own passes: it is no visit, and the one in the window goes on)
+    let pass = if app.drawing_offscreen { app.ui.person_rows.pass } else { ui.ctx().cumulative_pass_nr() };
     app.ui.person_rows.visit(name, pass);
     app.ui.person_rows.see(&page.confirmed);
     let shown_name = if page.name.is_empty() { name.to_string() } else { page.name.clone() };
