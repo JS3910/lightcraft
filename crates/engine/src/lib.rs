@@ -898,7 +898,9 @@ impl Session {
             params
         };
         // the one rule of an open photo the view no longer has (see `move_on_if_left`), for every command that can edit
-        let before = (self.depth == 0 && !spec.read_only).then(|| cmd::library::watch_active(self)).flatten();
+        // (`keepActive` is for a caller that isn't done with the photo yet)
+        let keep = matches!(id, "develop.set" | "develop.merge") && cmd::bool_or(params, "keepActive", false);
+        let before = (self.depth == 0 && !spec.read_only && !keep).then(|| cmd::library::watch_active(self)).flatten();
         self.run_command(id, (journal && spec.journal).then_some(params), before, |s| (spec.run)(s, params)).map_err(|e| match e {
             // a shared parameter check ([`Session::targets`]) names the command it ran for
             EngineError::BadParams { cmd, msg } if cmd.is_empty() => EngineError::BadParams { cmd: id.to_string(), msg },

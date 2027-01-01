@@ -269,8 +269,7 @@ pub(super) fn activity(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) 
                                 let _ = app.run("beforeAfter.setBefore", json!({"source": "history", "index": i}));
                             }
                             Some(HistoryMenuAction::CreateVersion) => {
-                                let _ = app.run("history.restore", json!({"index": i}));
-                                let _ = app.run("version.create", json!({"name": h.label}));
+                                let _ = app.run("version.create", json!({"name": h.label, "historyStep": i}));
                             }
                             Some(HistoryMenuAction::Clear) => {
                                 let _ = app.run("history.clear", json!({}));

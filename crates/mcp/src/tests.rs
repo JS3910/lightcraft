@@ -434,7 +434,8 @@ fn set_develop_stays_on_its_photo_when_the_first_edit_takes_it_out_of_the_view()
         let mut b = Headless::demo();
         b.session.execute("library.filter", &json!({"edited": false})).unwrap();
         let view = b.session.visible_cloned();
-        let (photo, next) = (view[0], view[1]);
+        let (photo, next, previous) = (view[0], view[1], view[2]);
+        b.session.execute("library.select", &json!({"ids": [previous.0]})).unwrap();
         let mut args = json!({"values": {"light.exposure": 1.25}, "settings": {"light": {"contrast": 30.0}}});
         if named {
             args["id"] = json!(photo.0);
@@ -449,6 +450,8 @@ fn set_develop_stays_on_its_photo_when_the_first_edit_takes_it_out_of_the_view()
         assert_eq!((d.light.exposure, d.light.contrast), (1.25, 30.0));
         assert!(!b.session.catalog.photo(next).unwrap().is_edited(), "the photo after it is untouched");
         assert_eq!(b.session.active(), Some(photo));
+        assert_eq!(b.session.previous_active, Some(previous), "Paste Settings from Previous still reads the photo before");
+        assert!(b.session.catalog.photo(photo).unwrap().versions.iter().all(|v| !v.auto), "no automatic version of a half-made edit");
     }
 }
 

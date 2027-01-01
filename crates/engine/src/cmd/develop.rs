@@ -430,7 +430,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Set Develop Values",
             [],
             None,
-            "{control?: controlId, value?: number, values?: {controlId: number}, ids?: [photo], interaction?: number} — see develop.controls; `crop.angle` turns the crop as crop.straighten does (kept if it still fits, else the largest of its aspect inside the photo)",
+            "{control?: controlId, value?: number, values?: {controlId: number}, ids?: [photo], interaction?: number, keepActive?: bool} — see develop.controls; `keepActive`: the photo stays active also when the edit takes it out of the view; `crop.angle` turns the crop as crop.straighten does (kept if it still fits, else the largest of its aspect inside the photo)",
             has_active,
             |s, p| {
                 let mut vals: Vec<(String, f64)> = Vec::new();
@@ -515,20 +515,28 @@ pub fn specs() -> Vec<CommandSpec> {
                 Ok(())
             })
         }),
-        cmd!("develop.merge", "Apply Settings JSON", [], None, "{settings: partial DevelopSettings JSON, label?}", has_active, |s, p| {
-            let partial = p.get("settings").cloned().ok_or_else(|| bad("develop.merge", "missing settings"))?;
-            let label = str_param(p, "label").unwrap_or("Edit").to_string();
-            let id = active(s, "develop.merge")?;
-            let info = s.source_info(id);
-            let before = s.develop_of(id).unwrap_or_default();
-            let mut d = merge_settings_for_photo(&before, &partial, &info).map_err(|e| bad("develop.merge", e.to_string()))?;
-            // (a changed balance choice without a measurement of its own measures the scan again)
-            super::negative::measure_for_choice(s, id, &before, &mut d, &partial, "develop.merge")?;
-            // (a white balance the merge names is asked for, also during a drag: see `edit_naming_wb`)
-            s.names_wb = wb_partial_names_a_field(&partial);
-            s.set_develop(id, d, &label)?;
-            ok()
-        }),
+        cmd!(
+            "develop.merge",
+            "Apply Settings JSON",
+            [],
+            None,
+            "{settings: partial DevelopSettings JSON, label?, keepActive?: bool} — `keepActive`: the photo stays active also when the edit takes it out of the view",
+            has_active,
+            |s, p| {
+                let partial = p.get("settings").cloned().ok_or_else(|| bad("develop.merge", "missing settings"))?;
+                let label = str_param(p, "label").unwrap_or("Edit").to_string();
+                let id = active(s, "develop.merge")?;
+                let info = s.source_info(id);
+                let before = s.develop_of(id).unwrap_or_default();
+                let mut d = merge_settings_for_photo(&before, &partial, &info).map_err(|e| bad("develop.merge", e.to_string()))?;
+                // (a changed balance choice without a measurement of its own measures the scan again)
+                super::negative::measure_for_choice(s, id, &before, &mut d, &partial, "develop.merge")?;
+                // (a white balance the merge names is asked for, also during a drag: see `edit_naming_wb`)
+                s.names_wb = wb_partial_names_a_field(&partial);
+                s.set_develop(id, d, &label)?;
+                ok()
+            }
+        ),
         cmd!("develop.reset", "Reset Edits", ["Photo"], Some("Cmd+Shift+R"), "{ids?}", has_selection, |s, p| {
             let ids = s.targets(p)?;
             let ops = ids
@@ -1792,15 +1800,28 @@ pub fn specs() -> Vec<CommandSpec> {
             }
         ),
         // ---- versions & history
-        cmd!("version.create", "Create Version", ["Photo"], Some("Cmd+Shift+S"), "{name?}", has_active, |s, p| {
-            let id = active(s, "version.create")?;
-            let ph = s.catalog.photo(id).cloned().ok_or_else(|| bad("version.create", "no photo"))?;
-            let mut versions = ph.versions.clone();
-            let name = str_param(p, "name").map(str::to_string).unwrap_or_else(|| format!("Version {}", versions.len() + 1));
-            versions.push(Version { name, created: (s.clock)(), settings: ph.develop.clone(), auto: false });
-            s.commit("Create Version", Op::SetVersions { id, versions })?;
-            ok()
-        }),
+        cmd!(
+            "version.create",
+            "Create Version",
+            ["Photo"],
+            Some("Cmd+Shift+S"),
+            "{name?, historyStep?: index} — with `historyStep`, goes to that History step first (see history.restore) and makes the version of it",
+            has_active,
+            |s, p| {
+                let id = active(s, "version.create")?;
+                // (one command, so the selection can't move on between the two)
+                if p.get("historyStep").is_some_and(|v| !v.is_null()) {
+                    let i = index_req(p, "historyStep", "version.create")?;
+                    go_to_history_step(s, "version.create", id, i)?;
+                }
+                let ph = s.catalog.photo(id).cloned().ok_or_else(|| bad("version.create", "no photo"))?;
+                let mut versions = ph.versions.clone();
+                let name = str_param(p, "name").map(str::to_string).unwrap_or_else(|| format!("Version {}", versions.len() + 1));
+                versions.push(Version { name, created: (s.clock)(), settings: ph.develop.clone(), auto: false });
+                s.commit("Create Version", Op::SetVersions { id, versions })?;
+                ok()
+            }
+        ),
         cmd!("version.restore", "Restore Version", [], None, "{index}", has_active, |s, p| {
             let id = active(s, "version.restore")?;
             let i = index_req(p, "index", "version.restore")?;

@@ -262,7 +262,9 @@ before it at the end, or none when the view is empty. This holds for every comma
 photos (`photo.rate`, `photo.setMeta`, `faces.setName`, ...). A held view (View > Hold View Until Refreshed) still shows
 the photo, so nothing moves. Nothing moves in Compare and Survey either, which keep showing the photo. A slider drag that
 takes the photo out of the view moves on when the drag ends, to the photo that follows it in the sort order then in use.
-`library.select` always leaves the photo it names active, also when it ends such a drag.
+`library.select` always leaves the photo it names active, also when it ends such a drag. `develop.set` and `develop.merge`
+take `keepActive: true` for a caller with more to do to the photo: it then stays active, and it does not become the
+photo that Paste Settings from Previous reads.
 
 ### When the library can't be saved
 

@@ -303,6 +303,41 @@ fn sdk_history_copy_step_to_before_uses_original_index_without_moving_cursor() {
     f.assert_dismissed();
 }
 
+/// Going to the step edits the photo out of an Unedited view, and the next photo is active then: the version is still the
+/// one of the photo and step the menu was opened on, also when the view has no other photo.
+#[test]
+fn sdk_history_create_version_from_step_stays_on_its_photo_when_the_step_takes_it_out_of_the_view() {
+    for alone in [false, true] {
+        let mut session = lightcraft_engine::Session::with_demo();
+        session.execute("library.filter", &json!({"edited": false})).unwrap();
+        let (id, next) = (session.visible_cloned()[0], session.visible_cloned()[1]);
+        session.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+        for value in [1.0, 0.0] {
+            session.execute("develop.set", &json!({"control": "light.exposure", "value": value})).unwrap();
+            session.execute("library.select", &json!({"ids": [id.0]})).unwrap();
+        }
+        if alone {
+            let name = session.catalog.photo(id).unwrap().file_name.clone();
+            session.execute("library.filter", &json!({"edited": false, "text": name})).unwrap();
+        }
+        assert_eq!(session.visible_cloned().contains(&next), !alone);
+        assert!(session.visible_cloned().contains(&id), "back at zero the photo is unedited");
+        let mut app = LightcraftApp::new(session, crate::Services::default());
+        let (before, untouched) = (photo(&app, id), photo(&app, next));
+        let index = before.history.iter().position(|step| step.settings.light.exposure == 1.0).unwrap();
+        let mut f = Frames::new();
+        history_menu(&mut f, &mut app, id, index);
+        let at = f.rect(&format!("historyMenu:{index}:createVersion")).center();
+        f.click(at, PointerButton::Primary, |ui| activity(&mut app, ui, id));
+        let after = photo(&app, id);
+        assert_eq!(after.develop, before.history[index].settings);
+        let made = after.versions.iter().rfind(|v| !v.auto).expect("the photo has the version");
+        assert_eq!((&made.name, &made.settings), (&before.history[index].label, &before.history[index].settings));
+        assert_eq!(photo(&app, next), untouched, "the next photo is untouched");
+        assert_eq!(app.session.active(), (!alone).then_some(next));
+    }
+}
+
 #[test]
 fn sdk_history_both_popup_cancellation_paths_leave_model_before_and_undo_untouched() {
     for history in [false, true] {
